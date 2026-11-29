@@ -1,0 +1,4956 @@
+ABI: Actor-Free Behavior-Induced
+Representations for Zero-Shot Test-Time Guidance
+Yifei Yao1,*
+Yude Zou2,*
+Guanbo Jiao3,*
+Jianming Ma2
+Xing Gao1
+Chunhua Shen4
+1Shanghai Artificial Intelligence Laboratory
+2Shanghai Jiao Tong University
+3Fudan University
+4Zhejiang University
+Abstract
+Behavior-cloning policies show strong ability in sequential
+control by generating coherent multi-step action chunks, yet
+their purely imitative objective limits zero-shot generaliza-
+tion to unseen tasks.
+While offline reinforcement learn-
+ing offers principled policy improvement, existing meth-
+ods either require task-specific reward supervision or re-
+main tied to a specific actor during critic training or pol-
+icy deployment, inflating training cost and restricting cross-
+policy generalization. We observe that evaluating actions
+under the data-collecting behavior largely preserves their
+relative value ordering across target policies, offering a
+way around actor coupling. Combining this property with
+reward-free successor prediction, we propose Actor-Free
+Behavior-Induced Representations (ABI) to learn multi-
+horizon action-chunk representations from unlabeled tra-
+jectories without reward supervision or actor training. At
+test time, pairing the frozen representation with lightweight
+task readouts forms a chunk critic that guides target policies
+without parameter updates and transfers directly across dis-
+tinct unseen policies. Our analysis establishes when the
+value ordering is preserved across policies and when se-
+lecting among proposed chunks improves closed-loop re-
+turn. Across 65 locomotion, navigation, and manipulation
+tasks, ABI’s chunk critic guides weak imitation policies to
+match or surpass zero-shot RL baselines with high sample
+efficiency, outperforms existing zero-shot critics on identi-
+cal proposals, and improves externally trained RL actors
+without retraining. From raw pixels, ABI delivers substan-
+tial guidance gains and surpasses prior zero-shot RL base-
+lines on visual manipulation, highlighting its potential for
+visuomotor control.
+Project page: https://securitycfs.github.io/ABI-demo/
+1. Introduction
+Modern generative policies in manipulation and other con-
+trol domains widely rely on behavior cloning from demon-
+strations to predict multi-step action chunks [59].
+Rep-
+resentative approaches include diffusion [14] and flow-
+*Equal contribution.
+Contact at yao.yifei.ro@gmail.com.
+matching policies [35], as well as large-scale vision-
+language-action (VLA) models [9, 28, 42] and world-action
+models (WAMs) [29, 52, 57, 58].
+Imitating demonstra-
+tions at the chunk level captures multimodal action patterns
+while maintaining temporal consistency across long hori-
+zons. However, collected demonstrations often cover only
+specific tasks or local state regions. Purely imitative policies
+can reproduce demonstrated behaviors, but still lack evalu-
+ative signals to recombine them for unseen objectives.
+Several paradigms leverage offline trajectory datasets
+to improve policies beyond pure imitation.
+Reward-
+supervised offline reinforcement learning, such as IQL
+[30] and its extensions to generative or chunked policies
+[23, 32, 36, 39], learns value critics without online inter-
+action, but still depends on task-specific reward labels and
+per-task retraining.
+Zero-shot reinforcement learning re-
+duces this requirement by pretraining task-agnostic repre-
+sentations on unlabeled trajectories to solve unseen tasks
+at test time [37], as in Forward–Backward (FB) [49, 50]
+and TD-JEPA [6]. These representations underlie frontier
+control policies such as Meta Motivo [47] and BFM-Zero
+[34]. However, existing zero-shot methods mostly rely on
+jointly training a task-conditioned actor for bootstrapping,
+which induces out-of-distribution overestimation [26] and
+unstable convergence [61]. Coupling critic learning to an
+actor also escalates training cost with policy complexity and
+weakens generalization across policies. To avoid this cou-
+pling, one-step FB [61] removes the actor from critic train-
+ing by evaluating single actions under the data-collecting
+behavior [11], yet still trains a task-conditioned actor for
+execution. Whether zero-shot RL can remove actor depen-
+dence in both training and execution to guide independently
+trained policies has not been fully explored.
+Our observation, that evaluating actions under the data-
+collecting behavior largely preserves their relative value or-
+dering across target policies, suggests a way around this
+coupling. Combining this property with task-agnostic suc-
+cessor representations [8, 15] allows value representations
+to be trained without a target policy or rewards. Since test-
+time guidance only compares actions proposed by a pol-
+icy, a critic formed from these representations can guide
+that policy without updating it.
+Building on this princi-
+ple, we introduce Actor-Free Behavior-Induced Represen-
+tations (ABI) for chunked control, as shown in Fig. 1. ABI
+1
+arXiv:2611.30636v1  [cs.RO]  23 Nov 2026
+
+
+Figure 1. ABI pretrains a reward- and actor-free chunk representation to guide frozen policies at test time. Left: From unlabeled
+trajectories D, the predictor Tϕ regresses discounted chunk arrivals and EMA targets without rewards or an actor, as in Sec. 3.2. At test time,
+a task readout on cached states forms a zero-update chunk critic bJ(s, a; z) to guide policies via gradient guidance (Guide) or candidate
+selection (Rank). Right: ABI guides frozen Flow BC to match or surpass trained-actor baselines on state suites and visual manipulation,
+reaches reproduced TD-JEPA’s DMC return with 24× fewer samples, and reuses one frozen critic across distinct unseen policies.
+pretrains a multi-horizon encoder–predictor backbone over
+multi-step action chunks from unlabeled state or pixel tra-
+jectories without rewards, task inputs, or simulators. Paired
+with lightweight task readouts on cached states, ABI forms
+a test-time chunk critic without gradient updates [2, 6, 50].
+This critic guides both chunked and single-step policies via
+candidate selection or Q-guided flow (QGF) [62]. We fur-
+ther establish when it preserves cross-policy ranking, im-
+proves closed-loop return under selection, and yields local
+gains under gradient guidance.
+We evaluate ABI on 65 locomotion, navigation, and
+manipulation tasks across 13 state and pixel datasets [6], as
+summarized in Fig. 1. Pretrained once per dataset without
+an actor, ABI guides a weak Flow BC policy from 58.4
+to 655.2 return on DMC and from 3.0% to 38.6% success
+on OGBench, matching or surpassing multiple zero-shot
+RL baselines while using 24× fewer DMC pretraining
+samples than TD-JEPA reproduced from its official code
+and reported settings. To verify that these gains stem from
+the critic itself, we compare zero-shot critics on identical
+action proposals: ABI leads on both suites, more than
+doubles OGBench success over TD-JEPA and one-step FB
+critics, and avoids the sharp drop of single-step critics when
+executing full action chunks. Moreover, the same frozen
+critic transfers across policies without retraining, improving
+external TD-JEPA and one-step FB actors trained with their
+own critics and achieving higher task success with stronger
+base proposers. Finally, ABI scales directly to raw pixels,
+substantially lifting visual Flow BC and surpassing prior
+pixel zero-shot RL baselines across all four visual manipu-
+lation datasets. We summarize our contributions as follows:
+1. We propose ABI, an efficient actor-free framework that
+pretrains reward-free multi-horizon chunk representa-
+tions from states or pixels and forms zero-update critics
+for test-time policy guidance.
+2. We establish theoretical conditions for ABI guid-
+ance, covering cross-policy value-ordering preservation,
+closed-loop gains under whole-chunk and rolling selec-
+tion, and data-supported gradient steps.
+3. We empirically demonstrate that ABI guides weak im-
+itation policies to match or surpass zero-shot RL base-
+lines, outperforms prior critics on shared proposals, and
+improves external actors without retraining.
+2. Related Work
+Zero-shot reinforcement learning.
+Classical successor
+representations factorize action values into reward-free fu-
+ture dynamics and linear reward weights [8, 15]. Forward–
+Backward (FB) factorizations model future state occupan-
+cies [10, 49, 50] and underlie behavioral foundation mod-
+els [34, 47], while other methods estimate occupancies via
+contrastive, generative, or categorical TD objectives [2, 16–
+18, 60, 63] or embed goal distances [37, 41].
+Building
+on self-predictive latent architectures [3, 4, 22, 43], TD-
+JEPA predicts target-network embeddings directly in latent
+space [6].
+However, most zero-shot RL methods jointly
+train a task-conditioned actor for bootstrapping and con-
+2
+
+
+trol, whereas one-step FB [61] bootstraps single actions on
+the data-collecting behavior [11] yet still trains an actor for
+execution. In contrast, ABI removes task-conditioned ac-
+tor training in both pretraining and deployment, extending
+behavior-bootstrapped latent prediction from single actions
+to multi-horizon action chunks.
+Test-time policy guidance.
+Return-conditioned and
+classifier-guided trajectory models direct generation to-
+ward high-value outcomes [1, 25], while offline RL critics
+[19, 30] avoid unstable policy fine-tuning by re-ranking or
+reweighting action proposals [13, 20, 23, 36] or guiding la-
+tent or flow-matching sampling at inference [51, 54, 62].
+Recent offline RL methods also distill one-step actors and
+learn chunk-level Q-functions [32, 33, 39], and success
+verifiers trained on outcome-labeled rollouts select among
+sampled actions [5, 40]. However, these approaches still re-
+quire task-specific reward or outcome labels during training
+or couple critic updates to a specific policy. ABI instead
+learns one reward-free representation per unlabeled dataset,
+forming zero-update chunk critics to guide diverse frozen
+policies via candidate selection or gradient steps.
+3. Method
+ABI pretrains a task-free representation of discounted
+multi-step action consequences under the data-collecting
+behavior β from unlabeled trajectories D, independent of
+any downstream policy such as a behavior-cloning proposer
+µ. Paired with lightweight task readouts on cached offline
+states at test time, this frozen representation directly forms a
+chunk critic bJ without gradient updates, as shown in Fig. 1.
+Because bJ evaluates continuation under β rather than the
+guided policy, we further establish when it preserves candi-
+date ordering across policies and improves closed-loop con-
+trol under test-time guidance.
+3.1. Evaluating chunks under a fixed behavior
+Unlike actor-coupled successor methods [6, 49] or single-
+action evaluation [61], ABI evaluates multi-step action
+chunks without an actor by fixing post-chunk continuation
+to the data-collecting behavior β.
+Consider a controlled
+Markov process (S, A, P, γ) with discount γ ∈(0, 1) and
+bounded reward r : S →R, and let β(· | s) denote the
+empirical distribution of H-step chunks in D from state s
+across single or mixed collection sources. Executing an H-
+step chunk a = (a0, . . . , aH−1) from s0 = s and continu-
+ing under β(· | skH) at boundary states skH for k ≥1 de-
+fines chunk value Qβ
+r (s, a) := Eβ
+s,a
+P
+t≥0 γtr(st+1), nor-
+malized occupancy mβ, and normalized chunk value Jβ
+r :
+mβ(· | s, a) := (1 −γ)Eβ
+s,a
+P
+t≥0 γtδst+1(·),
+Jβ
+r (s, a) :=
+R
+r(x)mβ(dx|s, a) = (1 −γ)Qβ
+r (s, a),
+(1)
+with Dirac measure δst+1 at st+1. Because mβ does not de-
+pend on r, a bounded feature map ψ : S →Rd summarizes
+discounted outcomes via the chunk successor representation
+F β
+ψ(s, a) := Eβ
+s,a
+P
+t≥0 γtψ(st+1) =
+1
+1−γ
+R
+ψ dmβ. (2)
+For any task vector z ∈Rd and linear reward rz(x) =
+ψ(x)⊤z, Eq. (2) gives Qβ
+rz(s, a)
+=
+F β
+ψ(s, a)⊤z and
+Jβ
+rz(s, a) = (1 −γ)F β
+ψ(s, a)⊤z [8, 15], so the learned rep-
+resentation remains shared across tasks and policies.
+3.2. Reward-free representation pretraining
+To learn F β
+ψ in Eq. (2) without rewards or an actor, we split
+the discounted sum after the H arrivals of the initial chunk,
+which defines the backup T β:
+(T βF)(s, a) = Es,a
+ PH
+j=1 γj−1ψ(sj) + γHF(sH, a′)
+
+,
+(3)
+where a′ ∼β(· | sH). As shown in Proposition B.1, for
+fixed bounded features, T β is a γH-contraction with unique
+fixed point F β
+ψ, extending the fixed-behavior contraction re-
+sult [61] to H-step chunks.
+Building on TD-JEPA’s joint-embedding predictive ar-
+chitecture [6], we parameterize conditioning and arrival en-
+coders ϕ(s0) and ψ(sj) for proprioceptive states or pix-
+els [55], paired with a task-free predictor Tϕ(ϕ(s0), a) and
+stop-gradient exponential moving-average (EMA) target
+networks (ϕ, ψ, T ϕ). Instead of querying a learned actor,
+we aggregate all H within-chunk arrivals and replace actor-
+sampled bootstrap actions with the next recorded chunk a′.
+On offline tuples (s0, a, s1:H, a′) ∼D, we minimize
+LTD = ED∥Tϕ(ϕ(s0), a) −y∥2
+2,
+y = (1 −γH)ψH + γHT ϕ(ϕ(sH), a′),
+(4)
+where ψH := PH
+j=1 γj−1ψ(sj)/ PH
+j=1 γj−1 is the nor-
+malized discounted arrival mean satisfying (1 −γH)ψH =
+(1−γ) PH
+j=1 γj−1ψ(sj). Observed arrivals anchor within-
+chunk consequences while T ϕ bootstraps continuation be-
+yond sH, training Tϕ to estimate (1 −γ)F β
+ψ.
+To prevent representational collapse in Eq. (4), we regu-
+larize both encoders with variance-covariance penalties [7],
+a symmetric prediction loss swapping ϕ and ψ, and aux-
+iliary state-reconstruction grounding on proprioceptive in-
+puts. Architectural details are given in Sec. K. Condition-
+ing Tϕ on H across a horizon set H with length-matched
+bootstrap chunks a′ trains a single multi-horizon predictor
+that supports queries at any H ∈H, as formalized in Corol-
+lary B.1. After pretraining, we freeze the EMA networks,
+denoted (ϕ, ψ, Tϕ) below.
+3.3. Task readouts for chunk scoring
+Following standard zero-shot RL task inference [6, 50],
+a downstream task is specified at test time by evaluating
+3
+
+
+its reward or goal indicator on a cached subset of offline
+states {s′
+i}. Paired with a task readout on the frozen net-
+work weights, pretrained ABI directly forms a chunk critic
+bJ(s, a) without gradient updates. ABI pairs the successor
+backbone of Eq. (4) with a closed-form linear readout bJψ
+for dense rewards, and supports a categorical density read-
+out bJD [2] for sparse state-space goals.
+Feature-moment readout.
+The linear readout computes
+bJψ(s, a) = Tϕ(ϕ(s), a)⊤z, fitting z in closed form via
+ridge regression on ψ(s′
+i) for dense rewards or reward-
+weighted centered features for sparse goals. Requiring no
+auxiliary heads, this inner product estimates Jβ
+rz(s, a) for
+the induced linear reward rz = ψ⊤z. Section C.5 decom-
+poses the resulting score error against Jβ
+r (s, a).
+Density readout.
+When low-rank linear projections blur
+localized goal indicators on proprioceptive states, bJD trains
+lightweight heads [2] on frozen chunk and arrival features in
+a second reward-free stage via distributional TD at discount
+γH, with backbone target y = ψH in Eq. (4) on sparse-goal
+state suites, as detailed in Secs. B.5 and H. At test time,
+evaluating these heads over {s′
+i} yields occupancy weights
+p(i | s, a) to compute the score bJD(s, a) = P
+i p(i |
+s, a)r(s′
+i) without gradient updates.
+3.4. Ranking-preserving reuse
+Reusing one frozen critic bJ across policies requires ranking
+candidate chunks from a proposer by their value under a tar-
+get continuation policy π, even though bJ evaluates contin-
+uation under β. Let V π
+r (s) := Eπ
+s
+P
+t≥0 γtr(st+1) denote
+the unnormalized state value under π. With (s, r) fixed and
+suppressed, write Jπ(a) for the normalized value of exe-
+cuting a in full before following π, e(a) := bJ(a) −Jβ(a)
+for the behavior-score error, and let u(a) := Es,a∆V (sH)
+with ∆V := V β
+r −V π
+r . Since Jβ and Jπ share the initial
+chunk a, within-chunk rewards cancel:
+bJ(a) −Jπ(a) = e(a) + (1 −γ)γHu(a).
+(5)
+Only variation across a candidate set As affects ordering:
+with critic-error spread η(As) := maxAs e −minAs e, de-
+fine the continuation spread
+δπ(As) := (1 −γ)γH max
+As u −min
+As u
+
+,
+(6)
+and gap-error budget ε∆:= η(As) + δπ(As).
+Proposition 1 (Ranking preservation). For any bounded re-
+ward r, critic score bJ, stationary continuation policy π from
+sH, and nonempty finite candidate set As at state s, ev-
+ery pair a, b ∈As satisfies
+[ bJ(a) −bJ(b)] −[Jπ(a) −
+Jπ(b)]
+ ≤ε∆. Hence any gap exceeding ε∆keeps its sign
+under both scores. In particular, bJ(a)−bJ(b) > ε∆implies
+Jπ(a) > Jπ(b).
+Proposition 1, proved in Sec. C.1, refines approximate-
+greedy bounds [44] from uniform error to candidate-set
+spreads and clarifies cross-policy critic reuse.
+First, for
+a fixed candidate set As, η(As) cancels state-only score
+offsets and does not depend on π, so changing π alters
+only δπ(As). Second, δπ(As) carries a factor γH, cancels
+any continuation gap shared across candidates, and depends
+only on how ∆V (sH) varies across candidate endpoints, as
+Remark C.1 and Example C.1 illustrate. We evaluate chunk
+ranking and cross-policy reuse in Secs. 4.2 and 4.3.
+3.5. Test-time guidance and policy improvement
+At test time, the frozen critic bJ guides an independent pro-
+poser µ without updating policy parameters, converting the
+ordering condition of Proposition 1 into policy improve-
+ment under candidate selection, rolling replanning, and
+data-supported gradient steps. Best-of-N (BFN) picks the
+top chunk among N draws from µ(· | s), a variant of Q-
+guided flow (QGF) [62] projects endpoint critic gradients
+onto low temporal frequencies and normalizes them as de-
+tailed in Sec. E.6, and QGF+BFN4 selects from four guided
+draws and one unguided draw.
+Candidate selection and whole-chunk execution.
+At
+state s, let As be a sampled candidate set containing an un-
+guided draw b ∼µ(· | s), as in both BFN and QGF+BFN4.
+With maximum candidate gain G := maxAs Jπ −Jπ(b) ≥
+0 and (G, ε∆) evaluated at π
+=
+µ, selecting ˆa
+∈
+arg maxAs bJ yields
+Jµ(ˆa) −Jµ(b) ≥G −ε∆,
+(7)
+so selection improves chunk value over b whenever G >
+ε∆. Under whole-chunk execution (Hexec=H), repeating
+this selection at every boundary skH from initial state s0
+induces a stationary chunk policy ν. With selection loss
+L := maxAs Jµ −Jµ(ˆa) ≤ε∆and normalized boundary-
+state occupancy dν
+s0(·) := (1 −γH)Eν
+s0
+P
+k≥0 γHkδskH(·)
+of ν, applying the performance-difference identity [27] in
+Proposition C.1 gives
+(1 −γ)
+ V ν
+r −V µ
+r
+
+(s0) =
+Es∼dν
+s0E
+
+G −L | s
+
+1 −γH
+,
+(8)
+where the inner expectation averages over draws at s, so
+discounted closed-loop return improves whenever E[G−L |
+s] > 0 across visited boundaries.
+Finite-chunk replanning.
+Under rolling execution
+(Hexec=1), the agent draws As containing b ∼µ(· | s)
+at each step, selects ˆa ∈arg maxAs bJ, and applies only ˆa0.
+Let µ1 be the first-action marginal of µ. Because Eq. (5)
+depends on π only through V π
+r (sH), Sec. D shows that it
+applies equally to the primitive-step continuation π = µ1.
+Suppressing s, let Jµ1
+H (a) and Jµ1
+1 (a0) denote the normal-
+ized values of executing a versus only a0 before following
+4
+
+
+Table 1. From states, ABI guides a weak Flow BC policy to match or surpass actor-based zero-shot RL without training an actor.
+Return on ExORL (DMC) and success rate (%) on OGBench. With task-conditioned actor training: eight joint actor–critic methods from
+Bagatella et al. [6], Laplacian (Lap.) [53], ICVF [21], HILP [37], FB [49], RLDP [24], BYOL [22], BYOL-γ [31], and TD-JEPA, plus
+one-step FB [61], which trains an actor from a behavior critic. ⋆Adapted from self-supervised learning. †Reproduced with released code,
+detailed in Sec. L.10. Frozen Flow BC (no actor training): unguided Flow BC (gray) and ABI guidance (green) via BFN16, QGF, or
+QGF+BFN4 under rolling execution. Our runs use 3 seeds, with s.e. in Tab. 16. Bold marks the highest mean per group.
+With task-conditioned actor training
+Frozen Flow BC (no actor training)
+Joint actor–critic
+Behavior critic
+Unguided
++ ABI critic (ours)
+Dataset
+Lap.
+ICVF⋆
+HILP
+FB
+RLDP
+BYOL⋆
+BYOL-γ⋆
+TD-JEPA
+One-step FB†
+Flow BC
+BFN16
+QGF
+QGF+BFN4
+walker
+769.7
+727.0
+796.4
+811.5
+723.9
+746.8
+786.1
+785.2
+128.9
+158.2
+628.8
+717.6
+781.3
+cheetah
+614.5
+606.3
+618.3
+672.7
+575.6
+622.8
+647.2
+688.7
+364.2
+103.5
+566.0
+671.5
+670.7
+quadruped
+635.0
+708.5
+694.8
+595.6
+665.0
+611.8
+683.1
+691.4
+313.6
+50.6
+690.5
+728.6
+742.4
+pointmass
+345.1
+435.5
+371.0
+513.0
+476.3
+493.0
+465.1
+479.3
+57.7
+−78.6
+404.8
+400.5
+426.5
+DMC (avg)
+591.1
+619.3
+620.1
+648.2
+610.2
+618.6
+645.4
+661.2
+216.1
+58.4
+572.5
+629.5
+655.2
+antmaze-mn
+50.0
+79.8
+83.6
+73.0
+74.6
+58.4
+51.4
+70.4
+47.0
+5.0
+72.7
+65.7
+68.7
+antmaze-ln
+21.6
+58.4
+52.6
+36.8
+36.4
+26.6
+21.8
+57.2
+19.0
+2.3
+40.3
+0.7
+33.0
+antmaze-ms
+21.4
+39.0
+50.6
+70.4
+58.4
+60.6
+45.6
+61.6
+31.0
+0.3
+72.7
+45.3
+67.3
+antmaze-ls
+11.8
+13.2
+12.2
+49.8
+19.6
+25.8
+20.2
+40.6
+4.7
+0.0
+9.0
+0.0
+5.7
+antmaze-me
+0.8
+0.0
+2.0
+51.6
+4.8
+11.4
+19.6
+20.2
+5.0
+0.3
+46.3
+33.0
+38.3
+cube-single
+15.1
+20.4
+74.2
+49.6
+19.8
+22.0
+79.4
+34.2
+4.0
+11.0
+77.3
+49.0
+56.3
+cube-double
+2.0
+5.0
+20.0
+2.6
+3.8
+4.4
+2.6
+3.6
+0.0
+0.0
+0.0
+0.0
+0.0
+scene
+7.8
+45.4
+43.8
+12.8
+11.6
+15.4
+14.4
+38.4
+8.7
+7.0
+16.3
+6.3
+5.0
+puzzle-3x3
+2.8
+16.6
+2.8
+4.8
+14.6
+13.2
+18.8
+15.6
+8.0
+0.7
+13.0
+9.3
+10.3
+OGBench (avg)
+14.8
+30.9
+38.0
+39.0
+27.1
+26.4
+30.4
+38.0
+14.1
+3.0
+38.6
+23.3
+31.6
+µ1. Their difference γτ(a) captures the discounted value
+gained by executing the tail a1:H−1 over continuing with µ1
+from s1. Evaluating (G, ε∆) at π = µ1 in Proposition D.1
+gives
+Jµ1
+1 (a0) = Jµ1
+H (a) −γτ(a),
+Jµ1
+1 (ˆa0) −Jµ1
+1 (b0) ≥G −ε∆−γ[τ(ˆa) −τ(b)],
+(9)
+so discounted closed-loop return improves over µ1 when-
+ever the right-hand side has positive conditional expectation
+along visited states. Default rolling guidance scores pro-
+posed chunks directly, whereas single-step actor guidance
+averages bJ over K shared-noise Flow BC completions.
+Gradient guidance and data support.
+When high-value
+chunks are rare under µ, ascending ∇a bJ moves proposals
+beyond finite candidate samples, provided offline data
+cover local action neighborhoods.
+Formally, Proposi-
+tion E.1 shows that the TD objective constrains scores
+and action gradients only around covered pairs (s, a),
+leaving off-support gradients unconstrained.
+Conversely,
+on covered neighborhoods with smooth score-error and
+value gradients, Corollaries E.1 and E.2 and Proposi-
+tion E.3 establish that a small neighborhood gap budget ε∆
+bounds action-gradient error, so idealized short subspace
+gradient steps increase the value Jπ(a) once the pro-
+jected gradient exceeds the action-gradient and flow errors.
+4. Experiments
+We evaluate ABI across 65 locomotion, navigation, and ma-
+nipulation tasks spanning four DeepMind Control (DMC)
+domains from ExORL [46, 48, 56] and nine goal-
+conditioned datasets from OGBench [38].
+ExORL tests
+dense-reward control from broad exploratory trajectories
+[12], whereas OGBench tests sparse goal-reaching from
+narrow trajectories that do not demonstrate the evaluation
+tasks, including play manipulation and antmaze naviga-
+tion and stitching suites. Following Bagatella et al. [6], we
+test proprioceptive state and 64 × 64 RGB pixel variants
+of all 13 datasets across three seeds, examining zero-shot
+policy guidance, head-to-head critic comparisons on identi-
+cal proposals, cross-policy critic reuse, guidance from raw
+pixels, and design ablations.
+On each unlabeled dataset, we independently pretrain
+ABI across horizons H={4, 8, 16, 32} without rewards,
+task inputs, or policy training, and separately train an 8-
+step flow-matching behavior-cloning proposer (Flow BC).
+At deployment, both models remain frozen: we query ABI
+at H=8, infer each task from up to 10k cached offline states
+without gradient updates, and evaluate closed-loop rolling
+execution (Hexec=1) on a held-out test split unless noted
+otherwise. On state suites, the task readout follows reward
+structure, using linear bJψ for dense DMC rewards and den-
+sity bJD [2] for sparse OGBench goals, while the guidance
+mode follows dataset coverage as detailed in Sec. L.3. Pixel
+experiments use the linear readout bJψ throughout, reusing
+5
+
+
+Zero-shot value landscape & behavior
+Zero-shot value map (antmaze-mn)
+0.1
+0.01
+0.001
+0.0001
+Start
+Goal (unseen)
+BC dead-end
+Flow BC (fail, t = 1000)
++ABI (goal, t = 514)
+Same-start closed-loop rollouts
+Start state (t = 0)
+Unguided Flow BC
++ABI (ours, no actor)
+quadruped
+walk (DMC)
+Flipped (ret 171)
+Upright (ret 577)
+cube-single
+pick & place
+Fail (t = 200)
+Success (t = 63)
+scene
+multi-stage
+Fail (t = 750)
+Success (t = 96)
+Figure 2. ABI shapes goal-directed value landscapes and guides closed-loop rollouts. Left: On antmaze-mn, the zero-shot score
+bJD(s, a) over recorded state–chunk pairs rises along the corridor toward an unseen goal. Unguided Flow BC stalls in a dead end, whereas
+ABI guides it to the goal. Right: From identical initial states, ABI guidance keeps quadruped upright, places the block at the goal on
+cube-single, and opens both the drawer and the window on scene. Rollouts use BFN16 with Hexec=8.
+each suite’s top guidance mode from states. Full protocol
+and baseline details appear in Sec. L.
+4.1. Zero-shot guidance of an unseen policy
+In Tab. 1, ABI guides weak Flow BC from 58.4 to 655.2 re-
+turn on DMC and from 3.0% to 38.6% success on OGBench
+without training an actor, matching or surpassing multiple
+actor-based zero-shot RL baselines. Against one-step FB,
+ABI leads on every DMC domain (655.2 vs. 216.1) and
+more than doubles OGBench success (38.6% vs. 14.1%).
+Guiding Flow BC also achieves the highest return among
+all methods on quadruped (742.4) and recombines non-
+demonstration play fragments on cube-single to sur-
+pass TD-JEPA’s trained actor (77.3% vs. 34.2%).
+Qualitatively, Fig. 2 visualizes zero-shot value scoring
+and same-start closed-loop rollouts under whole-chunk ex-
+ecution (Hexec=8, BFN16), as detailed in Sec. L.2. On
+antmaze-mn, bJD(s, a) over recorded state–chunk pairs
+rises along the winding corridor toward an unseen goal,
+guiding Flow BC out of the dead end where unguided
+rollouts stall.
+Across control suites, ABI guidance from
+identical initial states prevents quadruped from flipping
+over (577 vs. 171 return), completes pick-and-place on
+cube-single, and opens both the drawer and the win-
+dow in sequence on multi-stage scene.
+Whether gradient guidance improves over candidate se-
+lection tracks dataset coverage. On broad exploratory Ex-
+ORL trajectories, adding gradient steps raises DMC re-
+turn from 572.5 under BFN16 to 629.5 under QGF and
+655.2 under QGF+BFN4. Conversely, on narrow OGBench
+trajectories where gradient steps leave the data support,
+hyperparameter-free in-support selection with BFN16 per-
+forms best at 38.6%.
+Pretraining efficiency. In Fig. 1, removing the joint actor-
+Table 2. On identical proposals, the ABI critic achieves the
+highest suite averages under both execution modes.
+Under
+BFN16, each critic scores the same frozen Flow BC proposals with
+its native task inference and action input (8-step chunks for ABI,
+single actions for the others). Hexec=1 replans after every action,
+and Hexec=8 executes the whole chunk. Mean ± s.e. over 3 seeds.
+Bold marks the highest mean per column.
+DMC (return)
+OGBench (success, %)
+Critic (BFN16)
+Hexec=1
+Hexec=8
+Hexec=1
+Hexec=8
+Unguided Flow BC
+58.4 ± 3.5
+63.3 ± 3.7
+3.0 ± 0.4
+2.1 ± 0.5
+ABI critic (ours)
+572.5 ± 0.3
+541.9 ± 3.6
+38.6 ± 0.6
+29.2 ± 1.0
+TD-JEPA critic
+555.6 ± 0.8
+191.8 ± 9.1
+16.7 ± 0.3
+11.7 ± 0.1
+One-step FB critic
+190.2 ± 20.4
+143.5 ± 1.8
+12.8 ± 0.9
+7.6 ± 0.4
+optimization loop lets ABI reach reproduced TD-JEPA’s
+full-budget DMC return with 24× fewer representation pre-
+training samples (128M vs. 3072M). In Sec. L.11, it also
+outperforms reproduced TD-JEPA and one-step FB at equal
+or larger sample budgets on DMC and OGBench.
+4.2. Comparing critics on a fixed policy
+To isolate critic quality from policy training, Tab. 2 evalu-
+ates zero-shot critics on identical frozen Flow BC proposals
+under BFN16. Across both suites, the ABI critic delivers
+the largest average improvement: it more than doubles base-
+line critic success on OGBench (38.6% vs. 16.7% for TD-
+JEPA and 12.8% for one-step FB) and achieves the highest
+average DMC return (572.5 vs. 555.6 for TD-JEPA). This
+lead also holds under QGF and QGF+BFN4 in Sec. L.5.
+As shown in Tab. 2, executing full 8-step chunks open
+loop (Hexec=8), as in chunked policy deployment [9, 14,
+59], separates chunk and single-step critics most sharply.
+Because single-step critics cannot evaluate multi-step action
+sequences, TD-JEPA’s critic retains just 35% of its rolling
+DMC return (191.8 of 555.6), whereas the ABI critic retains
+6
+
+
+1
+2
+4
+8
+16
+32
+Candidates N
+0
+200
+400
+600
+Episode return
+DMC (4-domain avg)
+1
+2
+4
+8
+16
+32
+Candidates N
+0
+250
+500
+750
+quadruped (locomotion)
+1
+2
+4
+8
+16
+32
+Candidates N
+0
+10
+20
+30
+Success rate (%)
+OGBench (9-dataset avg)
+1
+2
+4
+8
+16
+32
+Candidates N
+0
+20
+40
+60
+antmaze-ms (stitch)
+1
+2
+4
+8
+16
+32
+Candidates N
+0
+30
+60
+90
+cube-single (manip.)
+ABI critic (ours, 8-step chunk)
+TD-JEPA critic (single-step)
+Frozen Flow BC (N=1, Hexec =8)
+±1 s.e. (3 seeds)
+Figure 3. Under whole-chunk execution (Hexec=8), candidate scaling requires a chunk-level critic. Best-of-N selection over 8-step
+frozen Flow BC proposals executed open loop, with values in Tab. 10. Because TD-JEPA’s single-step critic cannot evaluate multi-step
+action sequences, it gains little from larger N: on DMC, ABI at N=2 already exceeds TD-JEPA at N=32.
+Counterfactual chunk ranking (walker)
+Rollout protocol
+8 chunks (H = 8) Flow BC ×2
+Top-1 pick
+Return gain (48 walker states)
+Whole chunk
+First action
+0
+1
+2
+Discounted return gain (mean ± s.e.)
+Est. max gain
++1.87
+ABI critic (ours)
++1.63
+TD-JEPA critic
++0.60
+One-step FB critic
++0.00
+Figure 4. On walker, the ABI critic’s top-scored chunk ap-
+proaches the estimated maximum gain. Discounted return gain
+over a random pick among eight Flow BC chunks for whole-chunk
+(bars) and first-action (circles) execution. Est. max gain picks the
+highest-return chunk on one rollout and evaluates it on an inde-
+pendent rollout. Mean ± s.e. over 3 seeds, with 95% bootstrap
+intervals in Tab. 12.
+Table 3. One frozen ABI critic improves external single-step
+RL actors at test time. At every step, the ABI critic ranks N=16
+action proposals from the external actor via K=4 shared-noise
+Flow BC completions with 8-step scores and Hexec=1, as de-
+tailed in Sec. L.7. Mean ± s.e. over 3 seeds on the test split.
+†Reproduced with the authors’ released code.
+Bold marks the
+highest mean per block.
+External policy / selector
+DMC (return)
+OGBench (success, %)
+TD-JEPA single-step actor [6]†
+Unguided actor
+638.9 ± 9.3
+30.3 ± 1.2
+Random pick (N=16)
+630.8 ± 11.8
+31.7 ± 1.3
++ ABI critic (ours)
+646.8 ± 8.8
+39.7 ± 0.6
+One-step FB single-step actor [61]†
+Unguided actor
+216.1 ± 17.9
+14.1 ± 0.8
+Random pick (N=16)
+211.6 ± 16.4
+12.9 ± 0.2
++ ABI critic (ours)
+243.5 ± 23.4
+17.0 ± 0.4
+95% on DMC (541.9 of 572.5) and more than doubles both
+baselines on OGBench (29.2% vs. 11.7% and 7.6%). Fig-
+ure 3 shows that scaling the candidate budget N widens this
+gap further: on DMC, ABI at N=2 (222.4) already exceeds
+TD-JEPA’s critic at N=32 (209.6).
+Counterfactual chunk ranking.
+In Fig. 4, to mea-
+sure ranking quality on environment rollouts, we execute
+eight frozen Flow BC chunks per state on 48 walker
+states where dense rewards resolve single-chunk return
+gaps. Sparse-reward domains are reported in Sec. L.6. Un-
+der whole-chunk execution, ABI’s top-scored chunk gains
++1.63 return over a random pick, corresponding to G −L
+in Sec. 3.5 and capturing 87% of the estimated maximum
+gain G of +1.87, vs. +0.60 (32%) for TD-JEPA’s critic.
+4.3. Reusing one frozen critic across policies
+Guiding external trained actors.
+As shown in Tab. 3,
+a single ABI critic pretrained without an actor also im-
+proves external actors trained with their own critics. Scor-
+ing 16 proposals via shared-noise Flow BC completions,
+the frozen critic of Tab. 1 lifts reproduced TD-JEPA’s actor
+from 30.3% to 39.7% on OGBench, against 31.7% for a ran-
+dom pick. It likewise improves one-step FB’s actor over the
+unguided actor and a random pick, lifting DMC return from
+216.1 to 243.5 and OGBench success from 14.1% to 17.0%.
+Guiding a stronger base proposer.
+As shown in Fig. 1,
+the same frozen critic converts a stronger proposer directly
+into higher task success without retraining. On OGBench,
+we replace the 2-layer Flow BC with the larger 4-layer one
+used in Tab. 1, raising unguided success from 1.4% to 3.0%.
+Under the identical frozen ABI critic, BFN16 success rises
+from 32.3% to 38.6%, as detailed in Sec. L.9. On visual
+OGBench under whole-chunk execution, the same upgrade
+lifts success from 21.1% to 31.6%.
+4.4. Visual guidance from raw pixels
+On stacked 64 × 64 RGB frames, ABI trains a convolu-
+tional encoder end to end and deploys bJψ with each suite’s
+top guidance from Tab. 1. As shown in Tab. 4, this lifts vi-
+sual Flow BC from 103.9 to 348.4 return on DMC-RGB and
+from 5.3% to 32.4% success on visual OGBench. Across
+all four visual manipulation datasets, ABI surpasses TD-
+JEPA’s pixel actor (37.0% vs. 21.9% on average) and ev-
+ery other pixel zero-shot RL baseline in Bagatella et al. [6]
+(up to 22.4% on average), reaching 82.7% vs. 67.8% on
+cube-single (93.3% at Hexec=8), 38.7% vs. 14.2% on
+7
+
+
+Table 4.
+From raw pixels, ABI substantially improves
+frozen visual Flow BC on both suites. Return on DMC-RGB
+(QGF+BFN4) and success (%) on visual OGBench (BFN16) with
+bJψ and Hexec=1. Mean over 3 seeds with ± s.e. on suite averages
+and full sweep in Tab. 8. Bold marks the highest mean per row.
+Trained actor
+Frozen Flow BC
+Dataset
+TD-JEPA [6]
+Unguided
++ ABI critic (ours)
+walker
+738.9
+159.2
+357.1
+cheetah
+706.0
+115.7
+663.2
+quadruped
+626.7
+212.7
+242.5
+pointmass
+443.7
+−71.9
+130.8
+DMC-RGB (avg)
+628.8
+103.9 ± 5.7
+348.4 ± 8.9
+antmaze-mn
+96.7
+20.7
+82.0
+antmaze-ln
+74.6
+8.7
+44.0
+antmaze-ms
+84.4
+4.7
+16.7
+antmaze-ls
+28.8
+0.0
+0.7
+antmaze-me
+0.2
+0.0
+0.0
+cube-single
+67.8
+1.3
+82.7
+cube-double
+3.0
+1.3
+15.3
+scene
+14.2
+6.0
+38.7
+puzzle-3x3
+2.4
+4.7
+11.3
+Visual OGBench (avg)
+41.3
+5.3 ± 0.3
+32.4 ± 0.8
+drawer
+window
+cube
+Untrained
+Pretrained
+Observation
+No readout
+Open drawer
+Open window
+Lift cube
+Task readout
+Figure 5. Pretraining grounds the representation in manipula-
+ble objects, and each task readout shifts sensitivity to its target
+object. Occlusion sensitivity on visual scene for the pixel critic
+of Tab. 4, detailed in Sec. L.4.
+scene, 15.3% vs. 3.0% on cube-double, and 11.3%
+vs. 2.4% on puzzle-3x3.
+Pairing multi-step action
+chunks with chunk-level value selection is thus well suited
+to contact-rich visuomotor manipulation, while the remain-
+ing gaps from state results reflect both the frozen visual
+proposer’s candidate coverage, as the proposer upgrade in
+Sec. 4.3 shows, and end-to-end visual value estimation
+with a linear readout.
+In Fig. 5, occlusion-sensitivity probing on visual scene
+shows that reward-free pretraining alone concentrates the
+shared representation Tϕ on manipulable objects, whereas
+an untrained encoder exhibits diffuse sensitivity. Apply-
+ing different linear readouts to this frozen Tϕ then shifts
+score sensitivity toward each task’s target object across the
+64 probed frames in Tab. 9.
+4.5. Ablation study
+We ablate ABI’s representation and readout choices on state
+suites under whole-chunk execution (Hexec=8) in Tab. 18.
+Multi-horizon pretraining.
+Supervising one shared
+predictor across H={4, 8, 16, 32} couples representation
+learning across short and long chunk horizons: even when
+queried solely at H=8 with the density readout, it outper-
+forms a fixed-H=8 predictor under BFN16 on both DMC
+(515.8 vs. 475.7) and long-horizon mazes (antmaze-mn:
+41.0% vs. 17.7%). Under rolling execution, single-step ABI
+(H=1) lifts DMC Flow BC from 58.4 to 497.9 across all
+domains, and multi-horizon pretraining raises it to 572.5, as
+reported in Sec. L.8.
+Readout.
+In the controlled 2-layer Flow BC ablations,
+switching from the density readout to the linear readout bJψ
+raises dense-reward DMC return under BFN16 and QGF.
+Conversely, on sparse-goal OGBench, the density readout
+beats the linear one across all guidance modes.
+5. Conclusion
+We presented Actor-Free Behavior-Induced Representa-
+tions (ABI), a zero-shot reinforcement learning framework
+that decouples multi-step value learning from both reward
+supervision and actor training. By learning multi-horizon
+action-chunk representations under the data-collecting be-
+havior and pairing them with zero-update task readouts at
+test time, ABI forms a chunk critic with theoretical con-
+ditions for cross-policy ranking preservation, closed-loop
+selection improvement, and data-supported gradient guid-
+ance. Across diverse benchmarks, a single pretrained ABI
+representation per dataset guides weak imitation policies to
+match or surpass zero-shot RL baselines with high sample
+efficiency, outperforms existing zero-shot critics on shared
+proposals, and transfers across externally trained RL ac-
+tors without retraining. These results show that reward-free
+behavior representations provide test-time guidance across
+tasks and unseen policies without policy optimization.
+Limitations.
+As analyzed in Secs. 3.4, 3.5 and M, ABI’s
+improvement bounds rely on offline coverage of queried ac-
+tion chunks and bounded continuation discrepancy across
+candidate endpoints, so gradient guidance remains con-
+strained on narrow datasets. Moreover, while our exper-
+iments evaluate single-objective episodes, composing task
+readouts across multi-stage tasks, strengthening reward-
+free visual representations for complex scenes, and scaling
+actor-free chunk guidance to large-scale visuomotor poli-
+cies remain promising future directions.
+References
+[1] Anurag Ajay, Yilun Du, Abhi Gupta, Joshua Tenenbaum,
+Tommi Jaakkola, and Pulkit Agrawal. Is conditional gen-
+erative modeling all you need for decision-making? In In-
+ternational Conference on Learning Representations, 2023.
+3
+[2] Anonymous.
+Normalized successor measures for zero-
+shot control.
+Under review at ICLR 2027, https://
+8
+
+
+openreview.net/forum?id=jzFT8wsHDs, 2026. 2,
+4, 5, 23, 24, 26, 28, 31, 38, 39
+[3] Mahmoud Assran, Quentin Duval, Ishan Misra, Piotr Bo-
+janowski, Pascal Vincent, Michael Rabbat, Yann LeCun, and
+Nicolas Ballas. Self-supervised learning from images with a
+joint-embedding predictive architecture. In IEEE/CVF Con-
+ference on Computer Vision and Pattern Recognition, 2023.
+2
+[4] Mahmoud Assran, Adrien Bardes, David Fan, Quentin Gar-
+rido, Russell Howes, Mojtaba Komeili, Matthew Muckley,
+Ammar Rizvi, Claire Roberts, Koustuv Sinha, et al.
+V-
+JEPA 2: Self-supervised video models enable understanding,
+prediction and planning. arXiv preprint arXiv:2506.09985,
+2025. 2
+[5] Maria Attarian, Ian Vyse, Jasper Gerigk, Evgenii Opryshko,
+Yifan Ruan, Anas Almasri, Sumeet Singh, Yilun Du, Igor
+Gilitschenski, and Claas Voelcker.
+Update-free on-policy
+steering via verifiers.
+arXiv preprint arXiv:2603.10282,
+2026. 3
+[6] Marco Bagatella, Matteo Pirotta, Ahmed Touati, Alessandro
+Lazaric, and Andrea Tirinzoni. TD-JEPA: Latent-predictive
+representations for zero-shot reinforcement learning. In In-
+ternational Conference on Learning Representations, 2026.
+1, 2, 3, 5, 7, 8, 25, 26, 27, 31, 33
+[7] Adrien Bardes, Jean Ponce, and Yann LeCun.
+VI-
+CReg:
+Variance-invariance-covariance regularization for
+self-supervised learning.
+In International Conference on
+Learning Representations, 2022. 3, 26
+[8] Andr´e Barreto, Will Dabney, R´emi Munos, Jonathan J Hunt,
+Tom Schaul, Hado Van Hasselt, and David Silver. Successor
+features for transfer in reinforcement learning. Advances in
+Neural Information Processing Systems, 30, 2017. 1, 2, 3,
+13
+[9] Kevin Black, Noah Brown, Danny Driess, Adnan Esmail,
+Michael Equi, Chelsea Finn, Niccolo Fusai, Lachy Groom,
+Karol Hausman, Brian Ichter, Szymon Jakubczak, Tim
+Jones, Liyiming Ke, Sergey Levine, Adrian Li-Bell, Mohith
+Mothukuri, Suraj Nair, Karl Pertsch, Lucy Xiaoyang Shi,
+James Tanner, Quan Vuong, Anna Walling, Haohuan Wang,
+and Ury Zhilinsky. π0: A vision-language-action flow model
+for general robot control. In Robotics: Science and Systems,
+2025. 1, 6
+[10] L´eonard Blier, Corentin Tallec, and Yann Ollivier. Learning
+successor states and goal-dependent values: A mathematical
+viewpoint. arXiv preprint arXiv:2101.07123, 2021. 2, 23
+[11] David Brandfonbrener, William F. Whitney, Rajesh Ran-
+ganath, and Joan Bruna. Offline RL without off-policy eval-
+uation. In Advances in Neural Information Processing Sys-
+tems, 2021. 1, 3
+[12] Yuri Burda, Harrison Edwards, Amos Storkey, and Oleg
+Klimov. Exploration by random network distillation. In In-
+ternational Conference on Learning Representations, 2019.
+5
+[13] Huayu Chen, Cheng Lu, Chengyang Ying, Hang Su, and Jun
+Zhu. Offline reinforcement learning via high-fidelity gen-
+erative behavior modeling. In International Conference on
+Learning Representations, 2023. 3
+[14] Cheng Chi, Siyuan Feng, Yilun Du, Zhenjia Xu, Eric
+Cousineau, Benjamin Burchfiel, and Shuran Song. Diffu-
+sion policy: Visuomotor policy learning via action diffusion.
+In Robotics: Science and Systems, 2023. 1, 6
+[15] Peter Dayan. Improving generalization for temporal differ-
+ence learning: The successor representation. Neural Compu-
+tation, 5(4):613–624, 1993. 1, 2, 3, 13
+[16] Benjamin Eysenbach, Ruslan Salakhutdinov, and Sergey
+Levine. C-learning: Learning to achieve goals via recursive
+classification. In International Conference on Learning Rep-
+resentations, 2021. 2, 23
+[17] Benjamin Eysenbach, Tianjun Zhang, Sergey Levine, and
+Ruslan Salakhutdinov.
+Contrastive learning as goal-
+conditioned reinforcement learning. In Advances in Neural
+Information Processing Systems, 2022. 23
+[18] Jesse Farebrother, Matteo Pirotta, Andrea Tirinzoni, R´emi
+Munos, Alessandro Lazaric, and Ahmed Touati. Temporal
+difference flows. In International Conference on Machine
+Learning, 2025. 2
+[19] Scott Fujimoto, David Meger, and Doina Precup. Off-policy
+deep reinforcement learning without exploration. In Interna-
+tional Conference on Machine Learning, 2019. 3
+[20] Seyed Kamyar Seyed Ghasemipour, Dale Schuurmans, and
+Shixiang Shane Gu. EMaQ: Expected-max Q-learning oper-
+ator for simple yet effective offline and online RL. In Inter-
+national Conference on Machine Learning, 2021. 3
+[21] Dibya Ghosh, Chethan Anand Bhateja, and Sergey Levine.
+Reinforcement learning from passive data via latent inten-
+tions.
+In International Conference on Machine Learning,
+2023. 5
+[22] Jean-Bastien Grill, Florian Strub, Florent Altch´e, Corentin
+Tallec, Pierre H. Richemond, Elena Buchatskaya, Carl Do-
+ersch, Bernardo Avila Pires, Zhaohan Daniel Guo, Moham-
+mad Gheshlaghi Azar, Bilal Piot, Koray Kavukcuoglu, R´emi
+Munos, and Michal Valko. Bootstrap your own latent: A new
+approach to self-supervised learning. In Advances in Neural
+Information Processing Systems, 2020. 2, 5
+[23] Philippe Hansen-Estruch, Ilya Kostrikov, Michael Janner,
+Jakub Grudzien Kuba, and Sergey Levine. IDQL: Implicit
+Q-learning as an actor-critic method with diffusion policies.
+arXiv preprint arXiv:2304.10573, 2023. 1, 3
+[24] Pranaya Jajoo, Harshit Sikchi, Siddhant Agarwal, Amy
+Zhang, Scott Niekum, and Martha White. Regularized la-
+tent dynamics prediction is a strong baseline for behavioral
+foundation models. In International Conference on Learning
+Representations, 2026. 5
+[25] Michael Janner, Yilun Du, Joshua B. Tenenbaum, and Sergey
+Levine. Planning with diffusion for flexible behavior synthe-
+sis. In International Conference on Machine Learning, 2022.
+3
+[26] Scott Jeen, Tom Bewley, and Jonathan M Cullen. Zero-shot
+reinforcement learning from low quality data. Advances in
+Neural Information Processing Systems, 37:16894–16942,
+2024. 1
+[27] Sham Kakade and John Langford. Approximately optimal
+approximate reinforcement learning. In International Con-
+ference on Machine Learning, 2002. 4, 15, 16
+9
+
+
+[28] Moo Jin Kim, Karl Pertsch, Siddharth Karamcheti, Ted Xiao,
+Ashwin Balakrishna, Suraj Nair, Rafael Rafailov, Ethan Fos-
+ter, Grace Lam, Pannag Sanketi, et al.
+OpenVLA: An
+open-source vision-language-action model. In Conference
+on Robot Learning, 2024. 1
+[29] Moo Jin Kim, Yihuai Gao, Tsung-Yi Lin, Yen-Chen Lin,
+Yunhao Ge, Grace Lam, Percy Liang, Shuran Song, Ming-
+Yu Liu, Chelsea Finn, et al. Cosmos Policy: Fine-tuning
+video models for visuomotor control and planning. In In-
+ternational Conference on Learning Representations, 2026.
+1
+[30] Ilya Kostrikov, Ashvin Nair, and Sergey Levine. Offline rein-
+forcement learning with implicit Q-learning. In International
+Conference on Learning Representations, 2022. 1, 3
+[31] Daniel Lawson, Adriana Hugessen, Charlotte Cloutier, Glen
+Berseth, and Khimya Khetarpal. Self-predictive representa-
+tions for combinatorial generalization in behavioral cloning.
+In International Conference on Learning Representations,
+2026. 5
+[32] Qiyang Li, Zhiyuan Zhou, and Sergey Levine. Reinforce-
+ment learning with action chunking. In Advances in Neural
+Information Processing Systems, 2025. 1, 3
+[33] Qiyang Li, Seohong Park, and Sergey Levine. Decoupled
+Q-chunking. In International Conference on Learning Rep-
+resentations, 2026. 3
+[34] Yitang Li, Zhengyi Luo, Tonghe Zhang, Cunxi Dai, Anssi
+Kanervisto, Andrea Tirinzoni, Haoyang Weng, Kris Kitani,
+Mateusz Guzek, Ahmed Touati, Alessandro Lazaric, Matteo
+Pirotta, and Guanya Shi. BFM-Zero: A promptable behav-
+ioral foundation model for humanoid control using unsuper-
+vised reinforcement learning. In International Conference
+on Learning Representations, 2026. 1, 2
+[35] Yaron Lipman, Ricky T. Q. Chen, Heli Ben-Hamu, Maxi-
+milian Nickel, and Matt Le. Flow matching for generative
+modeling. In International Conference on Learning Repre-
+sentations, 2023. 1
+[36] Mitsuhiko Nakamoto, Oier Mees, Aviral Kumar, and Sergey
+Levine. Steering your generalists: Improving robotic foun-
+dation models via value guidance. In Conference on Robot
+Learning, pages 4996–5013, 2024. 1, 3
+[37] Seohong Park, Tobias Kreiman, and Sergey Levine. Foun-
+dation policies with Hilbert representations. In International
+Conference on Machine Learning, 2024. 1, 2, 5
+[38] Seohong Park, Kevin Frans, Benjamin Eysenbach, and
+Sergey Levine.
+OGBench:
+Benchmarking offline goal-
+conditioned RL. In International Conference on Learning
+Representations, 2025. 5, 27
+[39] Seohong Park, Qiyang Li, and Sergey Levine.
+Flow Q-
+learning. In International Conference on Machine Learning,
+2025. 1, 3
+[40] Seongheon Park, Heecheol Kim, Shulin Tian, Lilika Mak-
+abe, Namiko Saito, Katsushi Ikeuchi, Sharon Li, and Ya-
+suyuki Matsushita. DiVeR: Decision-critical verifier learning
+for VLA test-time scaling. arXiv preprint arXiv:2610.04933,
+2026. 3
+[41] Seohong Park, Deepinder Mann, and Sergey Levine. Dual
+goal representations. In International Conference on Learn-
+ing Representations, 2026. 2
+[42] Physical Intelligence, Kevin Black, Noah Brown, James
+Darpinian, Karan Dhabalia, Danny Driess, Adnan Esmail,
+Michael Equi, Chelsea Finn, Niccolo Fusai, et al. π0.5: A
+vision-language-action model with open-world generaliza-
+tion. In Conference on Robot Learning, 2025. 1
+[43] Max Schwarzer, Ankesh Anand, Rishab Goel, R Devon
+Hjelm, Aaron Courville, and Philip Bachman. Data-efficient
+reinforcement learning with self-predictive representations.
+In International Conference on Learning Representations,
+2021. 2
+[44] Satinder P. Singh and Richard C. Yee. An upper bound on
+the loss from approximate optimal-value functions. Machine
+Learning, 16(3):227–233, 1994. 4, 15
+[45] Richard S. Sutton, Doina Precup, and Satinder Singh. Be-
+tween MDPs and semi-MDPs: A framework for temporal
+abstraction in reinforcement learning. Artificial Intelligence,
+112(1–2):181–211, 1999. 13
+[46] Yuval Tassa, Yotam Doron, Alistair Muldal, Tom Erez,
+Yazhe Li, Diego de Las Casas, David Budden, Abbas Ab-
+dolmaleki, Josh Merel, Andrew Lefrancq, Timothy Lilli-
+crap, and Martin Riedmiller. DeepMind control suite. arXiv
+preprint arXiv:1801.00690, 2018. 5
+[47] Andrea Tirinzoni, Ahmed Touati, Jesse Farebrother, Mateusz
+Guzek, Anssi Kanervisto, Yingchen Xu, Alessandro Lazaric,
+and Matteo Pirotta. Zero-shot whole-body humanoid control
+via behavioral foundation models. In International Confer-
+ence on Learning Representations, 2025. 1, 2
+[48] Emanuel Todorov, Tom Erez, and Yuval Tassa. MuJoCo: A
+physics engine for model-based control. In IEEE/RSJ In-
+ternational Conference on Intelligent Robots and Systems,
+2012. 5
+[49] Ahmed Touati and Yann Ollivier. Learning one representa-
+tion to optimize all rewards. Advances in Neural Information
+Processing Systems, 34:13–23, 2021. 1, 2, 3, 5
+[50] Ahmed Touati, J´er´emy Rapin, and Yann Ollivier. Does zero-
+shot reinforcement learning exist? In International Confer-
+ence on Learning Representations, 2023. 1, 2, 3
+[51] Andrew Wagenmaker, Mitsuhiko Nakamoto, Yunchu Zhang,
+Seohong Park, Waleed Yagoub, Anusha Nagabandi, Ab-
+hishek Gupta, and Sergey Levine. Steering your diffusion
+policy with latent space reinforcement learning. In Confer-
+ence on Robot Learning, 2025. 3
+[52] Yuran Wang, Siqiao Huang, Mingleyang Li, Chenhao Zhang,
+Jiaqi Liang, Weiyang Jin, Yue Chen, Xuemin Chi, Dong-
+hao Zhou, Qize Yu, et al. OpenWAM: An open, modular
+exploration towards systematic world-action model pretrain-
+ing. arXiv preprint arXiv:2609.07398, 2026. 1
+[53] Yifan Wu, George Tucker, and Ofir Nachum. The Lapla-
+cian in RL: Learning representations with efficient approxi-
+mations. In International Conference on Learning Represen-
+tations, 2019. 5
+[54] Liuhaichen Yang, Zhuang Jiang, Chenchao Sheng, Ning-
+wei Bai, Qichen Yin, Hanbo Ma, Junkai Liu, Junkai Sun,
+Dongcheng Lyu, Yi Dong, and Zezhi Tang. Guided action
+flow: Value-guided sampling for frozen vision-language-
+action policies. arXiv preprint arXiv:2607.02092, 2026. 3
+[55] Denis Yarats, Ilya Kostrikov, and Rob Fergus. Image aug-
+mentation is all you need: Regularizing deep reinforcement
+10
+
+
+learning from pixels. In International Conference on Learn-
+ing Representations, 2021. 3, 26
+[56] Denis Yarats, David Brandfonbrener, Hao Liu, Michael
+Laskin, Pieter Abbeel, Alessandro Lazaric, and Lerrel Pinto.
+Don’t change the algorithm, change the data: Exploratory
+data for offline reinforcement learning.
+arXiv preprint
+arXiv:2201.13425, 2022. 5, 27
+[57] Seonghyeon Ye, Yunhao Ge, Kaiyuan Zheng, Shenyuan
+Gao,
+Sihyun
+Yu,
+George
+Kurian,
+Suneel
+Indupuru,
+You Liang Tan, Chuning Zhu, Jiannan Xiang, et al. World
+action models are zero-shot policies.
+arXiv preprint
+arXiv:2602.15922, 2026. 1
+[58] Tianyuan Yuan, Zibin Dong, Yicheng Liu, and Hang Zhao.
+Fast-WAM: Do world action models need test-time future
+imagination? arXiv preprint arXiv:2603.16666, 2026. 1
+[59] Tony Z. Zhao, Vikash Kumar, Sergey Levine, and Chelsea
+Finn.
+Learning fine-grained bimanual manipulation with
+low-cost hardware. In Robotics: Science and Systems, 2023.
+1, 6
+[60] Chongyi Zheng, Ruslan Salakhutdinov, and Benjamin Ey-
+senbach. Contrastive difference predictive coding. In Inter-
+national Conference on Learning Representations, 2024. 2,
+23
+[61] Chongyi Zheng, Royina Karegoudra Jayanth, and Benjamin
+Eysenbach. Can we really learn one representation to opti-
+mize all rewards? arXiv preprint arXiv:2602.11399, 2026.
+1, 3, 5, 7, 13, 25, 34
+[62] Zhiyuan Zhou, Andy Peng, Charles Xu, Qiyang Li, Tobias
+Springenberg, Kevin Frans, and Sergey Levine. Test-time
+gradient guidance of flow policies in reinforcement learning.
+arXiv preprint arXiv:2606.11087, 2026. 2, 3, 4, 22
+[63] Chuning Zhu, Xinqi Wang, Tyler Han, Simon S. Du, and Ab-
+hishek Gupta. Distributional successor features enable zero-
+shot policy optimization. In Advances in Neural Information
+Processing Systems, 2024. 2
+11
+
+
+Appendix
+A. Notation and foundational assumptions
+Following Sec. 3, we consider a controlled Markov process (S, A, P, γ) with discount γ ∈(0, 1), integer chunk length
+H ≥1, and bounded reward r : S →R, abbreviated rt := r(st+1) along a trajectory. A boundary pair (s, a) ∈S × AH
+consists of a boundary state s together with the H-step action chunk a = (a0, . . . , aH−1) executed from it, producing within-
+chunk arrivals (s1, . . . , sH) and the next boundary pair (sH, a′). Where compact pair notation is convenient in Sec. H, we
+abbreviate x = (s, a), x′ = (sH, a′), and Yj := sj for j = 1, . . . , H.
+We distinguish three expectations: Es,a[ · ] = Ex[ · ] := E[ · | s0 = s, do(a0 = a)] averages over the within-chunk
+arrivals (s1, . . . , sH) generated by committing open loop to a from s0 = s, Eπ
+s,a[ · ] averages over the infinite-horizon
+trajectory that executes a from s0 = s and draws subsequent chunks ak ∼π(· | skH) at boundaries t = kH for k ≥1, and
+ED[ · | s0 = s, a0 = a] denotes conditional expectation under the offline dataset law. Writing CH := PH
+j=1 γj−1ψ(sj)
+and C∞:= P
+t≥0 γtψ(st+1) for a feature map ψ : S →Rd, the chunk successor representation and fixed-policy backup in
+Sec. 3 take the forms F β
+ψ(s, a) = Eβ
+s,a[C∞] and (T πG)(s, a) = Es,a
+
+CH + γH R
+G(sH, a′) π(da′ | sH)
+
+, with per-chunk
+discount γH < 1. Throughout, β denotes the data-collecting behavior reference, µ the candidate proposer, π a stationary
+continuation policy used for comparison, and ν the closed-loop policy induced by test-time selection or guidance. Chunks are
+scored at horizon Hscore = H, while execution applies Hexec = H under whole-chunk control or Hexec = 1 under rolling
+control. Throughout our analysis, we impose five standing assumptions.
+(S1) Markov chunk-boundary process. For a boundary state s, a chunk a, and a stationary continuation π, executing a
+during steps 0, . . . , H −1 and drawing ak ∼π(· | skH) at boundaries t = kH (k ≥1) renders the trajectory after step
+kH conditionally independent of its past given (skH, ak). Consequently, Wk := (skH, ak) with W0 = (s, a) forms a
+Markov chain with transition operator (PπG)(s, a) := Eπ
+s,a[G(sH, a1)] = Es,a
+ R
+G(sH, a′) π(da′ | sH)
+
+.
+(S2) Bounded features. The feature map ψ : S →Rd is measurable with ∥ψ(s)∥2 ≤Bψ < ∞for all s ∈S.
+(S3) Measurability. State, action, and chunk spaces are standard Borel spaces, policies are Markov kernels, and all value
+and feature maps are measurable. We write Bd for the Banach space of bounded measurable maps S × AH →Rd
+equipped with ∥G∥∞:= sups,a∥G(s, a)∥2.
+(S4) Stationary fixed continuation. In every application of T π or F π
+ψ , the continuation kernel π is held fixed as the operand
+G varies.
+(S5) Empirical chunk-transition consistency.
+Under the offline distribution D, the conditional law of (s1, . . . , sH, a′)
+given (s0, a) coincides with that of the chunked process under β, with a′ ∼β(· | sH) conditionally independent
+of (s0, a, s1:H−1) given sH.
+Assumptions (S1)–(S4) govern the population chunk operators in Secs. B and C, whereas (S5) enters only when relating
+sampled regression objectives on recorded tuples to those population operators in Secs. B.3, B.5 and H. Consistent with Sec. 3,
+scalar values and critic scores use (1 −γ)-normalization unless noted otherwise: Jπ
+r (s, a) := (1 −γ)Qπ
+r (s, a) denotes
+normalized chunk value. With the default successor target, the predictor Tϕ(ϕ(s), a) estimates the normalized successor
+˜F β
+ψ := (1−γ)F β
+ψ, and we write bF(s, a) := Tϕ(ϕ(s), a)/(1−γ) for its unnormalized counterpart. Under this normalization,
+the feature-moment score in Sec. 3.3 is bJψ(s, a) = Tϕ(ϕ(s), a)⊤z = (1 −γ) bF(s, a)⊤z, the categorical density score
+bJD(s, a) in Sec. H is normalized by construction, and unnormalized value statements follow upon dividing by 1 −γ without
+altering candidate rankings or normalized gradient directions. To compare distributions, we write TV(p, q) := supA |p(A)−
+q(A)| on probability measures and ∥ϑ∥TV := supA |ϑ(A)| = sup0≤h≤1 |
+R
+h dϑ| on zero-mass signed measures ϑ, which
+gives |
+R
+r dϑ| ≤(sup r −inf r)∥ϑ∥TV for every bounded measurable r. Single-state derivations in Secs. C and E follow
+Sec. 3.4 in suppressing fixed (s, r) arguments, and section-local symbols are introduced where needed.
+Following the assumptions above, Sec. B establishes fixed-behavior successor contraction and connects the population
+backup to multi-horizon sampled regression. Sections C and D derive candidate-ranking preservation and closed-loop per-
+formance bounds under whole-chunk and rolling execution. Sections E and F characterize support identifiability, subspace
+gradient guidance, and localized Bellman residuals, while Secs. G to I analyze the feature-moment and density readouts and
+compare against actor-coupled backups.
+A.1. Identifiability conditions for fixed-behavior evaluation
+Assumptions (S1) and (S5) specify structural conditions on the supplied state representation and trajectory recordings rather
+than holding automatically whenever trajectories are sliced into H-step segments. Whereas one-step offline evaluation re-
+quires transitions to follow the primitive kernel D(s, a, s′) = dD(s, a)P(s′ | s, a) without outcome-based filtering, chunk-
+12
+
+
+level evaluation requires both interventional consistency within each chunk and conditional independence across consecutive
+chunks. First, for almost every recorded boundary pair, conditioning on (s0, a) in D must match open-loop execution of a,
+which implies
+LawD
+ CH, sH
+ s0 = s, a0 = a
+
+= Law
+ CH, sH
+ s0 = s, do(a0 = a)
+
+.
+(10)
+On the data support, Eq. (10) holds whenever transitions are deterministic in the supplied sufficient state or whenever the
+collector commits to whole chunks open loop without post-hoc trajectory selection, whereas under stochastic transitions
+a reactive per-step collector can correlate later actions in a with intermediate disturbances and violate Eq. (10). Second,
+substituting the next recorded chunk a′ into the bootstrap target in Sec. 3.2 requires LawD(a′ | s0, a0, s1:H) = β(· | sH)
+almost surely. Across single or mixed collection sources in Sec. 3, this Markov boundary condition holds when the boundary
+representation sH incorporates enough recent history to resolve the active behavior mode, motivating the 16-step state-history
+window in Sec. K.
+B. Fixed-behavior successor operators and training targets
+We first relate the chunk-level successor occupancy measure to its feature moments, then prove γH-contraction and residual
+bounds for fixed-policy evaluation on the chunk-boundary process [45], and finally connect the population backup to multi-
+horizon sampled regression and alternative targets.
+B.1. The chunk successor measure and its feature moments
+Lemma B.1 (Successor measure and feature moments).
+Let M β(X | s, a) := Eβ
+s,a[P
+t≥0 γt1{st+1 ∈X}] denote the
+unnormalized chunk-level successor measure, related to the normalized occupancy mβ of Sec. 3 by mβ = (1 −γ)M β.
+Under (S1)–(S4), F β
+ψ(s, a) =
+R
+ψ(s+) M β(ds+ | s, a) and ˜F β
+ψ(s, a) =
+R
+ψ(s+) mβ(ds+ | s, a). Moreover, on measure-
+valued kernels M with uniformly bounded total mass sups,a M(S | s, a) < ∞, feature integration commutes with the
+measure-level Bellman backup, and M β is a fixed point of that backup.
+Proof. For each (s, a), monotone convergence defines a nonnegative measure M β(· | s, a) of total mass P
+t≥0 γt = (1 −
+γ)−1. Every bounded measurable f : S →R satisfies
+Z
+f dM β(· | s, a) = Eβ
+s,a
+h P
+t≥0 γtf(st+1)
+i
+,
+(11)
+which holds for indicator functions by definition, extends to simple functions by linearity, and holds for bounded measurable
+f by uniform simple-function approximation and dominated convergence. Applying Eq. (11) coordinatewise to ψ yields the
+moment identities for F β
+ψ and ˜F β
+ψ. Next, define the measure-valued backup
+(T β
+MM)(X | s, a) := Es,a
+h PH
+j=1 γj−11{sj ∈X}
+i
++ γH Es,a
+h R
+M(X | sH, a′) β(da′ | sH)
+i
+.
+Integrating ψ against the within-chunk sum gives Es,a[CH] by the argument of Eq. (11), while Fubini’s theorem, justified
+by boundedness of ψ and uniform mass boundedness of M, gives γHEs,a[
+R R
+ψ dM(· | sH, a′) β(da′ | sH)] for the
+continuation term, whence
+R
+ψ d(T β
+MM) = T β(
+R
+ψ dM). Splitting the discounted indicator sum at step H and conditioning
+on (sH, a1) via (S1) and the tower property yields M β = T β
+MM β.
+Extending classical successor representations [8, 15] to committed H-step chunks, the normalized occupancy mβ = (1 −
+γ)M β has unit mass. For any bounded arrival reward r, the common evaluation functional is Jβ
+r (s, a) =
+R
+r dmβ(· | s, a),
+which admits multiple downstream task readouts. In this work we instantiate two estimators of this integral: the feature-
+moment readout bJψ in Secs. 3.3 and G and the categorical density readout bJD in Sec. H.
+B.2. Chunk-level fixed-behavior evaluation
+Extending fixed-behavior one-step successor evaluation [8, 15, 61] to H-step boundary transitions yields a contraction mod-
+ulus γH per backup step and a 1/(1 −γH) Bellman-residual bound.
+Proposition B.1 (Chunk-level contraction).
+Under (S1)–(S4) with fixed bounded measurable features ψ and stationary
+continuation β in Sec. A: (a) T β maps Bd into itself and is a γH-contraction in ∥·∥∞with unique bounded fixed point F β
+ψ,
+and (b) every bF ∈Bd satisfies ∥bF −F β
+ψ∥∞≤∥bF −T β bF∥∞/(1 −γH).
+13
+
+
+Proof. Under (S2), P
+t≥0 γt∥ψ(st+1)∥2 ≤Bψ/(1 −γ), so C∞converges absolutely and splits as C∞= CH + γHC′
+∞
+with C′
+∞:= P
+t≥0 γtψ(sH+t+1). Conditioning on GH := σ(s0, a0, s1, . . . , sH, a1) with a1 ∼β(· | sH), (S1) gives
+Eβ
+s,a[C′
+∞| GH] = F β
+ψ(sH, a1), and the tower property yields
+F β
+ψ(s, a) = Es,a[CH] + γH(PβF β
+ψ)(s, a) = (T βF β
+ψ)(s, a),
+with F β
+ψ ∈Bd by (S3) and ∥F β
+ψ∥∞≤Bψ/(1 −γ). For any G ∈Bd, ∥T βG∥∞≤Bψ(1 −γH)/(1 −γ) + γH∥G∥∞and
+Markov-kernel integration preserves measurability, so T β(Bd) ⊂Bd. For any G, G′ ∈Bd, (S4) fixes the same continuation
+β in both evaluations, so within-chunk terms cancel and Jensen’s inequality gives
+∥(T βG −T βG′)(s, a)∥2 = γH∥(Pβ(G −G′))(s, a)∥2 ≤γH(Pβ∥G −G′∥2)(s, a) ≤γH∥G −G′∥∞.
+Taking the supremum over (s, a) proves the γH-contraction, and Banach’s fixed-point theorem on the complete space Bd
+yields uniqueness of F β
+ψ, establishing (a). For (b), the triangle inequality and F β
+ψ = T βF β
+ψ give
+∥bF −F β
+ψ∥∞≤∥bF −T β bF∥∞+ ∥T β bF −T βF β
+ψ∥∞≤∥bF −T β bF∥∞+ γH∥bF −F β
+ψ∥∞,
+and rearranging this finite inequality yields ∥bF −F β
+ψ∥∞≤∥bF −T β bF∥∞/(1 −γH).
+Rescaling the within-chunk sum to (1 −γ)CH defines the normalized backup ˜T β, which has unique fixed point ˜F β
+ψ =
+(1 −γ)F β
+ψ =
+R
+ψ dmβ and identical contraction modulus γH. For any task vector z ∈Rd and linear reward rz = ψ⊤z,
+boundedness of ψ permits exchanging expectation and summation as in Sec. 3:
+F β
+ψ(s, a)⊤z = Eβ
+s,a
+X
+t≥0
+γtψ(st+1)⊤z = Qβ
+rz(s, a),
+(12)
+with normalized counterpart ˜F β
+ψ(s, a)⊤z = Jβ
+rz(s, a). Notably, F β
+ψ evaluates the fixed continuation β rather than an optimal
+value function Q⋆, and open-loop chunk execution agrees with a closed-loop collector under the consistency conditions in
+Sec. A.1.
+B.3. Population backup and sampled regression
+Fix a target predictor Gk ∈Bd and feature map ψ, and set Υk := CH +γHGk(sH, a′) for a recorded tuple (s0, a, s1:H, a′).
+Lemma B.2. Let Gk ∈Bd, so that Υk is square integrable. Under (S5), every F ∈Bd satisfies
+ED∥F(s0, a) −Υk∥2
+2 = ED∥F(s0, a) −(T βGk)(s0, a)∥2
+2 + ED∥Υk −ED[Υk | s0, a]∥2
+2.
+(13)
+Proof. Under (S5), ED[Υk | s0, a] = (T βGk)(s0, a). Writing F −Υk = (F −T βGk) + (T βGk −Υk) at (s0, a), the first
+term is (s0, a)-measurable and both are square integrable, so the cross expectation vanishes.
+Because the conditional-variance term does not depend on F, if the fitted class contains T βGk and population regression is
+solved exactly, the minimizer equals T βGk almost everywhere under D while leaving zero-probability inputs unconstrained.
+Whenever Υk has positive conditional variance on a set of positive data probability, the minimal population squared loss
+remains strictly positive, and when target networks and encoders evolve jointly, this variance term also depends on the
+representation parameters. Consequently, a small finite-sample regression loss alone does not bound the uniform residual in
+Proposition B.1(b).
+B.4. Multi-horizon successor family
+Following Sec. 3.2, the predictor is conditioned on H ∈H = {4, 8, 16, 32} with base sampling probabilities ( 1
+6, 1
+6, 1
+6, 1
+2),
+renormalized over horizons fitting before trajectory end, and bootstrapped at a length-matched recorded chunk a′ of length
+H. Shared parameters therefore fit an H-indexed family of fixed-horizon successors queried at H = 8.
+Corollary B.1 (H-conditioned family of fixed-continuation operators). For each H ∈H, assume (S1)–(S4) for the chunked
+process of length H under continuation βH, and let ˜TH denote its normalized backup. On Q
+H∈H B(H)
+d
+equipped with
+∥G∥:= maxH∈H∥GH∥∞, the block operator ( ˜T G)H := ˜THGH is a contraction of modulus maxH∈H γH = γ4 with
+unique fixed point ( ˜F βH
+ψ )H∈H, and the H = 8 operator has contraction modulus γ8.
+14
+
+
+Proof. For each H ∈H, the contraction proof in Sec. B.2 gives ∥˜THGH −˜THG′
+H∥∞≤γH∥GH −G′
+H∥∞with unique
+fixed point ˜F βH
+ψ . Because ˜T acts blockwise without cross-horizon coupling at the operator level, taking the maximum over
+H ∈H yields modulus maxH∈H γH = γ4.
+Horizon sampling weights scale the empirical regression loss without replacing these operator moduli by an averaged
+discount, while parameter sharing couples function approximation across H ∈H.
+B.5. Normalized regression target, trajectory truncation and terminal states
+For a recorded tuple (s0, a, s1:H, a′) with normalized arrival mean ψH := PH
+j=1 γj−1ψ(sj)/ PH
+j=1 γj−1 as in Sec. 3.2, the
+predictor regresses
+y = (1 −γH)ψH + γH T ϕ
+ ϕ(sH), a′
+= (1 −γ) PH
+j=1 γj−1 ψ(sj) + γH T ϕ
+ ϕ(sH), a′
+,
+(14)
+which samples ˜T β applied to the EMA target networks under (S5), while the symmetric branch exchanges ϕ and ψ. Because
+ExORL and OGBench recordings terminate at a time limit rather than an absorbing state, the underlying process continues
+beyond the cut and no terminal indicator is applied. An index serves as a regression anchor only when at least 2H steps follow
+it so that both a and a′ are complete, whereas a bootstrap pair (sH, a′) within 2H steps of a cut is evaluated by T ϕ without
+serving as an anchor there. At the population level, controlling value error on a covered subset Ωrequires controlling exits
+from Ωunder Pβ, as formalized by Lemma F.1 in Sec. F. Conversely, in environments with genuine absorbing terminal states
+sT whose sufficient state, including any history window, remains invariant and yields constant reward thereafter, absorbing
+continuation satisfies (S1)–(S3) with F β
+ψ(sT , a) = ψ(sT )/(1 −γ).
+The within-chunk target variant in Sec. 3.3 replaces Eq. (14) by y = ψH, omitting the bootstrap branch while keeping γ
+unchanged. When the conditional arrival mean lies in the predictor class for fixed features and rz = ψ⊤z, its population-
+optimal linear readout is the normalized finite-horizon return
+Tϕ(ϕ(s), a)⊤z =
+Es,a
+PH
+j=1 γj−1rz(sj)
+PH
+j=1 γj−1
+,
+included as a linear variant in Sec. L.4. On state OGBench, the density head trained on frozen within-chunk features estimates
+the infinite-horizon occupancy mβ through its own γH distributional backup in Sec. H, and the same reward-free head training
+applies equally to the default successor backbone prior to task readout.
+C. Ranking preservation and closed-loop control
+Following Secs. 3.4 and 3.5, we first bound pairwise ranking error across candidates under a target continuation [44], and
+then accumulate per-boundary selection gains into closed-loop return via the performance-difference identity [27].
+C.1. Proof of Proposition 1
+Proof. Fix a boundary state s, a bounded reward r, a stationary continuation π satisfying (S1) and (S3)–(S4), and a nonempty
+finite candidate set As. Suppressing fixed (s, r) as in Sec. 3.4, write Jπ(a) := (1 −γ)Qπ
+r (s, a), Jβ(a) := (1 −γ)Qβ
+r (s, a),
+e(a) := bJ(a) −Jβ(a), ∆V := V β
+r −V π
+r , and u(a) := Es,a∆V (sH) =
+R
+∆V dPs,a, where Ps,a denotes the law of sH
+under (s, a). Because Qβ
+r (s, a) and Qπ
+r (s, a) share the within-chunk return RH := PH−1
+t=0 γtrt, conditioning on sH cancels
+RH and gives
+Jβ(a) −Jπ(a) = (1 −γ)γHu(a) = (1 −γ)γH
+Z
+∆V dPs,a.
+(15)
+Setting ˆeπ := bJ −Jπ, adding e = bJ −Jβ to Eq. (15) recovers Eq. (5), and subtracting Eq. (5) across two candidates
+a, b ∈As yields
+ˆeπ(a) −ˆeπ(b) = e(a) −e(b) + (1 −γ)γH
+u(a) −u(b)
+
+= e(a) −e(b) + (1 −γ)γH
+Z
+∆V d(Ps,a −Ps,b).
+(16)
+For any real-valued map f on a nonempty finite set, maxa,b |f(a) −f(b)| = max f −min f with attained extrema, so
+the continuation spread in Eq. (6) equals δπ(As) = (1 −γ)γH maxa,b∈As |u(a) −u(b)| < ∞. On {a, b}, η({a, b}) =
+|e(a) −e(b)| and δπ({a, b}) = (1 −γ)γH|u(a) −u(b)|, so the triangle inequality and monotonicity of set ranges give
+|ˆeπ(a) −ˆeπ(b)| ≤ε∆({a, b}) ≤ε∆(As),
+ε∆(B) := η(B) + δπ(B).
+(17)
+15
+
+
+Since [ bJ(a) −bJ(b)] −[Jπ(a) −Jπ(b)] = ˆeπ(a) −ˆeπ(b), Eq. (17) proves the pairwise bound, and whenever either gap has
+magnitude strictly greater than ε∆(As), both scores share the same strict ordering.
+Corollary C.1 (Selection loss).
+Under the assumptions of Proposition 1, if ˆa ∈As satisfies bJ(ˆa) ≥maxAs bJ −ξ with
+ξ ≥0, then
+max
+As Jπ −Jπ(ˆa) ≤ε∆(As) + ξ.
+For any included reference chunk b ∈As, writing G = maxAs Jπ −Jπ(b) gives Jπ(ˆa) −Jπ(b) ≥G −ε∆(As) −ξ.
+Proof. Choose a⋆∈arg maxAs Jπ, so approximate maximization gives bJ(a⋆) −bJ(ˆa) ≤ξ. Applying Eq. (17) yields
+0 ≤Jπ(a⋆) −Jπ(ˆa) = bJ(a⋆) −bJ(ˆa) + ˆeπ(ˆa) −ˆeπ(a⋆) ≤ξ + |ˆeπ(ˆa) −ˆeπ(a⋆)| ≤ξ + ε∆({a⋆, ˆa}) ≤ξ + ε∆(As),
+which proves the selection-loss bound, and subtracting this loss from G recovers Eq. (7) at π = µ and ξ = 0. The bound
+holds pathwise for every realized candidate set, including score-dependent proposals.
+C.2. Whole-chunk performance difference
+We next extend single-state selection in Corollary C.1 to whole-chunk closed-loop execution in Sec. 3.5. Set π = µ,
+write Jµ(s, a) := (1 −γ)Qµ
+r (s, a) and ˆeµ(s, a) := bJ(s, a) −Jµ(s, a), and condition throughout on any episode-shared
+randomness such as the cached reference set. At each boundary state s, the procedure draws a nonempty finite candidate set
+As, whose elements may depend on one another and on bJ, using fresh randomness independent of the boundary history given
+s, and selects ˆa ∈As satisfying bJ(s, ˆa) ≥maxAs bJ(s, ·) −ξ (ξ ≥0) via a fixed measurable tie-breaking rule, executing
+full H-step chunks under both ν and µ.
+On each realized draw As, define the selection loss L and, whenever a reference chunk b is drawn at s, the realized
+maximum candidate gain G as in Sec. 3.5:
+G := max
+a∈As Jµ(s, a) −Jµ(s, b),
+L := max
+a∈As Jµ(s, a) −Jµ(s, ˆa) ≥0,
+(18)
+so Jµ(s, ˆa) −Jµ(s, b) = G −L identically, and b ∈As guarantees G ≥0 pathwise even when candidates are correlated.
+Defining the realized candidate gap error
+ˆε∆(s, As) :=
+max
+a,a′∈As
+[ bJ(s, a) −bJ(s, a′)] −[Jµ(s, a) −Jµ(s, a′)]
+ = max
+As ˆeµ(s, ·) −min
+As ˆeµ(s, ·),
+(19)
+Eq. (17) at π = µ and the proof of Corollary C.1 give L ≤ˆε∆(s, As) + ξ ≤ε∆(As) + ξ on every realization.
+Because candidate generation and tie-breaking use fresh randomness at each boundary under a stationary rule, the con-
+ditional law of ˆa given the boundary history depends only on s, inducing a stationary chunk policy ν(da | s). With
+one-boundary advantage Aµ
+ν(s) :=
+R
+Qµ
+r (s, a) ν(da | s) −V µ
+r (s) and ¯G(s) := E[maxAs Jµ(s, ·) | s] −(1 −γ)V µ
+r (s), we
+always have (1 −γ)Aµ
+ν(s) = ¯G(s) −E[L | s]. Whenever a reference draw satisfies b | s ∼µ(· | s), the chunk Bellman
+equation for µ gives E[Jµ(s, b) | s] = (1 −γ)V µ
+r (s), so ¯G(s) = E[G | s] and (1 −γ)Aµ
+ν(s) = E[G −L | s]. Writing Pν
+S for
+the boundary-state transition kernel of ν and ¯rν for its expected one-chunk discounted reward, the chunk Bellman equations
+give
+V ν
+r −V µ
+r = ¯rν + γHPν
+SV ν
+r −V µ
+r = ¯rν + γHPν
+SV µ
+r −V µ
+r
+|
+{z
+}
+Aµ
+ν
++γHPν
+S(V ν
+r −V µ
+r ).
+Iterating n times leaves a remainder bounded by γHn∥V ν
+r −V µ
+r ∥∞→0 as n →∞, yielding the chunk-level performance-
+difference identity [27]:
+V ν
+r −V µ
+r =
+X
+k≥0
+γHk(Pν
+S)kAµ
+ν,
+(20)
+or (V ν
+r
+−V µ
+r )(s0)
+=
+(1 −γH)−1Es∼dνs0[Aµ
+ν(s)] under the normalized boundary occupancy dν
+s0
+:=
+(1 −
+γH) P
+k≥0 γHk(Pν
+S)k(s0, ·).
+16
+
+
+C.3. Maximum candidate gain and selection loss
+Combining the derivations in Sec. C.2 yields the closed-loop identity of Sec. 3.5 and its corresponding lower bounds.
+Proposition C.1 (Maximum gain minus selection loss).
+In the setting of Sec. C.2, let ¯ε∆(s) := E[ˆε∆(s, As) | s] ≤
+E[η(As) + δµ(As) | s]. (a) Every realization satisfies L ≤ˆε∆(s, As) + ξ, so E[L | s] ≤¯ε∆(s) + ξ. (b) If at each boundary
+the candidate set As contains a fresh reference draw b ∈As with conditional law µ(· | s) given s and the boundary history,
+then G ≥0 pathwise, (1 −γ)Aµ
+ν(s) = E[G −L | s], and
+(1 −γ)
+ V ν
+r −V µ
+r
+
+(s0) =
+Es∼dνs0E
+
+G −L | s
+
+1 −γH
+≥
+Es∼dνs0
+
+E[G | s] −¯ε∆(s)
+
+−ξ
+1 −γH
+.
+(21)
+Without a reference draw from µ, replacing E[G −L | s] by ¯G(s) −E[L | s] and E[G | s] by ¯G(s) as defined in Sec. C.2
+preserves both the equality and the lower bound in Eq. (21), though ¯G(s) need not be nonnegative.
+Proof. Part (a) averages the pathwise selection-loss bound of Sec. C.2 over the candidate draw at s, and part (b) substitutes
+(1 −γ)Aµ
+ν(s) = E[G −L | s] into the occupancy form of Eq. (20) multiplied by 1 −γ, where b ∈As ensures G ≥0 and
+applying (a) yields the lower bound.
+Dropping the nonnegative gain E[G | s] ≥0 in Eq. (21) yields a worst-case floor under bounded mean spreads.
+Corollary C.2 (Closed-loop comparison). Under the assumptions of Proposition C.1(b), if at every boundary state reachable
+by ν we have E[η(As) | s] ≤¯η and E[δµ(As) | s] ≤¯δµ, then
+(1 −γ)(V ν
+r −V µ
+r ) ≥−¯η + ¯δµ + ξ
+1 −γH
+.
+Proof. At every reachable state, E[G | s] ≥0 and ¯ε∆(s) ≤¯η + ¯δµ, so Eq. (21) yields the stated floor.
+The right-hand side of Eq. (21) is strictly positive whenever E[G | s] exceeds ¯ε∆(s) + ξ in expectation under dν
+s0.
+Four structural properties follow directly. First, any state-only offset ˆeµ(s, a) = c(s) cancels from ˆε∆(s, As), leaving
+both selection and the bound invariant. Second, continuation mismatch enters solely through endpoint differences across
+candidates via δµ(As) in Eq. (16), with total-variation and Lipschitz forms given in Remark C.1. Third, G reflects proposal
+quality under µ, depending on bJ only when candidates are gradient-guided, whereas L captures ranking loss on realized
+proposals, with both maxAs Jµ(s, ·) and ˆε∆(s, As) nondecreasing across nested sets. Fourth, both G and L are averaged
+under the selected policy’s boundary occupancy dν
+s0 in Eq. (21). In deployment, BFN16 draws all candidates from µ and
+QGF+BFN4 augments four guided draws with one unguided draw from µ, so both satisfy b ∈As and b | s ∼µ(· | s) in
+Proposition C.1(b), whereas QGF alone and guided-only QGF+BFN4◦omit the unguided draw and obey the general ¯G(s)
+form.
+C.4. Necessity of the continuation spread
+Example C.1 (No continuation-free score equals every Qπ).
+Let γ = 0.9 and H = 1. From s, chunk A transitions to sA
+and chunk B to sB, both with arrival reward 0. From both sA and sB, one action enters an absorbing state of per-step reward
+1 and another enters an absorbing state of reward 0. Policy π1 chooses the rewarding action at sA and the zero-reward action
+at sB, whereas π2 reverses both choices. Because (Qπ1
+r (s, A), Qπ1
+r (s, B)) = (9, 0) and (Qπ2
+r (s, A), Qπ2
+r (s, B)) = (0, 9), no
+policy-agnostic score can rank A and B identically to both continuations. An exact behavior critic for β = π1 has e ≡0 and
+η = 0, while against π = π2 we have ∆V (sA) = 10, ∆V (sB) = −10, and δπ2({A, B}) = (1 −γ)γ · 20 = 1.8, matching
+the exact error split ˆeπ2(A) −ˆeπ2(B) = 0.9 −(−0.9) = 1.8 = δπ2 in Eq. (16) and bounding the realized normalized regret
+0.9 via Corollary C.1.
+C.5. Score-error budgets for feature-moment and density readouts
+The ranking bounds in Sec. C.1 depend only on scalar scores. For the feature-moment readout with rz = ψ⊤z, Eq. (12)
+yields
+e(a) = (1 −γ)( bF −F β
+ψ)(s, a)⊤z + (1 −γ)(Qβ
+rz −Qβ
+r )(s, a).
+17
+
+
+If (1 −γ)∥bF −F β
+ψ∥2 ≤εF (a) and |r −rz| ≤εr on all relevant arrivals, Cauchy–Schwarz and the discounted sum give
+|e(a)| ≤εβ(a) := ∥z∥2εF (a) + εr. For the density readout, Corollary H.1 in Sec. H supplies the corresponding scalar
+behavior-score bound |e(a)| ≤εβ(a) from occupancy, reference-sampling, and reward-proxy errors.
+If |∆V | ≤DV across reachable post-chunk states, Eq. (15) further gives
+| bJ(a) −Jπ(a)| ≤εQ(a) := εβ(a) + (1 −γ)γHDV ,
+ε∆(As) ≤2 max
+As εQ,
+(22)
+bounding the error spread by 2 maxAs εβ and the continuation spread by 2(1 −γ)γHDV , with pairwise refinement
+ε∆({a, b}) ≤εQ(a) + εQ(b). At π = µ, every realization satisfies ˆε∆(s, As) ≤ε∆(As) ≤2 maxAs εQ, so retaining
+the same gain term E[G | s] under dν
+s0 makes the spread-based lower bound in Eq. (21) strictly tighter than the uniform-error
+bound
+ Es∼dνs0
+
+E[G | s] −2E[maxAs εQ | s]
+
+−ξ
+
+/(1 −γH) whenever Es∼dνs0[¯ε∆(s)] < 2 Es∼dνs0E[maxAs εQ | s].
+Remark C.1 (Relative versus uniform error bounds). If e(a) = c(s) + ˜e(a), the state-only offset cancels from η. Likewise,
+a continuation gap constant on the union Es := S
+a∈As supp(Ps,a) of candidate endpoint supports contributes zero to δπ.
+More generally,
+δπ(As) ≤(1 −γ)γH  sup
+Es
+∆V −inf
+Es ∆V
+
+max
+a,b∈As TV(Ps,a, Ps,b).
+Under deterministic dynamics it equals (1 −γ)γH times maxEs ∆V −minEs ∆V over the reached endpoints Es. If ∆V
+is LV -Lipschitz on Es, this is at most (1 −γ)γHLV times the endpoint diameter. These are conditions under which the
+candidate comparison is sharper than an absolute-error bound.
+D. Rolling first-action execution and tail correction
+Whereas Corollary C.2 analyzes open-loop execution of whole chunks, rolling execution applies only the first action and
+replans at every step. Below we relate committed-chunk and first-action values, derive the closed-loop rolling bound of
+Sec. 3.5, demonstrate why the tail term is indispensable, and formalize completion-averaged scoring.
+D.1. First-action and committed-chunk values
+Assume a sufficient state at every primitive step, bounded rewards, and the measurability conditions of (S3). Let µ be the
+frozen chunk proposer and µ1 its first-action marginal, so the unguided rolling base policy has value V µ1
+r
+with normalized
+value vµ1 := (1 −γ)V µ1
+r , and write vν := (1 −γ)V ν
+r for the rolling selector ν. Because Eq. (5) depends on π solely
+through endpoint values V π
+r (sH), it applies directly when the post-chunk continuation is the primitive-step policy π = µ1.
+For 0 ≤ℓ≤H, define the ℓ-step committed value
+Jµ1
+ℓ(s, a) := (1 −γ)Es,a
+
+
+ℓ−1
+X
+j=0
+γjrj + γℓV µ1
+r (sℓ)
+
+,
+with Jµ1
+0 (s, a) = vµ1(s), and define the normalized tail advantage
+τ(s, a) := Es,a0
+
+Jµ1
+H−1(s1, a1:H−1) −vµ1(s1)
+
+.
+(23)
+Splitting Jµ1
+H (s, a) = (1 −γ)Es,a0r0 + γEs,a0Jµ1
+H−1(s1, a1:H−1) and subtracting Jµ1
+1 (s, a0) = (1 −γ)Es,a0r0 +
+γEs,a0vµ1(s1) yields the exact identity
+Jµ1
+1 (s, a0) = Jµ1
+H (s, a) −γτ(s, a).
+(24)
+Comparing committed-chunk values therefore compares executed first actions up to their tail difference γτ(s, a).
+D.2. Rolling performance with a relative tail correction
+Proposition D.1 (Rolling execution).
+At every reachable pre-selection history with current state s, let the candidate set
+As contain a fresh draw b with conditional law µ(· | s), and let ˆa ∈As satisfy bJ(s, ˆa) ≥maxAs bJ(s, ·) −ξ (ξ ≥0).
+Evaluate Eq. (6) at π = µ1 with comparison value Jµ1
+H , maximum candidate gain G := maxAs Jµ1
+H (s, ·) −Jµ1
+H (s, b) ≥0,
+and ε∆(As) := η(As) + δµ1(As). (a) Every realization satisfies
+Jµ1
+1 (s, ˆa0) −Jµ1
+1 (s, b0) ≥G −ε∆(As) −ξ −γ
+
+τ(s, ˆa) −τ(s, b)
+
+.
+18
+
+
+(b) If along every reachable pre-selection history E
+
+G −ε∆(As) −γ
+ τ(s, ˆa) −τ(s, b)
+
+| history
+
+≥∆, then (1 −γ)
+ V ν
+r −
+V µ1
+r
+
+(s0) ≥(∆−ξ)/(1 −γ). In particular, if the conditional means of η(As), δµ1(As), and τ(s, ˆa) −τ(s, b) are bounded
+above by ¯η, ¯δµ1, and δrel, respectively, then
+(1 −γ)
+ V ν
+r −V µ1
+r
+
+(s0) ≥−¯η + ¯δµ1 + ξ + γδrel
+1 −γ
+.
+Proof. For part (a), b ∈As implies G ≥0, and Corollary C.1 at π = µ1 gives Jµ1
+H (s, ˆa) −Jµ1
+H (s, b) ≥G −ε∆(As) −ξ on
+each realization. Subtracting Eq. (24) between ˆa and b gives
+Jµ1
+1 (s, ˆa0) −Jµ1
+1 (s, b0) = Jµ1
+H (s, ˆa) −Jµ1
+H (s, b) −γ
+
+τ(s, ˆa) −τ(s, b)
+
+,
+which combines with the chunk inequality to prove (a). For part (b), because b0 has conditional law µ1(· | s), the primitive
+Bellman equation gives E[Jµ1
+1 (s, b0) | history] = vµ1(s) without assuming equality between committed-chunk and rolling
+base values. Taking conditional expectations in (a) yields E[Jµ1
+1 (s, ˆa0) | history] −vµ1(s) ≥∆−ξ, with ∆= −(¯η + ¯δµ1 +
+γδrel) recovered upon dropping G ≥0. Since E[Jµ1
+1 (st, ˆat) | history] −vµ1(st) = E[(1 −γ)rt + γvµ1(st+1) −vµ1(st) |
+history], multiplying by γt, taking expectations, and telescoping through n −1 gives
+(1 −γ)Eν
+s0
+n−1
+X
+t=0
+γtrt −vµ1(s0) + γnEν
+s0vµ1(sn) ≥(∆−ξ)1 −γn
+1 −γ .
+Boundedness of vµ1 sends γnEν
+s0vµ1(sn) →0 as n →∞, proving (b) including under history-dependent selection.
+At H = 1, τ ≡0 recovers the standard one-step approximate-greedy floor, whereas under a uniform score error | bJ −
+Jµ1
+H | ≤¯εQ across queried candidates one obtains (1 −γ)(V ν
+r −V µ1
+r )(s0) ≥−(2¯εQ + ξ + γδrel)/(1 −γ).
+D.3. Necessity of the tail correction
+Even with exact behavior-critic scores and full data support, selecting the highest-value committed chunk can lower closed-
+loop return under rolling execution when its value comes from an unexecuted tail, motivating the comparison of both execu-
+tion modes in Sec. 4.2.
+Example D.1 (On-support BFN under rolling execution).
+Consider two states s0, s1 with arrival rewards r(s0) = 0 and
+r(s1) = 1, where primitive action i ∈{0, 1} transitions deterministically to si from either state. Let γ = 0.9, H = 3, and at
+both states set
+β(· | s) = µ(· | s) = 1
+2δaA + 1
+2δaB,
+aA = (1, 0, 0),
+aB = (0, 1, 1).
+Each step of a fresh chunk visits s1 with probability 1/2, so both the committed-chunk base β and its rolling marginal µ1
+achieve V β
+r (s) = V µ1
+r (s) = 5 at either state s ∈{s0, s1}. Exact committed-chunk values from either state s are
+Qβ
+r (s, aA) = 1 + 0.93 · 5 = 4.645,
+Qβ
+r (s, aB) = 0.9 + 0.92 + 0.93 · 5 = 5.355,
+with opposite normalized tail advantages τ(s, aA) = −0.095 and τ(s, aB) = +0.095. Drawing N ≥2 independent chunks
+at every step and selecting their exact maximizer executes first action 1 only when all N draws equal aA (probability 2−N),
+yielding rolling value V ν
+r (s) = 2−N/(1 −γ) = 10 · 2−N < 5 (2.5 at N = 2).
+D.4. Completion-averaged first-action scores
+To guide single-action actors in Sec. L.7, fix a target primitive policy π and a completion kernel q(datail | s, a0) over
+(H −1)-step suffixes atail generated by Flow BC inpainting. Defining Jπ
+H, Jπ
+1 , and τπ as in Sec. D.1 with π replacing µ1,
+set
+¯Jq(s, a0) := Eatail∼qJπ
+H
+ s, (a0, atail)
+
+,
+¯bJq(s, a0) := Eatail∼q bJ
+ s, (a0, atail)
+
+.
+Because Jπ
+1 (s, a0) does not depend on atail, averaging Eq. (24) gives
+¯Jq(s, a0) −Jπ
+1 (s, a0) = γEatail∼qτπ
+ s, (a0, atail)
+
+,
+(25)
+and adding and subtracting ¯Jq(s, a0) yields the exact score-error decomposition
+¯bJq(s, a0) −Jπ
+1 (s, a0) = Eatail∼q
+ bJ
+ s, (a0, atail)
+
+−Jπ
+H
+ s, (a0, atail)
+
++ γEatail∼qτπ
+ s, (a0, atail)
+
+.
+(26)
+19
+
+
+Here the first expectation combines behavior-critic and continuation errors via Eq. (5), while the second vanishes whenever
+the completion law q(· | s, a0) matches the conditional within-chunk reward and endpoint distribution induced by π from s1.
+Averaging K = 4 completions with shared tail noise across candidate actions a0 correlates Monte Carlo completion variance
+across candidates, so only cross-candidate differences enter selection.
+E. Offline support, gradient identifiability and subspace guidance
+E.1. Data support and identifiability
+Population support is taken in fixed compatible Polish topologies on the state and chunk spaces, with the Euclidean topology
+on AH in part (b). Perturbations below act on the unnormalized predictor bF = Tϕ/(1 −γ) and its target network.
+Proposition E.1 (Support identifiability).
+Fix the feature coordinates and let SD be the population support of the pairs
+at which the TD loss evaluates the online predictor or the target predictor. (a) If h is bounded, measurable, and zero on
+SD, adding h to the online and target successor functions leaves every sampled TD term unchanged while shifting the true
+Bellman residual by h −γHPβh. (b) Suppose chunks lie in a Euclidean space, SD is contained in the graph of a measurable
+map s 7→aD(s), and the predictor class is closed under adding the bounded measurable chunk-differentiable perturbations
+constructed below. Then for z̸ = 0 and every vector v, some admissible h shifts ∇a bJψ at every demonstrated pair by v, and
+for any (s∗, a∗) /∈SD and finite c ∈R, another shifts the normalized score at (s∗, a∗) by c without changing any sampled
+TD term.
+Proof. For (a), both (s0, a) and (sH, a′) lie in SD almost surely under D, so h = 0 on SD leaves every sampled loss term
+unchanged, whereas affinity of T β shifts the population residual by h −γHPβh. For (b), fix A ∈Rd×dim AH and a smooth
+cutoff ς : R≥0 →[0, 1] equal to 1 on [0, 1] and 0 on [2, ∞), and set h(s, a) := ς(∥a −aD(s)∥2) A(a −aD(s)). Then
+∥h∥∞≤2∥A∥op, h = 0 on the graph, and ∂ah(s, aD(s)) = A, shifting ∇a bJψ at demonstrated pairs by (1 −γ)A⊤z = v
+upon setting A = zv⊤/((1 −γ)∥z∥2
+2). For (s∗, a∗) /∈SD, closedness of SD yields a disjoint product neighborhood U × B,
+and a smooth bump b supported in B with b(a∗) = 1 defines h(s, a) = 1U(s)b(a)cz/((1 −γ)∥z∥2
+2), which vanishes on SD
+and shifts bJψ(s∗, a∗) by c.
+When SD instead contains an open chunk neighborhood around a, any differentiable perturbation vanishing on SD has
+zero chunk gradient there and part (b) is ruled out, showing that valid action gradients arise from local action coverage
+together with network smoothness.
+E.2. Uncontrolled gradients under uniform value accuracy
+Fix (s, r, π) and write J(a) := Jπ
+r (s, a). Even on a covered interval a ∈[−1, 1], small uniform score error alone does not
+control action gradients: for any ϵ > 0, setting J(a) = −a and bJ(a) = −a + ϵ sin(ka) with k = 2πn > 1/ϵ (n ∈N) gives
+supa | bJ(a) −J(a)| ≤ϵ and exact agreement bJ(a) = J(a) on {−1, 0, 1}, yet J′(0) = −1 while bJ′(0) = −1 + ϵk > 0
+points toward strictly decreasing true value. Controlling action gradients therefore requires smoothness of the score error on
+a neighborhood.
+E.3. From value error to gradient error
+Lemma E.1 (Value-to-gradient bridge). Let eJ := bJ −J, and suppose that on the closed ball Bb(a) of radius b > 0 around
+a, |eJ| ≤ϵ and ∥∇eJ(b) −∇eJ(b′)∥2 ≤Le∥b −b′∥2. Then for every 0 < ℓ≤b,
+∥∇eJ(a)∥2 ≤ϵ
+ℓ+ Leℓ
+2 .
+(27)
+In particular, ηg := ∥∇eJ(a)∥2 ≤√2Leϵ when Le, ϵ > 0 and
+p
+2ϵ/Le ≤b, with ηg = 0 if ϵ = 0 and ηg ≤ϵ/b if Le = 0.
+Proof. For any unit vector v, integrating the Lipschitz gradient along [a, a±ℓv] gives eJ(a±ℓv) = eJ(a)±ℓ∇eJ(a)⊤v+R±
+with |R±| ≤Leℓ2/2. Subtracting the two expansions yields |2ℓ∇eJ(a)⊤v| ≤2ϵ + Leℓ2, and dividing by 2ℓover all unit v
+proves Eq. (27). Minimizing at ℓ=
+p
+2ϵ/Le (or taking ℓ→0 and ℓ= b in the degenerate cases) completes the proof.
+Lemma E.1 applies at interior chunks a where eJ has an Le-Lipschitz gradient across a two-sided ball Bb(a), converting
+pairwise ranking control directly into a gradient-error bound.
+20
+
+
+Corollary E.1 (Relative scores to action gradients).
+Fix s, π and a closed ball Bb(a) inside the action domain. Let q :=
+bJ −Jπ be continuously differentiable on a neighborhood of Bb(a) with Le-Lipschitz gradient on Bb(a), and suppose
+|q(b) −q(c)| ≤ε∆for all b, c ∈Bb(a). Then for every 0 < ℓ≤b,
+∥∇q(a)∥2 ≤ε∆
+2ℓ+ Leℓ
+2 ,
+which is at most √Leε∆whenever Le, ε∆> 0 and
+p
+ε∆/Le ≤b (zero if ε∆= 0, and ε∆/(2b) if Le = 0).
+Proof. Continuity on compact Bb(a) attains maxBb q and minBb q. Setting c = (maxBb q+minBb q)/2 gives |q−c| ≤ε∆/2
+on Bb(a) with ∇(q −c) = ∇q, so Lemma E.1 with ϵ = ε∆/2 yields the result.
+Extending the candidate ranges in Eqs. (5) and (6) to Bb(a) via supremum minus infimum supplies ε∆= η(Bb)+δπ(Bb),
+and orthogonal subspace projection can only reduce ∥∇q(a)∥2.
+E.4. Local improvement under gradient error
+With (s, r, π) fixed, let bg = ∇bJ(a) at proposal a. For a nonempty closed convex trust set C ∋a and step parameter λ > 0,
+consider the projected update
+a+ = arg max
+b∈C
+n
+bg⊤(b −a) −
+1
+2λ∥b −a∥2
+2
+o
+= ΠC(a + λbg).
+(28)
+Proposition E.2 (Local value improvement).
+Let J be differentiable with an LJ-Lipschitz gradient on a neighborhood of
+[a, a+], let ∥bg −∇J(a)∥2 ≤ηg, and set δa := a+ −a. Then
+J(a+) −J(a) ≥
+ 1
+λ −LJ
+2
+
+∥δa∥2
+2 −ηg∥δa∥2,
+(29)
+so J(a+) > J(a) whenever 0 < λ < 2/LJ and ∥δa∥2 > ηg/(1/λ −LJ/2).
+Proof. Completing the square identifies a+ = ΠC(a + λbg) uniquely, and the projection variational inequality (a + λbg −
+a+)⊤(b −a+) ≤0 evaluated at b = a ∈C gives
+bg⊤δa ≥∥δa∥2
+2/λ.
+(30)
+Along [a, a+], LJ-smoothness of J gives J(a + δa) −J(a) −∇J(a)⊤δa ≥−LJ
+2 ∥δa∥2
+2, while Cauchy–Schwarz gives
+∇J(a)⊤δa ≥bg⊤δa −ηg∥δa∥2. Combining both bounds with Eq. (30) yields Eq. (29).
+E.5. Fixed-length steps in a subspace
+Corollary E.2 (Fixed-length subspace step). Under the assumptions of Proposition E.2, let C = a+V for a linear subspace
+V with orthogonal projector PV, assume PVbg̸ = 0, and set δa = ℓPVbg/∥PVbg∥2 for ℓ> 0 with ηV
+g := ∥PV(bg −∇J(a))∥2.
+Then
+J(a + δa) −J(a) ≥ℓ
+ ∥PVbg∥2 −ηV
+g −LJℓ/2
+
+,
+(31)
+which is strictly positive whenever ∥PVbg∥2 > ηV
+g and 0 < ℓ< 2(∥PVbg∥2 −ηV
+g )/LJ.
+Proof. Setting λ = ℓ/∥PVbg∥2 in Eq. (28) gives Πa+V(a + λbg) = a + δa. Symmetry and idempotence of PV give
+bg⊤δa = ℓ∥PVbg∥2 and |(bg −∇J(a))⊤δa| = |(PV(bg −∇J(a)))⊤δa| ≤ηV
+g ℓ, which combines with LJ-smoothness of J to
+prove Eq. (31).
+E.6. Flow-ODE guidance condition and QGF configuration
+Whereas Corollary E.2 perturbs a generated chunk directly, guiding a flow-matching proposer ˙b = v(θ, b) along θ ∈[0, 1]
+requires aligning the guidance direction with the pulled-back value of the terminal flow map Ψθ(b) (Ψ1 = id). For continu-
+ously differentiable (θ, b) 7→Ψθ(b) and J, define H (θ, b) := J(Ψθ(b)).
+21
+
+
+Proposition E.3 (Guided flow endpoint). Let aθ, θ ∈[0, 1], be an absolutely continuous solution of ˙aθ = v(θ, aθ)+αθPV˜gθ
+with measurable αθ ≥0, integrable right-hand side below, and ∆θ := ∥PV(˜gθ −∇H (θ, aθ))∥2. Then
+J(a1) −J(Ψ0(a0)) ≥
+Z 1
+0
+αθ∥PV∇H (θ, aθ)∥2
+ ∥PV∇H (θ, aθ)∥2 −∆θ
+
+dθ,
+(32)
+so J(a1) ≥J(Ψ0(a0)) whenever ∥PV∇H (θ, aθ)∥2 ≥∆θ for almost every θ ∈[0, 1].
+Proof. Along any unguided trajectory bθ, H (θ, bθ) = J(b1) is constant, so ∂θH + ∇H ⊤v = 0 everywhere on the
+domain. Along the guided path aθ, the chain rule therefore gives
+d
+dθH (θ, aθ) = αθ∇H ⊤PV˜gθ = αθ∥PV∇H ∥2
+2 +
+αθ(PV∇H )⊤PV(˜gθ −∇H ) ≥αθ∥PV∇H ∥2(∥PV∇H ∥2 −∆θ) almost everywhere, and integrating over θ ∈[0, 1]
+proves Eq. (32).
+To avoid differentiating through the multi-step ODE, we adopt the QGF approximation [62], which evaluates ˜gθ =
+∇bJ(ˆa1) at the one-step Euler endpoint ˆa1 = aθ + (1 −θ)v(θ, aθ) and approximates ∂Ψθ(aθ) by I. Under critic gra-
+dient error ηg at ˆa1, LJ-smoothness and gradient bound ∥∇J∥2 ≤ΛJ, endpoint lookahead error ∥ˆa1 −Ψθ(aθ)∥2 ≤εD,
+and Jacobian deviation ∥I −∂Ψθ(aθ)∥op ≤εΨ, the resulting flow-guidance error satisfies
+∆θ ≤∥˜gθ −∇H (θ, aθ)∥2 ≤ηg + LJεD + εΨΛJ.
+(33)
+In discrete deployment, we integrate 10 Euler steps (i = 0, . . . , 9), evaluate bgi = ∇bJ
+ clip(ai + (1 −i/10)vi, −1, 1)
+
+, and
+apply the normalized subspace update
+ai+1 = ai + 1
+10vi + α
+√
+H dim A
+PVbgi
+max(∥PVbgi∥2, 10−12),
+with PVbgi = 0 giving zero push and the terminal chunk a10 clipped to [−1, 1]:
+QGF setting
+Value
+Base-flow integration
+10 Euler steps (∆θ = 0.1)
+Temporal subspace PV
+Lowest 3 temporal DCT modes (gripper coordinates guided or masked on manipulation)
+Normalized step scale
+α
+√
+H dim A with norm floor 10−12, invariant to positive critic rescaling
+Guidance strength grid
+α ∈{0, 0.03, 0.1, 0.3, 1} selected per task on seed-3917 development episodes
+Range clipping
+Euler endpoint estimate and final chunk a10 clipped to [−1, 1]
+F. Localized Bellman residual bound on covered regions
+Proposition B.1(b) bounds successor error via the global supremum residual, whereas offline pretraining in Sec. 3.2 supervises
+only data-covered boundary pairs Ω⊂S × AH. Writing eF := bF −F β
+ψ ∈Bd and δ := bF −T β bF ∈Bd, the fixed-point
+identity in Sec. B.2 gives
+eF = δ + γH PβeF .
+(34)
+For the boundary Markov chain (Wk) under β started at W0 = w ∈S × AH with natural filtration (Fk), let KΩ:= inf{k ≥
+0 : Wk /∈Ω} denote the first exit time from measurable Ω.
+Lemma F.1 (Exit decomposition). For every boundary pair w,
+eF (w) = Eβ
+w
+h P
+k<KΩγHkδ(Wk)
+i
++ Eβ
+w
+
+γHKΩeF (WKΩ)1{KΩ< ∞}
+
+.
+(35)
+If ∥δ∥2 ≤δΩon Ω, ∥eF ∥2 ≤B∂outside Ω, and pexit(w) := Eβ
+w[γHKΩ1{KΩ< ∞}], then
+∥eF (w)∥2 ≤
+δΩ
+1 −γH
+ 1 −pexit(w)
+
++ B∂pexit(w).
+(36)
+Proof. Setting Sn := P
+k<KΩ∧n γHkδ(Wk) + γH(KΩ∧n)eF (WKΩ∧n), Eq. (34) and the Markov property give Eβ
+w[Sn+1 −
+Sn | Fn] = 0, so Eβ
+wSn = eF (w) for all n ≥0. Letting n →∞via dominated convergence yields Eq. (35), and bounding
+the pre-exit sum by δΩ(1 −γHKΩ)/(1 −γH) and the exit term on {WKΩ/∈Ω} by B∂γHKΩproves Eq. (36).
+Here pexit(w) weights the first out-of-region error by its discounted hitting factor, recovering ∥eF (w)∥2 ≤δΩ/(1 −γH)
+whenever Ωis closed under Pβ (pexit = 0).
+22
+
+
+G. Feature-moment readout
+G.1. Task vectors for dense and sparse-goal rewards
+Let ρ be a reference probability distribution over arrival states with invertible feature second-moment matrix Σψ := Eρ[ψψ⊤].
+For any reward r ∈L2(ρ), the population least-squares task vector zr := Σ−1
+ψ Eρ[ψ r] defines the L2(ρ)-orthogonal pro-
+jection rzr = ψ⊤zr onto span(ψ), recovering zr = z whenever r = ψ⊤z and otherwise entering the uniform reward-
+approximation term εr in Sec. C.5. On dense-reward DMC tasks, Sec. 3.3 estimates zr by ridge regression on 10k cached
+arrivals as detailed in Sec. L.1.
+For sparse-goal OGBench suites under the feature-moment readout, with temperature T > 0, signed weights wi :=
+softmax(T r)i ri, and empirical feature mean m := ψref over cached arrivals {s′
+i}, the centered task vector is
+z =
+√
+d
+u
+∥u∥2
+,
+u :=
+X
+i
+wi
+ ψ(s′
+i) −m
+
+=
+X
+i
+wiψ(s′
+i) −
+ X
+i
+wi
+
+m,
+whenever u̸ = 0 (if all cached rewards coincide, u = 0). Unlike centering ψ under a fixed z, subtracting m inside u
+removes the state-dependent component (P
+i wi)ψ(s)⊤m and aligns z with the displacement from the dataset mean toward
+high-reward states, whereas positive rescaling to radius
+√
+d preserves candidate orderings and normalized gradients. In FB
+coordinates with backward map B and goal distribution pg ≪ρ, the analogous goal code is
+Es∼pgB(s) = Eρ
+h
+B(s) dpg
+dρ (s)
+i
+,
+(37)
+corresponding to the density-ratio reward dpg/dρ up to approximation residuals captured in εr.
+G.2. Moment regression and occupancy projection
+When M β(· | s, a) admits a density q = dM β/dρ ∈L2(ρ) of total mass (1 −γ)−1, Lemma B.1 identifies F β
+ψ(s, a) =
+Eρ[ψ q], and fitting this feature moment is equivalent in the metric Σ−1
+ψ to fitting the span(ψ)-projection Πψq of q.
+Lemma G.1. For q ∈L2(ρ) with moment Fq := Eρ[ψ q] and L2(ρ)-orthogonal projector Πψ onto span(ψ), every v ∈Rd
+satisfies
+∥q −ψ⊤Σ−1
+ψ v∥2
+L2(ρ) = ∥q −Πψq∥2
+L2(ρ) + (v −Fq)⊤Σ−1
+ψ (v −Fq).
+(38)
+Proof. Writing Πψq = ψ⊤c, orthogonality Eρ[ψ(q −ψ⊤c)] = 0 gives c = Σ−1
+ψ Fq, so Πψq = ψ⊤Σ−1
+ψ Fq. Splitting
+q−ψ⊤Σ−1
+ψ v = (q−Πψq)+ψ⊤Σ−1
+ψ (Fq −v) into orthogonal components in L2(ρ) and evaluating ∥ψ⊤Σ−1
+ψ (Fq −v)∥2
+L2(ρ) =
+(v −Fq)⊤Σ−1
+ψ (v −Fq) proves Eq. (38).
+G.3. Linear composition of task vectors
+Under fixed continuation β, linearity of expectation in the reward implies that for any linear combination zmix = P
+i cizi
+with rzmix = P
+i cirzi,
+Qβ
+rzmix =
+X
+i
+ciQβ
+rzi,
+∇aQβ
+rzmix =
+X
+i
+ci∇aQβ
+rzi,
+(39)
+whenever differentiable. Because the predictor Tϕ(ϕ(s), a) takes no task vector as input, the learned feature-moment scores
+bJψ(s, a) = (1 −γ) bF(s, a)⊤z = Tϕ(ϕ(s), a)⊤z (as well as fixed-support density scores in the reward vector) compose
+identically, whereas argmax selection, normalized gradient steps, and sequential multi-stage tasks do not compose linearly.
+H. Categorical density readout
+The categorical Bellman density readout builds on density-ratio and contrastive occupancy estimation [2, 10, 16, 17, 60].
+Below we state the chunk-level estimator on frozen representations and summarize the finite-support and reference-sampling
+bounds supplying the score-error budget in Sec. C.5.
+23
+
+
+H.1. Chunk-level estimator formulation
+With the pretrained backbone frozen under either target in Sec. B.5, write x = (s, a), x′ = (sH, a′), Ex := Es,a, and
+Yj := sj (j = 1, . . . , H). Two forward heads read the fused chunk features at x and a backward head reads the standardized
+arrival features ψ(s+) at an arrival state s+, producing mean inner-product logits f(x, s+). On each training anchor x, the
+support multiset is S = (Y1, . . . , YH, Z1, . . . , ZK) (K = 2048) with Zi
+i.i.d.
+∼ρ drawn with replacement from the empirical
+training-arrival distribution ρ. Writing pf(i | x, S) := exp f(x, Si)/ P
+j exp f(x, Sj) and ¯f for the mean EMA teacher
+logits, each online forward head h minimizes −PH+K
+i=1
+ti log pfh(i | x, S) against the unit-mass distributional backup target
+ti = (1 −γ)γi−11{i ≤H} + γH p ¯
+f(i | x′, S).
+At test time, identifying the retained reference arrivals Z1, . . . , ZKref
+i.i.d.
+∼ρ (1 ≤Kref ≤104) with the cached states {s′
+i}
+and softmax weights p(i | s, a) in Sec. 3.3, the score for labels ri is
+bJD(x) =
+Kref
+X
+i=1
+exp f(x, Zi)
+P
+j exp f(x, Zj) ri,
+which forms a convex combination of {ri}. A constant reward shift therefore moves every score equally and preserves
+candidate rankings, while pair-dependent logit offsets c(x) leave the score unchanged. For any logit map f with finite nor-
+malizer Zf(x) :=
+R
+ef(x,s+)ρ(ds+) ∈(0, ∞), define qf(x, s+) := ef(x,s+)/Zf(x) and Cf(x, ds+) := qf(x, s+)ρ(ds+),
+and let T C := a + γHPβC with ax := (1 −γ)Ex
+PH
+j=1 γj−1δYj denote the probability-measure backup. By Lemma B.1,
+mβ = T mβ, and this fixed point is unique because T contracts supx TV with modulus γH. Under exact population-
+normalized cross-entropy minimization [2], iterates satisfy supx TV(Cfn(x), mβ(x)) ≤γHn supx TV(Cf0(x), mβ(x)) and
+determine log(dmβ(x)/dρ) up to a pair-dependent log-normalizer, since a limit f ∗with Cf ∗= mβ satisfies f ∗(x, s+) =
+log(dmβ(x)/dρ)(s+) + c(x) with c(x) = log Zf ∗(x), which cancels in each softmax.
+H.2. Finite-support cross-entropy certificate
+In practice, softmax normalization acts over the finite support S = (Y1, . . . , YH, Z1, . . . , ZK), minimizing L(K)
+x
+(f | g) :=
+−E[PH+K
+i=1
+ti log pf(i | x, S) | x] against frozen teacher logits g.
+Lemma H.1 (Sampled cross-entropy stationarity). Assume (M1): S = (Y1, . . . , YH, Z1, . . . , ZK) keeps repeated slots with
+Zi
+i.i.d.
+∼
+ρ independent of (Y1:H, x′). With Rf(x, S) := P
+i pf(i | x, S)δSi and apath := (1 −γ) PH
+j=1 γj−1δYj, every
+bounded measurable perturbation v : S →R at x satisfies
+d
+dϵL(K)
+x
+(f + ϵv | g)
+
+ϵ=0 =
+Z
+v dΓf,g(x),
+Γf,g(x) := E
+
+Rf(x, S) −apath −γHRg(x′, S)
+ x
+
+.
+Proof. Differentiating −P
+i ti log pf+ϵv(i | x, S) at ϵ = 0 using P
+i ti = 1 yields P
+i(pf(i | x, S) −ti)v(Si), bounded by
+2∥v∥∞, so differentiating under the expectation gives
+R
+v dΓf,g(x).
+Proposition H.1 (Finite-support residual certificate).
+Assume (S1)–(S5), (M1), and the following across a Pβ-closed con-
+tinuation domain Ω(including bootstrap-only pairs): (M2) 0 < qf(x, s+), qg(x, s+) ≤B < ∞for mean online and EMA
+teacher logits f, g, (M3) ∥E[Rf(x, S) | x] −1
+2
+P2
+h=1 E[Rfh(x, S) | x]∥TV ≤ϵhead, and (M4) ∥Γfh,g(x)∥TV ≤ϵfit for
+h ∈{1, 2} with TV(Cf(x), Cg(x)) ≤ϵEMA. With bH,K := min{1,
+p
+(B −1)/K + HB/K},
+sup
+x∈Ω
+TV
+ Cf(x), mβ(x)
+
+≤δD := min
+n
+1, ϵfit + ϵhead + (1 + γH) bH,K + γH ϵEMA
+1 −γH
+o
+.
+Proof. By (M3)–(M4), ∥Γf,g(x)∥TV ≤ϵfit + ϵhead. For u ∈{x, x′}, w = qf(u, ·) (or qg(u, ·)), and measurable 0 ≤h ≤1,
+setting D = K−1 PK
+i=1 w(Zi), A = K−1 PK
+i=1 w(Zi)h(Zi), U = K−1 PH
+j=1 w(Yj), and V = K−1 PH
+j=1 w(Yj)h(Yj)
+writes R := Rf(u, S)(h) = (A + V )/(D + U) as
+R −
+R
+wh dρ =
+ A −
+R
+wh dρ
+
++ R(1 −D) + (V −UR).
+24
+
+
+Since EZA =
+R
+wh dρ, 0 ≤R ≤1, |V −UR| ≤U ≤HB/K, and EZ|D −1| ≤
+p
+Varρ(w)/K ≤
+p
+(B −1)/K
+by Eρw = 1 and w2 ≤Bw, independence of Z1:K from (Y1:H, x′) gives ∥E[Rf(x, S) | x] −Cf(x)∥TV ≤bH,K and
+∥E[Rg(x′, S) | x] −(PβCg)x∥TV ≤bH,K under (S5). Decomposing Cf −T Cf = Γf,g −(E[Rf | x] −Cf) + γH(E[Rg |
+x] −PβCg) + γHPβ(Cg −Cf) and applying γH-contraction of T in TV on Ωyields the bound.
+As K →∞for fixed (H, B), bH,K →0, showing that the finite-support normalization error vanishes asymptotically as
+support size grows.
+H.3. Self-normalized reference readout and score budget
+Proposition H.2 (Self-normalized reference readout). Assume (E1): Z1, . . . , ZK
+i.i.d.
+∼ρ (K = Kref ≥1) are independent
+of the logits, fixed query x, and reward, and (E2): r : S →[r−, r+] has range R := r+ −r−. For w ≥0 with Eρw = 1 and
+C(ds+) := w(s+)ρ(ds+), set v :=
+R
+r dC and ˆvK := PK
+i=1 w(Zi)r(Zi)/ PK
+i=1 w(Zi) when P
+i w(Zi) > 0 (0 otherwise).
+Then ˆvK →v almost surely as K →∞, and for any δ ∈(0, 1), with probability at least 1 −δ:
+(a) if w ≤B and Bt < 1 with t :=
+p
+log(4/δ)/(2K), then |ˆvK −v| ≤BRt/(1 −Bt), and
+(b) if Eρw2 ≤C2 and a :=
+p
+2(C2 −1)/(Kδ) < 1, then |ˆvK −v| ≤R
+p
+2C2/(Kδ)/(1 −a).
+Proof. Shifting r by −r−places r, v ∈[0, R] and writes ˆvK −v = AK/DK with DK := K−1 P
+i w(Zi) and AK :=
+K−1 P
+i w(Zi)(r(Zi) −v). The strong law gives DK →1 and AK →0 almost surely, while Hoeffding’s inequality in (a)
+and Chebyshev’s inequality in (b) bound |DK −1| and |AK| simultaneously via a union bound.
+For N candidates drawn independently of Z1:K at a fixed state, replacing δ by δ/N bounds all N simultaneously, whereas
+states visited after adaptive selections depend on the cached reference set.
+Corollary H.1 (Density score-error budget). Assume (S1)–(S5), TV(Cf(x), mβ(x)) ≤δD on Ωfrom Proposition H.1, and
+(V1): the transition reward admits an arrival-measurable proxy r0 of range R0 := sup r0 −inf r0 with |rt −r0(st+1)| ≤
+εproxy and label error |ri −r0(Zi)| ≤ϵlab. On an event where Proposition H.2 applied to r0 gives |ˆvK −
+R
+r0 dCf(x)| ≤
+ϵK(x), we have | bJD(x) −Jβ
+r (x)| ≤εβ(x) := R0 δD + ϵK(x) + ϵlab + εproxy. If in addition (V2) |V β
+r −V π
+r | ≤DV across
+reachable post-chunk states for a continuation π, then
+| bJD(x) −Jπ
+r (x)| ≤ϵD(x) := R0 δD + ϵK(x) + ϵlab + εproxy + (1 −γ)γHDV .
+Proof. Convexity of softmax weights bounds label error by ϵlab, Proposition H.2 contributes ϵK(x), |
+R
+r0 d(Cf(x) −
+mβ(x))| ≤R0δD, |Jβ
+r0(x) −Jβ
+r (x)| ≤εproxy, and Eq. (15) contributes (1 −γ)γHDV .
+I. Comparison with actor-coupled successor methods
+Whereas actor-coupled successor methods bootstrap at actions sampled from a jointly trained policy whose greedy operator
+need not be a γ-contraction [61, Prop. 3], ABI replaces actor-sampled bootstrap actions with the next recorded chunk a′ under
+β so that Proposition B.1 applies directly. Table 5 summarizes the architectural and training differences between TD-JEPA
+[6] and ABI.
+J. Discounted value bounds and benchmark evaluation metrics
+The theoretical results in Secs. B to E analyze the continuing γ-discounted objective under the stated Markov-boundary,
+coverage, and approximation conditions. Standard zero-shot RL reporting evaluates closed-loop finite-episode undiscounted
+return on DMC and any-step episode goal completion on OGBench. Complementing closed-loop benchmark rollouts, the
+counterfactual diagnostic in Sec. L.6 directly measures discounted return gains from a single chunk decision followed by
+base-policy continuation, while finite-K regression and readout terms follow Secs. B.3, H.2 and H.3.
+K. Architecture, training objectives and algorithm
+This section details the network architecture, pretraining losses, and deployment procedure of Sec. 3, complementing the
+state-suite hyperparameters in Tab. 6.
+25
+
+
+Table 5. ABI retains TD-JEPA’s joint-embedding backbone while replacing actor-coupled bootstrapping with recorded action
+chunks and removing task conditioning from the predictor. Component comparison between TD-JEPA [6] and ABI.
+Component
+TD-JEPA
+ABI
+Encoders
+State encoder ϕ, arrival encoder ψ (single
+state or 3-frame DrQ stack)
+Conditioning encoder ϕ, arrival encoder ψ (16-
+step state window or 3-frame DrQ stack)
+Predictor
+Tϕ(ϕ(s), a, z) conditioned on primitive ac-
+tion a and task z
+Tϕ(ϕ(s), a) conditioned on H-step action
+chunk a with no task input
+Symmetric predictor
+Tψ(ψ(s), a, z)
+Tψ(ψ(s), a)
+Target networks
+EMA of ϕ, ψ, Tϕ, Tψ
+EMA of ϕ, ψ, Tϕ, Tψ (decay 0.995)
+Bootstrap action
+a′ ∼πz(· | s′) from a jointly trained actor
+Next recorded chunk a′ from D under fixed be-
+havior β
+Horizon
+Single step, discount γ
+Multi-horizon H ∈{4, 8, 16, 32} in training
+(H=8 at deployment), per-chunk discount γH
+Regularizer
+Orthonormalization of ϕ and ψ
+Variance–covariance penalties, plus propriocep-
+tive state grounding
+Task readout
+Tϕ(ϕ(s), a, z)⊤z
+Tϕ(ϕ(s), a)⊤z or categorical density score
+b
+JD(s, a)
+Actor training
+Jointly trained task-conditioned actor πz
+None (zero-update test-time guidance of unseen
+policies)
+K.1. Architecture
+Figure 6 summarizes the observation encoders, task-free chunk predictor, and frozen-backbone readout modules of Sec. 3.2.
+On proprioceptive benchmarks (Fig. 6a, top), ϕ and ψ encode a 16-step window of normalized simulator states (1 step in
+the no-history ablation). Each temporal transformer uses two pre-norm layers of width 128 and 4 attention heads over the
+concatenated normalized states, presence masks, and step-timing features (relative offset, control period, and validity). On
+visual benchmarks, observations consist of three stacked 64 × 64 RGB frames mapped by an end-to-end DrQ convolutional
+encoder [55] into the same stream.
+In each cross-attention fusion block, 4 learned query tokens attend independently to each active input stream, sum the
+normalized updates scaled by 1/√#streams, and pass through a feed-forward layer to output unconstrained embeddings
+ϕ(s), ψ(s) ∈Rd (d = 256). In the task-free predictor Tϕ(ϕ(s), a), the query tokens of ϕ(s) cross-attend to encoded
+tokens of the H-step chunk a (incorporating normalized step count, physical duration, and sinusoidal horizon features of H),
+followed by two MLP heads of hidden width 256 whose outputs are averaged at test time.
+When using the categorical density readout [2], two forward heads read the predictor’s fused (s, a) features and one
+backward head reads standardized ψ(s+) features. Each head is a 3-layer MLP of width 512 (GELU, LayerNorm) and
+output dimension 128 (with
+√
+128-radius output normalization on the backward head for ExORL), trained on the frozen
+backbone as specified in Secs. H.1 and L.2 (Fig. 6c).
+K.2. Training objectives
+All regression targets are evaluated without gradients through EMA copies (ϕ, ψ, T ϕ, T ψ) with horizon H ∈H sampled as
+in Sec. B.4.
+Successor and within-chunk TD losses.
+Under the default successor target, LTD regresses Tϕ(ϕ(s0), a) onto Eq. (14)
+with mean squared error averaged across coordinates and both predictor heads, while Lsym
+TD applies the symmetric regression
+to Tψ(ψ(s0), a) against ϕ arrivals and T ψ(ψ(sH), a′). Under the within-chunk target variant of Sec. B.5, both losses regress
+directly onto the normalized within-chunk mean ψH (and ϕH) without querying target predictors.
+Anti-collapse regularization. Both encoders receive variance hinge 1
+d
+P
+i(1 −
+p
+Varfi + 10−4)+ and off-diagonal covari-
+ance penalty λc
+d
+P
+i̸=j Cov(f)2
+ij [7] with λc = 0.01. On state inputs, an auxiliary head g reconstructs the normalized current
+state and 8-step state displacement from ψ with weight λg = 0.1, whereas pixel inputs omit state reconstruction. Together
+these terms form Lreg.
+K.3. Algorithm
+26
+
+
+ABI network architecture
+or
+2-layer Transformer
+width 128, 4 heads
+4-layer ConvNet
+trained end-to-end
+Cross-attention
+4 learned queries
++ feed-forward
+Cross-attention
+MLP head
+MLP head
+mean
+Linear readout
+closed form
+Density readout
+Figure 6. ABI decouples reward-free multi-horizon representation pretraining from zero-update task readouts. (a) Proprioceptive
+state windows (16 steps) or stacked 64 × 64 RGB frames pass through modality-specific encoders and 4-query cross-attention into uncon-
+strained embeddings ϕ(s), ψ(s) ∈R256. (b) The task-free predictor cross-attends query tokens to encoded H-step chunks (a, H) without
+task inputs and averages two width-256 MLP heads. (c) At deployment, the frozen backbone supports closed-form linear scoring bJψ or
+categorical Bellman density scoring bJD (Sec. H.1).
+Algorithm 1 ABI: actor-free chunk representation pretraining and zero-update policy guidance
+Pretraining on unlabeled trajectories D (no rewards, no task inputs, no actor)
+1: for each update do
+2:
+Sample anchors s0 with ≥2H remaining steps, horizons H ∈H, chunks a, and next recorded chunks a′ of length
+H from D
+3:
+Form default targets via Eq. (14) or within-chunk targets y = ψH using EMA networks
+4:
+Update online parameters on LTD + Lsym
+TD + Lreg and update EMA networks with decay ω
+5: end for
+6: Freeze EMA backbone (ϕ, ψ, Tϕ) and optionally train reward-free density heads as in Sec. H.1
+Test-time deployment with unseen proposer µ and task rewards on cached arrivals {s′
+i}
+7: Construct task vector z for bJψ or cache {s′
+i} with rewards {ri} for bJD as in Sec. 3.3
+8: for each replanning step at state s do
+9:
+Sample candidates at H=8: 16 draws from µ (BFN16), 1 guided draw (QGF), or 4 guided draws plus 1 unguided
+draw from µ (QGF+BFN4), integrating guided draws with PV as in Sec. E.6
+10:
+Select ˆa ∈arg maxa∈As bJ(s, a) and execute ˆa0 (Hexec=1, replanning every step) or ˆa (Hexec=8)
+11: end for
+L. Experimental details and additional results
+This section provides experimental protocols, hyperparameter configurations, and extended empirical evaluations comple-
+menting Sec. 4. Sections L.1 to L.3 specify datasets, task inference, pretraining configurations, and proposer guidance
+settings, while Sec. L.4 details visual control and object-sensitivity probing. Critic comparisons, ranking, and external-actor
+reuse appear in Secs. L.5 to L.7, with horizon and proposer ablations in Secs. L.8 and L.9. Baseline reproductions, sample-
+scaling curves, and full tables follow in Secs. L.10 to L.12, matched-readout baseline evaluations in Sec. L.13, and rollout
+progressions alongside OGBench data and tasks in Secs. L.14 and L.15.
+L.1. Data, tasks and evaluation protocol
+We follow the data processing, task-inference interface, and evaluation harness of Bagatella et al. [6] at its public release,
+quoting reported baseline numbers in Tab. 1 from Bagatella et al. [6].
+Datasets and tasks.
+ExORL [56] comprises the first 5,000 RND exploratory episodes (MuJoCo 3.3.7) across 20
+dense-reward tasks: walker (stand, walk, run, spin), cheetah (walk, walk backward, run, run backward), quadruped
+(stand, walk, run, jump), and pointmass (reach top-left, top-right, bottom-left, bottom-right, bottom-left-long, loop,
+square, fast–slow).
+OGBench [38] comprises the full trajectories of antmaze-{medium,large}-navigate,
+27
+
+
+antmaze-{medium,large}-stitch,
+antmaze-medium-explore,
+cube-{single,double}-play,
+scene-play, and puzzle-3x3-play, evaluated on the five standard goals per dataset for 45 tasks in total, with data
+and task layouts illustrated in Sec. L.15. None of the OGBench datasets demonstrates the evaluation tasks, which accounts
+for the low success rate of unguided Flow BC in Sec. 4.1.
+Task inference.
+For each training seed, 10k transitions (s, a, s′) are sampled from the training set, with task rewards
+evaluated from (a, s′) and OGBench rewards shifted by +1. The density readout bJD [2] in Sec. 3.3 scores cached states
+directly via bJD(s, a) = P
+k p(k | s, a)rk. For the feature-moment readout bJψ, dense DMC tasks use the ridge vector
+z = (Ψ⊤Ψ/n+λI)−1Ψ⊤r/n on ψ(s′
+i) with λ = 10−4λmax(Ψ⊤Ψ/n), whereas sparse-goal OGBench tasks use the centered
+vector z =
+√
+d u/∥u∥2 with u = P
+i softmax(Tr)iri(ψ(s′
+i) −ψref) from Sec. G.1. One-step FB applies the same softmax
+weighting to its backward features with its native temperatures (T=10 on walker, pointmass, and antmaze, T=3 on
+cheetah and quadruped, and T=300 on manipulation).
+Splits and metrics. Hyperparameters and guidance strengths are selected on 10 development episodes per task (reset seeds
+30000, . . . , 30009) and frozen prior to test evaluation on 20 disjoint test episodes per task (reset seeds 40000, . . . , 40019)
+across 3 training seeds (3917, 3502, 8948). Unguided Flow BC, reproduced TD-JEPA, and one-step FB are evaluated on the
+same test split (using 10 episodes per task on DMC for rerun actor baselines, matching the released TD-JEPA launchers).
+We report episode return on DMC and any-step goal completion (%) on OGBench. Dataset entries report mean ± s.e. across
+the 3 training seeds. Suite averages report s.e. across the 3 per-seed suite means, except in Tabs. 17 and 18, which propagate
+per-dataset s.e. in quadrature.
+L.2. ABI configuration on state inputs
+Table 6 lists the state-benchmark pretraining configuration of Secs. 3.2 and K (Fig. 6). Pretraining minimizes LTD + Lsym
+TD +
+Lreg from Sec. K.2 with λc = 0.01 and λg = 0.1 using no rewards, task inputs, or policy updates, and deployment queries
+the frozen EMA critic at H=8 from the 16-step state window.
+For bJD, the reward-free density heads of Secs. H.1 and K.1 train for 62.5k updates on the frozen backbone with K=2048
+negative arrivals per anchor and evaluate at test time on the retained non-held-out subset (7,746–8,200 states) of the 10k task-
+inference states analyzed in Proposition H.2, whereas bJψ uses all 10k states in closed form. In Tab. 18, No history restricts
+ϕ and ψ to the current state, and Within-chunk target sets y = ψH in backbone pretraining while retaining γH distributional
+bootstrapping in the density heads as described in Sec. B.5. The suite configuration pairs the default successor backbone with
+bJψ on dense-reward DMC and pairs the within-chunk backbone with bJD on sparse-goal OGBench, with all variants reported
+in Tab. 18. In Fig. 2, the left panel plots bJD(s, a) (log scale, clipped) across 4,000 recorded pairs on antmaze-mn, and
+the right panels show same-start development rollouts (seed 3917, BFN16, Hexec=8), extended across eight distinct tasks in
+Sec. L.14 (Fig. 10).
+Table 6. All 13 state benchmarks share a single ABI architecture and optimization schedule. Pretraining hyperparameters for propri-
+oceptive state suites, which differ across suites only in the discount factor γ and the backbone target.
+Latent dimension d, predictor MLP width
+256, 256 (unconstrained norm), temporal transformer width 128
+Parameters
+7.7M (backbone), 3.0M (density heads)
+State-history window
+16 steps (no-history ablation: 1 step)
+Training chunk horizons H
+{4, 8, 16, 32} sampled with probabilities ( 1
+6, 1
+6, 1
+6, 1
+2)
+Backbone target
+Default successor (DMC) or within-chunk arrival mean (OGBench)
+Discount γ
+0.98 (DMC), 0.99 (OGBench) per primitive step
+Batch size and updates
+2048 anchors (512 episodes × 4), 62.5k updates (1.28 × 108 samples)
+Optimizer and schedule
+AdamW (weight decay 10−4, clip 1), lr 3 × 10−4 cosine to 3 × 10−5 after 10% warmup
+EMA decay ω and precision
+0.995, bf16 mixed precision
+L.3. Flow BC proposer, selection and guidance
+Flow BC proposers. A residual MLP with LayerNorm and GELU maps the normalized state, noisy 8-step chunk, and flow
+time θ ∈[0, 1] to a velocity field integrated over 10 Euler steps. DMC uses a 2-layer width-256 MLP (2 × 105 updates, batch
+256, Adam lr 10−4), and OGBench uses a 4-layer width-512 MLP (106 updates, batch 256, Adam lr 3 × 10−4), denoted
+2-layer Flow BC and 4-layer Flow BC when comparing capacities in Sec. L.9.
+28
+
+
+Guidance modes. At each replanning step, BFN16 scores 16 independent Flow BC draws, QGF guides a single draw via
+the 10-step DCT-projected update in Sec. E.6, QGF+BFN4 selects among 4 guided draws and 1 unguided Flow BC draw
+supplying the reference draw of Proposition C.1, and QGF+BFN4◦denotes the guided-only ablation without the unguided
+draw. All variants within a mode share reset-seeded proposal noise streams.
+Hyperparameter granularity and support sensitivity. Guidance strengths α ∈{0, 0.03, 0.1, 0.3, 1} (and gripper masking
+on manipulation) are selected per task on seed-3917 development episodes under Hexec=8 and transferred unchanged to
+all seeds and to Hexec=1. Coarser α granularity yields similar DMC QGF+BFN4 rolling returns on the test split: a single
+suite-wide α=0.3 reaches 645.0 ± 6.7 and per-domain α (matching TD-JEPA’s tuning granularity: walker 0.3, cheetah
+1.0, quadruped and pointmass 0.03) reaches 646.1 ± 3.4, versus 655.2 ± 4.2 per task (and 643.3, 643.4, and 652.8 on
+held-out seeds). Consistent with Proposition E.1, seed-3917 development sweeps show that on narrow OGBench data success
+peaks at α=0.03 (7.8% under QGF and 12.0% under QGF+BFN4) and drops to 0.0% at α=1, whereas broad exploratory
+DMC data sustain high return even at α=1 (quadruped under QGF moves from 703.3 at α=0.1 to 624.2 at α=1).
+Held-out seed and split verification. Retraining Flow BC, critics, density heads, and readouts on three fresh training seeds
+(4271, 5381, 6491) and evaluating on disjoint initial states (reset seeds 70000, . . . , 70019, 20 episodes per task) confirms
+the suite configuration without reselection: with 2-layer Flow BC, the suite configuration gains +54.3 over the default critic
+on DMC under QGF+BFN4◦on every seed and +7.4 ([+4.8, +10.0], 95% paired t-interval) on OGBench under BFN16,
+and gains +4.0 ([+2.7, +5.3]) on OGBench over per-dataset development selection while retaining 98% of DMC return.
+Evaluating the full suite configuration (with 4-layer Flow BC on OGBench and QGF+BFN4) on these held-out seeds and
+states confirms consistent improvements across both execution modes in Tab. 7.
+Table 7. On held-out training seeds and fresh initial states, the frozen suite configuration improves Flow BC across every mode
+under both rolling and whole-chunk execution.
+Evaluation on fresh training seeds (4271, 5381, 6491) and disjoint reset seeds
+(70000, . . . , 70019) with unchanged hyperparameters, reported as mean ± s.e. across the 3 per-seed suite means.
+Suite
+Mode
+Hexec
+Mean ± s.e.
+Seed 4271
+Seed 5381
+Seed 6491
+DMC
+Unguided
+1
+71.1 ± 3.1
+65.0
+75.5
+72.7
+DMC
+Unguided
+8
+72.4 ± 2.0
+73.9
+68.5
+74.7
+DMC
+BFN16
+1
+578.3 ± 8.8
+593.5
+578.3
+563.2
+DMC
+BFN16
+8
+551.0 ± 9.2
+569.1
+544.5
+539.3
+DMC
+QGF
+1
+627.7 ± 4.5
+628.1
+635.3
+619.6
+DMC
+QGF
+8
+619.5 ± 5.5
+608.9
+627.3
+622.3
+DMC
+QGF+BFN4
+1
+652.8 ± 6.0
+662.2
+654.4
+641.7
+DMC
+QGF+BFN4
+8
+636.6 ± 3.0
+638.7
+640.4
+630.7
+OGBench
+Unguided
+1
+2.5 ± 0.4
+3.2
+2.0
+2.3
+OGBench
+Unguided
+8
+2.2 ± 0.2
+2.2
+2.6
+1.9
+OGBench
+BFN16
+1
+37.0 ± 1.5
+39.0
+38.1
+34.0
+OGBench
+BFN16
+8
+31.0 ± 0.8
+30.2
+30.2
+32.6
+OGBench
+QGF
+1
+23.7 ± 0.6
+22.6
+24.8
+23.8
+OGBench
+QGF
+8
+21.2 ± 0.1
+21.2
+21.4
+21.0
+OGBench
+QGF+BFN4
+1
+33.1 ± 0.8
+32.2
+34.7
+32.6
+OGBench
+QGF+BFN4
+8
+25.6 ± 0.2
+25.7
+25.2
+26.0
+L.4. Pixel inputs and object-level sensitivity
+DMC-RGB renders the ExORL trajectories of Sec. L.1 at 64 × 64 (camera 2 on quadruped, camera 0 otherwise), and
+visual OGBench uses the official 64 × 64 RGB versions of all nine datasets, stacked over 3 frames without proprioception.
+Both ϕ and ψ use end-to-end DrQ encoders from Sec. K.1 under the same 62.5k-update budget and horizons as states, paired
+with linear readouts bJψ (ridge or goal vector) for default and within-chunk targets as in Sec. B.5. Visual Flow BC trains its
+own end-to-end DrQ encoder with the 2-layer head on DMC-RGB and 4-layer head on visual OGBench. For each dataset,
+the (target, readout) pair with the highest seed-3917 development mean (30000, . . . , 30009, Hexec=8, BFN16) is selected
+and evaluated across 3 seeds on test episodes (20000, . . . , 20009) under whole-chunk execution in Tab. 8 and under rolling
+execution in Tab. 4, reusing BFN16 on visual OGBench and QGF+BFN4 with per-task development α on DMC-RGB.
+Upgrading visual Flow BC from 2 layers to 4 layers on visual OGBench under the identical frozen critics raises Hexec=8
+29
+
+
+test success from 21.1% to 31.6% across every seed, and development selection picks the default successor target on 9 of 13
+datasets in Tab. 8.
+Table 8. From raw pixels, all four target–readout pairs improve frozen visual Flow BC on both suites. Test-episode performance
+across 3 training seeds, reported as mean ± s.e. across per-seed suite means. All four pairs use BFN16 under whole-chunk execution
+(Hexec=8). The rolling Selected column (Hexec=1) reuses the guidance of Tab. 4, which is QGF+BFN4 on DMC-RGB and BFN16 on
+visual OGBench. Underlined entries mark the development-selected pair repeated under Selected, and the bottom row reports the 2-layer
+visual Flow BC ablation.
+Base, Hexec
+All pairs, Hexec=8
+Selected, Hexec
+default
+within-chunk target
+Dataset
+8
+1
+ridge
+goal
+ridge
+goal
+8
+1
+DMC-RGB, base policy Flow BC
+walker
+163.3
+159.2
+293.0
+286.1
+222.8
+207.3
+293.0
+357.1
+cheetah
+113.3
+115.7
+523.4
+533.9
+279.5
+281.4
+523.4
+663.2
+quadruped
+103.4
+212.7
+217.1
+187.0
+119.8
+100.4
+187.0
+242.5
+pointmass
+−60.7
+−71.9
+125.2
+91.3
+79.5
+27.5
+79.5
+130.8
+DMC-RGB (avg)
+79.8 ± 3.4 103.9 ± 5.7 289.7 ± 38.1 274.6 ± 22.3 175.4 ± 9.1 154.2 ± 5.1 270.7 ± 10.2 348.4 ± 8.9
+OGBench visual, base policy Flow BC (4-layer)
+antmaze-mn
+7.3
+20.7
+74.7
+74.0
+14.7
+13.3
+74.7
+82.0
+antmaze-ln
+3.3
+8.7
+32.7
+24.0
+1.3
+0.7
+32.7
+44.0
+antmaze-ms
+4.7
+4.7
+27.3
+22.0
+2.7
+4.7
+27.3
+16.7
+antmaze-ls
+0.0
+0.0
+0.0
+1.3
+0.0
+0.0
+0.0
+0.7
+antmaze-me
+0.0
+0.0
+0.0
+0.0
+0.0
+0.0
+0.0
+0.0
+cube-single
+4.7
+1.3
+93.3
+96.7
+17.3
+24.0
+93.3
+82.7
+cube-double
+0.0
+1.3
+5.3
+13.3
+8.0
+8.0
+13.3
+15.3
+scene
+6.0
+6.0
+37.3
+39.3
+37.3
+28.7
+37.3
+38.7
+puzzle-3x3
+2.0
+4.7
+4.7
+3.3
+6.0
+6.0
+6.0
+11.3
+OGBench visual (avg)
+3.1 ± 0.3
+5.3 ± 0.3
+30.6 ± 0.9
+30.4 ± 1.4
+9.7 ± 1.0
+9.5 ± 0.9
+31.6 ± 0.7
+32.4 ± 0.8
+OGBench visual, 2-layer Flow BC ablation (Hexec=1 not evaluated)
+OGBench visual (avg)
+2.5 ± 0.3
+–
+19.6 ± 0.6
+19.0 ± 0.9
+5.8 ± 0.1
+6.7 ± 0.4
+21.1 ± 0.8
+–
+To test whether visual pretraining grounds task scores in task-relevant objects in Fig. 5 and Tab. 9, we probe frozen
+pixel critics on 64 recorded visual scene frames (8 frames from each of 8 random episodes across all 3 seeds) without
+environment rollouts. Defining indicator rewards for open drawer, open window, and lift cube on the 10k task-inference
+states via the ridge vector z, we occlude 5 × 5 Gaussian patches at stride 2 (blending a blurred frame with the dataset median
+frame) and compute the fraction of squared score change (∆bJψ)2 falling inside each object’s simulator segmentation mask,
+while the task-free column in Fig. 5 records Euclidean norm change ∥∆Tϕ∥2. With the reported within-chunk target, every
+object receives a larger sensitivity share under its own task than under either other task on every seed in Tab. 9, including
+on the 44 frames without cube–drawer overlap (27% vs. 16% and 14%), and the default successor target preserves the same
+ordering on every seed. At initialization, no object’s share under its own task exceeds its largest share under another task by
+more than 1 percentage point.
+30
+
+
+Table 9. After reward-free pretraining, each object captures a larger share of score sensitivity under its own task than under other
+tasks. Occlusion-sensitivity share (%, mean ± s.e. over 3 seeds across 64 visual scene frames) inside each simulator object mask for bJψ.
+Bold marks each task’s target object, and Area gives mean pixel coverage (%).
+Task
+Drawer
+Window
+Cube
+Within-chunk target (reported on scene)
+open drawer
+37.4 ± 3.9
+4.1 ± 0.4
+23.9 ± 4.8
+open window
+23.6 ± 0.9
+13.0 ± 1.4
+19.2 ± 1.9
+lift cube
+26.4 ± 4.7
+4.7 ± 0.8
+42.7 ± 7.3
+Default successor target
+open drawer
+38.8 ± 1.4
+7.1 ± 0.6
+23.6 ± 2.4
+open window
+31.9 ± 1.1
+10.0 ± 1.8
+23.2 ± 2.5
+lift cube
+31.5 ± 1.3
+4.6 ± 0.4
+39.6 ± 3.2
+Same network at initialization
+open drawer
+22.1 ± 1.8
+7.6 ± 0.2
+2.3 ± 0.1
+open window
+24.0 ± 2.1
+7.7 ± 0.2
+2.5 ± 0.2
+lift cube
+30.0 ± 1.3
+7.1 ± 0.2
+2.9 ± 0.1
+Area
+5.9
+5.7
+0.6
+L.5. Critic swap under a shared Flow BC proposer
+To isolate critic quality on identical proposals as in Sec. 4.2, we retrain TD-JEPA with its unmodified official code and
+launcher budgets (3 × 106 updates at batch 1024 on DMC and 106 updates at batch 256 on OGBench), sweeping its full
+per-dataset grid (lrψ ∈{10−4, 10−5} crossed with its released λψ values) on seed 3917 and retraining the best configuration
+per dataset on seeds 3502 and 8948. In Tab. 2, ABI leads in all four cells on every seed, and replicating the BFN16 rolling
+comparison on an independent block of initial states (90000, . . . , 90019) confirms the same ordering on every seed (569.8 vs.
+558.6 on DMC and 38.6% vs. 15.5% on OGBench). One-step FB’s critic F(s, a)⊤z comes from the agents in Sec. L.10. Both
+single-action baseline critics score each proposed chunk by its first action a0 using their native 10k-transition task inference
+on shared noise streams.
+Under rolling gradient guidance (Hexec=1) with per-task development step sizes selected over α ∈{0, 0.03, 0.1, 0.3, 1, 3},
+the reproduced TD-JEPA critic reaches 595.0 ± 7.0 (QGF) and 598.4 ± 12.3 (QGF+BFN4) on DMC versus 629.5 and 655.2
+for ABI (which transfers α ≤1 from Hexec=8), and one-step FB’s critic reaches 205.9 ± 4.1 and 200.2 ± 10.8 on DMC
+and 8.9 ± 0.2% and 15.0 ± 1.1% on OGBench, with ABI ahead on every seed across all comparisons. Under whole-chunk
+execution (Hexec=8) in Tab. 11, ABI likewise leads both baseline critics on every seed across all three guidance modes on
+DMC and on OGBench with 4-layer Flow BC, and leads the reproduced TD-JEPA critic on every seed in every mode with
+2-layer Flow BC. Moving from Hexec=8 to per-step replanning (Hexec=1) in Tab. 2 raises every critic on every seed while
+leaving unguided Flow BC nearly unchanged.
+Table 10 and Fig. 7 sweep the candidate count N ∈{1, 2, 4, 8, 16, 32} at Hexec=8. Table 10 reports both the per-
+dataset-swept reproduced TD-JEPA critic and our fixed-budget TD-JEPA retrain (trained under the same launcher budgets
+without per-dataset hyperparameter search), while Fig. 7 expands the 5-panel summary of Fig. 3 to 10 panels covering all
+four DMC domains and representative OGBench navigation, stitching, exploration, and manipulation datasets. In Fig. 7,
+ABI improves monotonically with N on every DMC panel, the OGBench mean, antmaze-ms, and cube-single, and
+levels off from N=4 on antmaze-mn and from N=8 on antmaze-me, whereas the single-step TD-JEPA critic gains
+little on quadruped and antmaze-me, where evaluating only the first action fails to distinguish multi-step action chunks.
+Evaluated with its own trained actors on the test split of Tab. 1, reproduced TD-JEPA reaches 638.9 on DMC and 32.0%
+on OGBench (versus 661.2 and 38.0% reported over larger seed pools by Bagatella et al. [6]), which ABI-guided Flow BC
+exceeds on every seed in both suites, via BFN16 on OGBench and QGF+BFN4 on DMC. Section L.13 further compares
+frozen ABI, reproduced TD-JEPA, and one-step FB representations on OGBench under the shared density readout of [2].
+L.6. Counterfactual ranking of fixed candidates
+Complementing closed-loop rollouts, this counterfactual rollout diagnostic directly measures how accurately each critic of
+Sec. L.5 ranks a shared set of candidate chunks on true environment returns as analyzed in Proposition 1 and Sec. 4.2.
+Across walker, antmaze-mn, and scene, we sample 48 root states per domain (8 from unguided Flow BC and 8 from
+31
+
+
+Test-time compute scaling
+ABI critic (ours, no actor)
+TD-JEPA critic (trains with actor)
+Frozen Flow BC (N = 1)
+±1 s.e. (3 seeds)
+DMC (4-dom. avg)
+Episode return
+0
+200
+400
+600
+574
+206
+1
+2
+4
+8
+16 32
+walker
+200
+400
+600
+1
+2
+4
+8
+16
+32
+cheetah
+200
+400
+600
+1
+2
+4
+8
+16
+32
+quadruped
+0
+250
+500
+750
+1
+2
+4
+8
+16
+32
+pointmass
+0
+200
+400
+1
+2
+4
+8
+16
+32
+OGBench (9-ds avg)
+Success rate (%)
+0
+10
+20
+30
+30.9%
+12.6%
+1
+2
+4
+8
+16 32
+Candidates N
+antmaze-mn (nav.)
+0
+20
+40
+60
+1
+2
+4
+8
+16
+32
+Candidates N
+antmaze-ms (stitch)
+0
+20
+40
+60
+1
+2
+4
+8
+16
+32
+Candidates N
+antmaze-me (expl.)
+0
+20
+40
+1
+2
+4
+8
+16
+32
+Candidates N
+cube-single (manip.)
+0
+30
+60
+90
+1
+2
+4
+8
+16
+32
+Candidates N
+Figure 7. Expanding Fig. 3 to 10 suite and domain panels confirms that test-time compute scaling under whole-chunk execution
+(Hexec=8) requires a chunk-level critic across locomotion, navigation, stitching, exploration, and manipulation. Best-of-N selection
+(N ∈{1, 2, 4, 8, 16, 32}) over shared frozen Flow BC proposals on the test split of Tab. 1 (mean ± 1 s.e. across 3 training seeds). TD-JEPA
+curves show the fixed-budget retrain, and Tab. 10 lists the suite values.
+Table 10. At every candidate budget N ≥2, the ABI critic outperforms both TD-JEPA critics on every training seed in both
+suites. Whole-chunk best-of-N selection (Hexec=8) over frozen Flow BC proposals on the test split of Tab. 1, reporting DMC return and
+OGBench success (%) as mean ± s.e. across 3 per-seed suite means. N=1 is unguided Flow BC. Figure 3 plots the reproduced TD-JEPA
+curve, and Fig. 7 plots the fixed-budget curve on per-domain panels.
+Suite
+Critic
+N=1
+N=2
+N=4
+N=8
+N=16
+N=32
+DMC
+Reproduced TD-JEPA
+63.3 ± 3.7 104.9 ± 3.0 140.4 ± 6.2 162.8 ± 6.8 191.8 ± 9.1 209.6 ± 5.4
+Fixed-budget TD-JEPA 63.3 ± 3.7 102.8 ± 4.7 136.4 ± 6.4 162.0 ± 1.7 184.1 ± 6.2 206.4 ± 3.6
+ABI
+63.3 ± 3.7 222.4 ± 5.2 373.6 ± 6.3 486.2 ± 3.3 541.9 ± 3.6 573.7 ± 3.7
+OGBench Reproduced TD-JEPA
+2.1 ± 0.5
+3.7 ± 0.1
+6.3 ± 0.3
+7.2 ± 0.7
+11.7 ± 0.1
+13.5 ± 1.3
+Fixed-budget TD-JEPA
+2.1 ± 0.5
+3.1 ± 0.4
+4.5 ± 0.3
+7.0 ± 0.4
+10.4 ± 1.1
+12.6 ± 0.4
+ABI
+2.1 ± 0.5
+9.2 ± 0.3
+21.5 ± 0.9
+28.1 ± 0.6
+29.2 ± 1.0
+30.9 ± 1.5
+ABI-guided rollouts per training seed, reset seeds 120000, . . . , 120008). At each root, 8 Flow BC chunks of length 8 are
+frozen and executed either in full (whole) or for their first action only (first), each across two independent rolling Flow BC
+continuations to episode end (4,608 branches total). A critic’s gain is the discounted task return of its top-scored chunk minus
+the 8-chunk mean, and the estimated maximum gain G cross-fits chunk selection and evaluation across the two continuation
+replicates, with 95% stratified bootstrap intervals over 10,000 root resamples.
+In Fig. 4 and Tab. 12, on dense-reward walker under whole-chunk execution, ABI achieves positive gain in all six seed
+× state-source cells (0.41 to 2.55), exceeding reproduced TD-JEPA’s critic by 1.02 [0.03, 2.13] and one-step FB’s critic by
+1.62 [0.54, 2.76] with return-gap-weighted pairwise accuracy 0.68 versus 0.55 and 0.49. Table 12 reports all three domains
+under both execution modes: on sparse-goal antmaze-mn, single 8-step branches yield identical terminal returns at 30 of
+48 roots under whole-chunk execution and 32 of 48 roots under first-action execution.
+32
+
+
+Table 11. Under whole-chunk execution (Hexec=8), the ABI critic outperforms reproduced TD-JEPA and one-step FB critics across
+every guidance mode on both suites. Suite averages across 3 training seeds on the test split using 2-layer Flow BC (top two blocks) and
+4-layer Flow BC (bottom block). ABI (default) pairs the default backbone with the density readout on all datasets, ABI uses the suite
+configuration of Tab. 1, and QGF+BFN4◦uses four guided draws.
+Suite
+Critic
+BFN16
+QGF
+QGF+BFN4◦
+DMC (avg)
+TD-JEPA
+191.8
+240.0
+275.8
+One-step FB
+143.5
+145.8
+152.6
+ABI (default)
+515.8
+571.0
+587.9
+ABI
+541.9
+615.6
+639.8
+OGBench (avg),
+TD-JEPA
+7.3
+6.5
+8.7
+2-layer Flow BC
+ABI (default)
+16.1
+8.0
+10.5
+ABI
+24.8
+15.0
+18.4
+OGBench (avg),
+TD-JEPA
+11.7
+8.6
+11.1
+4-layer Flow BC
+One-step FB
+7.6
+3.1
+5.7
+ABI
+29.2
+22.2
+23.7
+Table 12. On dense-reward walker with whole chunks, the ABI critic recovers most of the cross-fitted maximum candidate gain.
+Discounted return gain over a random pick among 8 frozen Flow BC chunks under whole-chunk (whole) and first-action (first) execution
+followed by rolling Flow BC continuation, reported as mean and 95% stratified bootstrap interval across 48 roots over 3 training seeds.
+Bold marks the critic gain whose 95% interval lies above zero.
+Domain
+Execution
+Est. max gain
+ABI critic
+TD-JEPA’s critic
+One-step FB’s critic
+walker
+whole
+1.87 [1.03, 2.81]
+1.63 [0.85, 2.48]
+0.60 [−0.16, 1.43]
+0.00 [−0.50, 0.55]
+first
+−0.02 [−0.56, 0.56]
+0.23 [−0.19, 0.65]
+0.04 [−0.45, 0.60]
+−0.01 [−0.55, 0.52]
+antmaze-mn (×10−3)
+whole
+1.2 [−2.2, 5.4]
+3.6 [−1.9, 13.5]
+−1.5 [−3.4, −0.0]
+5.0 [−1.3, 15.2]
+first
+−1.4 [−2.3, −0.6]
+0.6 [−1.7, 4.3]
+−0.3 [−2.0, 1.9]
+0.5 [−1.5, 3.5]
+scene
+whole
+−0.48 [−7.54, 7.13]
+0.86 [−5.19, 7.52]
+3.60 [−3.10, 10.47]
+−8.26 [−14.96, −1.85]
+first
+4.15 [−1.26, 9.83]
+0.14 [−6.09, 6.87]
+3.59 [−2.73, 10.45]
+−0.57 [−5.53, 4.28]
+L.7. Guiding actors trained by other methods
+Without retraining or hyperparameter reselection, the frozen ABI critic of Tab. 1 guides the single-step actors of reproduced
+TD-JEPA from Sec. L.5 and one-step FB from Sec. L.10 at test time in Tab. 3. At every step, 16 action candidates are drawn:
+the actor’s deterministic mode plus 15 stochastic samples (from TD-JEPA’s actor distribution or Gaussian noise of scale 0.2
+around one-step FB’s mode). Each candidate ai is completed into K=4 8-step chunks via shared-noise Flow BC inpainting
+as formalized in Sec. D.4 (with K fixed on development episodes from score rank stability), scored by bJ, and executed for
+one step (Hexec=1).
+In Tab. 13, guiding reproduced TD-JEPA actors on both the primary test split (40000, . . . , 40019) and fresh initial states
+(80000, . . . , 80019) beats both the unguided actor and a random candidate pick on every seed on OGBench (exceeding the
+38.0% reported by Bagatella et al. [6]) and beats the random control on every seed in both DMC blocks, with pooled paired
+gains of +9.8 [7.3, 12.3] on DMC and +8.6 [7.4, 9.8] points on OGBench over the unguided actor (+16.1 [13.4, 18.8]
+and +7.6 [6.4, 8.8] over random selection, 95% bootstrap intervals). Similarly, guiding one-step FB actors on the test split
+outperforms the unguided actor and random selection in Tab. 3, as well as one-step FB’s own critic, on every seed in both
+suites, selecting a non-mode sample on 88–100% of steps.
+33
+
+
+Table 13. The frozen ABI critic improves reproduced TD-JEPA actors over both unguided execution and random candidate se-
+lection across both evaluation blocks. Rolling single-step execution (N=16 actor proposals scored via K=4 shared-noise Flow BC
+completions) across 3 training seeds on the primary test split (40000, . . . , 40019) and fresh initial states (80000, . . . , 80019). Unguided
+rows rerun each actor in this evaluation and match the separate actor evaluation of Tab. 15 on DMC, whereas AntMaze, scene, and puzzle
+rollouts differ between the two runs (OGBench 30.3% here and 32.0% there).
+ABI −unguided
+ABI −random
+Suite
+Block
+Unguided
+Random
+ABI
+Mean
+Per seed
+Mean
+Per seed
+DMC
+test
+638.9
+630.8
+646.8
++7.9
++14.3, +12.8, −3.2
++16.0
++13.7, +24.2, +10.2
+new
+636.2
+631.6
+647.8
++11.6
++16.6, +15.9, +2.5
++16.2
++17.6, +20.3, +10.7
+OGBench
+test
+30.3
+31.7
+39.7
++9.4
++8.8, +10.6, +8.9
++8.0
++6.6, +9.2, +8.2
+new
+31.3
+31.9
+39.1
++7.8
++6.9, +9.6, +6.9
++7.2
++7.9, +10.2, +3.4
+L.8. Training chunk lengths and single-step critics
+Training one shared multi-horizon predictor across H = {4, 8, 16, 32} (queried at H=8) outperforms fixed H=8 training
+across all three guidance modes on DMC and substantially raises long-horizon maze navigation success on antmaze-mn
+and antmaze-ms in Tab. 18. Single-step training with Hscore=Hexec=1, where the tail term of Proposition D.1 vanishes,
+already lifts DMC Flow BC from 58.4 ± 3.5 to 497.9 ± 9.2 with bJψ and to 553.3 ± 2.5 with bJD when scoring the first action
+of 16 Flow BC proposals on the test split. Multi-horizon chunk training reaches 572.5 in Tab. 2 and outperforms H=1
+training on every seed in the DMC suite mean.
+L.9. Proposer capacity: 2-layer versus 4-layer Flow BC
+To evaluate zero-retraining critic reuse across proposer capacities, we pair the identical frozen ABI critics and guidance
+settings with the 2-layer (2 × 256) and 4-layer (4 × 512) Flow BC proposers of Sec. L.3. At Hexec=8 in Tab. 14, upgrading
+to 4-layer Flow BC substantially raises multi-modal OGBench success, most notably on scene and cube-single, and
+independent confirmation on held-out training seeds (4271, 5381, 6491) and fresh states (70000, . . . , 70019) shows 4-layer
+Flow BC winning on every seed under both BFN16 and QGF+BFN4, whereas on exploratory DMC data 2-layer Flow BC
+already matches 4-layer Flow BC under BFN16 and achieves higher QGF+BFN4 return. A paired rolling-execution run
+(Hexec=1, BFN16) on OGBench confirms the gain on every seed: ABI-guided success rises from 32.3 ± 1.1% with 2-layer
+Flow BC (unguided 1.4 ± 0.2%) to 38.6 ± 0.6% with 4-layer Flow BC in Tab. 1, and in the paired run 4-layer Flow BC is
+higher on every seed.
+Table 14. Without retraining the critic, upgrading from 2-layer to 4-layer Flow BC raises OGBench success across primary and
+held-out seeds. Whole-chunk execution (Hexec=8) suite means and paired differences (4-layer minus 2-layer, with 95% Student-t intervals
+and per-seed differences) on the primary test split and on held-out training seeds and initial states. Both columns come from one paired
+rerun, whose 2-layer OGBench BFN16 mean of 24.7 differs by 0.1 from Tab. 11.
+Suite
+Mode
+2-layer
+4-layer
+Difference
+Per seed
+DMC
+BFN16
+541.9
+541.0
+−0.9 [−22.8, +21.0]
+−2.9, +8.8, −8.5
+QGF+BFN4
+644.3
+615.5
+−28.8 [−42.5, −15.2]
+−29.2, −23.2, −34.1
+OGBench
+BFN16
+24.7
+29.2
++4.6 [−1.9, +11.0]
++3.8, +7.4, +2.4
+QGF+BFN4
+18.3
+25.5
++7.2 [+0.7, +13.7]
++9.2, +8.1, +4.2
+OGBench,
+BFN16
+23.7
+31.0
++7.3 [+5.2, +9.4]
++6.6, +7.2, +8.2
+new seeds
+QGF+BFN4
+17.7
+25.6
++7.9 [+5.7, +10.1]
++8.0, +7.0, +8.8
+L.10. Baseline reproduction
+One-step FB [61] in Tab. 1 executes its own trained actor across all 3 seeds and all 13 datasets: walker, cheetah, and
+quadruped use the final checkpoints (106 updates at batch 1024) from the authors’ unmodified training pipeline, while
+pointmass and OGBench run the same JAX agent code and README hyperparameters (106 updates at batch 1024, using
+the nearest listed domain settings where unlisted) through our data loader. Reproduced TD-JEPA follows the official-code
+training protocol detailed in Sec. L.5.
+34
+
+
+L.11. Pretraining sample scaling and convergence
+To evaluate downstream control as a function of reward-free pretraining samples (updates × batch), Fig. 8 and Tab. 15
+evaluate intermediate checkpoints across all 13 state datasets and 3 seeds (3917, 3502, 8948) on the primary test split
+(40000, . . . , 40019) with no snapshot selection. For ABI, sample counts sum backbone pretraining (62.5k × 2048 = 128.0M
+at full budget) plus matching-fraction density-head training on OGBench (256.0M total), evaluated from one independent
+cosine-schedule run matching Tab. 1 at full budget (572.5 vs. 572.5 on DMC and 38.4% vs. 38.6% on OGBench). Repro-
+duced TD-JEPA (3072.0M full budget on DMC, 256.0M on OGBench) and one-step FB (1024.0M on DMC) execute their
+own trained actors at constant learning rates.
+As visualized in Fig. 8(a) and detailed in Tab. 15, ABI pretrains with 24× fewer samples than reproduced TD-JEPA’s
+full DMC budget (128.0M vs. 3072.0M), outperforms reproduced TD-JEPA at matched 128.0M samples on every seed, and
+crosses 80% of TD-JEPA’s full-budget DMC return (dotted line) with 12× fewer samples (32.0M vs. 384.0M). Even one-step
+FB’s highest intermediate DMC checkpoint (329.2 at 409.6M samples) remains well below ABI at 16.0M samples (451.3)
+before degrading later in actor-coupled training. On OGBench in Fig. 8(b), ABI at 256.0M total samples outperforms both
+reproduced TD-JEPA and one-step FB at matched sample budgets on every seed and crosses 80% of TD-JEPA’s full-budget
+success at half the samples (64.0M vs. 128.0M).
+16
+32
+64
+128
+384
+1024
+3072
+Pretraining samples (×106, log scale)
+200
+350
+500
+650
+DMC episode return (Hexec =1)
+80% TD-JEPA (511)
+24× fewer samples (128M vs. 3.1B)
+655.2
+638.9
+(a) DMC (4 domains, 20 tasks)
+32
+64
+128
+192
+256
+Total pretraining samples (×106, backbone + density)
+10
+20
+30
+40
+OGBench success rate (%, Hexec =1)
+2× fewer samples
+to 80% TD-JEPA
+38.4%
+32.0%
+10.0%
+(b) OGBench (9 datasets, 45 tasks)
+ABI (ours: QGF+BFN4 on DMC, BFN16 on OGBench)
+ABI (BFN16 on DMC)
+Reproduced TD-JEPA (actor)
+One-step FB (actor)
+Figure 8. Eliminating joint actor training yields faster and monotonic sample scaling on both DMC and OGBench. Downstream
+rolling test performance (Hexec=1, mean ± 1 s.e. across 3 training seeds) versus total reward-free pretraining samples (updates × batch),
+plotting the checkpoint evaluations of Tab. 15. Dotted horizontal lines mark 80% of reproduced TD-JEPA’s full-budget score on each suite.
+35
+
+
+Table 15. ABI reaches 80% of reproduced TD-JEPA’s full-budget score with 12× fewer pretraining samples on DMC and 2×
+fewer on OGBench under BFN16. Pretraining sample scaling (updates × batch, ×106, summing backbone and OGBench density heads
+for ABI) across all 13 state benchmarks on the test split (Hexec=1, reusing full-budget per-task α for DMC QGF+BFN4), reported as
+mean ± s.e. across 3 training seeds. Bold marks ABI’s full budget and matched-sample baseline rows.
+Suite
+Method
+Samples (M)
+Updates
+Suite score
+Per seed (3917, 3502, 8948)
+DMC
+ABI (BFN16, Hexec=1)
+16.0
+7,813
+451.3 ± 9.1
+469.2, 445.0, 439.7
+(return)
+32.0
+15,625
+523.5 ± 5.9
+535.1, 516.0, 519.3
+64.0
+31,250
+558.8 ± 1.9
+556.0, 558.0, 562.5
+128.0
+62,500
+572.5 ± 0.3
+572.5, 573.0, 572.1
+ABI (QGF+BFN4, Hexec=1)
+16.0
+7,813
+531.6 ± 7.5
+546.6, 523.2, 525.0
+32.0
+15,625
+591.0 ± 3.3
+596.8, 585.3, 590.9
+64.0
+31,250
+643.7 ± 1.7
+647.1, 642.3, 641.7
+128.0
+62,500
+655.2 ± 4.2
+662.8, 648.5, 654.4
+TD-JEPA (reproduced, actor)
+128.0
+125,000
+480.1 ± 15.8
+498.9, 448.7, 492.7
+384.0
+375,000
+557.8 ± 15.7
+527.9, 580.9, 564.6
+768.0
+750,000
+567.8 ± 2.1
+565.4, 572.0, 566.0
+3072.0
+3,000,000
+638.9 ± 9.3
+648.9, 620.4, 647.4
+One-step FB (actor)
+102.4
+100,000
+236.3 ± 13.9
+214.1, 232.9, 261.9
+204.8
+200,000
+302.6 ± 1.8
+305.2, 303.4, 299.2
+409.6
+400,000
+329.2 ± 6.8
+340.3, 330.6, 316.7
+819.2
+800,000
+257.7 ± 14.7
+239.4, 246.7, 286.8
+1024.0
+1,000,000
+216.1 ± 17.9
+181.1, 227.3, 239.8
+OGBench
+ABI (BFN16, Hexec=1)
+32.0
+7,813
+24.7 ± 0.8
+23.2, 25.2, 25.8
+(success, %)
+64.0
+15,625
+28.7 ± 0.2
+28.2, 28.9, 29.0
+128.0
+31,250
+33.5 ± 1.3
+30.9, 34.3, 35.3
+192.0
+46,875
+38.0 ± 0.7
+37.3, 37.3, 39.3
+256.0
+62,500
+38.4 ± 0.5
+38.8, 37.4, 38.9
+TD-JEPA (reproduced, actor)
+64.0
+250,000
+22.2 ± 0.8
+21.0, 21.8, 23.8
+128.0
+500,000
+28.5 ± 0.8
+28.3, 27.2, 29.9
+256.0
+1,000,000
+32.0 ± 1.9
+32.7, 28.3, 34.9
+One-step FB (actor)
+128.0
+125,000
+7.8 ± 1.0
+7.0, 6.6, 9.9
+256.0
+250,000
+10.0 ± 1.1
+7.9, 10.3, 11.7
+Table 16. Under rolling execution (Hexec=1), ABI with BFN16 alone outperforms the one-step FB actor on 12 of 13 state datasets
+and ties on cube-double. Per-dataset mean ± s.e. across 3 training seeds on the test split of Tab. 1 (2-layer Flow BC on DMC and
+4-layer Flow BC on OGBench, with suite-average s.e. across the 3 per-seed suite means).
+One-step FB
+Unguided
++ ABI critic (ours)
+Dataset
+Actor
+Flow BC
+BFN16
+QGF
+QGF+BFN4
+walker
+128.9 ± 78.8
+158.2 ± 0.3
+628.8 ± 1.4
+717.6 ± 26.4
+781.3 ± 17.6
+cheetah
+364.2 ± 49.2
+103.5 ± 1.7
+566.0 ± 3.8
+671.5 ± 11.9
+670.7 ± 15.6
+quadruped
+313.6 ± 57.9
+50.6 ± 2.9
+690.5 ± 7.3
+728.6 ± 4.2
+742.4 ± 9.6
+pointmass
+57.7 ± 10.8
+−78.6 ± 10.4
+404.8 ± 5.5
+400.5 ± 6.5
+426.5 ± 1.3
+DMC (avg)
+216.1 ± 17.9
+58.4 ± 3.5
+572.5 ± 0.3
+629.5 ± 2.8
+655.2 ± 4.2
+antmaze-mn
+47.0 ± 2.0
+5.0 ± 1.5
+72.7 ± 3.0
+65.7 ± 4.1
+68.7 ± 2.4
+antmaze-ln
+19.0 ± 2.1
+2.3 ± 0.9
+40.3 ± 3.2
+0.7 ± 0.7
+33.0 ± 3.0
+antmaze-ms
+31.0 ± 4.0
+0.3 ± 0.3
+72.7 ± 3.0
+45.3 ± 3.2
+67.3 ± 2.9
+antmaze-ls
+4.7 ± 2.0
+0.0 ± 0.0
+9.0 ± 2.6
+0.0 ± 0.0
+5.7 ± 2.2
+antmaze-me
+5.0 ± 2.1
+0.3 ± 0.3
+46.3 ± 1.2
+33.0 ± 1.5
+38.3 ± 3.4
+cube-single
+4.0 ± 2.0
+11.0 ± 1.2
+77.3 ± 2.3
+49.0 ± 2.5
+56.3 ± 3.5
+cube-double
+0.0 ± 0.0
+0.0 ± 0.0
+0.0 ± 0.0
+0.0 ± 0.0
+0.0 ± 0.0
+scene
+8.7 ± 2.0
+7.0 ± 2.0
+16.3 ± 2.0
+6.3 ± 1.8
+5.0 ± 1.5
+puzzle-3x3
+8.0 ± 3.6
+0.7 ± 0.3
+13.0 ± 3.1
+9.3 ± 2.9
+10.3 ± 4.1
+OGBench (avg)
+14.1 ± 0.8
+3.0 ± 0.4
+38.6 ± 0.6
+23.3 ± 0.3
+31.6 ± 0.9
+L.12. Full per-dataset benchmark and ablation results
+Table 16 reports per-dataset standard errors for the rolling-execution (Hexec=1) methods of Tab. 1, and Tab. 17 reports the
+corresponding open-loop whole-chunk (Hexec=8) results for Flow BC and ABI (using 2-layer Flow BC on DMC and 4-layer
+Flow BC on OGBench).
+36
+
+
+Table 17. Under open-loop whole-chunk execution (Hexec=8), all three ABI guidance modes substantially improve over unguided
+Flow BC on both suites. Per-dataset mean ± s.e. across 3 training seeds on the test split of Tab. 1, propagating per-dataset s.e. to suite
+means as specified in Sec. L.1.
+Unguided
++ ABI critic (ours)
+Dataset
+Flow BC
+BFN16
+QGF
+QGF+BFN4
+walker
+164.7 ± 0.5
+506.5 ± 4.6
+682.7 ± 26.1
+728.6 ± 22.1
+cheetah
+107.7 ± 3.0
+574.3 ± 4.5
+662.4 ± 7.5
+671.9 ± 6.6
+quadruped
+55.3 ± 4.0
+672.8 ± 2.9
+702.1 ± 10.5
+730.1 ± 3.0
+pointmass
+−74.4 ± 14.0
+413.9 ± 16.6
+415.0 ± 10.1
+446.7 ± 8.5
+DMC (avg)
+63.3 ± 3.7
+541.9 ± 4.5
+615.6 ± 7.7
+644.3 ± 6.2
+antmaze-mn
+0.3 ± 0.3
+59.7 ± 1.9
+46.7 ± 1.5
+58.0 ± 1.5
+antmaze-ln
+0.0 ± 0.0
+10.0 ± 0.0
+0.0 ± 0.0
+8.7 ± 0.9
+antmaze-ms
+0.3 ± 0.3
+46.3 ± 2.4
+13.7 ± 3.2
+36.7 ± 6.1
+antmaze-ls
+0.0 ± 0.0
+0.7 ± 0.3
+0.0 ± 0.0
+0.3 ± 0.3
+antmaze-me
+0.0 ± 0.0
+37.7 ± 4.9
+30.7 ± 3.0
+32.3 ± 2.7
+cube-single
+8.0 ± 1.5
+80.7 ± 0.9
+87.3 ± 1.7
+72.3 ± 2.9
+cube-double
+1.0 ± 0.6
+0.0 ± 0.0
+1.0 ± 0.6
+0.3 ± 0.3
+scene
+6.7 ± 1.8
+14.7 ± 0.7
+6.7 ± 1.5
+5.7 ± 1.2
+puzzle-3x3
+2.3 ± 1.5
+13.3 ± 2.7
+13.7 ± 0.7
+15.0 ± 3.2
+OGBench (avg)
+2.1 ± 0.3
+29.2 ± 0.7
+22.2 ± 0.6
+25.5 ± 0.9
+Table 18 reports the ABI component ablation matrix across all 13 state datasets at Hexec=8 using the shared 2-layer
+Flow BC proposer on both suites: Default combines 16-step state history, multi-horizon H = {4, 8, 16, 32} successor boot-
+strapping, and the density readout bJD, ψ readout switches to linear bJψ, No history uses single-state inputs, Within-chunk
+target removes backbone bootstrapping while retaining density-head bootstrapping, Both combines single-state inputs with
+the within-chunk target, and 8-step chunks only trains solely at H=8.
+37
+
+
+Table 18. Across controlled 2-layer Flow BC ablations (Hexec=8), the feature-moment readout bJψ raises DMC return across all
+modes while the within-chunk target with bJD raises OGBench success across all modes. Per-dataset mean ± s.e. across 3 training
+seeds on the test split. Underlined entries mark the suite configuration of Sec. 4.1, QGF+BFN4◦uses four guided draws, and “–” marks
+combinations not run.
+Selection (BFN16)
+Dataset
+Default
+ψ readout
+No history
+Within-chunk
+target
+Both
+8-step chunks only
+walker
+509.5 ± 5.6
+506.5 ± 4.6
+523.1 ± 3.3
+515.4 ± 1.8
+526.7 ± 3.3
+516.7 ± 4.9
+cheetah
+529.6 ± 20.0
+574.3 ± 4.5
+457.8 ± 9.6
+499.2 ± 20.5
+504.5 ± 5.6
+513.7 ± 11.8
+quadruped
+590.1 ± 9.4
+672.8 ± 2.9
+460.4 ± 23.7
+644.3 ± 2.4
+614.1 ± 5.6
+480.8 ± 39.1
+pointmass
+434.2 ± 16.8
+413.9 ± 16.6
+469.9 ± 14.8
+456.3 ± 28.7
+473.1 ± 20.7
+391.7 ± 9.9
+DMC (avg)
+515.8 ± 7.1
+541.9 ± 4.5
+477.8 ± 7.4
+528.8 ± 8.8
+529.6 ± 5.6
+475.7 ± 10.6
+antmaze-mn
+41.0 ± 6.1
+3.0 ± 2.1
+54.3 ± 3.3
+54.0 ± 5.0
+61.7 ± 2.4
+17.7 ± 2.0
+antmaze-ln
+0.3 ± 0.3
+0.0 ± 0.0
+4.0 ± 2.0
+4.7 ± 1.5
+5.7 ± 1.2
+–
+antmaze-ms
+13.7 ± 4.8
+0.0 ± 0.0
+37.7 ± 0.9
+43.3 ± 4.4
+55.3 ± 6.5
+1.7 ± 0.3
+antmaze-ls
+1.0 ± 0.6
+0.0 ± 0.0
+3.3 ± 2.3
+1.3 ± 0.3
+3.3 ± 0.7
+–
+antmaze-me
+13.3 ± 3.0
+0.0 ± 0.0
+3.3 ± 0.3
+30.0 ± 1.5
+14.0 ± 1.5
+–
+cube-single
+61.3 ± 0.9
+66.0 ± 3.5
+65.3 ± 2.3
+71.0 ± 0.6
+63.7 ± 3.2
+54.7 ± 0.9
+cube-double
+0.0 ± 0.0
+0.0 ± 0.0
+0.3 ± 0.3
+0.3 ± 0.3
+0.0 ± 0.0
+0.0 ± 0.0
+scene
+2.3 ± 1.2
+8.3 ± 2.2
+6.0 ± 0.6
+2.7 ± 1.2
+5.3 ± 0.9
+1.7 ± 0.3
+puzzle-3x3
+11.7 ± 3.3
+16.7 ± 1.3
+17.3 ± 1.7
+16.0 ± 1.5
+15.3 ± 0.9
+8.0 ± 2.5
+OGBench (avg)
+16.1 ± 1.0
+10.4 ± 0.5
+21.3 ± 0.6
+24.8 ± 0.8
+24.9 ± 0.9
+–
+Guidance (QGF)
+walker
+627.9 ± 7.8
+682.7 ± 26.1
+665.1 ± 4.9
+622.8 ± 19.7
+638.7 ± 11.5
+623.0 ± 19.4
+cheetah
+578.4 ± 8.2
+662.4 ± 7.5
+534.2 ± 11.6
+510.4 ± 38.1
+511.8 ± 29.0
+563.1 ± 29.8
+quadruped
+662.3 ± 4.1
+702.1 ± 10.5
+644.9 ± 6.0
+682.2 ± 5.4
+678.6 ± 8.3
+667.4 ± 9.6
+pointmass
+415.4 ± 28.3
+415.0 ± 10.1
+446.5 ± 14.9
+447.4 ± 16.4
+467.2 ± 15.5
+382.7 ± 5.3
+DMC (avg)
+571.0 ± 7.7
+615.6 ± 7.7
+572.7 ± 5.1
+565.7 ± 11.6
+574.1 ± 9.0
+559.1 ± 9.3
+antmaze-mn
+11.3 ± 4.9
+0.0 ± 0.0
+25.0 ± 2.1
+32.0 ± 4.5
+45.0 ± 4.6
+0.3 ± 0.3
+antmaze-ln
+0.0 ± 0.0
+0.0 ± 0.0
+0.0 ± 0.0
+0.0 ± 0.0
+0.0 ± 0.0
+–
+antmaze-ms
+0.0 ± 0.0
+0.0 ± 0.0
+4.7 ± 3.7
+11.7 ± 2.6
+19.0 ± 0.6
+0.0 ± 0.0
+antmaze-ls
+0.0 ± 0.0
+0.0 ± 0.0
+0.0 ± 0.0
+0.0 ± 0.0
+0.0 ± 0.0
+–
+antmaze-me
+9.3 ± 1.7
+0.0 ± 0.0
+0.7 ± 0.3
+24.0 ± 3.0
+10.7 ± 2.2
+–
+cube-single
+48.3 ± 4.3
+41.0 ± 2.3
+50.7 ± 1.2
+54.3 ± 5.5
+51.0 ± 1.0
+38.3 ± 1.9
+cube-double
+0.0 ± 0.0
+0.0 ± 0.0
+0.0 ± 0.0
+0.0 ± 0.0
+0.0 ± 0.0
+0.0 ± 0.0
+scene
+0.0 ± 0.0
+3.0 ± 1.5
+0.0 ± 0.0
+1.3 ± 0.9
+2.7 ± 0.7
+0.0 ± 0.0
+puzzle-3x3
+3.0 ± 1.5
+6.0 ± 2.1
+5.0 ± 2.3
+11.7 ± 1.9
+10.3 ± 1.2
+2.0 ± 1.5
+OGBench (avg)
+8.0 ± 0.8
+5.6 ± 0.4
+9.6 ± 0.6
+15.0 ± 0.9
+15.4 ± 0.6
+–
+Guided selection (QGF+BFN4◦)
+walker
+695.9 ± 4.6
+724.2 ± 26.6
+721.1 ± 8.3
+685.5 ± 7.1
+697.7 ± 18.3
+675.8 ± 9.9
+cheetah
+569.6 ± 10.1
+671.8 ± 7.1
+531.0 ± 10.8
+516.1 ± 37.3
+532.9 ± 10.3
+554.9 ± 27.4
+quadruped
+652.1 ± 7.3
+730.4 ± 3.2
+655.6 ± 8.3
+684.9 ± 2.5
+687.1 ± 3.1
+658.7 ± 11.7
+pointmass
+434.2 ± 25.2
+432.6 ± 9.4
+489.6 ± 21.2
+467.1 ± 17.5
+496.8 ± 13.3
+398.7 ± 16.9
+DMC (avg)
+587.9 ± 7.1
+639.8 ± 7.3
+599.3 ± 6.6
+588.4 ± 10.5
+603.6 ± 6.3
+572.0 ± 8.9
+antmaze-mn
+30.7 ± 1.2
+0.7 ± 0.7
+49.0 ± 2.6
+48.3 ± 4.1
+55.7 ± 3.0
+5.7 ± 0.3
+antmaze-ln
+0.0 ± 0.0
+0.0 ± 0.0
+2.3 ± 0.7
+4.3 ± 1.2
+2.0 ± 0.6
+–
+antmaze-ms
+5.7 ± 0.9
+0.3 ± 0.3
+31.0 ± 0.6
+33.3 ± 2.2
+41.3 ± 4.1
+1.0 ± 1.0
+antmaze-ls
+0.0 ± 0.0
+0.0 ± 0.0
+0.0 ± 0.0
+0.3 ± 0.3
+4.3 ± 0.9
+–
+antmaze-me
+7.0 ± 2.6
+0.0 ± 0.0
+1.7 ± 1.2
+21.7 ± 2.3
+13.0 ± 2.9
+–
+cube-single
+45.7 ± 5.9
+40.0 ± 2.5
+50.7 ± 3.4
+44.3 ± 3.4
+39.7 ± 4.2
+40.3 ± 4.6
+cube-double
+0.3 ± 0.3
+0.7 ± 0.3
+0.3 ± 0.3
+0.0 ± 0.0
+0.0 ± 0.0
+0.3 ± 0.3
+scene
+0.7 ± 0.3
+7.3 ± 1.2
+3.7 ± 0.9
+1.0 ± 1.0
+1.0 ± 1.0
+2.0 ± 0.6
+puzzle-3x3
+4.7 ± 2.6
+11.0 ± 3.5
+11.3 ± 1.5
+12.7 ± 3.8
+13.7 ± 2.0
+5.7 ± 1.2
+OGBench (avg)
+10.5 ± 0.8
+6.7 ± 0.5
+16.7 ± 0.5
+18.4 ± 0.8
+19.0 ± 0.8
+–
+L.13. Density readouts on frozen baseline representations
+To isolate multi-chunk representation learning from the task readout on OGBench, we train the categorical Bellman density
+readout of [2] on the frozen 1M-update representations of reproduced TD-JEPA from Sec. L.5 and one-step FB from Sec. L.10
+across all nine state OGBench datasets and all three training seeds. Every density head uses the identical architecture,
+optimizer, schedule, batch size, 62.5k-update budget, 2048-state negative support, episode split, and reference-transition
+set of Sec. L.2 with γ=0.99 and one-step recorded continuations matching the single-action interface of both baselines.
+For reproduced TD-JEPA, the two forward heads read the concatenation of ϕ(s) and both task-free state–action predictor
+38
+
+
+embeddings while the backward head reads ψ(s′). For one-step FB, the two forward heads read the concatenation of its two
+forward representations F(s, a) while the backward head reads B(s′, a′) at the recorded departing action a′. All backbone
+inputs are standardized with training statistics while the backbones remain frozen. At test time, every critic ranks 16 candidate
+chunks from the shared noise stream via BFN16 with no tuning parameter on the test episodes of Tab. 1, where the baseline
+critics score each chunk by its first action and ABI scores the 8-step chunk.
+Figure 9 and Tab. 19 compare native linear task inference against the shared density readout across execution modes and
+proposer capacities. In Fig. 9(a), under rolling execution (Hexec=1) with 4-layer Flow BC, both the default cross-chunk
+ABI representation and the within-chunk target representation outperform frozen reproduced TD-JEPA and one-step FB
+representations under the identical density readout, with the largest per-dataset margins on antmaze-me, antmaze-ln,
+antmaze-mn, and cube-single. In Fig. 9(b), replacing native linear task inference (open diamonds) with the density
+readout (bars) raises reproduced TD-JEPA on every training seed and raises one-step FB on average at Hexec=1, yet both
+ABI representations still lead on every seed in the 9-dataset suite mean. Under whole-chunk execution (Hexec=8), single-
+action baseline representations paired with the density readout do not improve over native linear task inference, whereas both
+chunk-conditioned ABI representations lead both baselines on every training seed with either 4-layer or 2-layer Flow BC.
+Table 19. Under the identical density readout, ABI representations outperform frozen reproduced TD-JEPA and one-step FB
+representations across all tested execution modes and proposer capacities. OGBench success rate (%) under BFN16 on the test split
+of Tab. 1 across 3 training seeds (dataset means and 9-dataset suite means ± s.e. across per-seed suite means). Linear: native baseline task
+inference from Sec. L.1. Density: categorical density heads [2] trained for 62.5k updates on each frozen representation. Bold marks each
+row’s highest entry, and “–” marks combinations not rerun.
+One-step FB
+Reproduced TD-JEPA
+ABI (density)
+Dataset
+Unguided
+linear
+density
+linear
+density
+default
+within-chunk
+4-layer Flow BC, rolling execution (Hexec=1)
+antmaze-mn
+5.0
+21.3
+34.3
+27.3
+52.7
+69.7
+72.7
+antmaze-ln
+2.3
+4.3
+3.3
+4.7
+13.0
+31.3
+40.3
+antmaze-ms
+0.3
+30.7
+43.7
+26.7
+55.0
+54.0
+72.7
+antmaze-ls
+0.0
+0.0
+1.3
+15.0
+13.3
+11.0
+9.0
+antmaze-me
+0.3
+0.0
+0.0
+7.3
+0.0
+30.7
+46.3
+cube-single
+11.0
+7.3
+19.0
+16.7
+61.0
+69.7
+77.3
+cube-double
+0.0
+0.0
+0.7
+0.0
+0.0
+0.0
+0.0
+scene
+7.0
+21.3
+17.3
+32.7
+22.0
+16.7
+16.3
+puzzle-3x3
+0.7
+30.0
+17.7
+20.3
+12.3
+14.7
+13.0
+OGBench (avg)
+3.0 ± 0.4
+12.8 ± 0.9
+15.3 ± 0.9
+16.7 ± 0.3
+25.5 ± 1.7
+33.1 ± 1.5
+38.6 ± 0.6
+Per seed (3917, 3502, 8948)
+2.6, 3.7, 2.7
+13.2, 14.0, 11.1
+14.8, 14.0, 17.0
+17.1, 17.0, 16.1
+25.1, 22.7, 28.7
+35.6, 33.3, 30.3
+37.6, 38.7, 39.7
+4-layer Flow BC, whole-chunk execution (Hexec=8)
+OGBench (avg)
+2.1 ± 0.5
+7.6 ± 0.4
+7.2 ± 0.1
+11.7 ± 0.1
+8.3 ± 0.5
+22.9 ± 1.1
+29.2 ± 1.0
+Per seed (3917, 3502, 8948)
+1.9, 3.0, 1.3
+7.3, 8.4, 7.0
+7.3, 7.3, 7.0
+11.9, 11.7, 11.4
+9.0, 8.6, 7.2
+24.6, 23.3, 20.7
+29.2, 31.0, 27.4
+2-layer Flow BC, whole-chunk execution (Hexec=8)
+OGBench (avg)
+–
+–
+5.4 ± 0.6
+7.3 ± 0.6
+4.6 ± 0.2
+16.1 ± 0.9
+24.8 ± 0.9
+Per seed (3917, 3502, 8948)
+–
+–
+6.4, 4.4, 5.4
+8.2, 7.4, 6.2
+4.6, 4.3, 4.9
+16.4, 17.4, 14.3
+26.1, 23.1, 25.2
+39
+
+
+antmaze-mn
+antmaze-ln
+antmaze-ms
+antmaze-ls
+antmaze-me
+cube-single
+cube-double
+scene
+puzzle-3x3
+0
+20
+40
+60
+80
+Success rate (%, BFN16)
+(a) Per-dataset OGBench under shared density readout (Hexec =1)
+4-layer BC
+(Hexec =1)
+4-layer BC
+(Hexec =8)
+2-layer BC
+(Hexec =8)
+0
+10
+20
+30
+40
+9-dataset mean (%)
+25.5
+33.1
+38.6
+22.9
+29.2
+16.1
+24.8
+(b) Suite means across proposers & horizons
+One-step FB + density
+Reproduced TD-JEPA + density
+ABI (default) + density
+ABI (within-chunk) + density
+Baseline w/ native linear readout
+Figure 9. Under the identical categorical Bellman density readout, frozen ABI representations outperform reproduced TD-JEPA
+and one-step FB representations on the nine-dataset mean across proposers and execution horizons. OGBench test-split success
+rate (%, BFN16, mean ± 1 s.e. across 3 training seeds) from Tab. 19. (a) Per-dataset comparison at Hexec=1 with 4-layer Flow BC. (b)
+Nine-dataset suite means across proposer capacities and execution horizons, with open diamonds marking native linear task inference on
+the same frozen baseline backbones.
+L.14. Multi-task closed-loop rollout progressions
+Complementing the three representative rollouts in Fig. 2, Fig. 10 visualizes step-by-step closed-loop trajectories from iden-
+tical initial states across eight distinct locomotion, navigation, and manipulation tasks on seed-3917 development episodes
+under whole-chunk selection (BFN16, Hexec=8, shared proposal noise streams). On dense-reward DMC (Tab. 17), guiding
+the 2-layer Flow BC proposer with bJψ sustains coordinated high-speed running and dynamic jumping gaits on quadruped,
+whereas unguided Flow BC loses balance and flips over. On sparse-goal antmaze-mn, bJD guides Flow BC across four
+rooms from southwest to northeast (task 1) and around an interior wall from southeast to southwest (task 5), whereas un-
+guided Flow BC stalls in local pockets until the 1,000-step horizon. Across OGBench manipulation with the 4-layer Flow
+BC proposer of Sec. L.9, ABI completes horizontal and diagonal pick-and-place on cube-single, sequentially opens both
+the drawer and the window on scene, and toggles the 3 × 3 button grid to its target pattern in 47 steps on puzzle-3x3,
+whereas unguided Flow BC fails to reach the goal configuration on every task.
+40
+
+
+Closed-loop rollouts across 8 locomotion, navigation & manipulation tasks
++ Frozen ABI critic (ours, best-of-16 rollout)
+Unguided Flow BC
+quadruped (run)
+DMC running gait
+t = 0
+t = 246
+t = 492
+t = 738
+Ret 491 (t = 984)
+Ret 157 (t = 984)
+quadruped (jump)
+DMC dynamic jumping
+t = 0
+t = 164
+t = 328
+t = 492
+Ret 820 (t = 656)
+Ret 235 (t = 656)
+antmaze-mn (task 1)
+4-room SW to NE goal
+t = 0
+t = 156
+t = 312
+t = 468
+Goal (t = 621)
+Fail (t = 1000)
+antmaze-mn (task 5)
+4-room SE to SW detour
+t = 0
+t = 84
+t = 168
+t = 252
+Goal (t = 348)
+Fail (t = 1000)
+cube-single (task 1)
+Horizontal pick & place
+t = 0
+t = 16
+t = 32
+t = 47
+Success (t = 63)
+Fail (t = 200)
+cube-single (task 4)
+Diagonal pick & place
+t = 0
+t = 16
+t = 33
+t = 50
+Success (t = 66)
+Fail (t = 200)
+scene (task 1)
+Open drawer & window
+t = 0
+t = 24
+t = 48
+t = 72
+Success (t = 96)
+Fail (t = 750)
+puzzle-3x3 (task 1)
+3x3 button pattern
+t = 0
+t = 12
+t = 24
+t = 35
+Success (t = 47)
+Fail (t = 500)
+Figure 10. Across eight locomotion, navigation, and manipulation tasks, frozen ABI critic selection guides Flow BC to completion
+from the same initial states where unguided Flow BC fails. Development-episode closed-loop rollouts (seed 3917, BFN16, Hexec=8,
+shared proposal noise) showing five frames from t=0 to task completion at the printed time steps under ABI guidance (left five columns,
+green trails on antmaze-mn) alongside the terminal state of unguided Flow BC from the identical reset state (right column, gray trails on
+antmaze-mn), extending Fig. 2.
+L.15. OGBench data and evaluation tasks
+Offline OGBench trajectories are task-agnostic, and many are short or noisy, so a guided proposer must compose recorded
+behaviors to solve the evaluation tasks of Sec. L.1, which no dataset demonstrates. In Fig. 11, the AntMaze datasets contain
+1,000-step random-goal navigate, 200-step stitch, and noisy 500-step explore trajectories, drawn with the evalua-
+tion starts and goals, while play episodes record 1,000-step undirected object interaction. Reaching the 20 single-stage and
+multi-stage goal configurations from the start states in Fig. 12 likewise requires assembling manipulation play into directed
+behavior.
+M. Limitations and scope
+This section expands the limitations discussed in Sec. 5, complementing the metric comparison in Sec. J.
+Offline support and boundary exits. Offline trajectories constrain the critic on covered state–chunk pairs, whereas Propo-
+sition E.1 shows that off-support action preferences and gradients are not identified without local smoothness or broader
+action coverage. ABI therefore anchors test-time selection and subspace gradient steps to the proposer’s distribution, and
+Lemma F.1 bounds value error inside a residual-controlled region by its in-region residual and a discounted exit factor.
+Single-step policy improvement versus Q⋆iteration.
+Because ABI evaluates fixed continuation β rather than iterating
+41
+
+
+OGBench offline training data: reward-free and task-agnostic
+t = 0
+t = 333
+t = 667
+t = 1000
+t = 0
+t = 333
+t = 667
+t = 1000
+t = 0
+t = 333
+t = 667
+t = 1000
+t = 0
+t = 333
+t = 667
+t = 1000
+(a) AntMaze datasets with the five evaluation tasks of each maze
+(b) Manipulation play: four frames of one recorded 1,000-step episode per dataset
+dataset trajectories
+goal k
+start
+antmaze-mn
+navigate, 1,000 steps
+antmaze-ms
+stitch, 200 steps
+antmaze-me
+explore, 500 noisy steps
+antmaze-ln
+navigate, 1,000 steps
+antmaze-ls
+stitch, 200 steps
+cube-single
+cube-double
+scene
+puzzle-3x3
+Figure 11. OGBench offline training datasets cover multi-room navigation fragments and task-agnostic manipulation play. (a) The
+five AntMaze datasets with eight trajectories sampled from each, alongside the start (circle) and goal (star) of the five evaluation tasks of
+each maze. (b) Four frames of one recorded 1,000-step episode of each manipulation play dataset, rendered from stored simulator states.
+OGBench manipulation evaluation tasks: start state and goal configuration
+cube-single
+cube-double
+scene
+puzzle-3x3
+start
+goal
+task 1
+horizontal
+task 2
+vertical 1
+task 3
+vertical 2
+task 4
+diagonal 1
+task 5
+diagonal 2
+start
+goal
+task 1
+single pick-place
+task 2
+double pick-place 1
+task 3
+double pick-place 2
+task 4
+swap
+task 5
+stack
+start
+goal
+task 1
+open
+task 2
+unlock and lock
+task 3
+rearrange medium
+task 4
+put in drawer
+task 5
+rearrange hard
+start
+goal
+task 1
+task 2
+task 3
+task 4
+task 5
+Figure 12. Each OGBench manipulation environment specifies five single-stage and multi-stage goal-reaching evaluation tasks. Start
+state (top row) and goal configuration (bottom row) of each task across cube-single, cube-double, scene, and puzzle-3x3. In
+the cube environments, the goal positions also appear as translucent cubes in the start state.
+policy improvement to Q⋆, downstream gains follow single-step improvement over the proposer under the candidate-spread
+and continuation conditions in Proposition C.1 and the rolling tail condition in Proposition D.1.
+Task composition. Each evaluation episode uses one task readout, including multi-stage OGBench tasks specified by a sin-
+gle goal. Feature-moment and fixed-support density scores compose linearly in reward space as shown in Sec. G.3, whereas
+objectives that switch or logically couple readouts within an episode would require progress-augmented state representations
+and remain future work.
+42

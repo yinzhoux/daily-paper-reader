@@ -1,0 +1,2983 @@
+1
+Grounded in Contact:
+Reducing Floating and Interpenetration Artifacts
+with Multimodal Skill-Effect Models
+Siyeon Kim1, Mohanraj Devendran Shanthi1,†, Joseph C. Liechty1,†, and Tucker Hermans1,2
+Fig. 1.
+Multimodal probabilistic skill-effect models. We encode segmented object point clouds and parameterized robot skills into latent state-action
+embeddings. A latent dynamics model Φ predicts single-step skill effects, which are decoded into distributions over SE(3) object pose changes using one of
+three multimodal probabilistic decoders: mixture density networks, state tokenization, or flow matching. These models provide stochastic predictions that can
+be sampled or composed for planning under uncertainty across distinct skills.
+Abstract—Learning to predict the effects of contact-rich ma-
+nipulation skills requires models that represent distinct outcome
+modes rather than a single expected result. Even for basic
+skills such as pushing, picking, and placing, small variations in
+contact conditions or object geometry can produce qualitatively
+different object motions under nearly identical states and actions.
+Deterministic and Gaussian models tend to average over these
+alternatives or represent them as a single broad distribution,
+obscuring distinct modes such as sliding, toppling, and rotating.
+We study probabilistic skill-effect models that learn multimodal
+distributions over object pose changes given partial point clouds
+and actions. We instantiate this abstraction with three represen-
+tative model classes: mixture density networks, state tokenization,
+and flow matching, each paired with latent dynamics for next-step
+prediction. Across diverse objects and skills, explicitly multimodal
+models predict which outcome occurs more accurately than
+deterministic and Gaussian baselines. In planning, flow matching
+†These authors contributed equally.
+1University of Utah. 2NVIDIA Research.
+This work has been submitted to the IEEE for possible publication.
+Copyright may be transferred without notice, after which this version may
+no longer be accessible.
+significantly improves task success over the deterministic baseline
+on every skill and achieves the highest success on every multi-
+step sequence. On a real robot, probabilistic models succeed
+at pick about twice as often as the deterministic baseline,
+providing evidence that probabilistic skill effects offer a practical
+abstraction for reasoning and planning under uncertainty.
+Index Terms—Uncertainty modeling, contact-rich manipula-
+tion, planning under uncertainty, latent world models, flow
+matching, robot manipulation.
+I. INTRODUCTION
+Learned manipulation models must generalize beyond their
+training data, yet contact-rich skills make this difficult: small
+changes in contact conditions, object geometry, or inertial
+properties can produce qualitatively different outcomes such as
+sliding, toppling, or rotating. Real-world deployment further
+introduces perception errors, motion execution errors [1], and
+sim-to-real mismatch [2, 3, 4], especially when models operate
+across objects from partial perceptual inputs such as images or
+point clouds. These factors do not merely broaden predictions
+arXiv:2611.29662v1  [cs.RO]  22 Nov 2026
+
+
+2
+around a single mean; they induce distinct, physically plausible
+outcome modes under nearly identical states and actions. We
+therefore argue for skill-effect models (SEMs) that explicitly
+represent multimodal robot action effects.
+Robots with reliable action-outcome uncertainty estimates
+can act more safely [5] and efficiently [6]. For example, a
+planner that anticipates multiple possible effects can avoid
+pushes likely to topple a crate rather than slide it, preventing
+unsafe states and costly recovery actions. While probabilistic
+safety filters can mitigate some planning failures [5, 6], their
+effectiveness depends on the fidelity and structure of the
+underlying action-effect model. More generally, robots that
+reason about and visualize alternative futures can solicit human
+intervention under high uncertainty [7, 8, 9] or communicate
+uncertainty to nearby humans, improving trust and trans-
+parency [9, 10, 11].
+Stochastic dynamics models have a long history in robot
+manipulation, including Gaussian process regression [12],
+Gaussian mixture models of state-space dynamics [13], and
+neural network ensembles [14]. Because these methods model
+low-level transitions or represent uncertainty indirectly, they
+do not directly support reasoning about mode probabilities
+or visualizing alternative outcomes. SEMs [15] instead ab-
+stract away low-level dynamics by predicting the outcomes
+of temporally extended skills, and prior work shows that ex-
+plicitly modeling skill-effect uncertainty with mixture density
+networks (MDNs) [16] can improve planning under uncer-
+tainty [17]. The MDN-based SEM in [17], however, assumes
+known object identities and trains separate models per object.
+In this paper, we propose learning multimodal, probabilistic
+SEMs directly from partial point clouds. We train three repre-
+sentative classes of multimodal architectures: explicit mixture
+densities, state tokenization, and flow matching. We study their
+tradeoffs for predicting and reasoning about skill outcomes
+under uncertainty; see Figure 1 and Table I. In summary, we
+make the following contributions:
+1) Object-generalizable multimodal skill-effect models —
+We learn probabilistic skill effects from partial point clouds
+across seen and unseen objects, without object-specific
+models;
+2) Comparison of multimodal representations — We com-
+pare mixture densities, state tokenization, and flow match-
+ing against deterministic and Gaussian baselines on push,
+pick, and place; and
+3) Benefits of multimodality for prediction and planning
+— We show that the multimodal heads predict which
+outcome occurs more accurately than deterministic and
+single Gaussian baselines. In planning, flow matching
+significantly improves task success over the deterministic
+baseline on every skill in simulation, and on a real robot the
+probabilistic models succeed at pick about twice as often.
+Flow matching is the most accurate of these heads and the
+MDN the fastest to plan with.
+II. RELATED WORK
+Skill-Effect Models (SEMs). Learning SEMs enables
+robots to generalize to new tasks by composing basic skill
+TABLE I
+PROPERTIES OF THE OUTPUT HEADS COMPARED IN THIS PAPER.
+Det./Gauss.
+MDN
+ST
+FM
+Multimodality
+✗
+✓
+✓
+✓
+Output space
+Continuous
+Continuous
+Discrete
+Continuous
+Physical plausibility∗
+Medium/
+Lower
+Higher
+Medium
+Higher
+Quantization-free
+✓
+✓
+✗
+✓
+Inference speed†
+Fast
+Fast
+Moderate
+Slow
+ST is state tokenization and FM is flow matching. ∗Share of predicted
+object poses that are physically valid, resting on the table without floating,
+penetrating, or tilting, aggregated over skills (Figure 4). †Time to predict
+outcomes for one planning batch of candidate actions (Appendix I).
+primitives [18]. Prior work has leveraged SEMs to learn
+preconditions and effects of skill execution for task-and-
+motion planning [19, 20, 21], and to predict geometric effects
+such as pose changes during manipulation [22, 15, 23, 24].
+These geometric SEMs are typically deterministic, limiting
+their ability to represent the distinct outcome modes that
+arise in manipulation. MDN-based SEMs [17] model outcome
+uncertainty, but assume known objects and train a separate
+model per object. We instead learn multimodal SEMs that
+generalize across objects from partial point clouds.
+Stochastic and Latent Dynamics. Stochastic dynamics
+models have long been used to represent transition uncertainty
+in robotics, including Gaussian processes [12], Gaussian mix-
+ture models [13], and ensemble-based neural dynamics mod-
+els [14]. Gaussian processes and ensembles improve uncer-
+tainty estimation but capture multimodality only indirectly, and
+these mixture models describe low-level state-space dynamics
+rather than temporally extended skill effects. Latent dynamics
+models, often called world models [25, 26, 27, 28], learn
+stochastic transitions in a learned latent space for imagination-
+based control, but do not explicitly parameterize multimodal
+distributions over temporally extended skill effects.
+Discretization and Tokenization. Another approach to
+multimodal modeling discretizes continuous spaces and learns
+categorical distributions over tokens. This strategy has driven
+recent progress in robot policy learning through action tok-
+enization, as in RT-1, RT-2, OpenVLA, and FAST [29, 30,
+31, 32]. Related state-space tokenization methods have also
+emerged in trajectory forecasting [33, 34, 35]. Inspired by
+these works, we adopt state tokenization for skill effects.
+Flow-Based and Generative Models. Flow-matching and
+diffusion models offer powerful mechanisms for representing
+multimodal distributions [36, 37]. Often paired with trans-
+former backbones [38], these models have achieved strong
+performance in robot action policies [39, 40] and world mod-
+eling [41, 42]. Flow matching in particular learns deterministic
+vector fields that transport probability mass, enabling efficient
+sampling [43]. At the skill level, Generative Skill Chain-
+ing [44] learns a diffusion model of each skill’s transitions and
+composes these models to generate long-horizon plans. How-
+ever, generative models have not been systematically compared
+with mixture-density and tokenized alternatives for predicting
+skill-effect distributions from partial object observations.
+
+
+3
+initial
+s0
+Det.
+initial pose
+start
+a1: push
+end
+grasp
+a2: pick
+lift
+ not lifted
+release
+a3: place
+final
+s3
+ off goal
+0.2
+0.4
+world y (m)
+0.4
+0.7
+failure
+Gaussian
+ not lifted
+ on its side
+0.4
+0.7
+failure
+MDN
+ lifted
+ on its side
+0.4
+0.7
+world x (m)
+failure
+ST
+ lifted
+ on its side
+0.4
+0.7
+failure
+FM
+ lifted
+ at goal
+0.4
+0.7
+success
+s0: start
+goal
+s1: after push
+s2: after pick
+s3: final
+object motion
+Fig. 2.
+Push–pick–place on the real robot with the seen potted meat can, from the same start and goal for every model, one run each. Models are the
+deterministic model (Det.), the Gaussian, the MDN, state tokenization (ST), and flow matching (FM). Each model plans the whole sequence with its own
+predicted outcomes, so the models choose different actions and reach different final poses. Left: camera views at each step. In frames where the robot occludes
+the object, it is rendered semi-transparent by blending with a frame without the robot. Right: the object’s motion from the start (circle) to the final pose. A
+run succeeds under the criterion of Eq. (16) at ϵpos = 5 cm and ϵrot = 20◦, and failure labels indicate which criterion was not met.
+III. MULTIMODAL PROBABILISTIC SKILL-EFFECT
+MODELS
+We seek to learn a probabilistic SEM that predicts the
+distribution of object motion induced by a parameterized
+manipulation skill. At time t, the model observes a pair of
+partial-view point clouds, St = {Ot, Et}, where Ot denotes
+the target-object point cloud and Et denotes the surrounding
+environment. Given this observation and an action At, the
+model predicts a distribution over the relative object pose
+change, following [23], δpt = p−1
+t
+pt+1 ∈SE(3), where pt
+and pt+1 are the world-frame object poses before and after
+executing the action. We denote the learned predictive distri-
+bution as P(δpt | zt, At), where zt is the latent representation
+of St (Section III-A). This distribution induces a prediction
+over the next world-frame object pose through pt+1 = pt δpt.
+Each action is written as At = (at, θt), where at is a
+discrete manipulation skill, such as push, pick, or place, and
+θt contains the continuous skill parameters. This formulation
+treats skills as temporally extended actions with stochastic
+effects, following prior work on SEMs [20, 23]. Rather than
+predicting a single deterministic outcome, our goal is to learn
+the full conditional distribution over possible effects, allowing
+the model to represent distinct contact-induced modes such as
+sliding, rotating, toppling, or no motion.
+Given a learned SEM, the robot can plan by selecting
+an H-step sequence of actions, one skill per step, τ
+=
+(A0, . . . , AH−1) that minimizes expected cost under the
+learned predictive dynamics:
+τ ⋆= arg min
+τ
+Eδp0:H−1∼P [c(pH, PG)]
+(1)
+subject to
+pt+1 = pt δpt,
+δpt ∼P(δpt | zt, At).
+(2)
+Here PG denotes the goal distribution, and c(·) is a task-
+dependent cost.
+In the remainder of this section, we describe the model
+architecture used to represent P(δpt | zt, At), the training
+objectives for each probabilistic decoder, and the planning
+procedure that uses the learned SEM.
+A. Model Architecture
+We model the probabilistic SEM P(δpt | zt, At) using
+three components: encoders Enc, a latent dynamics model
+Φ, and a decoder Dec (the output head). The encoders map
+partial point-cloud observations and parameterized actions
+into a shared latent state-action representation. The latent
+dynamics model predicts the skill-induced change in this latent
+space, and the decoder maps the predicted latent change to a
+distribution over relative object pose changes.
+a) Encoders: We encode both the scene observation
+and the action At. Given the input point cloud, we first
+segment the target object Ot from the surrounding environ-
+ment Et and extract segment-specific feature vectors. We
+use Point Transformer v3 [45] as the point-cloud encoder,
+xO
+t = Encpc(Ot),
+xE
+t = Encpc(Et). To distinguish the two
+segments, we concatenate each feature with a learned segment
+embedding, yielding zO
+t = xO
+t ⊕eO and zE
+t = xE
+t ⊕eE. The
+latent scene representation is zt = {zO
+t , zE
+t }, and we denote
+this scene encoder by zt = Encs(St).
+We assume a set of parameterized skills, each of which takes
+continuous parameters θt and executes a robot trajectory. In
+this paper, we use horizontal push, vertical push, pick, and
+place (Figure 1). Each skill is parameterized by θt ∈R18,
+the end-effector poses at the start and end of the skill, each
+represented by a 9D vector: a 3D translation and a continuous
+
+
+4
+6D rotation representation formed by the first two columns
+of the rotation matrix [46]. The action encoder maps these
+parameters to an action embedding, ut = Enca(At). We train
+one model per skill, using the same architecture for all skills.
+b) Latent dynamics model: Given the latent scene repre-
+sentation zt and action embedding ut, our transformer-based
+latent dynamics model [47] predicts the relative change in
+latent space: δzt = Φ(zt, ut). The predicted next latent state is
+ˆzt+1 = zt +δzt, similar to a prior latent SEM [23]. However,
+unlike previous work, the latent update δzt is not decoded
+into a single pose; the decoder maps it to a distribution over
+pose changes (MDN, state tokenization) or samples from that
+distribution (flow matching).
+c) Decoder:
+The decoder maps the predicted latent
+change δzt to a relative object pose change, δpt ∈SE(3).
+For the deterministic baseline [23], the decoder outputs a
+single pose estimate, bδpt = Decdet(δzt). This transform is
+applied to the current object pose or point cloud to predict
+the post-action object state. To model multimodal outcomes
+of contact-rich interaction, such as sliding, rotating, toppling,
+or no motion, we replace the deterministic decoder with one
+of three probabilistic decoders with parameters ψ: P(δpt |
+zt, At) = Decψ(δzt).
+1) Mixture Density Networks (MDN) represent the distri-
+bution as a mixture of K Gaussians over relative pose
+changes:
+P(δpt | zt, At) =
+K
+X
+k=1
+αk(zt, At; ψ)
+· N
+ δpt | µk(zt, At; ψ), Σk(zt, At; ψ)
+
+.
+The decoder predicts the mixture weights αk, component
+means µk, and covariances Σk from δzt. A softmax
+constrains the mixture weights to sum to one, and the
+covariance parameterization is chosen to ensure positive
+definiteness [16, 17]. Each component is a Gaussian on
+R3 × SO(3): Euclidean in translation and defined in the
+tangent space of SO(3) in rotation [48], with the mean
+rotation predicted in the continuous 6D representation [46].
+With K = 1, the mixture reduces to a single Gaussian,
+which we use as the Gaussian baseline.
+2) State Tokenization (ST) discretizes the continuous relative-
+pose space into translation and rotation token vocabularies,
+similar to [34, 33]. We use the K-disks algorithm [34] and
+extend it to SE(3) by constructing separate vocabularies
+for translation and rotation, Vpos and Vrot (Figure 12,
+Appendix C). The decoder predicts categorical distributions
+over tokens vpos ∈Vpos and vrot ∈Vrot, P(vpos, vrot |
+zt, At) = Dectok(δzt), reducing pose prediction to two
+multiclass classification problems. We use vocabularies of
+|Vpos| = |Vrot| = 512 tokens, selected by comparing
+vocabularies of 128 to 512 tokens on the validation set
+(Appendix C), choosing clustering thresholds to balance
+coverage of the observed transition space against sparsity
+in rarely used tokens. Validation and test transitions are
+assigned to their nearest translation and rotation tokens.
+3) Flow Matching (FM) [49] parameterizes a continuous
+generative model over relative pose changes on the SE(3)
+manifold [50]. The flow decoder learns a time-dependent
+vector field conditioned on the predicted latent dynamics:
+∂δpρ
+∂ρ
+= Decflow (δpρ, ρ, δzt) , where ρ ∈[0, 1] denotes the
+flow time and δpρ is the current partially denoised pose
+sample. The network predicts a twist, which is integrated
+on SE(3) to transport samples from a base distribution
+to the learned conditional distribution over skill effects.
+The architecture uses a transformer backbone with adaptive
+layer normalization to condition on the flow time, similar to
+Diffusion Transformers [38]. At inference time, we sample
+an initial pose from the base distribution and integrate the
+learned vector field with the midpoint method for five steps.
+B. Training
+We train the encoder Enc, latent dynamics model Φ, and
+decoder Dec end-to-end with a decoder-specific task loss,
+which supervises either the predicted relative pose distribution
+or, for flow matching, the learned velocity vector field. The
+deterministic baseline is trained as in Points2Plans [23], with
+a geodesic pose loss and their latent transition loss (Ap-
+pendix A). The probabilistic models are trained with their task
+loss alone, without the latent transition loss, which degrades
+their predictions (Appendix E).
+a) Relative pose target: For all pose-prediction decoders,
+the target is the relative object pose change δpt = (δtt, δRt),
+with translation δtt and rotation δRt. Since the object pose is
+not observable from a partial point cloud, we define the object
+frame pt from the observation: object origin is the bottom
+center of the object (the point on the support surface below
+the center of the object cloud), object z-axis is the world
+up axis, and object yaw is the principal axis of the cloud’s
+horizontal projection, oriented away from the robot base. pt+1
+is this frame carried rigidly with the object, so δpt is the object
+motion expressed in the frame observed at time t.
+b) Mixture-density decoder: We train the MDN decoder
+by minimizing the negative log-likelihood of the observed
+transition,
+LMDN = −log
+K
+X
+k=1
+αk N(δpt | µk, Σk).
+Each component factorizes into translation and rotation terms,
+N(δpt | µk, Σk) = N
+ δtt | µpos
+k
+, Σpos
+k
+
+· N
+ Log( ¯R⊤
+k δRt) | 0, Σrot
+k
+
+,
+where µk = (µpos
+k
+, ¯Rk), Σk = diag(Σpos
+k
+, Σrot
+k ), and Log
+and its inverse Exp are the logarithm and exponential maps
+of SO(3). The first term is a Euclidean Gaussian in translation,
+and the second is a Gaussian on a tangent vector in R3.
+This factorization assumes no within-component covariance
+between translation and rotation, while the shared mixture
+weights still allow each component to represent a coupled
+pose-change mode.
+c) State-tokenization decoder: For state tokenization, we
+assign the ground-truth relative pose change to translation
+and rotation tokens, vpos
+t
+= qpos(δtt),
+vrot
+t
+= qrot(δRt),
+
+
+5
+where qpos and qrot map continuous targets to their near-
+est vocabulary elements. The token decoder predicts inde-
+pendent categorical distributions over the two vocabularies,
+P(vpos, vrot | zt, At) = P(vpos | zt, At) P(vrot | zt, At),
+both predicted by Dectok(δzt). We train the model with the
+sum of translation-token and rotation-token cross-entropies:
+Ltok = −log P(vpos
+t
+| zt, At) −log P(vrot
+t
+| zt, At).
+d) Flow-matching decoder: The flow-matching decoder
+learns a conditional vector field on SE(3). For each train-
+ing transition, we draw a base-distribution sample δp0 =
+(δt0, δR0) ∼N(0, I) in SE(3) tangent space, sample a
+flow time ρ ∈[0, 1], and move toward the ground-truth
+relative pose δpt along a geodesic on R3 × SO(3): a
+straight line in translation and a geodesic in rotation, δtρ =
+δt0 + ρ (δtt −δt0),
+δRρ = δR0 Exp(ρ ωt),
+ωt =
+Log
+ (δR0)⊤δRt
+
+, so the target velocity ξt = [δtt−δt0, ωt]⊤
+is constant in ρ [50, 51, 52]. The decoder predicts an
+on-manifold twist, bξρ
+t
+=
+Decflow (δpρ, ρ, δzt) ,
+bξρ
+t
+=
+[bvρ
+t , bωρ
+t ]⊤, which is trained to match the target flow velocity
+ξt: Lflow =
+ξt −bξρ
+t
+
+2
+2 . We did not use optimal-transport
+pairing [53] because doing so per condition for continuous
+conditioning variables collapses to no pairing. Additional im-
+plementation details, including optimization hyperparameters,
+loss weights, token construction, and flow integration settings,
+are provided in Appendix A.
+C. Planning
+We use the learned SEM for model-predictive planning over
+parameterized skills. Given an initial observation S0, an initial
+object pose p0, and a goal distribution PG [17], the planner
+searches for an action sequence τ = (A0, . . . , AH−1) that
+minimizes the expected cost of the final object pose under the
+learned predictive distribution:
+τ ⋆= arg min
+τ∈AH J(τ),
+(3)
+J(τ) = Eδp0:H−1∼P [c(pH, PG)] ,
+(4)
+subject to the rollout dynamics
+δzt = Φ
+ Encs(St), Enca(At)
+
+,
+(5)
+δpt ∼Decψ(δzt),
+(6)
+pt+1 = pt δpt,
+(7)
+At = (at, θt) ∈A,
+(8)
+θmin ≤θt ≤θmax,
+t = 0, . . . , H −1.
+(9)
+Here A is the action space, θmin and θmax bound the skill
+parameters, δzt is the predicted latent update for the target
+object, and Decψ denotes either a deterministic decoder or
+one of the probabilistic decoders described above. The cost
+c(pH, PG) measures task progress toward the goal. When the
+goal is represented as a distribution PG, we use the negative
+log likelihood
+c(pH, PG) = −log PG(pH).
+For a candidate action sequence τ, the expectation in
+Eq. (4) is approximated by Monte Carlo rollouts. We draw
+M independent outcome sequences from the learned SEM,
+δp(m)
+t
+∼P(δpt | z(m)
+t
+, At; ψ),
+m = 1, . . . , M,
+roll out the corresponding object poses using Eq. (7), and
+estimate the trajectory cost as
+bJ(τ) = 1
+M
+M
+X
+m=1
+c
+ p(m)
+H , PG
+
+.
+(10)
+For the deterministic baseline, this estimate reduces to a single
+rollout with M = 1.
+We optimize Eq. (4) using the cross-entropy method
+(CEM) [54, 14], summarized in Algorithm 1 (Appendix F).
+CEM maintains a distribution over continuous skill parameters,
+samples candidate action sequences, evaluates each candidate
+using Eq. (10), and updates the sampling distribution using
+the lowest-cost elite candidates. We initialize the sampling
+distribution as a uniform distribution over the skill-parameter
+ranges used for data collection, and discard candidates that
+leave the workspace, collide with the observed point cloud, or
+are kinematically infeasible. In single-step experiments, we
+use H = 1, and in multi-step experiments, H equals the
+number of skills in the skeleton.
+IV. EXPERIMENTAL RESULTS AND DISCUSSION
+We compare our three multimodal SEMs, an MDN with
+five components, state tokenization (ST), and flow matching
+(FM), against two baselines, a deterministic regressor and a
+Gaussian. We also train each model with three seeds (Ap-
+pendix G). As the deterministic baseline, we adopt the latent
+dynamics model of Points2Plans [23], which directly regresses
+the relative object pose change in SE(3). We evaluate three
+things: the quality of pose predictions in simulation, planning
+in simulation, and planning in the real world. The appendices
+are provided as supplementary material.
+A. Datasets
+We collected push, pick, and place data in Isaac Sim [55]
+with a bimanual setup of two KUKA LBR iiwa arms, each
+with a Robotiq 2F-140 gripper. The training set covers 94
+objects, 44 from YCB [56] and 50 primitive shapes, and each
+skill uses a subset of them. For each object, we executed
+nominal skills from stable resting poses. We then perturb with
+noise either the object pose or the skill parameters and re-
+execute in order to obtain failed executions: about 17% of the
+push examples barely move the object, and about 40% of the
+pick examples fail to lift it. We held out 20% of the training-
+object episodes for validation, leaving 48,899 to 103,804
+training episodes per skill. The test set contains new episodes
+of up to 11 training objects and up to 12 unseen objects from
+Google Scanned Objects (GSO) [57]. Appendix A lists the
+objects, perturbation ranges, and episode counts.
+B. Evaluation Metrics
+Outcome-class Brier score measures whether a model
+predicts which outcome occurs. Evaluating at the level of
+discrete outcomes follows work on trajectory prediction, where
+distance-based metrics do not necessarily capture performance
+in predicting interaction modes [58]. We assign each predicted
+sample and the observed outcome to one of three classes: keep,
+
+
+6
+0.0
+0.5
+1.0
+Brier score 
+*
+Horizontal push
+*
+*
+Vertical push
+0.0
+0.5
+1.0
+Brier score 
+*
+Pick
+*
+Place
+Det.
+Gaussian
+MDN
+ST
+FM
+Fig. 3. Outcome-class Brier score on the test set (lower is better). Error bars
+show 95% object-level bootstrap intervals, and an asterisk marks the best
+model in each panel and the models not significantly different from it. ST
+and FM denote state tokenization and flow matching.
+topple, and off for push and place, and held, ungrasped, and
+off for pick, where off contains physically invalid outcomes
+(Appendix B). The score is the squared error between the
+fraction of samples in each class and the observed class,
+summed over classes and averaged over episodes. It ranges
+from 0 to 2, and lower is better.
+Physical plausibility is the share of predicted outcomes in
+which the object is neither floating above the table, penetrating
+it, nor tilted away from its rest poses (Appendix B).
+Energy score (ES) [59] is a sample-based scoring rule
+that measures how well the predicted distribution matches
+the observed outcome, with a lower score indicating a closer
+match. We compute it separately for position and orientation
+(Appendix B).
+Calibration error measures whether the predicted spread
+matches how much the outcomes actually vary: under a cali-
+brated model, the observed outcome is indistinguishable from
+one more predicted sample. It is 0 for a perfectly calibrated
+model and, like the ES, is computed separately for position
+and orientation (Appendix B).
+Task success measures whether the final object pose is
+within a position tolerance ϵpos and a rotation tolerance ϵrot
+of the goal (Appendix B).
+A significant difference between two models is one whose
+95% object-level bootstrap interval of the paired difference
+excludes zero.
+C. Simulation Pose Predictions
+Multimodal decoders better predict which outcome oc-
+curs compared to deterministic and Gaussian baselines.
+On all four skills, all three multimodal decoders achieved a
+significantly lower (better) Brier score than the deterministic
+and Gaussian models (Figure 3), and flow matching scored the
+lowest for all skills except vertical push, where it was close to
+state tokenization. The Gaussian did not consistently improve
+on the deterministic model and was significantly worse on
+pick. These findings held across training seeds. In each of
+three seeds and on every skill, all three multimodal decoders
+had a lower Brier score than both baselines (Appendix G).
+The multimodal models also generally produced more phys-
+ically plausible predictions than the Gaussian (Figure 4, top).
+The gap was largest on pick, where many of the Gaussian
+samples floated between the table and the gripper, while the
+multimodal models mostly kept the object on the table or in
+the gripper. On place, the deterministic model was the most
+plausible (40.3%) because it rarely floated (5.5%), whereas the
+probabilistic models floated in 20–38% of their samples.
+The gap on pick arises where a small change in the
+grasp switches the outcome (Fig. 5, with more examples in
+Appendix G). The hammer grasped near its head is lifted, yet
+the deterministic model predicts that it stays on the table, and
+the Gaussian places its samples in between, while the MDN
+and flow matching place samples on both outcomes. Grasping
+the end of the handle instead leaves the hammer on the table.
+The single Gaussian again places samples between the two
+outcomes, which explains the Brier gap on pick. Place shows
+the same effect: the mustard bottle released from 11.6 cm lands
+upright, but the deterministic model commits to a toppled pose,
+while the multimodal models represent both the upright and
+the toppled outcomes.
+The energy score and calibration error measure a different
+property, how well the whole predicted distribution matches
+the outcome (Figure 4, middle and bottom). All probabilistic
+models attained lower energy scores than the deterministic
+model, but the multimodal models did not consistently im-
+prove on the Gaussian. This is expected, because both metrics
+are only weakly sensitive to the number of outcome modes.
+The energy score barely distinguishes a two-component mix-
+ture from a single Gaussian with the same mean and co-
+variance [60], and our calibration measure checks the spread
+of the samples rather than which outcomes they cover [61]
+(Appendix B). In calibration, the MDN and state tokenization
+were overconfident in orientation in every condition, which
+is consistent with mixture density networks collapsing onto
+sharp modes [62] and with state tokenization predicting only
+token centers. The two metrics thus complement the Brier
+score by checking whether the predicted spread is accurate,
+which exposes the overconfidence above.
+D. Simulation Planning Rollouts
+a) Single-step Planning: Flow matching was the only
+model that significantly improved the success rate over the
+deterministic model on every skill (Figure 6). This advantage
+held on unseen objects, although success dropped for every
+model (Figure 7). For reference, replaying the demonstrated
+action succeeded on 79.7% and 83.7% of the pushes (Ap-
+pendix H).
+Every probabilistic model significantly outperformed the
+deterministic model on pick and place. On push, however,
+the benefit was less consistent. Only the MDN on horizontal
+push and flow matching on both pushes improved significantly,
+and the Gaussian was significantly worse on vertical push.
+A predicted distribution helps planning beyond its prediction
+
+
+7
+H-push
+V-push
+Pick nominal
+Pick hard no-op
+Place
+0
+20
+40
+60
+80
+100
+Physical
+plausibility (%) 
+60
+56
+70
+44
+71
+68
+49
+72
+64
+78
+84
+49
+83
+79
+87
+59
+18
+74
+72
+81
+40
+20
+32
+21
+28
+H-push
+V-push
+Pick nominal Pick hard no-op
+Place
+0.0
+2.5
+5.0
+7.5
+10.0
+Energy score 
+*
+* * *
+*
+* * *
+*
+*
+*
+*
+Position (cm)
+H-push
+V-push
+Pick nominal Pick hard no-op
+Place
+0.0
+0.5
+1.0
+*
+* *
+*
+*
+*
+*
+*
+*
+Orientation
+H-push
+V-push
+Pick nominal Pick hard no-op
+Place
+0.0
+0.1
+0.2
+Calibration error 
+H-push
+V-push
+Pick nominal Pick hard no-op
+Place
+0.0
+0.1
+0.2
+0.3
+Det.
+Gaussian
+MDN
+ST
+FM
+Plausible
+Floating
+Penetration
+Tilted
+Fig. 4. Prediction quality on the test set, with M=100 samples per episode and one for the deterministic model. Pick hard no-op is a pick in which the
+gripper contacts the object but the pick fails. Top. Share of samples that are plausible, floating, penetrating, or tilted, with colored squares marking the models.
+The ground truth is at least 97.9% plausible in every setting. Middle and bottom. Energy score and calibration error for position (left) and orientation (right),
+where lower is better. Calibration error is undefined for the deterministic model, which outputs a single sample. Error bars show 95% CIs from an object-level
+bootstrap. In the energy-score panels, an asterisk marks the best model and the models not significantly different from it.
+accuracy. The deterministic model made the most plausible
+predictions on place yet the least successful plans, and on
+pick, the Gaussian planned better than it despite a worse Brier
+score. This is consistent with the planning cost. The expected
+cost averages the goal negative log-likelihood over sampled
+outcomes [17], so it penalizes actions whose outcomes spread
+widely, and any predicted distribution steers the planner toward
+actions that reach the goal reliably.
+All multimodal models succeeded more often than the
+Gaussian on push and pick, although only the MDN did so
+significantly on all three skills. On place, no multimodal model
+significantly outperformed the Gaussian, and state tokenization
+was significantly worse. This is consistent with the plausibility
+results, where the Gaussian predicted floating outcomes less
+often on place than the multimodal models (Figure 4, top).
+b) Multi-step Planning: Figure 8 shows multi-step suc-
+cess as a function of the position tolerance, and Figure 10
+shows an example rollout. Each model planned the whole
+plan skeleton jointly and executed it open-loop. Because each
+subsequent skill was planned on the predicted outcome of the
+previous one, prediction errors carried through the steps to the
+final pose. This setting tests whether the predicted distributions
+remain useful over longer horizons. For evaluation, we fixed
+ϵrot = 20◦and varied the position tolerance. We evaluated
+two two-step skeletons (Push-H→Push-H and Push-H→Push-
+V) and two three-step skeletons (Push-H→Pick→Place and
+Pick→Place→Push-H), where H and V denote horizontal and
+vertical push.
+Flow matching achieved the highest success rate on all
+four plan skeletons at nearly every tolerance (Figure 8). The
+MDN outperformed the deterministic model on three of the
+four plan skeletons. State tokenization helped only once a
+pick was involved and fell below the deterministic model on
+the push-only skeletons, in line with its low plausibility on
+horizontal push. The Gaussian fell below the deterministic
+model on the three skeletons that begin with a horizontal
+push and exceeded it only on Pick→Place→Push-H. Push-
+H→Pick→Place was the hardest skeleton, which is consistent
+with the pick being planned on a predicted pose, where a
+small pose error makes the grasp fail. The advantage of
+flow matching and the MDN over the deterministic model is
+consistent with how the parameters of the earlier skills are
+chosen. The deterministic model commits to a single outcome,
+whereas the probabilistic models score each candidate over its
+sampled outcomes and so favor parameters whose outcomes
+all leave the next skill feasible.
+Overall, flow matching outperformed both baselines on
+every skeleton, and the MDN outperformed each of them on
+three of the four. The Gaussian, in contrast, helped on single-
+step pick and place yet fell below the deterministic model
+on three of the four skeletons. This suggests that representing
+multiple outcomes, rather than uncertainty alone, is what helps
+
+
+8
+Fig. 5. Predicted outcomes on pick and place. Each row is one episode, and each column shows the ground truth or the prediction of each model (ten samples
+per stochastic model, MDN colored by mixture component). The start pose is light gray, the ground-truth outcome is black, and the gripper start and end
+poses are yellow and brown, respectively, where applicable. Additional episodes are in Appendix G.
+−10
+0
+10
+20
+vs. Det.
+(pp)
+Horizontal push
+*
+*
+Vertical push
+*
+*
+Pick
+*
+*
+*
+*
+Place
+*
+*
+*
+*
+−10
+0
+10
+20
+vs. Gaussian
+(pp)
+*
+*
+*
+*
+*
+*
+*
+*
+Gaussian
+MDN
+ST
+FM
+Fig. 6.
+Paired difference in simulated single-step task success (percentage
+points) at ϵpos = 5 cm and ϵrot = 20◦. Error bars show 95% object-level
+bootstrap intervals; ∗marks intervals that exclude zero.
+when predictions are chained.
+E. Real-world Planning Rollouts
+a) Single-step Planning: We evaluated every model on
+every skill on a real robot with five objects. Three were seen in
+training (cracker box, mug, and mustard bottle) and two were
+unseen (a penguin toy, and a screwdriver for vertical push or
+a wipes container for horizontal push). We used three start-
+goal pairs per object, giving 15 tasks per model. We estimated
+0
+20
+40
+60
+Seen
+success (%)
+Horizontal push
+*
+*
+Vertical push
+*
+Pick
+* * *
+Place
+* *
+*
+0
+20
+40
+60
+Unseen
+success (%)
+*
+*
+*
+* * * *
+* * * *
+Det.
+Gaussian
+MDN
+ST
+FM
+Fig. 7.
+Simulated single-step task success rate on seen and unseen objects
+at ϵpos = 5 cm and ϵrot = 20◦. Error bars show 95% Wilson intervals; ∗
+marks models significantly higher than the deterministic model.
+object poses from a single RGB-D view and checked every
+result against the camera video (Appendix H).
+Figure 9 reports the results on the real robot. On pick,
+every probabilistic model succeeded about twice as often as the
+deterministic model, in line with the pick results in simulation.
+The deterministic model was also overconfident. It predicted
+success on 12 of its 15 chosen picks but succeeded on 7.
+b) Multi-step Planning: As a qualitative example, Fig-
+ure 2 shows one run per model of Push-H→Pick→Place, the
+hardest skeleton in simulation, on the seen potted meat can
+
+
+9
+0
+10
+20
+30
+Success rate (%)
+Push-H 
+ Push-H
+(230 tasks)
+Push-H 
+ Push-V
+(240 tasks)
+Push-H 
+ Pick 
+ Place
+(308 tasks)
+Pick 
+ Place 
+ Push-H
+(300 tasks)
+20
+0
+20
+vs. Det.
+(%p)
+0
+10
+20
+30
+20
+0
+20
+vs. Gaussian
+(%p)
+0
+10
+20
+30 0
+10
+20
+30 0
+10
+20
+30
+Position tolerance (cm)
+Det.
+Gaussian
+MDN
+ST
+FM
+Fig. 8. Multi-step success over the position tolerance. For evaluation, we fixed ϵrot = 20◦and varied the position tolerance. Each model plans the skeleton
+jointly and executes it open-loop, on tasks shared by all models. Top: success rate. Middle and bottom: paired difference from the deterministic model and
+from the Gaussian. Shaded bands show 95% bootstrap intervals for the MDN and flow matching, resampling tasks within each object with objects weighted
+equally.
+0
+5
+10
+15
+Successes (of 15)
+0
+4
+0
+3
+4
+Horizontal
+push
+1
+4
+3
+3
+4
+Vertical
+push
+7
+13
+14
+12
+14
+Pick
+3
+2
+3
+4
+2
+Place
+0
+10
+20
+11
+23
+20
+22
+24
+All skills
+(of 60)
+Det.
+Gaussian
+MDN
+ST
+FM
+Fig. 9. Real-robot single-step task success. Left: successful tasks out of 15
+per skill. Right: total over the four skills (out of 60).
+from the same start and goal. The Gaussian failed at the push
+step, and the deterministic model failed at the pick step. The
+MDN and state tokenization completed every step but left the
+object on its side. Only flow matching reached the goal, in
+line with its highest success on every skeleton in simulation.
+V. LIMITATIONS AND FUTURE WORK
+The advantage of the multimodal models in predicting
+which outcome occurs did not carry over to planning uni-
+formly. In single-step planning, they improved less over the
+Gaussian than over the deterministic model, and on the real
+robot, success on push and place was low for every model.
+Our multi-step plans are executed open-loop so that we can
+evaluate the effects of error propagation through the plans.
+A natural next step is to replan from the observed outcome
+after each skill, where a multimodal model could prepare a
+plan for each outcome it predicts. State tokenization is trained
+with a cross-entropy loss that penalizes a neighboring token,
+which encodes a nearby pose, as much as a distant one.
+A loss that accounts for the distance between tokens, such
+as the earth mover’s distance [63], could credit near misses
+and improve its plausibility and planning. Our simulation
+fixes the friction and mass of each object, so the learned
+distributions do not account for uncertainty in these physical
+properties. Randomizing them during data collection would let
+a probabilistic SEM capture this source of variation as well.
+Finally, we model only geometric effects on a single target
+object, and we plan to extend probabilistic SEMs to multiple
+interacting objects and to semantic or relational effects.
+VI. CONCLUSION
+We studied probabilistic skill-effect models that represent
+multiple outcomes of contact-rich skills from partial point
+clouds. Comparing mixture density networks, state tokeniza-
+tion, and flow matching with deterministic and Gaussian base-
+lines on push, pick, and place with seen and unseen objects,
+we found that the MDN and flow matching anticipate which
+outcome occurs more accurately and plan more consistently,
+with flow matching the most reliable. In contrast, the determin-
+istic model is overconfident, and the single Gaussian struggles
+where effects split, as in pick, and falls below the deterministic
+model on most multi-step skeletons. These results suggest that
+multimodal skill-effect models are useful for planning because
+they capture distinct modes rather than uncertainty alone.
+ACKNOWLEDGMENT
+This work was supported by DARPA under grant HR0011-
+24-9-0423. The authors used Claude (Anthropic) for language
+editing and assistance with animations, visual layout, and
+editing of the supplementary video. All experimental data and
+results were produced by the authors.
+
+
+10
+Det.
+initial
+initial pose
+start
+end
+lift
+ not lifted
+release
+final
+ off goal
+0.0
+0.6
+world y (m)
+0.4
+0.7
+failure
+Gaussian
+ not lifted
+ off goal
+0.4
+0.7
+failure
+MDN
+ lifted
+ at goal
+0.4
+0.7
+world x (m)
+success
+ST
+ not lifted
+ off goal
+0.4
+0.7
+failure
+FM
+ lifted
+ at goal
+0.4
+0.7
+success
+s0
+a1: push
+a2: pick
+a3: place
+s3
+s0: start
+s1: after push
+s2: after pick
+s3: after place
+goal
+planned push (gripper)
+actual object motion
+Fig. 10. Simulation rollouts of the Push-H→Pick→Place skeleton for one task (tuna can), each planned by a different model from the same start and goal.
+ST and FM denote state tokenization and flow matching. The rightmost column shows the top view of the object motion, starting from s0 (black dot), with
+the planned push (orange line), the actual object motion (gray arrows), the object poses s1, s2, and s3 after the push, pick, and place (squares), and the goal
+(star). In this example, the grasp planned after the push does not lift the can with the deterministic model, the Gaussian, and state tokenization, so the can
+stays where the push left it, whereas the MDN and flow matching lift the can and place it at the goal. This episode illustrates a failure mode and does not
+represent aggregate performance on this skeleton.
+REFERENCES
+[1] K. Hsiao, M. Ciocarlie, P. Brook, and W. Garage,
+“Bayesian grasp planning,” in ICRA 2011 Workshop on
+Mobile Manipulation: Integrating Perception and Manip-
+ulation, 2011.
+[2] F. Muratore, F. Ramos, G. Turk, W. Yu, M. Gienger, and
+J. Peters, “Robot learning from randomized simulations:
+A review,” Frontiers in Robotics and AI, vol. 9, p.
+799893, 2022.
+[3] F. Ramos, R. C. Possas, and D. Fox, “Bayessim: adaptive
+domain randomization via probabilistic inference for
+robotics simulators,” arXiv preprint arXiv:1906.01728,
+2019.
+[4] J. Abou-Chakra, L. Sun, K. Rana, B. May, K. Schmeck-
+peper, M. Vittoria Minniti, and L. Herlant, “Real-is-sim:
+Bridging the sim-to-real gap with a dynamic digital twin
+for real-world robot policy evaluation,” arXiv e-prints,
+pp. arXiv–2504, 2025.
+[5] W. Luo, W. Sun, and A. Kapoor, “Multi-robot collision
+avoidance under uncertainty with probabilistic safety
+barrier certificates,” Advances in Neural Information Pro-
+cessing Systems, vol. 33, pp. 372–383, 2020.
+[6] A. Stephens, M. Budd, M. Staniaszek, B. Casseau,
+P. Duckworth, M. Fallon, N. Hawes, and B. Lacerda,
+“Planning under uncertainty for safe robot exploration
+using Gaussian process prediction,” Autonomous Robots,
+vol. 48, no. 7, p. 18, Aug. 2024.
+[7] A. Z. Ren, A. Dixit, A. Bodrova et al., “Robots that ask
+for help: Uncertainty alignment for large language model
+planners,” in Conference on Robot Learning (CoRL),
+2023.
+[8] Z. He, Y. Cao, and M. Ciocarlie, “Uncertainty comes for
+free: Human-in-the-loop policies with diffusion models,”
+2025.
+[9] B. Alhaji, M. Prilla, and A. Rausch, “Trust dynamics and
+verbal assurances in human robot physical collaboration,”
+Frontiers in artificial intelligence, vol. 4, p. 703504,
+2021.
+[10] D. Ullrich, A. Butz, and S. Diefenbach, “The Develop-
+ment of Overtrust: An Empirical Simulation and Psy-
+chological Analysis in the Context of Human–Robot
+Interaction,” Frontiers in Robotics and AI, vol. 8, Apr.
+2021, publisher: Frontiers.
+[11] B. Alhaji, S. B¨uttner, S. Sanjay Kumar, and M. Prilla,
+“Trust dynamics in human interaction with an industrial
+robot,” Behaviour & Information Technology, vol. 44,
+no. 2, pp. 266–288, 2025.
+[12] M. P. Deisenroth, D. Fox, and C. E. Rasmussen, “Gaus-
+sian processes for data-efficient learning in robotics and
+control,” IEEE Transactions on Pattern Analysis and
+Machine Intelligence, vol. 37, no. 2, p. 408–423, Feb.
+2015.
+[13] S. M. Khansari-Zadeh and A. Billard, “Learning stable
+nonlinear dynamical systems with gaussian mixture mod-
+els,” IEEE Transactions on Robotics, vol. 27, no. 5, pp.
+943–957, 2011.
+[14] K. Chua, R. Calandra, R. McAllister, and S. Levine,
+“Deep reinforcement learning in a handful of trials
+using probabilistic dynamics models,” in Advances in
+Neural Information Processing Systems (NeurIPS), 2018,
+p. 4759–4770.
+[15] M. Sharma and O. Kroemer, “Relational learning for skill
+preconditions,” in Conference on Robot Learning, 2020.
+[16] C. M. Bishop, “Mixture density networks,” Aston Uni-
+
+
+11
+versity, Tech. Rep., 1994.
+[17] A. Conkey and T. Hermans, “Planning under uncertainty
+to goal distributions,” arXiv preprint arXiv:2011.04782,
+2020.
+[18] L. P. Kaelbling and T. Lozano-P´erez, “Learning com-
+posable models of parameterized skills,” in 2017 IEEE
+International Conference on Robotics and Automation
+(ICRA).
+IEEE, 2017, pp. 886–893.
+[19] Z. Wang, C. R. Garrett, L. P. Kaelbling, and T. Lozano-
+P´erez, “Learning compositional models of robot skills for
+task and motion planning,” The International Journal of
+Robotics Research, vol. 40, no. 6-7, pp. 866–894, 2021.
+[20] J. Liang, M. Sharma, A. LaGrassa, S. Vats, S. Sax-
+ena, and O. Kroemer, “Search-based task planning with
+learned skill effect models for lifelong robotic manipu-
+lation,” in IEEE Intl. Conf. on Robotics and Automation.
+IEEE, 2022, pp. 6351–6357.
+[21] Z. Wang, C. R. Garrett, L. P. Kaelbling, and T. Lozano-
+P´erez, “Active model learning and diverse action sam-
+pling for task and motion planning,” in 2018 IEEE/RSJ
+International Conference on Intelligent Robots and Sys-
+tems (IROS).
+IEEE, 2018, pp. 4107–4114.
+[22] C. Paxton, C. Xie, T. Hermans, and D. Fox, “Predicting
+stable configurations for semantic placement of novel
+objects,” in 5th Annual Conference on Robot Learning,
+2021.
+[23] Y. Huang, C. Agia, J. Wu, T. Hermans, and J. Bohg,
+“Points2plans: From point clouds to long-horizon plans
+with composable relational dynamics,” in 2025 IEEE
+International Conference on Robotics and Automation
+(ICRA).
+IEEE, 2025, pp. 1208–1216.
+[24] Y. Huang, N. Alvina, M. D. Shanthi, and T. Hermans,
+“Fail2progress: Learning from real-world robot failures
+with stein variational inference,” in Conference on Robot
+Learning.
+PMLR, 2025, pp. 5581–5605.
+[25] D. Ha and J. Schmidhuber, “World models,” in Advances
+in Neural Information Processing Systems (NeurIPS),
+2018.
+[26] D. Hafner, T. Lillicrap, J. Ba, and M. Norouzi, “Dream
+to control: Learning behaviors by latent imagination,”
+in International Conference on Learning Representations
+(ICLR), 2020.
+[27] D. Hafner, T. Lillicrap, M. Norouzi, and J. Ba, “Mas-
+tering atari with discrete world models,” in Advances in
+Neural Information Processing Systems (NeurIPS), 2021.
+[28] D. Hafner, J. Pasukonis, J. Ba, and T. Lillicrap, “Mas-
+tering diverse domains through world models,” arXiv
+preprint arXiv:2301.04104, 2023.
+[29] A. Brohan, N. Brown, J. Carbajal, Y. Chebotar, J. Dabis,
+C. Finn, K. Gopalakrishnan, K. Hausman, A. Herzog,
+J. Hsu, J. Ibarz, B. Ichter, A. Irpan, T. Jackson, S. Jes-
+month, N. Joshi, R. Julian, D. Kalashnikov, Y. Kuang,
+I. Leal, K.-H. Lee, S. Levine, Y. Lu, U. Malla, D. Man-
+junath, I. Mordatch, O. Nachum, C. Parada, J. Peralta,
+E. Perez, K. Pertsch, J. Quiambao, K. Rao, M. Ryoo,
+G. Salazar, P. Sanketi, K. Sayed, J. Singh, S. Sontakke,
+A. Stone, C. Tan, H. Tran, V. Vanhoucke, S. Vega,
+Q. Vuong, F. Xia, T. Xiao, P. Xu, S. Xu, T. Yu, and
+B. Zitkovich, “Rt-1: Robotics transformer for real-world
+control at scale,” in arXiv preprint arXiv:2212.06817,
+2022.
+[30] A. Brohan, N. Brown, J. Carbajal, Y. Chebotar, X. Chen,
+K. Choromanski, T. Ding, D. Driess, A. Dubey, C. Finn,
+P. Florence, C. Fu, M. G. Arenas, K. Gopalakrishnan,
+K. Han, K. Hausman, A. Herzog, J. Hsu, B. Ichter,
+A. Irpan, N. Joshi, R. Julian, D. Kalashnikov, Y. Kuang,
+I. Leal, L. Lee, T.-W. E. Lee, S. Levine, Y. Lu,
+H. Michalewski, I. Mordatch, K. Pertsch, K. Rao,
+K. Reymann, M. Ryoo, G. Salazar, P. Sanketi, P. Ser-
+manet, J. Singh, A. Singh, R. Soricut, H. Tran, V. Van-
+houcke, Q. Vuong, A. Wahid, S. Welker, P. Wohlhart,
+J. Wu, F. Xia, T. Xiao, P. Xu, S. Xu, T. Yu,
+and B. Zitkovich, “Rt-2: Vision-language-action models
+transfer web knowledge to robotic control,” in arXiv
+preprint arXiv:2307.15818, 2023.
+[31] M. J. Kim, K. Pertsch, S. Karamcheti, T. Xiao, A. Bal-
+akrishna, S. Nair, R. Rafailov, E. P. Foster, P. R. Sanketi,
+Q. Vuong et al., “Openvla: An open-source vision-
+language-action model,” in Conference on Robot Learn-
+ing.
+PMLR, 2025, pp. 2679–2713.
+[32] K. Pertsch, K. Stachowicz, B. Ichter, D. Driess, S. Nair,
+Q. Vuong, O. Mees, C. Finn, and S. Levine, “Fast:
+Efficient action tokenization for vision-language-action
+models,” arXiv preprint arXiv:2501.09747, 2025.
+[33] A.
+Seff,
+B.
+Cera,
+D.
+Chen,
+M.
+Ng,
+A.
+Zhou,
+N. Nayakanti, K. S. Refaat, R. Al-Rfou, and B. Sapp,
+“Motionlm: Multi-agent motion forecasting as language
+modeling,” in Proceedings of the IEEE/CVF Interna-
+tional Conference on Computer Vision, 2023, pp. 8579–
+8590.
+[34] J. Philion, X. B. Peng, and S. Fidler, “Trajeglish: Traffic
+modeling as next-token prediction,” in The Twelfth Inter-
+national Conference on Learning Representations, 2024.
+[35] Z. Zhang, P. Karkus, M. Igl, W. Ding, Y. Chen,
+B. Ivanovic, and M. Pavone, “Closed-loop supervised
+fine-tuning of tokenized traffic models,” in Proceedings
+of the Computer Vision and Pattern Recognition Confer-
+ence, 2025, pp. 5422–5432.
+[36] Y. Lipman, R. T. Chen, H. Ben-Hamu, M. Nickel,
+and M. Le, “Flow matching for generative modeling,”
+in The Eleventh International Conference on Learning
+Representations, 2023.
+[37] J. Ho, A. Jain, and P. Abbeel, “Denoising diffusion
+probabilistic models,” Advances in neural information
+processing systems, vol. 33, pp. 6840–6851, 2020.
+[38] W. Peebles and S. Xie, “Scalable Diffusion Models with
+Transformers,” in Intl. Conf. on Computer Vision (ICCV),
+2023, pp. 4195–4205.
+[39] C. Chi, Z. Xu, S. Feng, E. Cousineau, Y. Du, B. Burch-
+fiel, R. Tedrake, and S. Song, “Diffusion policy: Visuo-
+motor policy learning via action diffusion,” The Interna-
+tional Journal of Robotics Research, vol. 44, no. 10-11,
+pp. 1684–1704, Sep. 2025.
+[40] K. Black, N. Brown, D. Driess, A. Esmail, M. Equi,
+C. Finn, N. Fusai, L. Groom, K. Hausman, B. Ichter
+et al., “π0: A vision-language-action flow model for
+
+
+12
+general robot control,” CoRR, 2024.
+[41] E.
+Alonso,
+A.
+Jelley,
+V.
+Micheli,
+A.
+Kanervisto,
+A. Storkey, T. Pearce, and F. Fleuret, “Diffusion for
+World Modeling: Visual Details Matter in Atari,” in
+Advances in Neural Information Processing Systems
+(NeurIPS), vol. 37, Dec. 2024, pp. 58 757–58 791.
+[42] D. Hafner, W. Yan, and T. Lillicrap, “Training agents
+inside
+of
+scalable
+world
+models,”
+arXiv
+preprint
+arXiv:2509.24527, 2025.
+[43] X. Liu, C. Gong, and Q. Liu, “Flow straight and fast:
+Learning to generate and transfer data with rectified
+flow,” in The Eleventh International Conference on
+Learning Representations (ICLR), 2023.
+[44] U. A. Mishra, S. Xue, Y. Chen, and D. Xu, “Generative
+skill chaining: Long-horizon skill planning with diffusion
+models,” 2023.
+[45] X. Wu, L. Jiang, P.-S. Wang, Z. Liu, X. Liu, Y. Qiao,
+W. Ouyang, T. He, and H. Zhao, “Point transformer v3:
+Simpler, faster, stronger,” 2024 IEEE/CVF Conference
+on Computer Vision and Pattern Recognition (CVPR),
+pp. 4840–4851, 2024.
+[46] Y. Zhou, C. Barnes, J. Lu, J. Yang, and H. Li, “On the
+continuity of rotation representations in neural networks,”
+in Proceedings of the IEEE/CVF conference on computer
+vision and pattern recognition, 2019, pp. 5745–5753.
+[47] A. Vaswani, N. Shazeer, N. Parmar, J. Uszkoreit,
+L. Jones, A. N. Gomez, Ł. Kaiser, and I. Polosukhin,
+“Attention is all you need,” Advances in neural informa-
+tion processing systems, vol. 30, 2017.
+[48] T. D. Barfoot and P. T. Furgale, “Associating uncertainty
+with three-dimensional poses for use in estimation prob-
+lems,” IEEE Transactions on Robotics, vol. 30, no. 3, pp.
+679–693, 2014.
+[49] Y. Lipman, M. Havasi, P. Holderrieth, N. Shaul, M. Le,
+B. Karrer, R. T. Q. Chen, D. Lopez-Paz, H. Ben-Hamu,
+and I. Gat, “Flow Matching Guide and Code,” arXiv,
+Dec. 2024.
+[50] R. T. Q. Chen and Y. Lipman, “Flow Matching on
+General Geometries,” arXiv:2302.03660, Feb. 2024.
+[51] A. J. Bose, T. Akhound-Sadegh, G. Huguet, K. Fatras,
+J. Rector-Brooks, C.-H. Liu, A. C. Nica, M. Korablyov,
+M. Bronstein, and A. Tong, “SE(3)-stochastic flow
+matching for protein backbone generation,” in Interna-
+tional Conference on Learning Representations (ICLR),
+2024.
+[52] J. Yim, A. Campbell, A. Y. K. Foong, M. Gastegger,
+J. Jim´enez-Luna, S. Lewis, V. G. Satorras, B. S. Veeling,
+R. Barzilay, T. Jaakkola, and F. No´e, “Fast protein
+backbone generation with SE(3) flow matching,” arXiv
+preprint arXiv:2310.05297, 2023, neurIPS 2023 Work-
+shop on Machine Learning in Structural Biology.
+[53] A. Tong, K. Fatras, N. Malkin, G. Huguet, Y. Zhang,
+J.
+Rector-Brooks,
+G.
+Wolf,
+and
+Y.
+Bengio,
+“Im-
+proving and generalizing flow-based generative mod-
+els with minibatch optimal transport,” Mar.
+2024,
+arXiv:2302.00482 [cs.LG].
+[54] M. Kobilarov, “Cross-entropy randomized motion plan-
+ning,” in Robotics: Science and Systems, vol. 7.
+MIT
+Press, 2012, pp. 153–160.
+[55] NVIDIA, “Isaac Sim,” Version 6.0.1.
+[56] B. Calli, A. Singh, A. Walsman, S. Srinivasa, P. Abbeel,
+and A. M. Dollar, “The ycb object and model set: To-
+wards common benchmarks for manipulation research,”
+in 2015 International Conference on Advanced Robotics
+(ICAR), 2015, pp. 510–517.
+[57] L. Downs, A. Francis, N. Koenig, B. Kinman, R. Hick-
+man, K. Reymann, T. B. McHugh, and V. Vanhoucke,
+“Google scanned objects: A high-quality dataset of 3D
+scanned household items,” in IEEE International Con-
+ference on Robotics and Automation (ICRA), 2022.
+[58] M. Hugenholtz, A. Meszaros, J. Kober, and Z. Ajanovic,
+“Mode collapse happens: Evaluating critical interactions
+in joint trajectory prediction models,” arXiv:2506.23164,
+2025.
+[59] T. Gneiting and A. E. Raftery, “Strictly proper scoring
+rules, prediction, and estimation,” Journal of the Amer-
+ican Statistical Association, vol. 102, no. 477, pp. 359–
+378, 2007.
+[60] ´Etienne Marcotte, V. Zantedeschi, A. Drouin, and
+N. Chapados, “Regions of reliability in the evaluation of
+multivariate probabilistic forecasts,” arXiv:2304.09836,
+2023.
+[61] S. Allen, J. Ziegel, and D. Ginsbourger, “Assessing
+the calibration of multivariate probabilistic forecasts,”
+arXiv:2307.05846, 2023.
+[62] O. Makansi, E. Ilg, O. Cicek, and T. Brox, “Overcoming
+limitations of mixture density networks: A sampling and
+fitting framework for multimodal future prediction,” in
+Proceedings of the IEEE/CVF Conference on Computer
+Vision and Pattern Recognition (CVPR), 2019, pp. 7144–
+7153.
+[63] C. Frogner, C. Zhang, H. Mobahi, M. Araya-Polo,
+and T. Poggio, “Learning with a wasserstein loss,”
+arXiv:1506.05439, 2015.
+[64] G. J. Sz´ekely and M. L. Rizzo, “Energy statistics: A class
+of statistics based on distances,” Journal of Statistical
+Planning and Inference, vol. 143, no. 8, pp. 1249–1272,
+2013.
+[65] N. Shahroudi, M. Lepson, and M. Kull, “Evaluation of
+trajectory distribution predictions with energy score,” in
+International Conference on Machine Learning (ICML),
+2024.
+[66] D. Q. Huynh, “Metrics for 3D rotations: Comparison and
+analysis,” Journal of Mathematical Imaging and Vision,
+vol. 35, no. 2, pp. 155–164, 2009.
+[67] R. Hartley, J. Trumpf, Y. Dai, and H. Li, “Rotation
+averaging,” International Journal of Computer Vision,
+vol. 103, no. 3, pp. 267–305, 2013.
+[68] M. Kn¨uppel, F. Kr¨uger, and M.-O. Pohle, “Score-based
+calibration testing for multivariate forecast distributions,”
+arXiv:2211.16362, 2023.
+[69] W. Wu, Z. Qi, and L. Fuxin, “Pointconv: Deep convo-
+lutional networks on 3d point clouds,” in Proceedings
+of the IEEE/CVF Conference on computer vision and
+pattern recognition, 2019, pp. 9621–9630.
+[70] M. A. Fischler and R. C. Bolles, “Random sample
+
+
+13
+consensus: a paradigm for model fitting with applications
+to image analysis and automated cartography,” Commun.
+ACM, vol. 24, no. 6, pp. 381–395, Jun. 1981.
+[71] P. J. Besl and N. D. McKay, “Method for registration of
+3-D shapes,” in Sensor Fusion IV: Control Paradigms
+and Data Structures, P. S. Schenker, Ed., vol. 1611,
+International Society for Optics and Photonics.
+SPIE,
+1992, pp. 586–606.
+APPENDIX
+Fig. 11. One representative of each of the nine primitive families, rendered
+at the same scale with nominal dimensions.
+A. Training Details
+Deterministic baseline: The deterministic baseline follows
+Points2Plans [23], which predicts only the position, and we
+add a rotation term. The decoder predicts a single relative pose
+bδpt = Decdet(δzt) = ( bδtt, c
+δRt), where δzt is the predicted
+latent update for the target object. It is trained with Ldet =
+wpos
+p
+cpos ℓpos + wrot ℓrot, where ℓpos is the L1 norm of the
+translation error δtt −bδtt and ℓrot is the squared geodesic
+distance ∥Log(δR⊤
+t c
+δRt)∥2
+2, both averaged over the batch. We
+use wpos = 3, cpos = 5, and wrot = 2. As in Points2Plans,
+it is also trained with the latent transition loss Lreg, the mean
+squared error between zt+δzt and Encs(St+1), and minimizes
+λrLreg + λtaskLdet with λr = 2 and λtask = 1.
+Training parameters: We train all models for 600 epochs
+with batch size 512 in fp32, with one Adam optimizer each for
+the encoder, the latent dynamics model, and the decoder. The
+learning rate is 3 × 10−4 (1.5 × 10−4 for the encoder of the
+state-tokenization model), warmed up linearly over the first
+500 steps and constant afterward, and gradients are clipped
+to norm 1.0. Each input observation consists of partial point
+clouds of the target object and the table, each downsampled to
+at most 512 points via farthest point sampling. The task loss is
+applied to the target object only, with the table as context. The
+probabilistic models are trained without Lreg (Appendix E).
+For state tokenization, the no-motion token, in which the target
+object stays at rest, dominates the data. To prevent the model
+from collapsing to this token, each training example is drawn
+from the no-motion examples with probability 0.2 and from
+the remaining examples with probability 0.8. Validation uses
+the original distribution.
+
+
+14
+TABLE II
+TEST OBJECTS AND EPISODES PER SKILL.
+Object
+Horiz.
+push
+Vert.
+push
+Place
+Pick
+Seen objects (held-out episodes)
+Toy airplane
+205
+196
+143
+401
+Cracker box
+202
+202
+131
+399
+Cube
+199
+200
+183
+398
+Hexagonal prism (tall)
+192
+202
+177
+399
+Mug
+192
+202
+150
+398
+Mustard bottle
+195
+203
+122
+400
+Potted meat can
+196
+205
+171
+399
+Sugar box
+198
+205
+162
+400
+Tuna fish can
+195
+203
+157
+400
+Triangular prism
+189
+–
+174
+400
+L-block
+–
+205
+179
+400
+Subtotal (objects)
+1,963 (10) 2,023 (10) 1,749 (11) 4,394 (11)
+Unseen objects
+Nestl´e Crunch cookie box
+201
+204
+151
+400
+Room Essentials mug
+191
+202
+130
+397
+Stacking bear
+197
+203
+157
+400
+Threshold porcelain pitcher
+202
+200
+170
+398
+Threshold porcelain ramekin
+194
+202
+115
+398
+Twinlab Nitric Fuel bottle
+191
+203
+157
+400
+U by Kotex box
+194
+203
+181
+399
+Vans cereal box
+203
+202
+158
+400
+Weston sausage tonic bottle
+200
+202
+136
+399
+Schleich Hereford bull
+–
+204
+165
+400
+Ecoforms plant saucer (SQ8)
+–
+202
+–
+–
+Ecoforms plant saucer (S14)
+–
+59
+–
+–
+Subtotal (objects)
+1,773 (9) 2,286 (12) 1,520 (10) 3,991 (10)
+Total (objects)
+3,736 (19) 4,309 (22) 3,269 (21) 8,385 (21)
+Training and evaluation datasets: Of the 94 training
+objects (Section IV-A), horizontal push uses 57, vertical push
+uses all 94, and pick and place use 91. The 50 primitives
+span nine families (Figure 11), namely 6 cubes, 14 cylinders,
+18 cuboids, 3 triangular and 3 hexagonal prisms, 2 pyramids,
+a cone, a tetrahedron, and 2 L-blocks. Their longest side is
+between 5 and 18 cm and their mass is 0.5 kg. They include
+shapes with distinct contact behavior, such as flat discs as thin
+as 2.5 cm, thin rods 10–12 cm tall on a 3–4 cm base, and non-
+convex L-blocks whose center of mass is offset from their
+geometric center. Friction and mass are fixed for each object.
+For push, each nominal execution has five copies with the
+object start position shifted by Gaussian noise (2 cm standard
+deviation in x and y) and the yaw by uniform noise within
+±30◦. For pick, uniform noise within ±2 cm per axis and
+±45◦in yaw is added to the grasp pose, scaled by 0.3 with
+probability 0.5, and the lift height is sampled from 0.1–0.5 m.
+For place, the release yaw is uniform within ±180◦, and the
+release height is sampled from 0–0.1 m with probability 0.2
+and from 0.1–0.5 m otherwise. A push example counts as a
+failed execution if the object moves less than 2 cm. Two-thirds
+of the failed pick examples are hard no-ops, in which the
+gripper contacts the object but fails to lift it.
+We recorded the executed action and the partial-view point
+clouds before and after each execution. Of the episodes on the
+training objects, a random 20% was held out for validation
+(13,022, 20,626, 25,952, and 12,225 for horizontal push, ver-
+tical push, pick, and place), leaving 52,084, 82,502, 103,804,
+and 48,899 episodes for training. Table II lists the test objects
+of each skill.
+B. Evaluation Protocol
+Outcome-class Brier score: For an episode, let ˆpc be the
+fraction of the M predicted samples assigned to class c, and
+let oc = 1 if the observed outcome belongs to class c and 0
+otherwise. The score is P
+c(ˆpc −oc)2, averaged over episodes.
+The deterministic model has ˆpc ∈{0, 1}. For push and place,
+an object whose tilt is within 10◦of its reference rest pose is
+keep, within 10◦of another rest pose is topple, and otherwise
+off. For push, the reference is the rest pose the object starts
+in. For place, it is the rest pose the object is held in at release.
+Rest poses that are identical under the object’s symmetries
+count as one. For pick, an object is held if it lies between
+the gripper’s fingertips, within a 2 cm margin. Otherwise, it is
+ungrasped if its lowest point lies within 1 cm of the table, and
+off if not.
+Physical plausibility: A predicted outcome is plausible if
+the lowest point of the object’s convex hull lies within 1 cm of
+the table surface and the object’s tilt is within 10◦of one of its
+rest poses. For pick, an object held by the gripper is exempt
+from the floating and tilt checks but must still not penetrate
+the table. Object meshes are used only for evaluation, and the
+ground truth is at least 97.9% plausible on every skill.
+Energy score: The energy score is the multivariate general-
+ization of the continuous ranked probability score (CRPS) [59,
+64] and has recently been advocated for evaluating multimodal
+trajectory predictions [65]. Given the predictive distribution
+P(· | zt, At), a single observed outcome δpt, and a distance
+d(·, ·), the energy score is
+ESd(P, δpt) = E[d(X, δpt)] −1
+2 E[d(X, X′)] ,
+(11)
+where X, X′ ∼P(· | zt, At) are independent samples. The
+first term is the expected distance to the observed outcome,
+and the second credits the spread of the predicted distribution.
+The energy score is a strictly proper scoring rule [59], but
+in practice it is only weakly sensitive to the number of
+modes [60].
+We estimate it from M samples { bδp
+(m)}M
+m=1 ∼P as
+c
+ESd = 1
+M
+M
+X
+m=1
+d
+  bδp
+(m), δpt
+
+−
+1
+2M(M−1)
+X
+m̸=m′
+d
+  bδp
+(m), bδp
+(m′)
+,
+(12)
+using the unbiased estimator of the dispersion term. For
+the deterministic model, the second term vanishes and the
+score reduces to the prediction error. Because position and
+orientation have different units, the position score ESpos uses
+dpos(δt, δt′) = ∥δt −δt′∥2, and the orientation score ESrot
+uses the chordal distance drot(δR, δR′) = ∥δR −δR′∥F , the
+Euclidean distance between rotation matrices [66, 67]. The
+chordal distance relates to the geodesic angle θ between two
+rotations by drot = 2
+√
+2 sin(θ/2), so a reported score can be
+read as an angle. Training uses the geodesic distance instead
+(Section III-B). We use M=100 for all models and report
+scores averaged over the test set.
+Calibration error: For an episode, let x1, . . . , xM be the
+predicted samples and xM+1 = y the observed outcome.
+
+
+15
+−0.8
+0.0
+0.8
+−0.8
+0.0
+0.8
+−0.8
+0.0
+0.8
+128 tokens
+−0.8
+0.0
+0.8
+−0.8
+0.0
+0.8
+−0.8
+0.0
+0.8
+−0.8
+0.0
+0.8
+−0.8
+0.0
+0.8
+−0.8
+0.0
+0.8
+256 tokens
+−0.8
+0.0
+0.8
+−0.8
+0.0
+0.8
+−0.8
+0.0
+0.8
+−0.8
+0.0
+0.8
+−0.8
+0.0
+0.8
+−0.8
+0.0
+0.8
+384 tokens
+−0.8
+0.0
+0.8
+−0.8
+0.0
+0.8
+−0.8
+0.0
+0.8
+−0.8
+0.0
+0.8
+−0.8
+0.0
+0.8
+−0.8
+0.0
+0.8
+512 tokens
+−0.8
+0.0
+0.8
+−0.8
+0.0
+0.8
+−0.8
+0.0
+0.8
+Position
+Orientation
+Fig. 12. State-token sets with 128, 256, 384, and 512 tokens. Top: translation of each token. Bottom: rotation of each token, shown as its rotated coordinate
+axes. Larger sets cover the same range more densely, and translation tokens concentrate around small motions.
+TABLE III
+PREDICTION METRICS ACROSS THREE TRAINING SEEDS.
+Skill
+Metric
+Det.
+Gaussian
+MDN
+ST
+FM
+Horizontal push
+Brier score
+0.748 ± 0.081
+0.674 ± 0.037
+0.477 ± 0.015
+0.479 ± 0.011
+0.400 ± 0.001
+Plausibility (%)
+57.0 ± 4.8
+51.3 ± 7.1
+65.0 ± 4.2
+43.6 ± 0.3
+68.8 ± 1.8
+ES position (cm)
+8.20 ± 0.10
+6.63 ± 0.26
+6.16 ± 0.08
+6.64 ± 0.10
+5.55 ± 0.04
+ES orientation
+0.976 ± 0.028
+0.716 ± 0.018
+0.681 ± 0.022
+0.704 ± 0.018
+0.641 ± 0.009
+Calib. err. position
+–
+0.187 ± 0.039
+0.179 ± 0.032
+0.198 ± 0.039
+0.132 ± 0.014
+Calib. err. orientation
+–
+0.186 ± 0.040
+0.192 ± 0.037
+0.286 ± 0.023
+0.177 ± 0.016
+Vertical push
+Brier score
+0.575 ± 0.041
+0.702 ± 0.016
+0.386 ± 0.020
+0.326 ± 0.012
+0.328 ± 0.004
+Plausibility (%)
+69.9 ± 1.9
+49.8 ± 0.8
+73.4 ± 1.4
+62.5 ± 1.4
+78.0 ± 0.5
+ES position (cm)
+10.06 ± 0.01
+7.97 ± 0.35
+7.73 ± 0.25
+7.34 ± 0.09
+7.13 ± 0.21
+ES orientation
+1.042 ± 0.020
+0.730 ± 0.013
+0.733 ± 0.010
+0.733 ± 0.003
+0.681 ± 0.016
+Calib. err. position
+–
+0.054 ± 0.021
+0.152 ± 0.060
+0.210 ± 0.007
+0.142 ± 0.024
+Calib. err. orientation
+–
+0.073 ± 0.006
+0.198 ± 0.059
+0.259 ± 0.007
+0.150 ± 0.021
+Pick (all)
+Brier score
+0.724 ± 0.074
+0.934 ± 0.115
+0.514 ± 0.009
+0.619 ± 0.004
+0.454 ± 0.006
+Pick (nominal)
+Plausibility (%)
+84.9 ± 2.0
+57.4 ± 7.3
+82.5 ± 0.9
+78.1 ± 0.5
+86.5 ± 0.9
+ES position (cm)
+6.39 ± 0.26
+5.30 ± 0.48
+5.22 ± 0.26
+4.99 ± 0.25
+5.16 ± 0.15
+ES orientation
+0.533 ± 0.016
+0.405 ± 0.017
+0.353 ± 0.005
+0.387 ± 0.006
+0.348 ± 0.012
+Calib. err. position
+–
+0.077 ± 0.040
+0.038 ± 0.018
+0.092 ± 0.059
+0.087 ± 0.023
+Calib. err. orientation
+–
+0.096 ± 0.045
+0.095 ± 0.031
+0.204 ± 0.034
+0.083 ± 0.025
+Pick (hard no-op)
+Plausibility (%)
+62.7 ± 5.4
+26.8 ± 9.0
+74.3 ± 1.5
+69.7 ± 2.6
+79.9 ± 1.3
+ES position (cm)
+9.07 ± 0.81
+6.77 ± 0.56
+8.40 ± 0.33
+9.61 ± 0.02
+7.91 ± 0.12
+ES orientation
+1.042 ± 0.013
+0.739 ± 0.010
+0.772 ± 0.011
+0.805 ± 0.011
+0.757 ± 0.015
+Calib. err. position
+–
+0.071 ± 0.019
+0.150 ± 0.031
+0.213 ± 0.034
+0.182 ± 0.019
+Calib. err. orientation
+–
+0.087 ± 0.012
+0.190 ± 0.035
+0.261 ± 0.024
+0.172 ± 0.021
+Place
+Brier score
+1.034 ± 0.004
+1.124 ± 0.117
+0.728 ± 0.023
+0.676 ± 0.018
+0.588 ± 0.011
+Plausibility (%)
+39.4 ± 3.6
+18.0 ± 3.9
+30.8 ± 2.0
+21.9 ± 0.7
+27.5 ± 0.5
+ES position (cm)
+7.83 ± 0.06
+5.60 ± 0.11
+5.49 ± 0.22
+5.82 ± 0.04
+5.51 ± 0.06
+ES orientation
+1.100 ± 0.005
+0.728 ± 0.010
+0.714 ± 0.030
+0.744 ± 0.003
+0.689 ± 0.007
+Calib. err. position
+–
+0.150 ± 0.063
+0.107 ± 0.059
+0.192 ± 0.015
+0.148 ± 0.014
+Calib. err. orientation
+–
+0.091 ± 0.011
+0.076 ± 0.042
+0.204 ± 0.015
+0.086 ± 0.009
+Mean and standard deviation over three training seeds. Shaded rows show the Brier score, the metric discussed in the main text. Bold marks the best mean
+in each row. ES is the energy score. The deterministic model has no calibration error because it predicts a single outcome.
+Position and orientation use the distances dpos and drot of
+the energy score, with no symmetry reduction. Each of the
+M + 1 points receives the pre-rank
+ηi = 1
+M
+X
+j̸=i
+d(xi, xj),
+(13)
+the mean distance from xi to the other points [68, 61]. With
+n< = #{i ≤M : ηi < ηM+1} and n= = #{i ≤M : ηi =
+ηM+1}, the outcome’s randomized rank is
+r = n< + V · (n= + 1)
+M + 1
+,
+V ∼U(0, 1).
+(14)
+If the model is calibrated, r ∼U(0, 1). With ˆF(ℓ) the fraction
+of episodes with r ≤ℓ, the calibration error is
+CE = 1
+99
+X
+ℓ∈{0.01,...,0.99}
+ ˆF(ℓ) −ℓ
+.
+(15)
+
+
+16
+TABLE IV
+OUTPUT-HEAD HYPERPARAMETER SELECTION.
+Model
+Setting
+ES ↓
+Calib. err. ↓Plaus.
+(%) ↑
+Time (ms) ↓
+pos (cm)
+rot
+pos
+rot
+b = 1 b = 64
+MDN K
+1
+3.66
+0.432 0.185 0.185
+70.8
+26.6
+1.59
+3
+3.26
+0.420 0.201 0.224
+81.0
+28.4
+1.62
+5⋆
+3.26
+0.416 0.176 0.228
+81.5
+29.2
+1.67
+7
+3.34
+0.425 0.194 0.232
+82.1
+30.7
+1.70
+ST
+|V|
+128
+5.62
+0.464 0.275 0.333
+31.3
+25.6
+1.97
+256
+4.77
+0.439 0.234 0.315
+53.7
+26.1
+2.06
+384
+3.99
+0.437 0.206 0.299
+57.2
+27.3
+2.15
+512⋆
+3.89
+0.427 0.197 0.289
+59.2
+26.4
+2.21
+FM
+Size
+S
+3.06
+0.380 0.060 0.070
+85.2
+46.7
+2.70
+B⋆
+3.05
+0.370 0.061 0.050
+86.2
+53.7
+4.77
+L
+2.97
+0.366 0.072 0.062
+88.1
+69.9
+19.37
+Steps
+1
+3.32
+0.429 0.053 0.060
+49.0
+32.1
+2.49
+3
+3.05
+0.372 0.070 0.066
+83.8
+43.1
+3.63
+5⋆
+3.05
+0.370 0.061 0.050
+86.2
+53.7
+4.77
+10
+3.03
+0.368 0.080 0.051
+85.4
+85.1
+7.89
+20
+3.03
+0.368 0.094 0.063
+84.6
+137.9
+14.04
+Horizontal-push validation set (13,022 episodes). ⋆marks the selected setting,
+and bold marks the best value in each sweep. ES is the energy score, |V| the
+number of tokens, and time is per episode at batch size b.
+ˆF below the diagonal means the outcome lies outside the
+predicted spread too often (overconfident), and above it means
+the spread is too wide (underconfident). This pre-rank targets
+dispersion, so uniformity is necessary but not sufficient for
+multivariate calibration [61].
+Task success: The planner receives the goal as a Gaus-
+sian [17] over object poses with mean (t⋆, R⋆), and an
+execution succeeds if the final object pose (t, R) satisfies
+epos = ∥(t −t⋆)xy∥≤ϵpos,
+erot = min
+Q∈G ∆yaw(RQ, R⋆) ≤ϵrot,
+γtilt = ∠
+ R⊤ez, R⋆⊤ez
+
+≤10◦,
+(16)
+where epos and erot are the planar position error and the yaw
+error, and ϵpos and ϵrot are their tolerances. The term ∆yaw
+is the absolute yaw difference about the world up axis ez,
+wrapped to [0◦, 180◦], and G is the object’s symmetry group.
+The tilt γtilt is the angle between the world up axis as seen
+from the final object frame and from the goal object frame.
+It is unaffected by yaw, so it tests whether the object rests on
+the same side as in the goal. For pick, the object must also
+be lifted and held. A task also counts as failed if planning or
+execution fails. We report success over a grid of tolerances
+(Appendix H). Success rates are reported with 95% Wilson
+intervals. In simulation, we compare models by their paired
+differences in success over the same starts and goals, with
+95% object-level bootstrap intervals (2,000 resamples).
+C. Hyperparameters
+We select each head’s hyperparameters on the horizontal-
+push validation set and use the selected values for all skills.
+For the MDN, we vary the number of mixture components
+K ∈{1, 3, 5, 7}, and for state tokenization, the number of
+tokens |V| ∈{128, 256, 384, 512}. For flow matching, we
+sweep the size of the velocity network and the number of
+TABLE V
+ENCODER COMPARISON.
+Head Encoder
+Params
+ES ↓
+Calib. err. ↓
+Brier ↓Plaus.
+(%) ↑
+pos (cm)
+rot
+pos
+rot
+FM
+PT-v3
+38.8M
+5.55
+0.644 0.130 0.181
+0.400
+70.7
+PT-v3-small 1.18M
+5.53
+0.643 0.126 0.173
+0.402
+69.7
+PointConv
+1.16M
+5.88∗
+0.670∗0.136 0.179
+0.414
+73.0
+MDN
+PT-v3
+38.8M
+6.23
+0.707 0.215 0.235
+0.494
+69.7
+PT-v3-small 1.18M
+6.11
+0.678 0.219 0.234
+0.466
+68.2
+PointConv
+1.16M
+6.20
+0.691 0.209 0.210∗
+0.502
+61.7∗
+Horizontal-push test set (3,736 episodes, 19 objects). Bold marks the best
+value for each head, and ∗marks a significant paired difference from PT-v3.
+ES is the energy score.
+midpoint integration steps ∈{1, 3, 5, 10, 20}. The sizes S, B,
+and L follow DiT [38], with depth and width 2/128, 4/256,
+and 8/512 and 1.08M, 4.58M, and 29.40M parameters. We
+evaluate the size with five steps and the number of steps with
+size B. Time is the mean over 100 runs after 10 warm-up
+runs on one NVIDIA RTX 6000 Ada GPU (fp32). Each call
+predicts M=100 samples for each of b episodes from a fixed
+set of 200 validation episodes, and we report the time per
+episode for b = 1 and b = 64.
+We weigh accuracy against inference time. For the MDN
+and state tokenization heads, the settings took nearly the same
+time, so we choose by the validation metrics. We take the
+lowest energy score and, among settings within 1% of it,
+the highest physical plausibility. For the MDN, K=3 and
+K=5 tied on the position energy score, and K=5 had the
+lowest orientation energy score and position calibration error.
+Adding more components did not lower either energy score,
+so we adopt K=5. For the state tokenization head, every
+metric improved with the number of tokens, with diminishing
+improvement toward 512, so we use 512 tokens. Larger
+sets cover the same range more densely, and the translation
+tokens concentrate around small motions (Figure 12). For
+flow matching, three to twenty integration steps tied on the
+energy score, and five steps gave the most plausible samples.
+A single step had the lowest position calibration error but
+only 49.0% plausible samples, so calibration alone is not a
+sufficient criterion. The network size is the one choice where
+time differed markedly. The large network lowered the position
+energy score by 2.6% but was four times slower per episode
+at b=64, so we use size B with five integration steps. Because
+the larger network scored better on validation, this choice does
+not favor flow matching.
+D. Encoder Architecture Comparison
+Table V compares Point Transformer v3 (PT-v3) [45] with
+PointConv [69] as the point-cloud encoder on the horizontal-
+push test set (3,736 episodes, 19 objects), with the flow-
+matching and MDN heads. All rows use the same training
+protocol and the same latent dynamics model and decoder
+(17.3M parameters). The PT-v3 encoders take an object cloud
+of 128 to 512 points, and PointConv takes the same cloud
+padded to 512 points in preprocessing. Every encoder outputs
+a 256-dimensional feature, which is concatenated with the
+
+
+17
+TABLE VI
+EFFECT OF THE LATENT TRANSITION LOSS Lreg.
+Head
+ES ↓
+Calib. err. ↓
+Brier ↓Plaus.
+(%) ↑
+Penetr.
+(%) ↓
+pos (cm)
+rot
+pos
+rot
+FM
+5.55
+0.644
+0.130
+0.181
+0.400
+70.7
+23.5
++ Lreg
+8.27∗
+0.888∗
+0.110
+0.159 0.761∗61.4∗
+32.3∗
+MDN
+6.23
+0.707
+0.215
+0.235
+0.494
+69.7
+22.9
++ Lreg
+8.51∗
+0.863∗0.037∗0.054∗0.845∗40.7∗
+48.0∗
+Gaussian
+6.87
+0.732
+0.213
+0.203
+0.675
+55.6
+30.7
++ Lreg
+8.12∗
+0.870∗0.044∗0.078∗1.311∗25.6∗
+48.1∗
+ST
+6.56
+0.687
+0.187
+0.267
+0.467
+43.8
+40.1
++ Lreg
+6.20∗
+0.678
+0.174 0.239∗
+0.461
+43.8
+40.5
+Horizontal-push test set, with λr = 3 for FM, MDN, and Gaussian and
+λr = 1 for ST. Bold marks the better of the two rows for each head, and ∗
+marks a significant paired difference. ES is the energy score, and Penetr. is
+the share of samples that penetrate the table.
+segment embedding into a 512-dimensional latent. PT-v3 is
+the full original encoder [45], with five stages of serialized
+attention, channels 32/64/128/256/512, 2/2/2/6/2 blocks, and
+stride-2 grid pooling between stages (38.8M parameters).
+PointConv is a three-layer density-weighted set abstraction
+with 32/64/256 channels that reduces the cloud from 512
+to 256, 64, and 1 point (1.16M parameters). To separate
+architecture from capacity, PT-v3-small keeps the PT-v3 block
+design and attention layout but uses four stages with channels
+16/32/64/96 and 1/1/2/2 blocks, similar to the PointConv
+encoder in size (1.18M vs. 1.16M).
+Encoder capacity did not matter here. PT-v3-small matched
+the full PT-v3 on every metric for both heads, with no
+significant paired difference despite 33 times fewer parameters.
+Compared with PT-v3, PointConv was significantly worse in
+energy score with the flow-matching head and in plausibility
+with the MDN head, although its orientation calibration error
+with the MDN head was significantly lower. No encoder
+differed significantly from PT-v3 in Brier score with either
+head, so the differences among encoders are smaller than the
+differences among heads in the main results (Figures 3 and 4).
+Since the encoders performed comparably, we choose PT-
+v3 because it processes point clouds of varying size natively.
+It encodes clouds of 128 to 512 points as they are, without
+the padding that PointConv requires.
+E. Latent Regularization Loss
+Points2Plans [23] trains its deterministic decoder with the
+latent transition loss Lreg (Section III-B). We trained each
+probabilistic head with the same loss and evaluated it on the
+horizontal-push test set (Table VI), with λr chosen per head
+on the validation set. For every head except state tokenization,
+the loss significantly worsened the energy scores, the Brier
+score, and plausibility, and for the MDN and the Gaussian
+it raised the fraction of samples that penetrate the table to
+about 48%. The much lower calibration error of the MDN
+and the Gaussian reflects predictions that are spread widely
+enough to cover the outcome, not more accurate ones. For
+Algorithm 1 Monte Carlo (MC)-style CEM planner
+Require: Ncand candidates, Nelite elites, M outcome samples, Niter iter-
+ations, horizon H, skills a0:H−1, initial observation S0 = {O0, E0},
+initial object pose p0, goal distribution PG
+1: global: Encs, Enca, Φ, Decψ, ω, Ref, World, Local
+2: function MC_CEM(S0, p0, PG)
+3:
+Initialize π1 to the action prior
+4:
+for k = 1, . . . , Niter do
+5:
+θ(i)
+0:H−1 ∼πk for i = 1, . . . , Ncand
+6:
+τ (i) = (A(i)
+0 , . . . , A(i)
+H−1) with A(i)
+t
+= (at, θ(i)
+t )
+7:
+Feasibility check on each τ (i)
+8:
+O(i,m)
+0
+= O0,
+p(i,m)
+0
+= p0 for m = 1, . . . , M
+9:
+for t = 0, . . . , H −1 do
+10:
+W (i)
+t
+= World
+ A(i)
+t , Ref({O(i,m)
+t
+}m)
+
+11:
+A(i,m)
+t
+= Local
+ W (i)
+t
+, O(i,m)
+t
+
+12:
+S(i,m)
+t
+= {O(i,m)
+t
+, E0}
+13:
+δz(i,m)
+t
+= Φ
+ Encs(S(i,m)
+t
+), Enca(A(i,m)
+t
+)
+
+14:
+δp(i,m)
+t
+∼Decψ(δz(i,m)
+t
+)
+15:
+p(i,m)
+t+1
+= p(i,m)
+t
+δp(i,m)
+t
+16:
+O(i,m)
+t+1
+= ω(δp(i,m)
+t
+) O(i,m)
+t
+17:
+end for
+18:
+b
+J(τ (i)) =
+1
+M
+PM
+m=1 c
+ p(i,m)
+H
+, PG
+
+for i = 1, . . . , Ncand
+19:
+πk+1 ←refit to the Nelite lowest-cost θ(i)
+0:H−1
+20:
+end for
+21:
+return the lowest-cost τ (i)
+22: end function
+state tokenization, the loss lowered the position energy score
+but left the Brier score and plausibility unchanged.
+We attribute this to a mismatch between the loss and the
+probabilistic heads. The loss is identical for every head. It
+pulls the predicted next latent zt +δzt toward the latent of the
+observed next state, Encs(St+1). This suits the deterministic
+model, which predicts a single outcome. A probabilistic head,
+however, needs a latent that represents every outcome the
+action can produce, and the loss penalizes this latent for
+not matching the single observed one. We therefore train the
+probabilistic heads without Lreg, including state tokenization
+for consistency, and keep it for the deterministic baseline
+to follow Points2Plans. A latent transition loss suited to
+stochastic outcomes, such as matching the predicted latent to
+a distribution of next encodings, is left for future work.
+F. Planner Details
+Algorithm 1 details the planner of Section III-C. Each
+candidate is rolled out with M outcome samples. At each step,
+its skill is fixed once in the world frame and then expressed in
+the object frame of each sample, so all samples of a candidate
+execute the same skill. The sampled relative pose is then
+applied to the object pose and point cloud of that sample before
+the next skill is evaluated.
+G. Additional Prediction Results
+Figures 14 and 13 show additional test episodes, in which
+each row varies one condition, such as the start pose, the grasp
+location, or the release height. Near the boundary between
+outcomes, the Gaussian spreads both the position and the
+orientation of the object. On push and pick, its samples
+often trail along the direction of the push or the lift, or take
+orientations that are not rest poses. The deterministic model
+instead averages across the boundary, so its prediction is often
+
+
+18
+Fig. 13. Additional pick and place predictions. Each row is one test episode (five samples per stochastic model; MDN colored by mixture component).
+not a rest pose or lies at the wrong position, and it cannot
+represent the other outcome when the outcomes split. Both
+models show the same failure on place, particularly at higher
+release heights, where the bottle can land either upright or
+toppled. The multimodal models occasionally struggle, but
+they predict rest poses in most episodes and capture the split
+between outcomes. On hard no-op picks in particular, they
+rarely predict a lift when the object stays on the table.
+Tables VII and VIII report the outcome-class Brier score in
+detail, and Table III repeats the prediction metrics on every
+skill across three training seeds. In every seed and on every
+skill, all three multimodal decoders achieved a lower Brier
+score than both the deterministic model and the Gaussian. The
+Gaussian had a higher Brier score than the deterministic model
+in all three seeds on pick, place, and vertical push, and a lower
+one in all three on horizontal push.
+H. Additional Task Success Results
+Replay comparison: Replaying the demonstrated action
+shows how much of each task is achievable. It succeeded
+in 79.7% of the horizontal-push episodes and 83.7% of the
+vertical-push episodes at (5 cm, 20◦), whereas the best planned
+actions reached 43.8% and 44.2%. For place, replaying the
+demonstrated grasp lifted the object in 92% of the episodes.
+Place success was measured on these episodes only, so it
+reflects the release and not the preceding pick. Because the
+replayed grasp occasionally failed in different episodes across
+runs, we also restricted the comparison to the episodes in
+which it succeeded for every model. The differences between
+models changed by less than one percentage point. Even on
+push, the replayed action ended in a rest pose different from
+the recorded one in 4.9–8.2% of the episodes, which shows
+that the skill outcomes are stochastic.
+
+
+19
+Fig. 14. Additional push predictions. Each row is one test episode (five samples per stochastic model; MDN colored by mixture component).
+Tolerance grid: The main tolerance of 5 cm is about three
+times the median error of the object pose estimated from
+a partial point cloud (1.5 cm), and 20◦is twice the yaw
+standard deviation of the goal distribution. Figure 15 varies
+each tolerance around the main setting, and the ordering of
+the models largely holds across tolerances.
+Seen and unseen objects: On unseen objects (Figure 7),
+flow matching remained significantly better than the determin-
+istic model on every skill, and the MDN did so on horizontal
+push, pick, and place.
+Real robot: We segmented the object from a single RGB-
+D view by fitting the table plane with RANSAC [70]. For
+objects with a mesh, we estimated the pose with ICP [71],
+initialized from each rest pose of the object, and used an
+AprilTag only as a fallback when ICP was ambiguous or the
+object was occluded. For objects without a mesh, we used the
+point cloud’s footprint for position and heading and its height
+for the rest pose. We checked every result against the camera
+video and corrected the estimate where it disagreed, applying
+the same rule to all models. Because an object’s rest poses on
+the real table can differ slightly from those in simulation, each
+goal used the tilt of the corresponding real rest pose.
+Push and place used the same criteria as in simulation at
+(5 cm, 20◦). Pick counted a task as successful if the object
+was held and lifted, without the pose tolerance. Under the full
+criterion of Eq. (16), pick success was 20.0% (deterministic),
+46.7% (Gaussian), 53.3% (MDN), 26.7% (state tokenization),
+and 53.3% (flow matching).
+I. Inference and Planning Timing Evaluations
+We measured sample generation and planning time on one
+NVIDIA H200 GPU and report the median (Table IX). For
+inference, each model predicted outcomes for one start state,
+
+
+20
+2
+5
+10
+20
+0
+10
+20
+30
+40
+50
+60
+(a) Success rate (%)
+Horizontal push
+2
+5
+10
+20
+εpos (cm), εrot = 20°
+Vertical push
+2
+5
+10
+20
+Pick
+2
+5
+10
+20
+Place
+10
+20
+45
+60
+0
+10
+20
+30
+40
+50
+60
+(b) Success rate (%)
+10
+20
+45
+60
+εrot (deg), εpos = 5 cm
+10
+20
+45
+60
+10
+20
+45
+60
+Det.
+Gaussian
+MDN
+ST
+FM
+Fig. 15. Simulated task success over the success tolerances of Eq. (16). (a) Success versus the position tolerance ϵpos at ϵrot = 20◦. (b) Success versus
+the rotation tolerance ϵrot at ϵpos = 5 cm. Dashed vertical lines mark the main tolerance used in the text. ST and FM denote state tokenization and flow
+matching.
+TABLE VII
+PAIRED DIFFERENCE IN THE OUTCOME-CLASS BRIER SCORE.
+Model A −model B
+Horizontal
+push
+Vertical
+push
+Pick
+Place
+MDN −Det.
+−0.187
+[−0.263, −0.113]
+−0.251
+[−0.316, −0.182]
+−0.281
+[−0.326, −0.232]
+−0.289
+[−0.380, −0.191]
+ST −Det.
+−0.214
+[−0.304, −0.139]
+−0.299
+[−0.370, −0.226]
+−0.185
+[−0.224, −0.145]
+−0.359
+[−0.450, −0.264]
+FM −Det.
+−0.281
+[−0.373, −0.199]
+−0.290
+[−0.361, −0.213]
+−0.353
+[−0.410, −0.293]
+−0.460
+[−0.551, −0.372]
+MDN −Gaussian
+−0.180
+[−0.225, −0.136]
+−0.334
+[−0.453, −0.220]
+−0.529
+[−0.577, −0.487]
+−0.299
+[−0.404, −0.205]
+ST −Gaussian
+−0.207
+[−0.294, −0.128]
+−0.382
+[−0.494, −0.272]
+−0.434
+[−0.492, −0.378]
+−0.369
+[−0.477, −0.272]
+FM −Gaussian
+−0.274
+[−0.360, −0.193]
+−0.374
+[−0.484, −0.260]
+−0.601
+[−0.643, −0.563]
+−0.471
+[−0.579, −0.375]
+FM −ST
+−0.067
+[−0.097, −0.040]
++0.009
+[−0.018, 0.038]
+−0.167
+[−0.203, −0.135]
+−0.102
+[−0.128, −0.074]
+MDN −ST
++0.027
+[−0.035, 0.092]
++0.048
+[0.014, 0.082]
+−0.096
+[−0.125, −0.068]
++0.070
+[0.040, 0.104]
+Gaussian −Det.
+−0.006
+[−0.087, 0.081]
++0.084
+[−0.019, 0.189]
++0.248
+[0.177, 0.322]
++0.010
+[−0.052, 0.070]
+Model A minus model B, so negative values favor model A. Brackets show
+95% object-level bootstrap intervals, and bold marks a significant difference.
+and we also evaluated a CEM-sized batch of 1000 candidate
+actions with 100 samples each. For planning, we ran CEM
+with 10 iterations and Ncand ∈{100, 250, 500, 1000} candi-
+dates for one arm and one goal over 21 horizontal-push starts,
+excluding inverse kinematics. The deterministic model was the
+fastest, and both the MDN and the Gaussian planned within
+about 2 s even with 1000 candidates. Flow matching was the
+slowest per sample because each sample is integrated over five
+midpoint steps. With many candidates, state tokenization and
+flow matching took an order of magnitude longer to plan than
+the MDN and the Gaussian.
+TABLE VIII
+OUTCOME-CLASS BRIER SCORE ON SEEN AND UNSEEN TEST OBJECTS.
+Skill
+Split
+Det.
+Gaussian MDN
+ST
+FM
+Horizontal
+push
+Seen
+0.580
+0.538
+0.371 0.351 0.290
+Unseen 0.793
+0.826
+0.631 0.596 0.523
+Vertical
+push
+Seen
+0.620
+0.748
+0.351 0.286 0.273
+Unseen 0.621
+0.666
+0.387 0.354 0.381
+Pick
+Seen
+0.718
+0.999
+0.455 0.554 0.384
+Unseen 0.902
+1.113
+0.601 0.692 0.527
+Place
+Seen
+0.957
+0.999
+0.721 0.665 0.574
+Unseen 1.132
+1.106
+0.782 0.697 0.583
+Lower is better. Bold marks the lowest value in each row.
+TABLE IX
+INFERENCE AND PLANNING TIME.
+Inference (ms)
+Planning (s)
+Model
+Single Batch†
+Ncand=100
+250
+500
+1000
+Det.
+3.4
+5.6
+0.32
+0.33 0.36
+0.41
+Gaussian
+6.0
+37.5
+0.49
+0.81 1.24
+1.50
+MDN
+9.3
+58.5
+0.59
+0.84 1.35
+2.15
+ST
+4.8
+975
+2.49
+5.83 11.2
+23.6
+FM
+46.5
+1711
+5.38
+12.7 24.9
+48.9
+Median times. Single is one sample for one start state. †1000 candidates ×
+100 samples (1 sample for Det.). Planning uses 10 CEM iterations with Ncand
+candidates.

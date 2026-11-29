@@ -48,7 +48,7 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-11-28</span>
+      <span class="dpr-home-dashboard-kicker">2026-11-29</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
     <strong class="dpr-home-dashboard-count">共 17 篇</strong>
@@ -58,7 +58,7 @@
     <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>6</dd></div>
     <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>11</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-11-28 02:26:42 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-11-29 00:42:40 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,7 +69,7 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>今天精读6篇、速读11篇，共筛出17篇机器人学习前沿论文。最值得关注的是人形全身控制的双星：ECHO上下文行为基座模型和ζ₀世界动作模型（均9.0分），以及零样本跨形态灵巧抓取与JEPA上下文操作等速读方向。普通读者可先看ECHO了解人形控制“无需重训即可泛化”的思路，再顺着世界模型与上下文学习两条线追踪后续进展。</p>
+<p>今天共筛出 17 篇论文，其中精读 6 篇、速读 11 篇，重点集中在机器人操作与视觉-语言-动作模型方向。最值得关注的是两篇 8.0 分精读工作：DexLatentWorld 用 3D 跨具身潜动作世界模型实现零样本操作，WeaveVLA 则把 3D 关系接地引入 VLA。普通读者可先看这两篇精读建立主线，再结合 VTLA-RL、Dr. Grasp-RL 等速读篇目了解抓取与动作生成的应用分支。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -81,7 +81,7 @@
     <strong class="dpr-home-dashboard-count">6 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="ECHO: In-Context Behavior foundation model for Humanoid Whole-Body Control">ECHO: In-Context Behavior foundation model for Humanoid Whole-Body Control</span></li><li><span class="dpr-home-dashboard-paper-title" title="$ζ_0$: A Framework for World Action Models with Joint Scene and Body Foresight in Humanoid Control">$ζ_0$: A Framework for World Action Models with Joint Scene and Body Foresight in Humanoid Control</span></li><li><span class="dpr-home-dashboard-paper-title" title="DynaMimic: A Physics-Informed World Model for Humanoid Motion Tracking">DynaMimic: A Physics-Informed World Model for Humanoid Motion Tracking</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="DexLatentWorld: 3D Cross-Embodiment Latent Action World Models for Zero-Shot Robotic Manipulation">DexLatentWorld: 3D Cross-Embodiment Latent Action World Models for Zero-Shot Robotic Manipulation</span></li><li><span class="dpr-home-dashboard-paper-title" title="WeaveVLA: 3D Relational Grounding for Vision-Language-Action Models">WeaveVLA: 3D Relational Grounding for Vision-Language-Action Models</span></li><li><span class="dpr-home-dashboard-paper-title" title="WISER-RL: A Wake-Sleep Learning Mechanism for Robot Reinforcement Learning from One Demonstration">WISER-RL: A Wake-Sleep Learning Mechanism for Robot Reinforcement Learning from One Demonstration</span></li></ul>
   </div>
   <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid-rl <strong>6</strong></span></div>
 </section>
@@ -94,7 +94,7 @@
     <strong class="dpr-home-dashboard-count">11 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="FunGrasp-Zero: Field-Conditioned Graph Attention Policy for Zero-Shot Cross-Embodiment Dexterous Functional Grasping">FunGrasp-Zero: Field-Conditioned Graph Attention Policy for Zero-Shot Cross-Embodiment Dexterous Functional Grasping</span></li><li><span class="dpr-home-dashboard-paper-title" title="JEPA-ICL: Progress-Aligned Latent Plans for In-Context Robotic Manipulation">JEPA-ICL: Progress-Aligned Latent Plans for In-Context Robotic Manipulation</span></li><li><span class="dpr-home-dashboard-paper-title" title="HIVE-Bench: Evaluating Patch-Level Visual Representations for Egocentric Robot Manipulation">HIVE-Bench: Evaluating Patch-Level Visual Representations for Egocentric Robot Manipulation</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="VTLA-RL: Learning Visuotactile Policies for Load-Adaptive Grasping">VTLA-RL: Learning Visuotactile Policies for Load-Adaptive Grasping</span></li><li><span class="dpr-home-dashboard-paper-title" title="Dr. Grasp-RL: Diverse and Robust Dexterous Grasping via Reinforcement Learning">Dr. Grasp-RL: Diverse and Robust Dexterous Grasping via Reinforcement Learning</span></li><li><span class="dpr-home-dashboard-paper-title" title="SOAR: temporal Structure-guided One-step Action generation for Robotic manipulation">SOAR: temporal Structure-guided One-step Action generation for Robotic manipulation</span></li></ul>
   </div>
   <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid-rl <strong>11</strong></span></div>
 </section>

@@ -1,0 +1,4914 @@
+VeriTouch: Verified Visuo-Tactile World Models that
+Improve Robot Policy Learning
+Shuxun Wang1,∗Xiaonan Jiang2,∗Zhaoyu Wang1,∗Ziyuan Chu1,∗Xihang Yue1 Pengfei Liu3
+Haodong Zhu4 Shiqi Liu5 Mingzhi Zheng6 Liang Su7 Linchao Zhu1,†
+1Zhejiang University
+2City University of Hong Kong
+3Nanyang Technological University
+4Technical University of Munich
+5Zhejiang University City College
+6Nanjing University
+7Hangzhou Institute for Advanced Study, UCAS
+∗Equal contribution.
+†Corresponding author.
+1 Imagine
+Initial Images
+Main
+Wrist
+Caption
+Place the egg in the green tray.
+Chip Pick
+Egg Pick
+Charger Press
+Pullback Car
+Whiteboard Erase
+Action Extraction (IDM)
+3
+Real-Data Collection
+6 s
+8 s
+Generated Vision + Tactile
+Main Video
+Wrist Video
+Left Tactile
+Right Tactile
+2 Multimodal Verify
+Visual Scoring
+Tactile Verification
+4 Policy Training
+Real
+World Model
+WM Training Data
+Real Data
+OmniVTA
+Our Real Robot Data
+Simulation Data
+Sim2Real Gap
+Simulation ≠ Reality
+Sim
+Real
+5 Real-World Evaluation
+Temporal
+Alignment
+Vision
+Tactile
+Anomaly
+Detection
+Force 
+Plausibility
+Fits task?
+Keep
+Discard
+Human Repeat Collection
+×
+×
+Instruction Following
+Physical Plausibility
+VLM
+Performance Across Policies
+Mean success rate across five tasks
+Baseline
+VeriTouch
+Gain (pp)
+0
+20
+40
+60
+ACT
++11.6
+π0.5
++10.3
+൚0-VTLA
++20.4
+FTP-1
++15.0
+SR (%)
+Synthetic Data Scaling
+൚0-VTLA performance as synthetic data increases
+with real demonstrations fixed
++34.0 pp
+0
+20
+40
+60
+80
+1:0
+1:1
+1:2
+1:4
+Mean SR (%)
+Real : Synthetic
+20.0
+31.3
+19.7
+6.7
+35.0
+51.7
+30.0
+18.3
+33.0
+52.7
+53.7
+67.0
+Synthetic
+WM
+WM Generation
+Unverified Synthetic Data
+×
+Video
+Action
+Tactile
+Action
+Video
+VeriTouch - A Scalable Data Engine Framework
+Figure 1. Overview of VeriTouch. The data engine generates visuo-tactile trajectories, filters them with multimodal verification, and
+extracts actions for policy training. Adding verified synthetic data improves success rates across four policies on five real-world tasks.
+Abstract
+Scaling visuo-tactile policy learning is constrained by the
+high cost of real-world data collection and the difficulty
+of building realistic simulations. Generative models offer
+a scalable source of training data, yet useful demonstra-
+tions require plausible tactile feedback, temporal alignment
+with visual contact, and accurate actions. To this end, we
+present VeriTouch, a framework for generating and verify-
+ing synthetic visuo-tactile trajectories for policy learning.
+Conditioned on initial images and task instructions, our
+world model, VeriGen, jointly generates high-fidelity dual-
+view videos and realistic tactile sequences over complete
+manipulation trajectories. By integrating a dedicated tac-
+Project page: https://zjuscl.github.io/veritouch/
+Emails: shuxun@zju.edu.cn, zhulinchao@zju.edu.cn.
+tile expert with a pretrained video model, it captures realis-
+tic visual details and tactile deformation dynamics through
+joint visuo-tactile modeling. Our multimodal verifier Ver-
+iEval then checks visual quality while focusing on tactile
+reliability, assessing tactile realism, contact-force plausi-
+bility, and temporal alignment between visible contact and
+tactile signals, thereby directly filtering out unreliable se-
+quences. Finally, our inverse dynamics model, VeriIDM,
+combines global scene information from both camera views
+with fine-grained gripper details and motion across neigh-
+boring frames to extract actions from verified videos. Ex-
+periments on five real-world tasks show that synthetic data
+improves all four evaluated policies, with further scaling
+synthetic trajectories substantially boosting policy perfor-
+mance without additional real-world data collection.
+1
+arXiv:2611.30572v1  [cs.RO]  23 Nov 2026
+
+
+1. Introduction
+Contact-rich manipulation requires robots to reason about
+physical contact, which is often difficult to infer from visual
+observations alone. By providing direct feedback on contact
+states, tactile sensing enables visuo-tactile policies to better
+handle contact-rich tasks [6, 35, 50]. However, collecting
+visuo-tactile data in the real world requires expensive tac-
+tile sensors [11] and labor-intensive teleoperation [9, 44].
+Simulation reduces the need for real-world data collection
+but requires realistic environments and accurate modeling
+of objects’ physical properties [1, 42, 51]. To reduce these
+costs, recent work synthesizes manipulation videos and ex-
+tracts the corresponding actions for policy training [15, 19].
+However, extending video-based synthesis to visuo-
+tactile demonstrations requires generating plausible tac-
+tile responses that are synchronized with visible contact.
+Existing approaches augment training with synthetic roll-
+outs [17] or corrective segments for policy failures [25],
+with repeated rounds of data generation and policy retrain-
+ing. Other approaches rely on simulation to generate or val-
+idate physically feasible trajectories [14, 20]. Meanwhile,
+existing verification methods assess kinematic and tactile
+plausibility [25] or score predicted tactile signals against
+task instructions [46]. While these methods improve dif-
+ferent aspects of data generation and quality control, several
+challenges remain. Iterative augmentation requires repeated
+data generation and policy retraining, while simulation-
+based approaches depend on additional environments, in-
+creasing the cost and complexity of generating training data.
+Existing verification methods can identify specific errors,
+but lack a joint assessment of tactile plausibility and tem-
+poral alignment with visual contact throughout complete
+demonstrations. These quality requirements, together with
+the costs of iterative augmentation and simulation, motivate
+a more efficient and comprehensive pipeline for generating
+reliable visuo-tactile training data.
+As shown in Fig. 1, we introduce VeriTouch, a frame-
+work that jointly generates visual and tactile observations,
+verifies the resulting sequences without iterative retrain-
+ing and simulation replay, and extracts actions from the
+sequences that pass verification. Our world model, Veri-
+Gen, extends a pretrained video backbone [31] with a ded-
+icated tactile expert. It uses cross-view attention to com-
+bine scene context with close-up contact details and jointly
+models visual and tactile dynamics. Alongside checks for
+physical plausibility and instruction following, our multi-
+modal verifier, VeriEval, assesses tactile reconstruction er-
+ror and task-dependent contact forces, and checks the tem-
+poral alignment of visual and tactile contact intervals. By
+filtering out unreliable sequences before action extraction,
+VeriTouch produces higher-quality synthetic visuo-tactile
+training data. Finally, VeriIDM uses local gripper cues and
+temporal context to extract actions from the retained videos.
+We evaluate VeriTouch on five real-world contact-rich
+tasks using two vision-based and two visuo-tactile poli-
+cies. Augmenting real demonstrations with our synthetic
+data improves all four policies, increasing the overall aver-
+age success rate from 19.4% with real data alone to 33.8%.
+Moreover, policy performance continues to improve as the
+synthetic dataset scales without collecting additional real-
+world demonstrations, more than doubling the average suc-
+cess rate from 33.0% to 67.0% when the amount of syn-
+thetic data reaches four times that of real data. Ablations
+show that generated tactile signals improve policy perfor-
+mance and that training on data selected by our multimodal
+verifier yields higher success rates than training on synthetic
+data with visual-only filtering or no filtering. These results
+demonstrate that verified synthetic visuo-tactile trajectories
+improve policy performance on contact-rich manipulation
+tasks. Our main contributions are as follows:
+• We introduce VeriTouch, a framework for synthesizing
+high-quality visuo-tactile training trajectories. Its world
+model jointly captures visual and tactile contact dynam-
+ics, while an IDM preserves fine motion details to recover
+precise actions.
+• We develop a multimodal verifier that checks tactile plau-
+sibility and visual–tactile contact consistency alongside
+visual quality, filtering unreliable observations before ex-
+tracting actions without physical or simulated replay.
+• We improve all four policies and show that scaling syn-
+thetic data more than doubles average success rate over
+the real-data baseline without collecting additional real-
+world demonstrations.
+2. Related Work
+World Models for Robot Data Generation.
+Generative
+world models can synthesize videos of robot manipulation
+from initial images and task instructions. DreamGen [19]
+converts generated videos into robot demonstrations by re-
+covering pseudo-actions, while RoboDream [49] expands
+scene diversity through motion-conditioned generation. For
+contact-rich manipulation, visuo-tactile world models pre-
+dict future visual and tactile observations to support plan-
+ning and control, sometimes jointly predicting robot ac-
+tions [16, 27, 37, 39, 54], whereas Physical Canvas [48]
+uses a learned simulator for policy evaluation and optimiza-
+tion. Closer to our focus on visuo-tactile data synthesis,
+ViTacWorld [17] generates action-conditioned visuo-tactile
+rollouts, and TACO [25] produces corrective segments near
+policy failures for iterative post-training. Sharing the goal
+of expanding visuo-tactile training data, VeriTouch jointly
+models visual scene evolution and tactile deformation dy-
+namics to synthesize observation sequences covering the
+full manipulation process from initial images and task in-
+structions, without conditioning on future robot actions.
+2
+
+
+Verification of Synthetic Demonstrations.
+Visual veri-
+fiers use video-language models to judge whether gener-
+ated videos follow the task instruction and depict physically
+plausible motion [4, 5, 19]. By contrast, tactile verifiers
+assess the physical contact directly. TACO filters correc-
+tive segments by checking predicted force and torque sig-
+nals against task-specific bounds [25].
+ViTaL uses both
+modalities in policy steering: visual predictions guide long-
+horizon action selection, while predicted tactile features are
+scored against phase-specific contact descriptions to refine
+short-horizon actions [46]. For data filtering, a plausible
+video and a plausible tactile sequence can still disagree on
+when contact occurs. VeriTouch therefore verifies visual
+quality, tactile plausibility, and cross-modal contact timing
+throughout each demonstration.
+3. Method
+3.1. Problem Formulation
+Visuo-tactile demonstrations.
+In this work, we con-
+sider contact-rich manipulation with a robot equipped with
+a main camera, a wrist camera, and two tactile sensors
+mounted on the gripper. At time t, the robot receives an
+observation ot = (Im
+t , Iw
+t , XL
+t , XR
+t ), where Im
+t and Iw
+t are
+the main- and wrist-camera images and XL
+t , XR
+t ∈RN×3
+are the 3D displacement fields sampled at N points on the
+left and right tactile sensors, and executes an action at. A
+demonstration of a task with instruction ℓis a trajectory
+τ =
+ ℓ, {(ot, at)}T
+t=0
+
+.
+(1)
+Core problem. Given a small set of real-world demonstra-
+tions Dreal, our goal is to synthesize a dataset Dsyn of new
+trajectories in the same format as Eq. (1). The synthetic data
+can be used to train VLA models together with the limited
+real-world data (Sec. 4.1). Since these trajectories are ob-
+tained without physical or simulated replay, each synthetic
+trajectory must satisfy three requirements. (i) It should span
+the full manipulation process and differ from those in Dreal.
+(ii) Its visual and tactile signals should be physically plau-
+sible and consistent with each other. (iii) It should be anno-
+tated with actions consistent with its observations.
+3.2. VeriTouch Framework
+3.2.1. Overview
+To address this problem, we propose VeriTouch. It consists
+of three components, a generator G, a verifier V , and an ex-
+tractor E, which respectively address requirements (i), (ii),
+and (iii). The three components are formulated as
+Generator
+G :
+ I0, ℓ
+
+→ˆo1:T ,
+Verifier
+V :
+ ˆo1:T , ℓ
+
+→{0, 1},
+Extractor
+E :
+ ˆIm
+1:T , ˆIw
+1:T
+
+→ˆa1:T .
+(2)
+where I0 = (Im
+0 , Iw
+0 ) denotes the initial images and ˆo1:T =
+(ˆIm
+1:T , ˆIw
+1:T , bXL
+1:T , bXR
+1:T ) denotes a generated observation
+sequence.
+The generator G samples an observation se-
+quence ˆo1:T conditioned only on the initial images I0 and
+the instruction ℓ, without any action input. The verifier V
+accepts ˆo1:T if V (ˆo1:T , ℓ) = 1 and rejects it otherwise. The
+extractor E takes the two synchronized RGB streams from
+each accepted observation sequence as input and predicts
+the action sequence ˆa1:T . The synthetic dataset contains all
+accepted samples together with their extracted actions:
+Dsyn =
+ ℓ, ˆo1:T , ˆa1:T
+  V (ˆo1:T , ℓ) = 1
+	
+.
+(3)
+In this paper, we instantiate G with the visuo-tactile world
+model VeriGen (Sec. 3.2.2), V with VeriEval, a multimodal
+verifier that combines visual and tactile tests (Sec. 3.2.3),
+and E with VeriIDM, an inverse dynamics model that ex-
+tracts actions from the generated videos (Sec. 3.2.4). Fig. 2
+illustrates the resulting pipeline.
+Discussion. By separating generation, verification, and ac-
+tion extraction, VeriTouch provides a pipeline for synthe-
+sizing complete visuo-tactile demonstrations without phys-
+ical or simulated replay. Unlike iterative augmentation ap-
+proaches [17, 25], our framework does not require repeated
+rounds of policy retraining. Instead, generated trajectories
+are verified for visual and tactile plausibility, including tem-
+poral contact consistency, before actions are extracted. This
+allows synthetic training data to be expanded without col-
+lecting additional real-world demonstrations.
+3.2.2. Generator: Visuo-Tactile World Model
+For the generator G, we propose VeriGen, a visuo-tactile
+world model that generates the full observation sequence
+ˆo1:T from the initial images I0 and the instruction ℓ. Its
+core design is to incorporate a tactile modality into a pre-
+trained video generation model. It builds on the Mixture-
+of-Transformers architecture of Cosmos3-Nano [31] and
+reuses its pretrained video and text experts. We extend the
+video expert, which originally generates a single view, to
+generate the main and wrist views jointly (Appendix A.1).
+To generate bilateral tactile signals together with the videos,
+we further introduce a tactile expert, which is described be-
+low.
+Tactile generation.
+We add a tactile expert that gener-
+ates the tactile deformation of both sensors.
+Following
+OmniVTA [54], we represent the deformation of each sen-
+sor by 3D displacement fields on its sensing surface, i.e.,
+XL
+t and XR
+t in Sec. 3.1, rather than by raw tactile im-
+ages. Compared with tactile RGB images, these displace-
+ment fields capture contact-induced surface deformation at
+a much lower spatial resolution, enabling efficient tactile
+modeling. To generate these displacements, we train a Tac-
+tileVAE on OmniViTac that encodes them into latent tokens,
+and design the tactile expert as a Diffusion Transformer
+3
+
+
+Pick up the chip and 
+put it into the cup.
+Initial Frames
+Task Instruction
+Latent Noise
+a)  Visual Scoring
+Generated Video
+b) Tactile Verification
+Anomaly detection
+ Patch Mask
+AnyTouch2
+Target
+Recon.
+⊖
+> ����
+Force Plausibility
+ Predicted Force
+LLM
+Temporal Alignment
+ MSE
+�≤����
+�> ����
+1
+Visuo-Tactile Rollout Generation
+2 Multimodal Verification
+Main
+Wrist
+6
+0
+1
+0
+Physical plausibility
+Instruction following
+FeelAnyForce
+Tactile RGB
+Plausible
+Implausible
+ Text Expert
+Video VAE
+Tactile VAE
+Generated Visuo-Tactile Sequence
+6.00 s
+12.00 s
+14.67 s
+Main
+Wrist
+Left
+Right
+Aligned
+Misaligned
+VLM
+Judge
+MLLM
+‖��‖ > ����
+Inverse Dynamics Model
+�0
+�1
+��
+······
+Tasks
+ Success
+ Failure
+VeriTouch
+Baseline
+w/o tactile
+w tactile
+ACT
+�0-VTLA FTP-1
+π0.5
+Chip 
+Egg 
+Press
+Car
+Erase
+3 Action Extraction
+4 Policy Learning
+ 10-dim 
+ actions 
+Video Generation
+Expert
+Tactile Generation
+Expert
+Wan2.2 VAE Decoder
+Tactile VAE Decoder
+Multimodal Joint Attention
+World Model
+Figure 2. Overview of the VeriTouch framework. Given initial multi-view observations and a task instruction, VeriTouch jointly gen-
+erates dual-view video and tactile sequences through VeriGen. VeriEval then filters unreliable trajectories by assessing visual plausibility,
+instruction following, tactile anomalies, force plausibility, and visuo-tactile contact consistency. VeriIDM extracts robot actions from the
+verified videos, producing synthetic demonstrations for training both vision-based and visuo-tactile policies.
+[33] that generates tactile latent sequences.
+Specifically,
+the tactile expert alternates spatial and temporal attention
+blocks. Spatial attention jointly processes tokens from both
+sensors at each latent timestep, while temporal attention at-
+tends to tokens at the same spatial location across timesteps.
+Together, these blocks capture how the deformation signals
+from both tactile sensors evolve during contact.
+The tactile expert is connected to the video expert
+through joint attention on a shared time axis, so that the gen-
+erated tactile signals follow the contact visible in the videos.
+Details are provided in Appendix A.1.
+Training. VeriGen is trained jointly on video and tactile la-
+tents with a rectified flow-matching objective [26]. Built on
+OmniVTA [54], the tactile loss gives more weight to regions
+with large or rapid deformation, which are otherwise out-
+weighed by the many nearly static regions. We first pretrain
+the model on 16,593 trajectories from OmniViTac [54], then
+adapt it on 3,056 trajectories from the Gello robot subset of
+OmniViTac and 3,275 task-aligned visuo-tactile simulation
+trajectories, and finally fine-tune it on 200 real-robot trajec-
+tories from the five target tasks. Training data, objectives,
+and optimization details are provided in Appendix A.2.
+3.2.3. Verifier: Multimodal Verification
+For the verifier V , we introduce VeriEval, which combines
+visual and tactile checks and accepts a generated sample
+only if it passes both. Verification only operates on the gen-
+erated observations without physical or simulated replay.
+Visual verification. Errors in fine physical details, such
+as implausible gripper-object contact or unrealistic object
+deformation, compromise the accuracy of action extraction
+from the generated video. To detect such errors, we fine-
+tune a vision-language model (VLM) on about 900 human-
+annotated generated videos.
+The model evaluates each
+video along evaluation dimensions covering instruction fol-
+lowing and physical plausibility, producing both numerical
+scores and explanations of its judgments. Any video whose
+overall score falls below a predefined threshold τvis is dis-
+carded. Evaluation dimensions and other details are pro-
+vided in Appendix B.1.
+Tactile verification. The tactile validation assesses three
+properties. First, the contact intervals in the tactile signals
+should align with those in the video, since temporal mis-
+alignment is the most common error in generated tactile
+data. We train a small VLM to determine whether contact
+occurs in each wrist-camera frame. Tactile contact intervals
+are obtained from the pointwise L2 norms of the 3D dis-
+placement fields, and samples with misaligned intervals are
+rejected. Second, the tactile signals should conform to the
+distribution of real sensor readings. We convert them to tac-
+tile RGB images (see Appendix A.3) using a renderer built
+on the Xense SDK [47], pass them through the pretrained
+AnyTouch2 [12] encoder and decoder, and reject samples
+whose masked reconstruction mean squared error exceeds
+4
+
+
+a predefined threshold τrec. Third, the contact force should
+be commensurate with the physical demands of the task.
+We estimate it with FeelAnyForce [34] and use a VLM to
+judge whether its magnitude is physically plausible for the
+instruction. Details and the evaluation of all three tests are
+provided in Appendix B.
+3.2.4. Extractor: Inverse Dynamics Model
+For the extractor E, we propose VeriIDM, an inverse dy-
+namics model that predicts robot actions from synchronized
+dual-view RGB videos. The model combines global and lo-
+cal visual features and uses neighboring frames to refine its
+action predictions.
+Model Architecture.
+To capture the workspace layout,
+VeriIDM fuses multiscale features extracted from both cam-
+era views by a shared ResNet-18 [13].
+VeriIDM aug-
+ments the shared representation with two parallel detail
+branches.
+The dense spatial branch retains a finer fea-
+ture grid from an intermediate ResNet-18 layer, and the
+lightweight CNN branch extracts local features directly
+from both RGB views. Temporal convolutions then refine
+the shared representation using neighboring frames. The
+pose head uses the refined representation. The gripper head
+estimates closure from local cues such as the visible grip-
+per opening and adds a residual correction from the shared
+temporal features to account for motion across frames. Ar-
+chitecture details are provided in Appendix C.1.
+Training. VeriIDM is trained on 355 real-robot and 540
+simulated trajectories from eight tasks. The loss supervises
+per-frame action predictions and penalizes errors in position
+increments and relative rotations between adjacent frames.
+Training data, objectives, and configurations are provided
+in Appendix C.2.
+Action Extraction. At inference, VeriIDM processes the
+video in overlapping 17-frame clips.
+When a frame ap-
+pears in multiple clips, VeriIDM fuses its action predic-
+tions, giving greater weight to estimates near each clip’s
+center, where the preceding and following context is more
+balanced. This weighting lets the contribution of each clip
+change gradually across the overlap, reducing discontinu-
+ities at clip boundaries.
+4. Experiments
+We evaluate VeriTouch on five real-world contact-rich
+tasks: chip pick, egg pick, charger press, pullback car, and
+whiteboard erase. We collect 50 real-world demonstrations
+for each task. For policy training, we use all 50 demonstra-
+tions for the first two tasks and 25 for each of the remaining
+three tasks. Our experiments first examine policy perfor-
+mance and the effect of increasing synthetic data, then eval-
+uate generated observations and extracted actions, followed
+by component ablations. Hardware and data collection de-
+tails are provided in Appendix D.1.
+4.1. Synthetic Data for Policy Learning
+Experimental Settings.
+To evaluate the effectiveness
+of synthetic demonstrations across different observation
+modalities, we consider four policies: two vision-based
+policies, ACT [52] and π0.5 [18], and two visuo-tactile poli-
+cies, N0-VTLA [35] and FTP-1 [50]. For each task, we cap-
+ture main- and wrist-camera images of multiple real-world
+initial configurations and use VeriGen to generate synthetic
+trajectories conditioned on these images and task instruc-
+tions.
+We compare three training settings: real demon-
+strations only (Baseline), real demonstrations augmented
+with unfiltered synthetic trajectories (VeriTouch w/o Ver-
+iEval), and real demonstrations augmented with verified
+synthetic trajectories (VeriTouch). Both synthetic settings
+use the same generator and action extractor, but only the
+latter applies multimodal verification before action extrac-
+tion. Since the IDM output more closely reflects the robot’s
+current state, we apply a temporal shift to obtain the tar-
+get actions for policy training. Unless otherwise specified,
+we use equal numbers of real and synthetic demonstrations,
+sampling them at a 1:1 ratio within each training batch. For
+each policy–task pair, we use the same training steps and
+other hyperparameters across all three settings. We evaluate
+each policy on 10 unseen initial layouts per task, with three
+trials per layout. We report SR as the average score over
+all 30 trials and Best-of-3 (Bo3) as the average of the high-
+est score among the three trials for each of the 10 layouts,
+both expressed as percentages. Full success scores 1 and
+failure scores 0; partial success on whiteboard erase scores
+0.5. Further training and evaluation details are provided in
+Appendix D.
+Performance Across Policies.
+Table 1 shows that veri-
+fied synthetic demonstrations improve average SR across all
+four policies. Averaged across policies, SR increases from
+19.4% with real data alone to 33.8% with VeriTouch, while
+Bo3 increases from 30.8% to 48.8%. Without verification,
+average SR reaches 22.9%, while average Bo3 remains at
+30.8%, matching the real-data baseline. Thus, adding gen-
+erated trajectories alone does not consistently improve per-
+formance across unseen layouts. Verification improves both
+aggregate metrics for every policy, supporting its role in se-
+lecting useful synthetic demonstrations for contact-rich pol-
+icy learning.
+Synthetic Data Scaling.
+We further examine whether in-
+creasing verified synthetic data can improve policy perfor-
+mance without collecting additional real-world demonstra-
+tions. We conduct this experiment using N0-VTLA while
+keeping the real demonstrations and the VeriTouch pipeline
+fixed. We use the same training hyperparameters across data
+ratios for each task, with a separate configuration from Ta-
+5
+
+
+Table 1. Real-world policy performance. Baseline uses real demonstrations only. VeriTouch w/o VeriEval adds unfiltered synthetic
+demonstrations, while VeriTouch adds verified synthetic demonstrations; both use equal numbers of real and synthetic demonstrations. SR
+denotes the average success score over 30 trials, while Bo3 reports the best-of-three score averaged across 10 test layouts. Overall averages
+results across five tasks. Bold indicates the highest SR within each policy. All scores are percentages.
+Chip
+Pick
+Egg
+Pick
+Charger
+Press
+Pullback
+Car
+Whiteboard
+Erase
+Overall
+Policy
+Tactile Method
+Bo3
+SR
+Bo3
+SR
+Bo3
+SR
+Bo3
+SR
+Bo3
+SR
+Bo3
+SR
+Baseline
+10.0
+3.3
+20.0
+20.0
+0.0
+0.0
+10.0
+3.3
+10.0
+6.7
+10.0
+6.7
+VeriTouch w/o VeriEval
+10.0
+6.7
+20.0
+20.0
+10.0
+10.0
+20.0
+6.7
+10.0
+3.3
+14.0
+9.3
+ACT [52]
+✗
+VeriTouch
+30.0
+10.0
+60.0
+50.0
+30.0
+13.3
+10.0
+10.0
+15.0
+8.3
+29.0
+18.3
+Baseline
+0.0
+0.0
+30.0
+23.3
+40.0
+23.3
+40.0
+30.0
+35.0
+21.7
+29.0
+19.7
+VeriTouch w/o VeriEval
+20.0
+10.0
+50.0
+30.0
+40.0
+30.0
+40.0
+36.7
+5.0
+1.7
+31.0
+21.7
+π0.5 [18]
+✗
+VeriTouch
+20.0
+6.7
+60.0
+40.0
+50.0
+33.3
+70.0
+40.0
+35.0
+30.0
+47.0
+30.0
+Baseline
+40.0
+20.0
+60.0
+50.0
+30.0
+16.7
+90.0
+50.0
+35.0
+20.0
+51.0
+31.3
+VeriTouch w/o VeriEval
+50.0
+40.0
+60.0
+50.0
+30.0
+23.3
+50.0
+33.3
+30.0
+20.0
+44.0
+33.3
+N0-VTLA [35]
+✓
+VeriTouch
+60.0
+43.3
+80.0
+63.3
+50.0
+33.3
+100.0
+73.3
+60.0
+45.0
+70.0
+51.7
+Baseline
+30.0
+23.3
+30.0
+23.3
+40.0
+20.0
+30.0
+16.7
+35.0
+16.7
+33.0
+20.0
+VeriTouch w/o VeriEval
+50.0
+33.3
+40.0
+36.7
+30.0
+23.3
+30.0
+30.0
+20.0
+13.3
+34.0
+27.3
+FTP-1 [50]
+✓
+VeriTouch
+60.0
+43.3
+50.0
+40.0
+50.0
+36.7
+50.0
+36.7
+35.0
+18.3
+49.0
+35.0
+0×
+1×
+2×
+4×
+Synthetic / Real
+0
+20
+40
+60
+80
+100
+Success rate (%)
+33.0
+52.7
+53.7
+67.0
+Chip
+Egg
+Press
+Car
+Erase
+60.0
+83.3
+56.7
+83.3
+51.7
+(a) Average scaling
+(b) Per-task SR
+Baseline (0×)
+VeriTouch (1×)
+VeriTouch (2×)
+VeriTouch (4×)
+Figure 3. Effect of synthetic data scaling. We vary the amount of
+synthetic data used to train N0-VTLA while keeping real demon-
+strations and the VeriTouch pipeline fixed. (a) Average SR across
+five tasks at different synthetic-to-real data ratios. (b) Per-task SR
+across four data ratios. Labels show the SR at 4×.
+ble 1 to allow sufficient policy training (Appendix D.3). As
+shown in Fig. 3, the average SR generally improves with in-
+creasing synthetic data, reaching 67.0% with four times as
+many synthetic demonstrations as real ones, more than dou-
+bling the real-only baseline of 33.0%. These results high-
+light the scalability of VeriTouch, enabling substantial pol-
+icy improvements through additional verified demonstra-
+tions without further real-world data collection.
+4.2. Quality of Synthetic Demonstrations
+Tactile and Visual Generation Quality.
+Figure 4 com-
+pares generated visual and bilateral tactile observations with
+ground truth from held-out test episodes at matched times-
+tamps. The XY displacement arrows show how the direc-
+tion and magnitude of tactile deformation change over time
+for each finger.
+Quantitatively, we compare VeriGen with two visuo-
+tactile world models, N0-TWAM [37] and Dream-Tac [27],
+and five video generation models. All methods are evalu-
+ated on 25 test episodes with three rollouts per episode.
+We first evaluate tactile deformation accuracy and con-
+tact dynamics in Table 2. MSE and 3DEPE measure er-
+rors in 3D displacement fields, while Shape Cosine mea-
+sures the spatial similarity of contact shapes. Temporal IoU
+measures the overlap between predicted and reference con-
+tact intervals, while Temporal Corr. measures the temporal
+correlation of tactile displacement magnitudes. As shown
+in Table 2, VeriGen achieves the lowest 3DEPE of 0.12 mm
+and ties for the lowest MSE at 0.035 mm2. Compared with
+N0-TWAM, it improves Shape Cosine from 0.74 to 0.80,
+indicating more accurate contact shapes. Temporal IoU in-
+creases from 0.59 to 0.76, while Temporal Corr. rises from
+0.48 to 0.72, demonstrating better temporal alignment with
+real contact in tactile signals. The lower VAE-output to-
+ken count also highlights the compactness of our 3D tactile
+deformation fields compared with tactile RGB images. De-
+tailed metric definitions and evaluation protocols are pro-
+vided in Appendix A.4.
+We further assess visual fidelity using PSNR, SSIM,
+and LPIPS, and follow DreamGen Bench [19] to evalu-
+ate instruction following (IF) and physics alignment (PA).
+For IF, we separately report scores from Qwen3-VL-8B-
+Instruct [3] and GPT-6.1 Terra-High.
+For PA, we aver-
+age the physical plausibility scores from Qwen3-VL-8B-
+Instruct and VideoCon-Physics [4]. As shown in Table 3,
+VeriGen achieves the best PSNR, SSIM, and LPIPS among
+6
+
+
+Figure 4. Comparison of generated and real visuo-tactile trajectories. Ground truth (top) and VeriTouch (bottom) are compared at two
+matched timestamps across five held-out task episodes. The tactile vector fields below each frame visualize the XY displacements of the
+left and right sensors, using a shared 3× display scale.
+Table 2. Comparison of visuo-tactile world models on the spa-
+tial and temporal fidelity of generated 3D displacement fields. We
+also compare the average number of VAE-output tokens per case,
+where k denotes 1,000 tokens.
+Method
+VAE tokens
+(k/case)
+MSE ↓
+(mm2)
+3DEPE ↓
+(mm)
+Shape
+Cosine ↑
+Temp.
+IoU ↑
+Temp.
+Corr. ↑
+N0-TWAM
+25.96
+0.035
+0.13
+0.74
+0.59
+0.48
+Dream-Tac
+317.99
+0.083
+0.32
+0.58
+0.41
+0.37
+VeriGen
+11.31
+0.035
+0.12
+0.80
+0.76
+0.72
+Table 3. Visual generation quality and DreamGen Bench* evalua-
+tion. IF-Q and IF-G denote instruction following rated by Qwen3-
+VL-8B-Instruct [3] and GPT-6.1 Terra-High, respectively. IF and
+PA are percentages.
+Method
+Tactile
+Visual Quality
+DreamGen Bench*
+PSNR ↑SSIM ↑LPIPS ↓IF-Q ↑IF-G ↑PA ↑
+Cosmos-Nano
+✗
+18.06
+0.82
+0.38
+57.33
+33.33 52.63
+Wan2.2-A14B
+✗
+14.04
+0.73
+0.58
+50.67
+20.00 53.66
+WoW-1
+✗
+18.14
+0.82
+0.39
+58.67
+20.00 47.69
+Cosmos-Super
+✗
+18.44
+0.83
+0.38
+69.33
+36.00 52.34
+MiniMax-H3
+✗
+14.94
+0.69
+0.52
+81.33
+86.67 53.48
+N0-TWAM
+✓
+21.34
+0.86
+0.29
+66.67
+90.67 52.43
+Dream-Tac
+✓
+19.23
+0.79
+0.42
+37.33
+6.67
+16.24
+VeriGen
+✓
+21.58
+0.87
+0.24
+69.33 100.00 52.56
+* We follow the DreamGen Bench’s procedure [19] with updated judges.
+all evaluated models, exceeding Cosmos-Super by 3.14 dB
+in PSNR. It also achieves the highest GPT-rated IF score of
+100%, while maintaining a PA score comparable to other
+leading models. These results show strong visual fidelity,
+instruction following, and physical plausibility.
+Table 4. Real-world IDM replay success rates (%).
+Method
+Chip
+Egg
+Press
+Car Erase
+Avg.
+TACO* [25]
+50%
+90%
+50%
+70%
+90%
+70.0%
+DreamGen [19]
+60%
+90%
+60%
+70%
+90%
+74.0%
+EVA [41]
+80%
+90%
+60% 90% 100% 84.0%
+VeriIDM
+90% 100% 100% 80% 100% 94.0%
+* We reimplemented TACO’s action prediction branch.
+Action Extraction Quality.
+To evaluate whether the ex-
+tracted actions can be executed successfully, we replay them
+on a physical robot from aligned initial scenes and mea-
+sure task success.
+For each task, we replay the actions
+extracted by each method once on each of the same 10
+held-out real-world test trajectories. We compare VeriIDM
+with EVA [41], DreamGen [19], and a reimplementation
+of TACO’s action prediction branch [25].
+All methods
+use the same camera views and trajectory-level split, with
+method-specific temporal contexts. Appendix C.2 provides
+the training configurations, and Appendix C.3.2 describes
+the replay protocol.
+As shown in Table 4, VeriIDM achieves the highest mean
+replay success rate across the five tasks (94% vs. 84% for
+EVA). Its largest gain over EVA is on charger press (100%
+vs. 60%). The two methods tie on whiteboard erase, while
+EVA leads on pullback car (90% vs. 80%). Detailed offline
+reconstruction errors are reported in Appendix Table 16.
+4.3. Understanding the Gains from Synthetic Data
+Effect of Multimodal Verification.
+Having compared
+verified and unfiltered synthetic data across four policies,
+we next examine whether tactile verification provides addi-
+tional benefits beyond visual filtering. Using N0-VTLA, we
+compare visual-only and full multimodal verification, with
+7
+
+
+Stage completion
+0
+50
+100
+Approach
+94.0
+100.0
+Contact
+54.7
+80.0
+Success
+33.0
+67.0
+Baseline
+VeriTouch
+Rate (%)
+Baseline
+0/3
+VeriTouch
+3/3
+Interaction
+Outcome
+Contact failure / Car
+Baseline
+0/3
+VeriTouch
+3/3
+Interaction
+Outcome
+Target misalignment / Egg
+Figure 5. Stage-wise analysis of generalization gains. Left: Mean Approach, Contact, and Success scores across five tasks on unseen
+layouts. Each score uses all 30 trials per task and condition. See Appendix D.1 (Stage-wise Scoring Protocol) for the scoring criteria.
+Right: Representative examples of target misalignment in Egg Pick and failed grasping in Pullback Car. The counts show successful trials
+out of three at each displayed layout.
+the unfiltered setting as a reference. We use the same can-
+didate pool, training data size, and hyperparameters across
+all settings. As shown in Table 5, adding tactile plausibil-
+ity and visuo-tactile contact consistency checks increases
+average SR from 43.3% to 51.7%, compared with 33.3%
+without verification. These results show that tactile-aware
+verification selects more effective training demonstrations
+than visual filtering alone.
+Table 5. Effect of multimodal verification on policy perfor-
+mance.
+We evaluate visual and tactile verification using N0-
+VTLA (SR, %).
+Method
+Visual Tactile Chip Egg Press Car Erase Avg.
+✗
+✗
+40.0 50.0 23.3 33.3 20.0
+33.3
+✓
+✗
+43.3 60.0 30.0 60.0 23.3
+43.3
+VeriTouch
+✓
+✓
+43.3 63.3 33.3 73.3 45.0
+51.7
+Effect of Synthetic Tactile Data.
+We next investigate the
+contribution of synthetic tactile observations to downstream
+policy learning. Using N0-VTLA, we replace the gener-
+ated tactile observations in the verified demonstrations with
+no-contact inputs, while keeping the videos, actions, and
+sample counts unchanged. As shown in Table 6, removing
+synthetic tactile observations reduces the average SR from
+51.7% to 26.0%. This substantial drop highlights the impor-
+tance of synthetic tactile observations in learning contact-
+rich manipulation, demonstrating that their contribution ex-
+tends beyond the visual and action information provided by
+synthetic trajectories.
+Stage-wise Analysis of Generalization Gains.
+Figure 5
+compares the real-only baseline (1:0) with VeriTouch
+trained using four synthetic demonstrations per real demon-
+stration (1:4). For each condition, we average the scores
+over all 30 trials per task and give the five tasks equal
+Table 6. Effect of synthetic tactile observations on policy per-
+formance. Both settings use N0-VTLA and the same verified
+demonstrations (SR, %).
+Method
+Synthetic Tactile Chip Egg Press Car Erase Avg.
+No-contact
+0.0
+46.7 26.7 56.7
+0.0
+26.0
+VeriTouch
+Generated
+43.3 63.3 33.3 73.3 45.0
+51.7
+weight. Approach increases from 94.0% to 100.0%, Con-
+tact from 54.7% to 80.0%, and the task success score from
+33.0% to 67.0%. In the Egg Pick example, the baseline
+reaches the vicinity of the egg but fails to align for grasp-
+ing. In the Pullback Car example, it fails to secure the car.
+By contrast, VeriTouch successfully completes both tasks in
+all three trials at the corresponding layouts.
+5. Conclusion
+We presented VeriTouch, a framework that combines visuo-
+tactile generation, multimodal verification, and action ex-
+traction to produce synthetic demonstrations for robot pol-
+icy learning. VeriTouch jointly generates visual and tactile
+sequences, filters unreliable trajectories through multimodal
+verification, and extracts corresponding actions without it-
+erative policy refinement or simulation replay. Across five
+real-world tasks, verified synthetic data improves all four
+evaluated policies, whereas unfiltered data provides smaller
+and less consistent gains. Furthermore, synthetic data scal-
+ing leads to an overall increase in policy success rates as
+more demonstrations are generated, more than doubling
+the average success rate without collecting additional real-
+world data. These findings establish verified visuo-tactile
+synthesis as an effective approach to scaling training data
+for contact-rich manipulation. They further highlight that
+effective data scaling depends not only on generating more
+trajectories, but also on selecting reliable trajectories.
+8
+
+
+References
+[1] Elie Aljalbout, Jiaxu Xing, Angel Romero, Iretiayo Akinola,
+Caelan Reed Garrett, Eric Heiden, Abhishek Gupta, Tucker
+Hermans, Yashraj Narang, Dieter Fox, et al. The reality gap
+in robotics: Challenges, solutions, and best practices. Annual
+Review of Control, Robotics, and Autonomous Systems, 9,
+2025. 2
+[2] Shaojie Bai, J Zico Kolter, and Vladlen Koltun. An empirical
+evaluation of generic convolutional and recurrent networks
+for sequence modeling. arXiv preprint arXiv:1803.01271,
+2018. 25
+[3] Shuai Bai, Yuxuan Cai, Ruizhe Chen, Keqin Chen, Xionghui
+Chen, Zesen Cheng, Lianghao Deng, Wei Ding, Chang Gao,
+Chunjiang Ge, et al.
+Qwen3-vl technical report.
+arXiv
+preprint arXiv:2511.21631, 2025. 6, 7, 20
+[4] Hritik Bansal, Zongyu Lin, Tianyi Xie, Zeshun Zong, Michal
+Yarom, Yonatan Bitton, Chenfanfu Jiang, Yizhou Sun, Kai-
+Wei Chang, and Aditya Grover. Videophy: Evaluating phys-
+ical commonsense for video generation.
+In International
+Conference on Learning Representations, pages 102075–
+102121, 2025. 3, 6, 20
+[5] Hritik Bansal, Clark Peng, Yonatan Bitton, Roman Golden-
+berg, Aditya Grover, and Kai-Wei Chang. Videophy-2: A
+challenging action-centric physical commonsense evaluation
+in video generation. In International Conference on Learn-
+ing Representations, pages 118456–118470, 2026. 3
+[6] Jianxin Bi, Kevin Yuchen Ma, Ce Hao, Mike Shou Zheng,
+and Harold Soh.
+Vla-touch: Enhancing vision-language-
+action model with dual-level tactile feedback. IEEE Robotics
+and Automation Letters, 2026. 2, 29
+[7] Johan Bjorck, Fernando Casta˜neda, Nikita Cherniadev,
+Xingye Da, Runyu Ding, Linxi Fan, Yu Fang, Dieter Fox,
+Fengyuan Hu, Spencer Huang, et al. Gr00t n1: An open
+foundation model for generalist humanoid robots.
+arXiv
+preprint arXiv:2503.14734, 2025. 29
+[8] Xiaowei Chi, Peidong Jia, Chun-Kai Fan, Xiaozhu Ju,
+Weishi Mi, Kevin Zhang, Zhiyuan Qin, Wanxin Tian,
+Kuangzhi Ge, Hao Li, et al. Wow: Towards a world om-
+niscient world model through embodied interaction. arXiv
+preprint arXiv:2509.22642, 2025. 19, 22
+[9] Shivin Dass, Karl Pertsch, Hejia Zhang, Youngwoon Lee,
+Joseph J Lim, and Stefanos Nikolaidis. Pato: Policy assisted
+teleoperation for scalable robot data collection. 2022. 2
+[10] Jia Deng, Wei Dong, Richard Socher, Li-Jia Li, Kai Li,
+and Li Fei-Fei. Imagenet: A large-scale hierarchical image
+database. In 2009 IEEE conference on computer vision and
+pattern recognition, pages 248–255. Ieee, 2009. 24
+[11] Won Kyung Do and Monroe Kennedy. Densetact: Optical
+tactile sensor for dense shape reconstruction. pages 6188–
+6194, 2022. 2
+[12] Ruoxuan Feng, Yuxuan Zhou, Siyu Mei, Dongzhan Zhou,
+Pengwei Wang, Shaowei Cui, Bin Fang, Guocai Yao, and
+Di Hu. Anytouch 2: General optical tactile representation
+learning for dynamic tactile perception. 2026. 4, 19, 22
+[13] Kaiming He, Xiangyu Zhang, Shaoqing Ren, and Jian Sun.
+Deep residual learning for image recognition. In Proceed-
+ings of the IEEE conference on computer vision and pattern
+recognition, pages 770–778, 2016. 5, 24
+[14] Songjia He, Zixuan Chen, Hongyu Ding, Dian Shao, Jieqi
+Shi, Chenxu Li, Jing Huo, and Yang Gao.
+V-dreamer:
+Automating robotic simulation and trajectory synthesis via
+video generation priors. arXiv preprint arXiv:2603.18811,
+2026. 2
+[15] Yufan He, Pengfei Guo, Mengya Xu, Zhaoshuo Li, An-
+driy Myronenko, Dillan Imans, Bingjie Liu, Dongren Yang,
+Mingxue Gu, Yongnan Ji, et al. Cosmos-h-surgical: Learn-
+ing surgical robot policies from videos via world modeling.
+arXiv preprint arXiv:2512.23162, 2025. 2
+[16] Carolina Higuera, Sergio Arnaud, Byron Boots, Mustafa
+Mukadam, Francois Robert Hogan, and Franziska Meier.
+Visuo-tactile world models. 2026. 2
+[17] Yunao Huang, Shiyu Sang, Suting Ni, Haotao Lu, Shijie Wu,
+Rui Lv, Ziyang Guo, Ye Shi, and Jingya Wang. Vitacworld:
+Scaling visuo-tactile world models for contact-rich robot ma-
+nipulation. arXiv preprint arXiv:2607.22530, 2026. 2, 3
+[18] Physical Intelligence, Kevin Black, Noah Brown, James
+Darpinian, Karan Dhabalia, Danny Driess, Adnan Esmail,
+Michael Equi, Chelsea Finn, Niccolo Fusai, et al. π0.5: a
+vision-language-action model with open-world generaliza-
+tion. arXiv preprint arXiv:2504.16054, 2025. 5, 6, 29
+[19] Joel Jang, Seonghyeon Ye, Zongyu Lin, Jiannan Xiang, Jo-
+han Bjorck, Yu Fang, Fengyuan Hu, Spencer Huang, Kaushil
+Kundalia, Yen-Chen Lin, et al. Dreamgen: Unlocking gen-
+eralization in robot learning through video world models.
+arXiv preprint arXiv:2505.12705, 2025. 2, 3, 6, 7, 19, 20,
+24, 26, 27, 28, 30
+[20] Feng Jiang, Shu Chen, Yuanfei Wang, Yuan Li, Zhenhao
+Shen, Jiaqi Liang, Yang Chen, Lei Wei, Chen Xie, and Rui-
+hai Wu.
+Grounded-dreamer: Robot learning from world
+model synthetic data with physical grounding. arXiv preprint
+arXiv:2610.13164, 2026. 2
+[21] Ian T Jolliffe and Jorge Cadima. Principal component analy-
+sis: a review and recent developments. Philosophical trans-
+actions. Series A, Mathematical, physical, and engineering
+sciences, 374(2065):20150202, 2016. 24
+[22] Wolfgang Kabsch. A solution for the best rotation to relate
+two sets of vectors. Foundations of Crystallography, 32(5):
+922–923, 1976. 25
+[23] Moo Jin Kim, Karl Pertsch, Siddharth Karamcheti, Ted Xiao,
+Ashwin Balakrishna, Suraj Nair, Rafael Rafailov, Ethan
+Foster, Grace Lam, Pannag Sanketi, et al.
+Openvla: An
+open-source vision-language-action model. arXiv preprint
+arXiv:2406.09246, 2024. 29
+[24] Chenyu Li, Oscar Michel, Xichen Pan, Sainan Liu, Mike
+Roberts, and Saining Xie.
+Pisa experiments: Exploring
+physics post-training for video diffusion models by watch-
+ing stuff drop. arXiv preprint arXiv:2503.09595, 2025. 19
+[25] Shengbang Liu, Yueru Jia, Yuyang Yan, Jiaming Liu, Xin-
+ran Zhang, Qiuxuan Feng, Yandong Guo, Shiji Zhou, Boxin
+Shi, and Shanghang Zhang. Taco: Tactile world model as a
+self-corrector for scalable robot policy post-training. arXiv
+preprint arXiv:2607.02840, 2026. 2, 3, 7, 23, 26, 27, 28, 30
+9
+
+
+[26] Xingchao Liu, Chengyue Gong, and Qiang Liu.
+Flow
+straight and fast: Learning to generate and transfer data with
+rectified flow. arXiv preprint arXiv:2209.03003, 2022. 4, 18
+[27] Yunfan Lou, Yifan Ye, Yankai Fu, Jun Cen, Xiaowei Chi,
+Yaoxu Lyu, Peidong Jia, Sirui Han, Zhihe Lu, and Shang-
+hang Zhang.
+Dream-tac: A unified tactile world action
+model for contact-rich robot manipulation. arXiv preprint
+arXiv:2606.08737, 2026. 2, 6, 19, 22
+[28] MiniMax.
+MiniMax H3:
+An open model breaking the
+boundaries between tasks and modalities. https://www.
+minimax.io/blog/minimax-h3, 2026. 19, 22
+[29] Dantong Niu, Zhuoyang Liu, Zekai Wang, Boning Shao,
+Zhao-Heng Yin, Anirudh Pai, Yuvan Sharma, Stefano Sar-
+avalle, Ruijie Zheng, Jing Wang, et al. T-rex: Tactile-reactive
+dexterous manipulation. arXiv preprint arXiv:2606.17055,
+2026. 16
+[30] NVIDIA.
+Cosmos-predict2: World simulation model for
+physical ai, 2025. 19
+[31] NVIDIA Cosmos Team. Cosmos 3: Omnimodal world mod-
+els for physical ai. 2026. 2, 3, 13, 16, 18, 19, 22
+[32] Maxime Oquab, Timoth´ee Darcet, Th´eo Moutakanni, Huy
+Vo, Marc Szafraniec, Vasil Khalidov, Pierre Fernandez,
+Daniel Haziza, Francisco Massa, Alaaeldin El-Nouby, et al.
+Dinov2: Learning robust visual features without supervision.
+arXiv preprint arXiv:2304.07193, 2023. 26
+[33] William Peebles and Saining Xie. Scalable diffusion models
+with transformers. pages 4172–4182, 2023. 4, 15
+[34] Amir-Hossein Shahidzadeh, Gabriele M Caddeo, Koushik
+Alapati, Lorenzo Natale, Cornelia Ferm¨uler, and Yiannis
+Aloimonos.
+Feelanyforce: Estimating contact force feed-
+back from tactile sensation for vision-based tactile sensors.
+In 2025 IEEE International Conference on Robotics and Au-
+tomation (ICRA), pages 251–257. IEEE, 2025. 5, 19, 22
+[35] NeoteAI Team and Fudan TEAI Team.
+n0-vtla: Scaling
+vision-tactile-language-action model with latent tactile to-
+kens, 2026. 2, 5, 6, 29
+[36] NeoteAI Team and Fudan TEAI Team. n0-foundation: To-
+wards the age of tactile intelligence, 2026. 19
+[37] NeoteAI Team, Fudan TEAI Team, et al. n 0-twam: Scaling
+tactile-native world-action model for contact-rich manipula-
+tion. arXiv preprint arXiv:2607.23783, 2026. 2, 6, 19, 22
+[38] The Newton Contributors.
+Newton:
+GPU-accelerated
+physics simulation for robotics and simulation research,
+2025. 31
+[39] Shuai Tian, Yupeng Zheng, Yuhang Zheng, Songen Gu,
+Yujie Zang, Yuxing Qin, Weize Li, Haoran Li, Wenchao
+Ding, and Dongbin Zhao.
+Vt-wam: Visual-tactile world
+action model for contact-rich manipulation. arXiv preprint
+arXiv:2607.02503, 2026. 2, 16
+[40] Team Wan, Ang Wang, Baole Ai, Bin Wen, Chaojie Mao,
+Chen-Wei Xie, Di Chen, Feiwu Yu, Haiming Zhao, Jianxiao
+Yang, et al. Wan: Open and advanced large-scale video gen-
+erative models. arXiv preprint arXiv:2503.20314, 2025. 13,
+19, 22
+[41] Ruixiang Wang, Qingming Liu, Yueci Deng, Guiliang Liu,
+Zhen Liu, and Kui Jia. Eva: Aligning video world models
+with executable robot actions via inverse dynamics rewards.
+arXiv preprint arXiv:2603.17808, 2026. 7, 24, 26, 27, 28, 30
+[42] Shaoxiong Wang, Mike Lambeta, Po-Wei Chou, and Roberto
+Calandra.
+Tacto: A fast, flexible, and open-source simu-
+lator for high-resolution vision-based tactile sensors. IEEE
+Robotics and Automation Letters, 7(2):3930–3937, 2022. 2
+[43] Svante Wold, Michael Sj¨ostr¨om, and Lennart Eriksson. Pls-
+regression: a basic tool of chemometrics. Chemometrics and
+intelligent laboratory systems, 58(2):109–130, 2001. 24
+[44] Philipp Wu, Yide Shentu, Zhongke Yi, Xingyu Lin, and
+Pieter Abbeel. Gello: A general, low-cost, and intuitive tele-
+operation framework for robot manipulators. pages 12156–
+12163, 2024. 2
+[45] Yifan Wu, Qin Li, Nan Min, Guojin Zhong, Haoyu Zhao,
+Zhiyuan Li, Houze Xu, Shengqi Xu, Xingyao Lin, Zijie
+Diao, Zhaoxiang Liu, Shiguo Lian, Shunlin Lu, Shihao
+Zhao, Ziyi Ye, Zuxuan Wu, and Yu-Gang Jiang. Openvi-
+tac: Learning and benchmarking visuo-tactile policies in a
+unified sim-and-real framework, 2026. 31, 32, 33
+[46] Yilin Wu, Zilin Si, Zeynep Temel, Oliver Kroemer, and An-
+drea Bajcsy. Inference-time policy steering via vision and
+touch. arXiv preprint arXiv:2606.14981, 2026. 2, 3, 23
+[47] Xense Robotics.
+XenseSDK documentation.
+https:
+//docs.xenserobotics.com/en/docs/latest/
+sdk/xensesdk/overview/. Accessed November 17,
+2026. 4, 19, 31
+[48] Zebin Xing, Yuhang Zheng, Yupeng Zheng, Yichen Zhang,
+Zichen Li, Shangqing Zhou, Yujie Zang, Yuchen Liu,
+Zhongpu Xia, Haoran Li, and Qichao Zhang. Physical can-
+vas: A vision tactile world model for robot policy evaluation
+and learning, 2026. 2
+[49] Junjie Ye,
+Rong Xue,
+Basile Van Hoorick,
+Runhao
+Li,
+Harshitha Rajaprakash,
+Pavel Tokmakov,
+Muham-
+mad Zubair Irshad, Vitor Guizilini, and Yue Wang. Robo-
+dream: Compositional world models for scalable robot data
+synthesis. arXiv preprint arXiv:2606.02577, 2026. 2
+[50] Chengbo Yuan, Zicheng Zhang, Mingjie Zhou, Wendi Chen,
+Yi Wang, Zhuoyang Liu, Dantong Niu, Shuo Wang, Hui
+Zhang, Wenkang Zhang, et al. Ftp-1: A generalist founda-
+tion tactile policy across tactile sensors for contact-rich ma-
+nipulation. arXiv preprint arXiv:2606.13102, 2026. 2, 5, 6,
+29
+[51] Mabel M Zhang. Necessity for more realistic contact simu-
+lation, 2020. 2
+[52] Tony Z Zhao, Vikash Kumar, Sergey Levine, and Chelsea
+Finn.
+Learning fine-grained bimanual manipulation with
+low-cost hardware. arXiv preprint arXiv:2304.13705, 2023.
+5, 6, 29
+[53] Wenliang Zhao, Lujia Bai, Yongming Rao, Jie Zhou, and
+Jiwen Lu. Unipc: A unified predictor-corrector framework
+for fast sampling of diffusion models. Advances in Neural
+Information Processing Systems, 36:49842–49869, 2023. 19
+[54] Yuhang Zheng, Songen Gu, Yupeng Zheng, Weize Li, Yu-
+jie Zang, Shuai Tian, Xiang Li, Ce Hao, Chen Gao, Si Liu,
+et al. Omnivta: Visuo-tactile world modeling for contact-
+rich robotic manipulation. arXiv preprint arXiv:2603.19201,
+2026. 2, 3, 4, 14, 15, 16, 18
+[55] Yi Zhou, Connelly Barnes, Jingwan Lu, Jimei Yang, and
+Hao Li. On the continuity of rotation representations in neu-
+ral networks. In 2019 IEEE/CVF Conference on Computer
+10
+
+
+Vision and Pattern Recognition (CVPR), pages 5738–5746.
+IEEE, 2019. 25
+11
+
+
+Appendix Contents
+A
+VeriGen: Architecture, Training, and Evaluation . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 13
+A.1
+Architecture . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 13
+A.2
+Training . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 16
+A.3
+Tactile RGB Reconstruction from Deformation . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 19
+A.4
+Evaluation . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 19
+B
+VeriEval: Multimodal Verification . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 22
+B.1
+Verification Procedure . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 22
+B.2
+Evaluation . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 23
+B.3
+Training Hyperparameters . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 23
+C
+VeriIDM: Architecture, Training, and Evaluation . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 24
+C.1
+Architecture and Inference . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 24
+C.2
+Training . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 25
+C.3
+Evaluation . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 26
+D
+Policy Learning and Additional Results . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 27
+D.1
+Experimental Setup. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .27
+D.2
+Training Configurations . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 29
+D.3
+Data Scaling . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 29
+E
+Additional Related Work . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 29
+E.1
+Visuo-Tactile-Language-Action Models. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .29
+E.2
+Inverse Dynamics Models for Action Extraction . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 30
+F
+Simulation Environment and Data Collection . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 30
+F.1
+Real-to-Sim Scene Reconstruction . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 31
+F.2
+Task Definition . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 31
+F.3
+Visuo-Tactile Demonstration Collection . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 31
+F.4
+Task Coverage Across Components . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 31
+G
+End-to-End Pipeline Evaluation on OpenViTac . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 31
+G.1
+Experimental Setup. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .31
+G.2
+Pipeline Adaptation and Policy Training . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 31
+G.3
+Visuo-Tactile Generation Quality . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 33
+G.4
+Task Scoring and Evaluation Protocol . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 33
+G.5
+Downstream Policy Results. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .33
+G.6
+Training Configurations . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 33
+H
+Visualization Comparison . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 34
+H.1
+Real-World Evaluation Layouts . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 34
+H.2
+Real-World Qualitative Comparisons . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 34
+H.3
+OpenViTac Qualitative Comparisons . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 40
+12
+
+
+A. VeriGen: Architecture, Training, and Eval-
+uation
+A.1. Architecture
+VeriGen jointly generates main- and wrist-camera videos
+and bilateral tactile deformation sequences from initial
+camera images and a task caption.
+The task caption is
+the textual task instruction used to condition generation.
+It builds on the Mixture-of-Transformers (MoT) architec-
+ture of Cosmos3-Nano [31], retaining its pretrained video
+and text experts and introducing a tactile generation expert.
+Video and tactile features interact through multimodal joint
+attention during denoising. Initial tactile observations and
+future actions are not required.
+A.1.1. Dual-View Video Branch
+Cosmos3 Initialization and Inherited Architecture.
+VeriGen uses the pretrained video and text experts of
+Cosmos3-Nano [31] as its video–language backbone. The
+video expert retains the 36-layer Transformer,
+4096-
+dimensional hidden representations, attention projections,
+and feed-forward networks (FFNs). We extend its input or-
+ganization and attention computation to jointly process the
+main- and wrist-camera views. Both views share the video
+expert and retain distinct view identities and spatiotemporal
+coordinates. We refer to the two views as Main and Wrist
+below.
+Independent Main/Wrist Encoding and Sequence Orga-
+nization.
+The frozen Wan2.2 VAE [40] encodes Main and
+Wrist videos separately. At each latent timestep, we divide
+the 48-channel spatial grid into 2 × 2 patches and flatten
+each patch into a 192-dimensional vector. A shared linear
+projection maps these vectors to the video expert’s 4096-
+dimensional hidden space.
+For a dual-view sample, the input consists of a task-
+caption prefix followed by two video subsequences. Each
+video subsequence contains clean first-frame tokens fol-
+lowed by noisy future tokens:
+S = [Stext; CMain; Fρ
+Main; CWrist; Fρ
+Wrist].
+(4)
+Here, Stext denotes the task-caption tokens, Cc denotes
+the clean first-frame tokens of view c, and Fρ
+c denotes its fu-
+ture tokens at denoising noise level ρ. Semicolons indicate
+concatenation along the token dimension. The frozen text
+expert processes the caption prefix, and the shared video
+expert processes both video subsequences.
+View Identity and Dual-View Attention.
+We assign
+Main and Wrist view IDs 0 and 1, respectively. A learned
+view embedding is added to every video token after the in-
+put projection:
+h(c)
+i
+= Winp(c)
+i
++ ec,
+c ∈{0, 1}.
+(5)
+Here, p(c)
+i
+is patch i from view c, Win is the shared input
+projection, and ec is the view embedding. First-frame and
+future tokens from the same view receive the same embed-
+ding.
+Video tokens attend to the task-caption prefix and to to-
+kens within and across views. Within-view attention ap-
+plies rotary positional encoding (RoPE) along the temporal,
+height, and width dimensions. Cross-view attention applies
+temporal RoPE only, since the two cameras have different
+spatial coordinate systems. Tokens at the same sequence
+time receive the same temporal coordinate. Attention scores
+over caption tokens, within-view tokens, and cross-view to-
+kens are normalized jointly.
+For wrist-only samples from OmniViTac, the video ex-
+pert processes the caption prefix and the Wrist subsequence,
+following the single-view handling in Sec. A.2.1.
+First-Frame, Text, and Noise Conditioning.
+The initial
+images provide the visual conditions. Future latents from
+each view receive independent Gaussian noise at a shared
+noise level ρ, following the formulation in Sec. A.2.2.
+Following Cosmos3, the frozen text expert processes the
+caption prefix using causal attention. Video tokens from
+both views access its keys and values, while text tokens do
+not attend to video tokens. The caption features are there-
+fore independent of the noisy video inputs. Visual–tactile
+joint attention subsequently passes task information from
+the video expert to the tactile expert.
+Handling Different Resolutions.
+We construct the token
+sequence separately for each view’s resolution. The follow-
+ing examples use the full 16-second generation configura-
+tion. Image sizes are reported as width × height, and la-
+tent tensors follow the [C, T, H, W] convention for chan-
+nels, time, height, and width.
+A
+640 × 480
+video
+produces
+latents
+of
+shape
+[48, 61, 30, 40]. Patchification yields 15 × 20 = 300 tokens
+per latent timestep and 18,300 tokens in total.
+For Main videos recorded at 1280 × 720, we resize the
+images to 768 × 432 while preserving the aspect ratio. The
+VAE produces latents of shape [48, 61, 27, 48]. We append
+one zero row along the latent height dimension before 2×2
+patchification, producing a 28 × 48 grid. This yields 14 ×
+24 = 336 tokens per timestep and 20,496 tokens in total.
+The added row is removed when restoring the output.
+The branch supports a 768 × 432 Main view paired with
+a 640 × 480 Wrist view, two 640 × 480 views, and wrist-
+only samples. These configurations share model parameters
+and temporal coordinates. Each view retains its own spatial
+grid, token count, and spatial positional encoding.
+13
+
+
+Dual-View Prediction Outputs.
+A shared output projec-
+tion predicts a 192-dimensional flow-velocity vector for
+each video patch. We rearrange these predictions into a la-
+tent tensor for each view and remove any rows added for
+spatial patchification. Each predicted velocity tensor there-
+fore has the same shape as its target video latent.
+During generation, the two views are denoised jointly
+with their initial visual conditions fixed, then decoded sepa-
+rately by the frozen video VAE. The loss and joint inference
+settings are detailed in Secs. A.2.2 and A.2.3, respectively.
+A.1.2. Tactile Representation and Generation
+TactileVAE: 3D Displacement Representation and De-
+sign Motivation.
+Following OmniVTA [54], we represent
+tactile surface deformation using 3D marker displacements.
+This displacement field has a much lower spatial resolution
+than tactile RGB images, providing a compact input for tac-
+tile modeling. Our TactileVAE follows OmniVTA’s design
+of a spatio-temporal encoder and an implicit deformation
+decoder.
+Spatio-Temporal Encoder.
+Each sensor provides 3D
+marker displacements at 700 uniformly distributed loca-
+tions. We arrange each observation as a 35 × 20 × 3 grid,
+with three channels for marker displacement along the x, y,
+and z axes.
+The encoder consists of a projection-in layer imple-
+mented with causal 3D convolution, residual blocks, spatial
+and temporal downsampling, and a projection-out layer that
+predicts the posterior parameters. Spatial downsampling re-
+duces the grid from 35 × 20 to 7 × 4, while two temporal
+downsampling modules with stride 2 reduce the sequence
+length by a factor of four. For a single-sensor sequence of
+T frames after length alignment, the tensor shapes are
+[T, 700, 3] →[3, T, 35, 20] →[64, T/4, 7, 4].
+(6)
+Latent tensors use the [C, T, H, W] convention for chan-
+nels, time, height, and width. Each tactile latent timestep
+contains 28 spatial locations with 64 features per location.
+The encoder predicts a posterior mean and log variance.
+Training uses reparameterized samples, and reconstruction
+evaluation uses the posterior mean.
+The left and right sensors share the encoder and decoder
+and are encoded separately. A 16-second sequence sampled
+at 60 Hz contains 960 frames and produces a [64, 240, 7, 4]
+latent for each sensor. The world model orders the resulting
+representations by sensor side, with the left side before the
+right.
+Implicit Deformation Decoder.
+Following OmniVTA,
+we use an implicit neural representation (INR) decoder to
+model the tactile deformation field as a continuous func-
+tion of spatial coordinates.
+Given a spatial query point
+x ∈[−1, 1]2 and latent feature map z, it reconstructs the
+displacement sequence as
+bd1:T (x) = Dθ(γ(x), Φ(z, x)) ,
+(7)
+where Dθ is the implicit decoder, Φ(z, x) retrieves lo-
+cal features from the latent feature map by bilinear spatial
+interpolation, and γ(x) is the positional encoding. The de-
+coder upsamples the local feature sequence from T/4 to T
+timesteps, adds the positional encoding, and applies a fully
+connected residual block and an output projection to predict
+the 3D displacement sequence at the query location.
+During training, we uniformly sample 700 continuous
+spatial query points on the tactile surface and obtain their
+ground-truth displacements by interpolating the recorded
+marker displacements.
+At reconstruction time, querying
+the original marker coordinates produces an output of shape
+[T, 700, 3].
+Training Loss.
+We retain the query-point reconstruction
+loss and KL regularization used in OmniVTA and introduce
+spatial gradient matching and temporal difference match-
+ing supervision. The reconstruction loss uses continuous
+spatial query points; spatial and temporal supervision use
+the original marker grid. Let d(xq) and bd(xq) denote the
+ground-truth and reconstructed displacements at a sampled
+query point xq. The reconstruction loss is
+Lrec = MSEΩq
+
+bd(xq), d(xq)
+
+.
+(8)
+Here, MSEΩq averages squared error over valid query-
+point displacement elements, including sequence positions
+and displacement components. For posterior mean µ and
+log variance η = log σ2, the KL regularizer is
+LKL =
+1
+2|Ωz|
+X
+i∈Ωz
+ µ2
+i + exp(ηi) −1 −ηi
+
+,
+(9)
+where Ωz contains the valid latent elements in the target
+interval.
+To account for scale differences across displacement
+components, we compute training-set means µs,k and stan-
+dard deviations σs,k separately for each sensor and dis-
+placement component, and standardize as
+e
+Xs
+t,p,k =
+Xs
+t,p,k −µs,k
+max(σs,k, 10−8),
+s ∈{L, R},
+k ∈{x, y, z}.
+Here, t and p index frames and markers, respectively.
+14
+
+
+Spatial supervision matches reconstructed and ground-
+truth displacement differences between neighboring mark-
+ers on the original 35 × 20 grid. Let beX denote the recon-
+struction of the standardized field eX. The operators ∆x and
+∆y denote neighboring differences along the horizontal and
+vertical grid axes. The spatial loss is
+Lspatial = 1
+2 MAEΩx
+
+∆x beX, ∆x eX
+
++ 1
+2 MAEΩy
+
+∆y beX, ∆y eX
+
+.
+(10)
+Here, MAEΩaverages absolute error over valid ele-
+ments. The sets Ωx and Ωy contain valid horizontal and
+vertical marker pairs, respectively, across all target frames
+and all three displacement components.
+Temporal supervision matches local temporal differ-
+ences in the standardized displacement fields at the native
+sampling rate. Using t to index tactile observations, we de-
+fine
+Ltemporal = MSEΩ∆
+
+beXt+1 −beXt, eXt+1 −eXt
+
+. (11)
+The set Ω∆contains valid displacement elements from
+pairs of adjacent observations.
+The total training objective is
+LTactileVAE = Lrec + βLKL + λsLspatial + λ∆Ltemporal,
+(12)
+where β = 10−6 and λs = λ∆= 1.
+The reconstruction and auxiliary losses share the same
+latent sample. Reconstruction and spatial supervision use
+valid target frames, while temporal supervision uses real,
+valid transitions. For an interior training window, we also
+supervise the difference from its preceding frame when that
+frame is available. At the trajectory origin, no preceding
+transition is constructed.
+Each loss is normalized by its
+valid elements, and padded positions are excluded. Train-
+ing data and optimization settings are given below, and loss
+ablations are reported in Sec. A.4.6.
+Training Details.
+We train TactileVAE for 70 epochs on
+the left and right tactile sequences from 12,512 OmniViTac
+trajectories [54]. These tactile data form the VAE training
+set; the world model uses 16,593 OmniViTac trajectories
+for public-data pretraining (Sec. A.2.1). In each epoch, we
+sample 16 windows per sensor from every trajectory, giving
+both sides equal training exposure.
+Each window contains 32 target frames.
+For interior
+windows, the encoder reads up to 128 preceding observa-
+tion frames and the decoder reads up to 20 preceding latent
+positions. Only the target interval contributes to the loss. At
+the trajectory origin, both modules use zero initial states.
+We use AdamW with a learning rate and weight decay of
+10−4, an effective batch size of 512 windows, and gradient
+clipping at 1.0. Reconstruction, spatial gradient, and tem-
+poral difference errors are evaluated on an independent val-
+idation set every 2,000 updates. The encoder and decoder
+from epoch 70 are frozen during world model training.
+Spatiotemporal Tactile Expert.
+VeriGen uses a dedi-
+cated tactile expert with 2048-dimensional hidden repre-
+sentations to predict flow velocities in the tactile latent
+space.
+Its architecture follows the spatiotemporal Diffu-
+sion Transformer (DiT) design used in OmniVTA’s world
+model [33, 54]. The expert contains 18 spatial and 18 tem-
+poral attention layers arranged in spatial–temporal pairs,
+matching the video expert’s total depth of 36 layers. The left
+and right sensors share the Transformer backbone and use
+separate input projections, output projections, and sensor-
+side identities.
+Bilateral Tokenization and Input Conditioning.
+For
+each sensor,
+TactileVAE produces a latent of shape
+[64, Tz, 7, 4], where Tz is the number of latent timesteps.
+We flatten the spatial grid into 28 tokens per timestep, each
+with 64 features.
+After adding noise, separate left- and
+right-side projections map these tokens to the tactile ex-
+pert’s hidden space. Each timestep contains 56 tokens, or-
+dered by left and then right sensor.
+We add learned sensor-side embeddings and side-
+specific row and column embeddings to identify each to-
+ken’s source and grid location. Both sides also receive a
+shared tactile modality embedding.
+The tactile tokens receive an embedding of the same de-
+noising noise level ρ used by the video branch. Initial cam-
+era images and the task caption provide conditions through
+joint attention with the video expert. Generation requires no
+initial tactile observation.
+Spatial Attention.
+At each latent timestep, spatial atten-
+tion jointly processes all 56 tokens across the left and right
+7 × 4 latent grids. We use standard multi-head attention
+with height- and width-axis RoPE applied to the queries
+and keys, followed by an output projection and a residual
+connection.
+Temporal Attention.
+Temporal attention operates inde-
+pendently at each latent grid location of each sensor, pro-
+ducing 28 sequences per sensor and 56 in total.
+Each
+sequence uses bidirectional attention with temporal RoPE
+based on the preprocessed sequence time. Spatial and tem-
+poral attention use separate parameters.
+Sequence time
+15
+
+
+is distinct from the denoising noise level ρ; its alignment
+with video time is defined in Sec. A.1.3. Joint attention is
+inserted after temporal attention and before the following
+FFN.
+Initialization and Flow-Velocity Prediction.
+The tac-
+tile expert is initialized independently, with zero-initialized
+residual output projections and final prediction heads. The
+left and right features pass through their respective heads
+to predict latent flow velocities. Each prediction retains the
+spatiotemporal layout of its input latent. The flow-matching
+objective is detailed in Sec. A.2.2.
+A.1.3. Visual–Tactile Joint Attention
+Joint Attention Computation.
+VeriGen uses multimodal
+joint attention to exchange information between the video
+and tactile experts. The use of attention for cross-expert in-
+teraction is informed by T-Rex [29] and VT-WAM [39]. Our
+joint generation model uses bidirectional attention between
+video and tactile tokens. We insert 18 joint attention mod-
+ules, pairing video layers 2, 4, . . . , 36 with the 18 temporal
+attention layers of the tactile expert. Each connected layer
+completes its own attention computation before passing its
+features to joint attention.
+Each modality uses its own normalization and projection
+layers to produce queries, keys, and values with a common
+projection width of 2048, divided into 32 attention heads
+with 64 dimensions per head. Main and Wrist share the
+video-side projections, and the two tactile sensors share the
+tactile-side projections. For each sample, we concatenate
+valid tokens in the order of Main, Wrist, left tactile, and
+right tactile, and compute full joint attention:
+[Ov; Ot] = softmax
+[Qv; Qt][Kv; Kt]⊤
+√dh
+
+[Vv; Vt]. (13)
+Here, v and t denote the video and tactile modalities, re-
+spectively. The tensors Q, K, and V denote queries, keys,
+and values; semicolons indicate concatenation along the
+token dimension; and dh is the attention-head dimension.
+Queries and keys include the temporal positional encoding
+defined below. Attention is normalized over all valid tokens,
+allowing the video expert to access tactile information and
+the tactile expert to access visual context.
+We split the outputs into video and tactile features,
+project each back to its expert’s hidden dimension, and ap-
+ply residual updates:
+H′
+v = Hv + Pv(Ov),
+H′
+t = Ht + Pt(Ot),
+(14)
+where Hv and Ht are the input features and Pv and Pt
+are the modality-specific output projections. The updated
+features are then passed to the FFNs of their respective ex-
+perts.
+TPS-Based Temporal Alignment.
+Video and tactile se-
+quences are sampled at 15 Hz and 60 Hz, respectively. Af-
+ter temporal compression, their latent timesteps still repre-
+sent different time intervals. Following the temporal steps
+per second (TPS) scaling in Cosmos3 [31], we assign both
+modalities a common time coordinate system for RoPE in
+joint attention.
+For modality m ∈{v, t}, let fm denote its sampling
+rate and cm its VAE temporal compression ratio. The latent
+TPS and the coordinate increment between successive latent
+timesteps are
+TPSm = fm
+cm
+,
+∆pm = TPSbase
+TPSm
+.
+(15)
+We retain the Cosmos3 base value TPSbase
+=
+6.
+Both VAEs have a temporal compression ratio of 4, giving
+TPSv = 3.75 and TPSt = 15, with coordinate increments
+of 1.6 and 0.4, respectively.
+The initial visual observation defines time zero, and its
+video latent has coordinate 0. Future video latents have co-
+ordinates 1.6, 3.2, . . ., and tactile latents have coordinates
+0.4, 0.8, . . .. The i-th future video latent therefore shares
+coordinate 1.6i with the 4i-th tactile latent. All spatial to-
+kens within a latent timestep receive the same time coor-
+dinate. This provides a common time reference for both
+camera views and both tactile sensors while retaining their
+respective temporal resolutions.
+Valid Tokens and Missing Views.
+Joint attention uses
+the computation masks defined in Sec. A.2.1 and processes
+the available views together with both tactile sensors. Each
+view retains its own token count, while all streams use the
+common temporal coordinates defined above.
+A.2. Training
+A.2.1. Data Construction and Preprocessing
+Data Sources and Splits.
+VeriGen uses public real-world
+trajectories and task-aligned simulated interactions for pre-
+training, followed by fine-tuning on real-robot demonstra-
+tions from the target tasks.
+Pretraining.
+We first pretrain the model on 16,593 tra-
+jectories from OmniViTac [54], spanning grasping, assem-
+bly, adjustment, cutting, peeling, and wiping. Since many
+OmniViTac videos contain human hands due to the data
+collection setup, we then adapt the model on a mixture of
+3,056 trajectories from the Gello robot subset of OmniViTac
+and 3,275 task-aligned visuo-tactile simulation trajectories.
+Training batches sample the two sources at a 1:1 ratio. The
+resulting pretrained weights initialize fine-tuning on the five
+target tasks.
+16
+
+
+Fine-tuning.
+We fine-tune the pretrained model on five
+real-robot tasks: chip pick, egg pick, whiteboard erase, pull-
+back car, and charger press. Each task contributes 50 tra-
+jectories, split into 40 training, 5 validation, and 5 test tra-
+jectories. Across the five tasks, this gives 200 training, 25
+validation, and 25 test trajectories for the world model. All
+observations from a trajectory remain in the same split.
+Task-Level Captions.
+We use GPT-5.6-Sol with medium
+reasoning effort to generate task-level captions from manip-
+ulation videos. The captions describe visible entities, ma-
+nipulation steps, and final states. Public-data trajectories
+of the same task share a caption. Simulation captions are
+matched to the task version and manipulation process, then
+checked and revised against reference trajectories.
+Each caption contains three fields: the entities field de-
+scribes the manipulating agents and objects, the actions
+field lists manipulation steps in temporal order, and the tem-
+poral caption field describes the complete interaction. We
+preserve field and list order, serialize the full caption as
+JSON text, and pass it through the Cosmos3 tokenizer to
+the frozen text expert.
+Temporal Preprocessing.
+The initial visual observation
+defines the start of each generation sequence. For world-
+model training, video observations and bilateral tactile de-
+formation sequences are sampled at 15 Hz and 60 Hz, re-
+spectively, for a maximum duration of 16 seconds. Both
+video views retain their first frames as conditions. Tactile
+targets start at the first subsequent sampling time, and obser-
+vations across streams are selected using their timestamps.
+For target real-robot trajectories longer than 16 seconds,
+we uniformly sample video frames over the full interaction
+and apply the same time mapping to both tactile sequences.
+This compresses the interaction into a 16-second generation
+interval. Shorter trajectories retain their natural duration
+and use the sampling rates above. Positional encoding uses
+this preprocessed sequence time, which is a scaled version
+of recording time for compressed trajectories. The same
+mapping is applied to both camera views and both tactile
+sensors.
+Both VAEs compress time by a factor of four. Before
+encoding, we repeat the last observation to extend each
+future-video or tactile sequence to a multiple of four, adding
+at most three observations. The terminal latent produced
+from this extension is included in the valid encoded length
+and participates in attention and supervision.
+This last-
+observation repetition is distinct from the zero-padding used
+to batch encoded sequences.
+Let Nv denote the number of valid future video frames,
+excluding the initial condition, and Nt the number of
+valid tactile observations.
+Both are counted before last-
+observation repetition. The valid latent lengths are
+Table 7. View configurations in the public-data pretraining set.
+Image resolutions are given as width × height.
+Configuration
+Main
+Wrist
+Training
+trajectories
+Dual
+640 × 480
+640 × 480
+3,056
+Dual
+768 × 432
+640 × 480
+3,960
+Wrist only
+—
+640 × 480
+9,577
+Lv = 1 +
+Nv
+4
+
+,
+Lt =
+Nt
+4
+
+,
+(16)
+where the additional video latent timestep corresponds
+to the first-frame condition.
+Resolution and Batching.
+Wrist images use a resolution
+of 640 × 480. Main images either retain 640 × 480 or are
+resized from 1280 × 720 to 768 × 432 while preserving the
+aspect ratio. The corresponding latent grids and patchifica-
+tion are described in Sec. A.1.1. Table 7 summarizes view
+configurations in the public-data pretraining set; image res-
+olutions are reported as width × height.
+During public-data pretraining, batches group trajecto-
+ries by view configuration and traverse samples in random
+order within each group, giving trajectories approximately
+equal training exposure. During Gello–simulation adapta-
+tion, batches use the 1:1 source mixture while retaining each
+sample’s available views and spatial grids.
+OmniViTac includes wrist-only trajectories, so we also
+support samples without a Main view. These samples con-
+tain the caption prefix, the Wrist video subsequence, and
+bilateral tactile inputs. Wrist retains view ID 1 and its cor-
+responding embedding; no tokens are added for the missing
+Main view.
+Validity Masks.
+We distinguish positions used in atten-
+tion from positions used in the loss. Both masks are de-
+termined by valid latent lengths and broadcast over spatial
+locations and channels. Indexing the first video latent frame
+by 0, the computation and supervision masks for a view
+with valid length Lv are
+M v
+comp(j) = 1[0 ≤j < Lv],
+M v
+sup(j) = 1[1 ≤j < Lv].
+(17)
+The first video latent remains clean, participates in at-
+tention, and is excluded from the loss. Valid future video
+latents participate in both attention and supervision. For
+tactile latents, the computation and supervision masks both
+cover all Lt valid timesteps.
+After encoding, shorter sequences are zero-padded to ca-
+pacities of 61 video and 240 tactile latent timesteps. Both
+17
+
+
+masks are zero at these padding positions, which are ex-
+cluded from attention.
+Within the tactile expert, padded
+positions remain zero after residual updates. Observations
+with zero tactile deformation remain valid; validity is de-
+termined by sequence length, not displacement magnitude.
+Wrist-only samples use masks for Wrist and both tactile
+sensors.
+A.2.2. Joint Flow-Matching Objective
+Flow-Matching Formulation.
+We adopt rectified flow
+matching [26] to jointly train video and tactile generation in
+latent space. For modality m ∈{v, t}, where v and t denote
+video and touch, respectively, we construct noisy target la-
+tents by interpolating between the standardized clean target
+zm
+0 and Gaussian noise ϵm ∼N(0, I):
+zm
+ρ = (1 −ρ)zm
+0 + ρϵm.
+(18)
+We use mode sampling as in Cosmos3 [31] and apply a
+rectified-flow shift reparameterization with shift 5 to obtain
+ρ ∈[0, 1]. Within each training sample, video and tactile
+latents share the same ρ, while each camera view and tactile
+sensor receives independently sampled noise. At ρ = 0, the
+target latents are clean; at ρ = 1, they contain only noise.
+Each expert predicts the latent flow velocity ˆum from the
+noisy latents at noise level ρ, conditioned on the initial vi-
+sual observations and task caption. The target flow velocity
+is
+um,∗= ϵm −zm
+0 .
+(19)
+Tactile targets are obtained by separately encoding the
+left and right displacement sequences with the frozen Tac-
+tileVAE. Noising and supervision use the supervision masks
+defined in Sec. A.2.1.
+Video Generation Loss.
+Let V denote the views present
+in a sample, and let M v
+a,i be the supervision mask for scalar
+latent element i of view a. With predicted and target veloc-
+ities denoted by ˆuv
+a,i and uv,∗
+a,i , respectively, the video loss
+is
+Lv = 1
+|V|
+X
+a∈V
+P
+i M v
+a,i
+ ˆuv
+a,i −uv,∗
+a,i
+2
+P
+i M v
+a,i
+.
+(20)
+We average squared velocity error over valid future ele-
+ments within each view, then average the view-level losses
+equally. Views with different resolutions therefore receive
+the same loss weight.
+Tactile Generation Loss.
+Following OmniVTA [54], we
+construct amplitude and dynamics weights from the L2
+norms of ground-truth displacement vectors and their differ-
+ences between consecutive observations, respectively. Both
+quantities are clipped to [0, 1], with the first-frame tempo-
+ral difference set to zero. The weights are computed before
+displacement standardization, while the flow-velocity pre-
+diction error is computed in standardized latent space.
+We map the clipped values to the tactile latent grid by
+aggregating over four successive observations and the cor-
+responding 5 × 5 marker region. Mean aggregation yields
+the amplitude weight wamp, and root-mean-square aggrega-
+tion yields the dynamics weight wdyn.
+For sensor s, latent timestep j, and grid location p, let
+es
+j,p = ∥ˆut,s
+j,p −ut,s,∗
+j,p ∥2
+2/64 denote the velocity error aver-
+aged over the 64 latent channels. The tactile loss is
+Lt =
+1
+N t
+valid
+X
+s,j,p
+M t
+j
+
+1 + λdynws
+dyn,j,p
++ λampws
+amp,j,p
+
+es
+j,p,
+(21)
+where M t
+j is the tactile supervision mask and N t
+valid =
+2×7×4 P
+j M t
+j counts valid positions across both sensors.
+The base term supervises every valid position. The ampli-
+tude and dynamics terms increase the contribution of larger
+displacements and more rapid changes. All terms use the
+same valid-position normalization.
+Joint Objective and Supervision.
+The joint training ob-
+jective is the weighted sum of the video and tactile flow-
+matching losses:
+LWM = λvLv + λtLt.
+(22)
+The coefficients λv and λt control the contributions of
+the two modalities. We set λv = λt = 1 and λdyn =
+λamp = 1. Each modality loss is normalized within a sam-
+ple as defined above, then averaged over the batch.
+A.2.3. Training and Inference
+Initialization and Trainable Parameters.
+The video ex-
+pert is initialized from Cosmos3-Nano, while the tactile ex-
+pert and joint attention layers are initialized independently.
+We train these modules while keeping the video VAE, pre-
+trained TactileVAE, and text expert frozen.
+Optimization Configuration.
+We train on 24 NVIDIA
+A800 GPUs with a global batch size of 24.
+Pretraining
+comprises an OmniViTac stage and a subsequent Gello–
+simulation adaptation stage, both using peak learning rates
+of 2 × 10−5 for the video expert and 4 × 10−5 for the tac-
+tile expert and joint attention layers. Target-task fine-tuning
+uses 1 × 10−5 and 2 × 10−5 for these parameter groups,
+respectively.
+The OmniViTac stage uses a learning-rate schedule de-
+fined over 34,570 steps with 3,457 warmup steps. We use its
+18
+
+
+Table 8. Optimization configuration of VeriGen. Slash-separated
+values correspond to the OmniViTac and Gello–simulation stages
+of pretraining, followed by target-task fine-tuning. Checkpoint
+steps are counted separately within each stage.
+Setting
+Configuration
+Optimizer
+AdamW (β1 = 0.9, β2 = 0.95, ϵ = 10−6,
+weight decay = 0)
+Checkpoint step
+9,000 / 4,000 / 1,000 steps
+Peak LR, video
+2 × 10−5 / 2 × 10−5 / 1 × 10−5
+Peak LR, tactile/joint
+4 × 10−5 / 4 × 10−5 / 2 × 10−5
+LR schedule
+Linear warmup + cosine decay
+Warmup
+3,457 / 100 / 50 steps
+LR schedule horizon
+34,570 / 4,000 / 1,000 steps
+Global batch size
+24
+EMA decay cap
+0.999
+step-9,000 exponential moving average (EMA) checkpoint
+to initialize Gello–simulation adaptation. Adaptation runs
+for 4,000 updates, followed by 1,000 fine-tuning updates
+on the five real-robot tasks.
+Adaptation and fine-tuning
+run their full schedules. At each stage transition, we load
+the preceding stage’s EMA weights. We use the final fine-
+tuning EMA weights for evaluation and data generation. Ta-
+ble 8 summarizes these optimization settings.
+Joint Inference.
+Given the initial Main and Wrist images
+and a task caption, we jointly generate videos and bilat-
+eral tactile deformation using UniPC [53] with 20 sampling
+steps and a noise-level shift of 5. VeriGen outputs Main and
+Wrist videos at 15 Hz and bilateral tactile deformation se-
+quences at 60 Hz. The frozen VAEs decode the generated
+latents, and the deformation fields are rendered as tactile
+RGB images for verification (Sec. A.3).
+A.3. Tactile RGB Reconstruction from Deformation
+VeriGen predicts a sequence of 3D displacement fields for
+each fingertip on a 35 × 20 sensor grid. To render a tac-
+tile image, we use the reference surface mesh for the corre-
+sponding sensor from the Xense SDK [47]. For each frame,
+we express the predicted field relative to its reference frame
+and add the resulting 700 displacement vectors to the cor-
+responding mesh vertices.
+We align the deformed mesh
+with the Photon renderer’s coordinate frame and convert its
+coordinates from millimeters to centimeters before render-
+ing. Repeating this process independently for each fingertip
+yields two tactile RGB sequences with the same timestamps
+as the predicted fields.
+VeriEval uses these images for the masked reconstruc-
+tion check with AnyTouch2 [12] and for force estimation
+with FeelAnyForce [34]. The contact timing check operates
+directly on the 3D displacement fields (Appendix B.1).
+A.4. Evaluation
+A.4.1. Evaluation Setup and Baseline Implementations
+To compare generation quality as fairly as possible, we eval-
+uate all methods on the same 25 test trajectories from the
+five real-world tasks.
+Each method generates three roll-
+outs per trajectory using the same task caption and ini-
+tial Main/Wrist images. For video baselines without na-
+tive support for separate view conditions, we follow Dream-
+Gen [19] and concatenate the two initial images into a single
+conditioning image. The generated views are separated for
+evaluation.
+Cosmos-Nano
+(16B),
+Cosmos-Super
+(64B)
+[31],
+Wan2.2-A14B [40], WoW-1 (14B) [8], and MiniMax-H3
+(33B) [28] are evaluated zero-shot using their released
+weights. We adapt N0-TWAM [37] and Dream-Tac [27]
+following their original papers and public implementa-
+tions, retaining their core architectures, joint prediction
+objectives, and chunkwise generation mechanisms while
+using the same initial observations for conditioning. We
+initialize N0-TWAM from its publicly released base
+checkpoint
+n0-twam-base,
+which
+has
+undergone
+large-scale visuo-tactile pretraining on NeoData [36]. The
+NeoData contains over 30,000 hours and approximately
+1.4 million episodes across six embodiments and 450
+tasks. We initialize Dream-Tac from the official pretrained
+Cosmos-Predict2-2B Video2World [30] checkpoint.
+As
+with VeriGen, both models are trained for 4,000 updates
+on the Gello–simulation training data and then fine-tuned
+for 1,000 updates on the same 200 real-robot training
+trajectories. Both use a global batch size of 24 and retain
+their respective optimization settings.
+We compute video and tactile metrics at each model’s
+native output frequencies for these modalities. Following
+the frame-rate alignment approach in Appendix B of PISA
+Experiments [24], we pair each predicted observation with
+ground truth at the same timestamp on the shared prepro-
+cessed sequence time axis (Sec. A.2.1).
+For trajectories
+longer than 16 seconds, this axis compresses the full in-
+teraction into 16 seconds using the same time mapping
+for both camera views and both tactile sensors; shorter
+trajectories retain their recording-time intervals.
+For the
+visuo-tactile models, both video and tactile metrics for N0-
+TWAM are computed at its native output rate of 10 Hz.
+Dream-Tac retains its chunkwise prediction scheme with an
+action horizon of H = 20. The prediction endpoints of
+full chunks are spaced 4/3 seconds apart on this shared se-
+quence time axis, aligning exactly with the sampling times
+of the 15 Hz video and 60 Hz tactile ground truth. Video and
+tactile metrics are computed at these native prediction end-
+points, using the corresponding ground-truth observations.
+All rollouts are evaluated before verification filtering.
+We compare only valid future observations, excluding con-
+19
+
+
+ditioning frames and padding. Each metric is first averaged
+over the three rollouts of a test trajectory and then equally
+across all test trajectories.
+A.4.2. Generation Quality Metrics
+Visual Metrics.
+We evaluate visual fidelity using PSNR,
+SSIM, and LPIPS against ground-truth videos. Scores are
+averaged over valid future frames within each view and then
+equally across Main and Wrist.
+DreamGen Bench* Evaluation.
+Following DreamGen
+Bench [19], we retain its frame sampling procedures and
+evaluation prompts, using updated VLM judges and adding
+a description of the horizontally concatenated Main/Wrist
+layout to the Qwen/GPT prompts. For instruction follow-
+ing (IF), Qwen3-VL-8B-Instruct [3] and GPT-6.1 Terra-
+High receive 49 and 8 sampled frames, respectively, along
+with the task caption, and output a binary judgment of
+whether the full task was completed. For physics alignment
+(PA), Qwen3 processes the video at 2 fps, while VideoCon-
+Physics [4] samples 32 frames using its original loader; nei-
+ther component receives the task caption. PA equally aver-
+ages Qwen3’s binary score and VideoCon-Physics’ contin-
+uous Yes probability (normalized over Yes and No). IF and
+PA are reported as percentages.
+Tactile Metrics.
+We compare generated and ground-truth
+3D displacement fields on the original sensor grids in mil-
+limeters. For methods that generate tactile RGB images, we
+recover the displacement fields using the sensor SDK. De-
+formation magnitude maps use the same initial reference for
+each sensor.
+• MSE: Mean squared displacement error over compo-
+nents, markers, and future observations, reported in mm2.
+• 3DEPE: Mean Euclidean distance between predicted and
+ground-truth displacement vectors over markers and fu-
+ture observations, reported in mm.
+• Shape Cosine: Cosine similarity between the full defor-
+mation magnitude maps after translating them to align
+their squared-magnitude-weighted centroids with bilinear
+interpolation. We evaluate times when both predicted and
+reference observations contain contact.
+• Temporal IoU: Intersection-over-union of predicted and
+reference contact times.
+Contact requires an eight-
+connected region of at least eight markers above 0.12 mm
+with a peak above 0.20 mm, and thresholds are fixed on
+training data. The same contact criterion is used for Shape
+Cosine. We exclude a sensor sequence from the Tempo-
+ral IoU average if both its predicted and reference contact
+sets are empty.
+• Temporal
+Correlation
+(Temporal
+Corr.):
+Zero-
+lag Pearson correlation between the predicted and
+ground-truth spatially averaged displacement-magnitude
+curves, measuring how deformation intensity varies over
+time.
+We compute tactile metrics separately for the two sen-
+sors and average their scores.During real-world data col-
+lection, different executions of the same manipulation can
+produce tactile responses at different locations on the sen-
+sor surface. We analyze 35 selected tasks, including all five
+tasks in our real data and five tasks from each of OmniVi-
+Tac’s six manipulation categories, covering 5,662 trajecto-
+ries with valid peak centroids on both sensors.
+For each sensor in each trajectory, we select the frame
+with maximum full-field deformation energy and compute
+its centroid, weighting each marker by its squared defor-
+mation magnitude. We compare absolute row and column
+differences between peak centroids of trajectories from the
+same task and collection. Table 9 shows larger row differ-
+ences in the Grasping and Cutting groups, while the Peeling
+group summaries remain below one grid interval along both
+axes.
+Figure 6 further shows two real egg-picking demonstra-
+tions and two real microwave-opening demonstrations, with
+successful task completion confirmed from the recorded
+videos.
+The peak deformation responses occupy widely
+separated regions on both sensors, showing that successful
+executions of the same task can have noticeably different
+contact-response locations. Differences in contact-response
+location therefore do not necessarily indicate task failure.
+Based on this observation, we introduce Shape Cosine as
+a complement to displacement errors in the original sen-
+sor coordinates, measuring the similarity of deformation-
+magnitude distributions after centroid alignment.
+A.4.3. Initial-Frame Collection and Rollout Generation
+Initial-Frame Collection.
+To provide more synthetic
+demonstrations for downstream policy training, we collect
+paired Main/Wrist images of different initial object layouts
+for the five real-world tasks. Each image pair is combined
+with the corresponding task caption to condition VeriGen.
+We record only the initial scene and avoid the test layouts
+used for downstream real-world policy evaluation. In total,
+we collect 1,287 image pairs: 286 for chip pick, 299 for egg
+pick, 310 for charger press, 100 for pullback car, and 292
+for whiteboard erase.
+For each pair of initial images, we sample multiple can-
+didate trajectories using different random seeds, jointly gen-
+erating Main/Wrist videos and bilateral tactile deformation
+sequences. Generation duration is set for each task, with
+video at 15 Hz and tactile deformation at 60 Hz. VeriEval
+screens the generated trajectories, and VeriIDM assigns ac-
+tion labels to the retained trajectories to construct synthetic
+demonstrations for policy training.
+20
+
+
+Table 9. Cross-episode peak-centroid differences in marker-grid
+rows and columns. Each row reports the median across five task
+medians; entries give left / right sensor values. Episode counts
+include trajectories with defined centroids on both sensors.
+Group
+Episodes
+Row
+difference
+Left / Right
+Column
+difference
+Left / Right
+Our real data
+250
+3.82 / 3.86
+3.29 / 3.37
+OmniViTac’s Grasping
+495
+5.34 / 5.12
+1.00 / 1.63
+OmniViTac’s Assembly
+497
+3.02 / 2.63
+1.19 / 1.93
+OmniViTac’s Adjustment
+1489
+4.36 / 4.26
+0.92 / 1.15
+OmniViTac’s Cutting
+391
+5.65 / 5.56
+1.96 / 1.53
+OmniViTac’s Peeling
+1599
+0.84 / 0.85
+0.87 / 0.82
+OmniViTac’s Wiping
+941
+1.97 / 2.36
+1.90 / 1.80
+0.0
+1.5
+0.0
+1.5
+0.0
+1.5
+0
+3
+Left sensor
+Right sensor
+Case A
+Case B
+Case A
+Case B
+Egg pick
+Microwave
+Deformation magnitude (mm)
+Figure 6. Bilateral peak deformation-magnitude maps for two suc-
+cessful demonstrations of each task. Each sensor is shown at its
+own energy peak, with a scale shared across its two cases.
+A.4.4. Tactile Representation and Encoding Efficiency
+Encoding Efficiency.
+To verify the compactness and en-
+coding efficiency of the 3D displacement representation de-
+scribed above, we compare VAE output token counts on the
+same 25 real-world test trajectories.
+We use 60 Hz tac-
+tile RGB sequences temporally aligned with the displace-
+ment fields and count tokens according to the tactile VAE
+configurations of N0-TWAM and Dream-Tac. The origi-
+nal tactile RGB images have a shape of 700 × 400 × 3
+(height × width × channels).
+Following each method’s
+preprocessing, we resize the images to 128 × 128 × 3 and
+224 × 224 × 3, corresponding to Wan2.2 VAE and Wan2.1
+VAE, respectively. Our TactileVAE encodes displacement
+fields of shape 35 × 20 × 3. The three paths correspond
+to mean VAE output token counts of 25.96k, 317.99k, and
+11.31k per trajectory, respectively, showing that displace-
+ment fields have a more compact encoded representation for
+the same temporal coverage.
+We further compare the encoding overhead of tactile
+RGB with Wan2.2 VAE and 3D displacement with Tactile-
+VAE. Under the same NVIDIA A800, FP32 precision, and
+batch size of 1, the mean VAE encoding times per complete
+bilateral sequence are 62.28 seconds and 0.077 seconds, re-
+spectively. The lower tactile token count and encoding over-
+head support our choice of 3D displacement fields for tactile
+modeling.
+A.4.5. Performance Across Training Checkpoints
+World Model Adaptation.
+Table 10 compares the model
+after public-data pretraining, Gello–simulation adaptation,
+and target-task fine-tuning, following the training procedure
+in Sec. A.2.3. Temporal contact agreement improves across
+these steps, with the full model also achieving the best vi-
+sual fidelity.
+Gello–simulation adaptation improves instruction fol-
+lowing over public-data pretraining, while higher Tempo-
+ral IoU and Temporal Corr. indicate closer agreement with
+reference contact timing and deformation dynamics. These
+temporal gains are accompanied by a decrease in Shape Co-
+sine from 0.72 to 0.63. Target-task fine-tuning then raises
+Shape Cosine to 0.80 while further improving both tempo-
+ral metrics. The full model also gives the best visual fidelity,
+lowest pointwise displacement errors, and highest IF scores
+under both judges.
+PA is highest after Gello–simulation
+adaptation.
+A.4.6. TactileVAE Loss Ablation
+Table 11 compares the two supervision terms introduced
+in Sec. A.1.2. Baseline uses reconstruction loss and KL
+regularization. Spatial and Temporal add spatial gradient
+matching and temporal difference matching, respectively;
+Ours uses both. All four variants share the same architec-
+ture, training data, normalization, and training budget of 70
+epochs. We evaluate all four variants using posterior means
+on a separate test set of 308 trajectories, comprising 616
+sensor streams.
+Reconstruction RMSE compares the reconstructed and
+ground-truth displacements, temporal difference RMSE
+compares their displacement changes between adjacent
+frames, and spatial gradient RMSE compares their displace-
+ment differences between adjacent markers. Contact inter-
+val IoU measures the agreement between the ground-truth
+and reconstructed signals in contact timing.
+We use the
+95th percentile of marker displacement magnitudes as the
+per-frame contact signal. For each sensor sequence, we es-
+timate a noise cutoff from the median and median absolute
+deviation of low-amplitude ground-truth values. We set the
+contact threshold to the larger of this cutoff and 5% of the
+ground-truth signal’s peak, and apply it to the ground truth
+and all reconstructions.
+21
+
+
+Table 10. World model performance across training checkpoints. The first two rows correspond to the two pretraining stages. IF-Q and
+IF-G use Qwen3-VL-8B-Instruct and GPT-6.1 Terra-High, respectively; IF and PA are reported as percentages. PA follows the evaluation
+protocol in Sec. A.4.2.
+Checkpoint
+Visual Quality
+Tactile Quality
+IF and PA
+PSNR ↑SSIM ↑LPIPS ↓MSE ↓3DEPE ↓Shape Cosine ↑Temporal IoU ↑Temporal Corr. ↑IF-Q ↑IF-G ↑PA ↑
+Pretraining
+17.72
+0.79
+0.39
+0.04
+0.18
+0.72
+0.37
+0.30
+56.00
+34.67 53.24
+Adaptation
+17.60
+0.82
+0.36
+0.05
+0.17
+0.63
+0.64
+0.63
+61.33
+81.33 53.87
+Fine-tuning (Full)
+21.58
+0.87
+0.24
+0.035
+0.12
+0.80
+0.76
+0.72
+69.33 100.00 52.56
+Table 11. TactileVAE loss ablation on 3D displacement fields.
+RMSEs use the original displacement units.
+Spatial gradient
+RMSE is averaged over sensor streams. Best values for each met-
+ric before rounding are bold.
+Metric
+Baseline Spatial Temporal
+Ours
+Reconstruction RMSE ↓
+0.0105 0.0099
+0.0098 0.0090
+Temporal difference RMSE ↓
+0.0073 0.0079
+0.0058 0.0058
+Spatial gradient RMSE ↓
+0.0100 0.0089
+0.0097 0.0085
+Contact interval IoU ↑
+0.8997 0.9092
+0.9012 0.9245
+Effect of Spatial and Temporal Supervision.
+Spatial su-
+pervision reduces spatial gradient error but increases tempo-
+ral difference error relative to Baseline, whereas temporal
+supervision improves temporal accuracy. Combining both
+terms achieves the lowest reconstruction and spatial gradi-
+ent RMSEs and the highest contact interval IoU, while re-
+taining the temporal accuracy of Temporal.
+A.4.7. Qualitative Comparisons across Methods
+Cross-Method
+Comparisons.
+Task-wise
+qualitative
+comparisons are provided in Appendix H.2 (Figs. 11–15).
+We compare VeriGen with Cosmos-Nano and Cosmos-
+Super [31], Wan2.2-A14B [40], WoW-1 [8], MiniMax-
+H3 [28], Dream-Tac [27], and N0-TWAM [37].
+Each
+figure combines all methods for one real-world task at
+four aligned target times, showing ground-truth (GT) and
+generated Main/Wrist views together with bilateral tactile
+fields where available.
+B. VeriEval: Multimodal Verification
+B.1. Verification Procedure
+Visual verifier.
+We collect robot manipulation videos
+from online sources, extract their first frames, and caption
+them with GPT-5.6. Conditioned on these image–caption
+pairs, video generation models including Cosmos3 [31]
+and MiniMax-H3 [28] generate approximately 900 videos
+of varying quality. Human annotators label whether each
+video contains violations and give the reasons.
+We use
+these annotations for full-parameter supervised fine-tuning
+of Qwen3.5-9B. Given a video and its caption, the fine-
+tuned model produces pass or fail judgments and the cor-
+responding reasons along seven dimensions that cover in-
+struction following and physical plausibility. The seven cri-
+teria are as follows.
+R1. Scene Entity Continuity. Tracks whether the same
+robots, components, and objects persist over time, without
+unexplained additions, losses, or identity swaps.
+R2. Shape and Deformation Realism. Assesses whether
+the visible shape, scale, and deformation of each body agree
+with its structural and material properties.
+R3. Mechanical Connectivity and Articulation. Part mo-
+tion must respect the axes and ranges allowed by its joints or
+attachments, and separation must have a physically credible
+cause.
+R4. Spatial Exclusivity of Solids. Detects impossible pas-
+sage through solid matter, such as a gripper crossing an in-
+tact object or an object sinking through a rigid tabletop.
+R5. Manipulation–Response Coupling. Checks whether
+the robot’s interaction plausibly explains when the object
+starts or stops moving and how its motion changes.
+R6. Motion and Stability Realism. Assesses whether an
+object remains at rest or moves as expected from its support,
+applied forces, and prior motion, including during falls, col-
+lisions, and changes in velocity.
+R7. Instruction Following. Compares the depicted manip-
+ulation with the instruction’s specified objects, action, and
+any explicitly required outcome.
+Tactile verifier.
+The tactile verifier applies three checks
+in sequence, and a sample is retained only if it passes all
+of them. The first check addresses contact consistency. A
+VLM that we train determines from wrist-camera images
+whether the robot is in contact with the object, which yields
+the visual contact intervals. The tactile contact intervals are
+derived from the L2 norm of the tactile data, and samples
+whose two sets of intervals are misaligned are discarded.
+The second check addresses the validity of the tactile sig-
+nals. We randomly mask regions of the tactile RGB images,
+reconstruct them with the frozen AnyTouch2 [12] encoder
+and decoder, and discard samples with high reconstruction
+error. The third check addresses force plausibility. Fee-
+lAnyForce [34] predicts three-dimensional forces from the
+tactile RGB images. The mean and maximum normal-force
+22
+
+
+Table 12. Visual verifier quality on 100 human-annotated videos,
+reporting micro- and macro-averaged precision (P), recall (R), F1,
+overall accuracy (Acc.), and total-score Pearson r. P, R, F1, and
+Acc. are percentages.
+Method
+Average
+Classification
+(%) ↑
+Acc.
+(%) ↑
+Pearson
+r ↑
+Valid
+outputs
+P
+R
+F1
+Qwen3.5-9B Micro
+0.00 0.00 0.00 0.00
+N/A
+2/100
+Macro
+0.00 0.00 0.00
+Qwen3.5-27B Micro
+50.84 95.14 66.27 51.00 0.1894 99/100
+Macro
+50.90 95.14 66.26
+Qwen3.6-27B Micro
+51.18 99.43 67.57 52.29 0.3638 100/100
+Macro
+51.32 99.43 67.64
+Qwen3.8-27B Micro
+29.79 4.00 7.05 4.00 0.3229
+9/100
+Macro
+31.34 4.00 6.97
+GPT-6 Astra
+Micro
+59.79 96.00 73.68 65.71 0.6565 100/100
+Macro
+61.07 96.00 74.09
+GPT-5.6 Sol
+Micro
+55.76 96.86 70.77 57.00 0.4749 97/100
+Macro
+56.35 96.86 70.92
+GPT-5.5
+Micro
+54.90 96.00 69.85 58.57 0.4385 100/100
+Macro
+55.27 96.00 69.90
+Ours
+Micro
+71.64 82.29 76.60 74.86 0.7951 100/100
+Macro
+76.22 82.29 77.07
+Table 13. Tactile verifier quality on the constructed evaluation set.
+All metrics are percentages.
+Method
+Precision ↑
+Recall ↑
+F1 ↑
+Accuracy ↑
+TACO-style [25]
+50.83
+100.00
+67.40
+51.63
+VITAL-style [46]
+49.77
+94.78
+65.27
+49.57
+Ours
+72.33
+92.61
+81.22
+78.59
+magnitudes |Fz|, together with the task caption, are given
+to Qwen3.5-4B, which judges whether the force magnitude
+is plausible.
+B.2. Evaluation
+B.2.1. Visual Verifier Evaluation
+We evaluate on 100 videos with human-annotated binary
+scores for each of seven rubrics. We compare each rubric
+prediction with its human label and report micro- and
+macro-averaged precision, recall, and F1, together with ac-
+curacy over all 700 rubric judgments.
+Micro averaging
+pools the judgments, while macro averaging weights the
+seven rubrics equally. We also compute Pearson correla-
+tion between predicted and human total scores, obtained
+by summing the seven rubric scores for each video. Ta-
+ble 12 shows that our verifier achieves the highest micro-
+F1 (76.60%), macro-F1 (77.07%), accuracy (74.86%), and
+Pearson correlation (r = 0.7951), indicating closer agree-
+ment with human annotations.
+B.2.2. Tactile Verifier Evaluation
+Because the three checks operate as a single cascade, we
+evaluate them jointly: a sample counts as accepted only
+if it passes all three. We construct 920 samples from 460
+valid robot trajectories across eight tasks, each paired with
+a corrupted counterpart.
+We apply four types of tactile
+perturbations—spurious contact, contact dropout, spatial
+noise, and amplitude scaling—with 115 samples per type,
+keeping wrist-camera videos and captions unchanged. Valid
+samples are the positive class.
+We compare with two adapted baselines.
+TACO-
+style [25] rejects samples whose estimated three-axis forces
+or temporal force changes exceed the global ranges ob-
+served in the 460 valid trajectories.
+VITAL-style [46]
+measures cosine similarity between AnyTouch2 tactile em-
+beddings and caption-derived phase descriptions, retaining
+samples with positive aggregated scores. In Table 13, our
+verifier achieves 81.22% F1 and 78.59% accuracy, exceed-
+ing the strongest baseline by 13.82 and 26.96 percentage
+points, respectively.
+B.3. Training Hyperparameters
+Visual verifier.
+The visual verifier is a video-conditioned
+rubric scorer. Given a single-view video, a conditioning im-
+age, and a task caption, it generates a reason and a binary
+decision for each of seven criteria. We use 951 training
+examples, with videos sampled at 5 fps and capped at 128
+frames per example. Images are resized to 640×480. Fine-
+tuning updates the entire Qwen3.5-9B model, including its
+visual and language components.
+Table 14 summarizes the optimization settings. The vi-
+sion encoder and multimodal projector use one hundredth of
+the language backbone’s learning rate. Training runs for six
+epochs on four H100 GPUs with an effective batch size of
+32 videos, using linear warm-up followed by cosine decay.
+Wrist-view contact detector.
+We formulate contact de-
+tection as single-frame binary token prediction. Given a
+wrist-camera image and a caption specifying the manipu-
+lated object, Qwen3.5-4B uses its existing language-model
+head to predict a binary answer token. A positive label in-
+dicates that at least one fingertip touches or holds the tar-
+get. We update all parameters, including the vision encoder,
+multimodal projector, language backbone, and tied input
+and output embeddings, and minimize cross-entropy over
+the valid answer tokens.
+Training uses more than 23K frames from 368 episodes.
+As detailed in Table 15, the visual components use one tenth
+of the language backbone’s learning rate. Training runs on
+one GPU with an effective batch size of 32 frames, and the
+three-epoch schedule uses linear warm-up and cosine decay.
+23
+
+
+Table 14. Full-parameter fine-tuning configuration of the visual
+verifier.
+Parameter
+Setting
+Base VLM
+Qwen3.5-9B
+Optimizer
+AdamW (β1 = 0.9, β2 = 0.999, ϵ = 10−8)
+Weight decay
+0.01
+Gradient clipping
+1.0
+Peak LR, language
+backbone
+3 × 10−6
+Peak LR, vision
+encoder and projector
+3 × 10−8
+Learning-rate schedule 15 warm-up steps, then cosine decay to zero
+Effective batch size
+32 videos (1 per GPU, 8 accumulation steps)
+Hardware
+4× NVIDIA H100 (80 GB)
+Training budget
+6 epochs (180 steps)
+Table 15. Full-parameter fine-tuning configuration of the wrist-
+view contact detector.
+Parameter
+Setting
+Base VLM
+Qwen3.5-4B
+Optimizer
+AdamW (β1 = 0.9, β2 = 0.999, ϵ = 10−8)
+Weight decay
+0.01
+Gradient clipping
+1.0
+Peak LR, language
+backbone
+1 × 10−5
+Peak LR, vision
+encoder and projector
+1 × 10−6
+Learning-rate schedule 109 warm-up steps, then cosine decay to zero
+Effective batch size
+32 frames (2 per GPU, 16 accumulation steps)
+Hardware
+1× NVIDIA RTX PRO 6000 Blackwell (96 GB)
+Training budget
+3 epochs (2,178 steps)
+C. VeriIDM: Architecture, Training, and Eval-
+uation
+C.1. Architecture and Inference
+Design motivation.
+Recovering robot trajectories from
+generated videos requires estimating the end-effector pose
+in the workspace and determining when and how far the
+gripper closes.
+One approach regresses a single action
+from a short RGB context and uses spatial softmax to map
+each feature channel to a two-dimensional coordinate [41].
+The coordinates preserve the locations of salient responses,
+while the underlying feature maps contain finer geometric
+cues such as visible gripper opening. A sequence predic-
+tor conditioned on the two endpoint images [19] can in-
+fer a plausible intervening motion. Similar endpoints can
+correspond to different closure times, and the intermedi-
+ate images provide evidence about when the gripper actu-
+ally closes. VeriIDM addresses these two requirements with
+multiscale features for workspace layout, parallel branches
+for local geometry, and joint reconstruction of the states
+aligned with the observed frames throughout a clip. Fig-
+ure 7 shows how these features reach the pose and gripper
+heads.
+Dual-view spatial representations.
+The input consists of
+synchronized main and wrist RGB streams sampled at 15
+Hz.
+Each view is resized to 256 × 320 and normalized
+with ImageNet statistics.
+A shared ImageNet-pretrained
+ResNet-18 [10, 13] encodes both views and is fine-tuned
+with fixed batch-normalization running statistics. Average
+pooling maps residual stages 1 and 2 to 4×5 grids and stage
+4 to a single spatial cell. Concatenation yields 4,352 fea-
+tures per view. Separate view projections and a fusion layer
+produce the 256-dimensional multiscale descriptor vt. The
+grids retain spatial layout while the stage-4 features provide
+global context.
+Two parallel branches provide local evidence that can
+be weakened by pooling. The dense spatial branch reduces
+each stage-2 feature map to 16 channels with a 1×1 convo-
+lution and pools it to an 8 × 10 grid. It concatenates the two
+grids and projects them to the 256-dimensional feature dt.
+The detail CNN operates on the two RGB views concate-
+nated along channels and resized to 96×128. Three stride-2
+convolutions with 12, 24, and 32 output channels, followed
+by pooling and projection, yield the 128-dimensional fea-
+ture ft. Both features refine the shared representation, and
+ft also enters the gripper head directly.
+Auxiliary RGB descriptors.
+Fixed crops from the two
+views provide grayscale and gradient features, includ-
+ing a crop of the gripper region.
+A blockwise PCA
+projection [21] produces 256 components, and two 48-
+dimensional PLS projections [43] use position and the full
+state as supervision, respectively. We append 96 statistics
+describing the location, shape, color, and validity of re-
+gions selected by fixed HSV thresholds. The resulting 448-
+dimensional vector at is concatenated with the centered dif-
+ferences (at+1−at−1)/2 and (at+2−2at+at−2)/4, giving
+a 1,344-dimensional vector ut. These differences are com-
+puted within each recording with replicated endpoints. We
+fit PCA, PLS, and the auxiliary normalization on the train-
+ing split and keep them fixed for validation and inference.
+Computing ut at inference requires only RGB. The learned
+embedding Faux maps the standardized vector to 256 di-
+mensions.
+Residual refinement and state heads.
+The model first
+combines the multiscale and auxiliary descriptors, then re-
+fines the shared representation with local detail and tempo-
+ral context:
+bt = Fshared([vt; Faux(ut)]),
+ht = bt + 0.1Fdetail([ft; dt]),
+(23)
+z1:T = h1:T + 0.1Tθ(h1:T ).
+(24)
+24
+
+
+(a) Spatial representations
+(b) Residual refinement
+(c) State prediction
+Dual-view RGB
+Third-person
+Wrist camera
+Synchronized
+17-frame clips
+15 Hz RGB
+Stride 8
+Shared
+ResNet-18
+Both views
+Multi-scale
+pool + fuse
+S1, S2, S4
+Dense grid
+S2, 8×10
+Detail CNN
+Dual-view RGB
+Auxiliary RGB cues
+u
+PCA / PLS
+HSV
+Δ, Δ2
+TRAIN-fitted projections
+Fusion MLP
+[v; Faux(u)]
+v
+b
+h
+Spatial correction
++
+Fdetail([f;d])
+Concatenate + MLP
+d
+f
+×0.1
+Temporal
+convolutions
+d=1
+d=2
+d=4
+Kernel 5
+×0.1
+Spatial residual
+h=b+0.1Fdetail([f;d])
+Temporal residual
+z=h+0.1TCN(h)
+Faux: trainable embedding of standardized RGB cues
+z
+Position
+3D
+Rotation
+6D→SO(3)
+Gripper head
+f
+z
+Detail MLP
+Fg(f)
+Residual MLP
+Fres(z)
+×1
+×0.1
+Sigmoid →[0,1]
+Fused 10D state sequence
+sin2 window weights and SO(3) projection
+3D position  +  6D rotation  +  closure
+Policy observation ̄st, action target ̄st+3
+Matching feature labels (f, u, z) reuse the same representation.
+Figure 7. Overview of VeriIDM. Dual-view spatial features undergo spatial and temporal residual refinement to predict pose and gripper
+closure. The gripper head combines a direct detail-based logit with a shared-feature correction.
+Here [·; ·] denotes concatenation and T = 17. The tempo-
+ral network [2] uses three length-5 convolutions with dila-
+tions 1, 2, 4, symmetric zero padding, and channel widths
+256 →128 →128 →256. GELU follows the first two
+convolutions. The residual connection retains the frame’s
+spatial representation while the temporal convolution adds
+evidence from preceding and following frames. The aux-
+iliary differences are computed before windowing, so they
+can also use neighboring frames just outside a window.
+The pose heads read zt.
+The position head predicts
+bpt = µp + 0.1Fp(zt) in meters, where µp is the training-
+set mean. The orientation head predicts a 6D representa-
+tion that is converted to a rotation matrix by orthonormal-
+ization [55]. The gripper head combines a base logit from
+the detail CNN with a correction from the shared temporal
+representation:
+bgt = σ(Fg(ft) + 0.1Fres(zt)) .
+(25)
+The direct path lets the gripper head use local evidence such
+as visible gripper opening, while the residual adds context
+about how the gripper moves across the clip. Each window
+yields one state per input position. The 10D output stores
+Cartesian position, the first two columns of the rotation ma-
+trix, and gripper closure in [0, 1].
+Inference and action labeling.
+With a 17-frame window
+and stride 8, neighboring full windows share nine frames.
+Each window can give a shared frame a different estimate
+because its temporal context differs. We combine these esti-
+mates using a normalized center-weighted average. A valid
+prediction at zero-based position k receives weight ωk =
+sin2(π(k+ 1
+2)/T). For each frame we divide each contribut-
+ing weight by the sum of the weights for that frame. We
+average positions and closure values directly. For orienta-
+tion we average rotation matrices and project the result onto
+SO(3) with determinant-corrected SVD [22]. This yields
+one state for each valid frame in the labeling sequence. In
+the downstream policy dataset, the fused state at frame t
+serves as the robot-state observation and the fused state at
+frame t + 3 serves as the action target.
+C.2. Training
+Training supervision and window coverage.
+We super-
+vise the absolute state at every valid frame and the motion
+between adjacent valid frames. The framewise loss is
+ℓstate = ∥bp −p∥2
+0.02
++ 0.25dch( bR, R)
+5π/180
++ 3SmoothL10.05(bg, g)
+0.05
+,
+(26)
+where dch(A, B) = ∥A−B∥F/
+√
+2. For adjacent frames, let
+∆pt = pt −pt−1 and ∆Rt = RT
+t−1Rt, with the predicted
+increments defined analogously. We add the translation and
+25
+
+
+relative rotation penalties
+ℓ∆p,t = 0.5∥∆bpt −∆pt∥2
+0.01
+,
+(27)
+ℓ∆R,t = 0.125dch(∆bRt, ∆Rt)
+2.5π/180
+.
+(28)
+The framewise loss constrains the robot’s configuration,
+and the increment losses constrain how that configuration
+changes in the video.
+We extract 17-frame windows at stride 8. Short termi-
+nal windows repeat the last valid input, with padded tar-
+gets masked. For a frame t covered by ct windows, each
+valid occurrence receives weight 1/ct. State and transla-
+tion terms use this frame weight, with translation omitted
+at the first position of each window. The relative rotation
+term uses 1/c∆
+t , where c∆
+t counts windows containing both
+valid consecutive frames of the pair (t −1, t). We sum the
+weighted terms and divide by the total valid frame weight
+in the batch.
+Data and evaluation.
+VeriIDM maps main- and wrist-
+camera RGB to end-effector states without task condition-
+ing, so its training data need not be limited to the policy-
+evaluation tasks. We train it on eight contact-rich tasks:
+the five policy-evaluation tasks (chip pick, egg pick, charger
+press, pullback car, and whiteboard erase) and three addi-
+tional tasks (nut removal, nut tightening, and charger inser-
+tion), which provide further examples of end-effector mo-
+tion and gripper closure during contact. Table 26 summa-
+rizes the tasks used by each component. The 895 train-
+ing trajectories comprise 355 real-robot and 540 simulated
+trajectories, and we hold out 100 validation and 150 test
+trajectories using a fixed trajectory-level split. The offline
+comparison evaluates the 80 real-world test trajectories: ten
+per task across the eight tasks, comprising 23,729 frame-
+aligned labels. Robot replay (Sec. C.3.2) uses only the five
+policy-evaluation tasks. All methods use the same camera
+configuration and are evaluated against the same ground-
+truth frames in the same 10D end-effector state representa-
+tion. We select checkpoints and inference settings on the
+validation split under a common criterion (Sec. C.2.1) and
+report final results on the held-out test set.
+Baseline
+configuration
+sources.
+We
+compare
+with
+EVA [41], DreamGen [19], and TACO [25]. We use the re-
+leased EVA and DreamGen IDM implementations as start-
+ing points and preserve their core prediction architectures.
+We reimplement the action prediction branch described in
+the TACO paper using a frozen DINOv2 [32] encoder.
+Task adaptation and inference.
+We adapt each base-
+line’s data interface to our robot and two camera views.
+EVA, DreamGen, TACO, and VeriIDM use a 150-epoch
+cap. VeriIDM uses AdamW with learning rate 3 × 10−4,
+weight decay 10−4, and effective batch size eight.
+C.2.1. Metrics and Checkpoint Selection
+Targets are absolute end-effector states: XYZ in meters, the
+first two rotation-matrix columns, and gripper closure. For
+action MAE and MSE, each component is standardized us-
+ing statistics from the training split. We also report Eu-
+clidean position error in millimeters, geodesic rotation er-
+ror in degrees, and absolute gripper error. Frame errors are
+averaged within each trajectory, then across trajectories in
+each task and domain, and finally across task and domain
+groups. Checkpoints minimize the validation score, macro-
+averaged over task and domain groups,
+J = 1
+3
+ Epos
+20 mm + Erot
+5◦
++ Egrip
+0.05
+
+.
+Strict improvement is required; ties retain the earlier check-
+point. The selected checkpoints come from epoch 132 for
+VeriIDM, 17 for EVA, 148 for DreamGen, and 137 for
+TACO.
+Released defaults and adaptations.
+Tables 17 and 18
+list our architecture and optimization settings, respectively.
+EVA retains its released ResNet-50/SpatialSoftmax predic-
+tor, learning rate 3 × 10−4, and effective batch size 32. Its
+released configuration specifies 200,000 updates; our adap-
+tation instead uses the shared epoch-based selection proto-
+col. DreamGen retains its SigLIP2 and flow-matching ac-
+tion head, learning rate 10−4, weight decay 10−5, and 5%
+warm-up. Its released defaults specify batch size 16 on one
+GPU and 10,000 updates; we use effective batch size 32
+and the 150-epoch cap. Both implementations are adapted
+to dual-view inputs and 10D targets, omit the released im-
+age augmentations, and use task and trajectory loss weights.
+For TACO, the frozen visual encoder and the learning rate
+of 3 × 10−4 are our implementation choices.
+Scope of the comparison.
+Observation contexts, internal
+normalization, sample weighting, and compute budgets dif-
+fer across models. The baselines use task and trajectory
+weighting, while VeriIDM corrects for overlapping label
+coverage.
+C.2.2. Benchmark Configurations
+Tables 17 and 18 summarize the architecture, optimization,
+and inference settings used in the benchmark.
+C.3. Evaluation
+C.3.1. Offline Action Extraction
+We report action MAE and MSE using a common per-
+dimension standardization fitted on the training split, Eu-
+26
+
+
+Table 16. Inverse dynamics reconstruction on 80 real-world test
+trajectories across eight tasks. Errors use shared 10D targets and
+are averaged over trajectories and tasks. Action MAE and MSE
+use standardization fitted on the training split. All models use
+FP32 inference.
+Method
+Action
+MAE ↓
+Action
+MSE ↓
+Pos.
+(mm) ↓
+Rot.
+(◦) ↓
+Gripper
+MAE ↓
+TACO* [25]
+0.08944 0.03420 13.514 2.933 0.01506
+DreamGen [19]
+0.08271 0.02915 11.510 2.723 0.01829
+EVA [41]
+0.06153 0.01890
+9.388
+1.972 0.00925
+VeriIDM
+0.05621 0.01758
+5.515
+2.189 0.00881
+* We reimplement TACO’s action prediction branch as described in the
+paper.
+clidean position error in millimeters, geodesic rotation er-
+ror in degrees, and gripper closure MAE on the [0, 1] scale.
+Each metric is averaged over frames within a trajectory,
+then equally over trajectories within each task and over
+tasks. We score raw predictions after each method’s fixed
+decoding and window aggregation.
+Under this shared protocol, VeriIDM achieves the low-
+est error on four of the five metrics (Table 16). The largest
+advantage over EVA is in end-effector position: error falls
+from 9.388 mm to 5.515 mm, a 41.3% reduction. Lower
+aggregate action and gripper errors further support the ac-
+curacy of the extracted trajectories, although EVA retains
+the best rotation accuracy. Robot replay provides a comple-
+mentary test of whether these offline improvements trans-
+late into successful physical interactions.
+C.3.2. Robot Replay Protocol
+For each of the five tasks, every method is evaluated on
+the same ten held-out real-world test trajectories, with one
+physical replay per trajectory. To control for differences
+in the initial scene, we manually align the physical setup
+with the reference image using an RGB overlay and a pixel-
+difference heatmap (Appendix Fig. 8).
+We then execute
+each IDM’s extracted action sequence directly on the robot
+and measure task success.
+(a) RGB overlay
+(b) Pixel difference
+Before alignment
+After alignment
+Manual alignment  →  IDM action replay
+Figure 8. Manual scene alignment before IDM action replay.
+C.3.3. IDM Component Ablations
+Action Extraction Components.
+Table 19 evaluates
+IDM components through robot replay. Removing the spa-
+tial or temporal residual reduces success on several tasks;
+removing gripper correction lowers Car success from 80%
+to 40%. These results highlight the importance of action
+precision for generating useful trajectories. Offline IDM er-
+rors are reported in Appendix Table 20.
+Each of the four ablation variants makes a single change:
+(i) zero and freeze the auxiliary embedding while preserv-
+ing fusion dimensions; (ii) bypass the spatial residual, h =
+b, while retaining the direct detail-CNN gripper path; (iii)
+bypass the temporal residual, z = h, while retaining aux-
+iliary temporal features and temporal supervision; and (iv)
+remove the gripper correction, g = sigmoid(Fg(f)). Vari-
+ants start from the original initialization, not epoch 132. The
+full model and all four ablations use an effective batch size
+of eight.
+Table 20 shows a trade-off between pose and gripper
+accuracy.
+Removing auxiliary RGB improves mean po-
+sition and rotation errors while increasing gripper MAE
+from 0.00881 to 0.01224. Removing the gripper correction
+raises gripper MAE to 0.01314 and increases its task- and
+trajectory-balanced 95th percentile from 0.0353 to 0.0572.
+Removing either the spatial or temporal residual increases
+mean position and rotation errors. These comparisons eval-
+uate the same 80 held-out real-world test trajectories.
+D. Policy Learning and Additional Results
+D.1. Experimental Setup
+We use an xArm7 equipped with two Intel RealSense D435i
+cameras for the main and wrist views and two Xense vision-
+based tactile sensors mounted on the gripper. We collect
+50 demonstrations per task via GELLO teleoperation. The
+main policy experiments use all 50 demonstrations for chip
+pick and egg pick, and 25 for each remaining task.
+Each policy is evaluated on 10 out-of-distribution initial
+layouts per task that do not appear in the training data, with
+three trials per layout. Appendix H.1 shows the ten refer-
+ence photographs used to set up each task. A trial receives
+1 for success and 0 for failure. For whiteboard erase, com-
+plete removal of the target markings receives 1; partial re-
+moval that leaves visible target markings receives 0.5; fail-
+ure to erase the target markings receives 0. We use this
+partial-credit score when reporting SR for this task, rather
+than a strictly binary success rate. SR is the mean score
+across all 30 trials, and Best-of-3 (Bo3) is the average best
+score over the three trials for each layout, including half
+credit for partial success on whiteboard erase. Both metrics
+are reported as percentages.
+27
+
+
+Table 17. Architecture and input configurations for the inverse dynamics benchmark.
+Setting
+TACO [25]a
+DreamGen [19]b
+EVA [41]
+VeriIDM
+Visual backbone
+DINOv2-B/14 + registers
+SigLIP2-L/16
+ResNet-50
+ResNet-18 + fine/dense
+Visual adaptation
+Frozen encoder
+Partial tuning
+Full; SyncBN
+Full; fixed BN statistics
+RGB input (H×W)c
+518×518 tiled
+2×(256×256)
+256×640 tiled
+2×(256×320)
+Observed / predicted
+framesc
+1/1
+2/16
+3/1
+17/17
+Window stride
+(frames)
+1
+8
+1
+8
+Target normalization
+z-score
+Min/max [−1, 1]
+z-score
+XYZ centering
+Training loss
+Smooth L1
+Flow velocity MSE
+Smooth L1
+Per-frame pose and gripper
+loss + inter-frame pose loss
+a We reimplement TACO’s action branch from the details given in its paper, using a frozen DINOv2 encoder, trainable directional pooling, F/T, and action
+modules, and 12D F/T inputs estimated by inverse FEM.
+b SigLIP2 encoder layer 11 (zero-based), the vision pooling head, and logit scale/bias remain frozen. The fusion transformer and flow-matching DiT have 4
+and 8 layers, respectively.
+c All methods use two RGB views. Tiled inputs place the main and wrist views side by side; TACO additionally resizes the composite to 518 × 518. At
+15 Hz, observation offsets are TACO {0}, DreamGen {0, 16}, EVA {−2, 0, 2}, and VeriIDM {0, . . . , 16}.
+Table 18. Optimization and inference configurations for the inverse dynamics benchmark. Effective batch sizes count training sam-
+ples/windows. All methods use the same recording-level data splits and validation-based checkpoint selection.
+Setting
+TACO [25]
+DreamGen [19]
+EVA [41]
+VeriIDM
+Optimizerd
+AdamW
+AdamW
+AdamW
+AdamW
+Peak learning rate
+3×10−4
+1×10−4
+3×10−4
+3×10−4
+Adam (β1, β2)
+(0.9, 0.999)
+(0.95, 0.999)
+(0.9, 0.999)
+(0.9, 0.999)
+Weight decayd
+10−2
+10−5
+10−2
+10−4
+Gradient norm limit
+1
+1
+1
+10
+Effective batch size
+32
+32
+32
+8
+GPUs × microbatch
+× accumulation
+2×4×4
+4×8×1
+4×8×1
+4×2×1
+Warm-up
+5% of updates
+5% of updates
+5% of updates
+None
+LR schedule
+Cosine to 0
+Cosine to 0
+Cosine to 0
+Cosine: 100 epochs; 5%
+floor thereafter
+Maximum budget
+150 epochs
+150 epochs
+150 epochs
+150 epochs
+Validation interval
+1 epoch
+1 epoch
+1 epoch
+1 epoch
+Early-stop minimum /
+patiencee
+10 epochs / 10 checks
+10 epochs / 10 checks
+10 epochs / 10 checks
+10 epochs / 10 checks
+Inference precision
+FP32
+FP32
+FP32
+FP32
+d Adam ϵ = 10−8 for all methods. TACO and DreamGen exclude biases and LayerNorm parameters from weight decay. VeriIDM retains trainable BN
+affine parameters while fixing running statistics.
+e Strictly lower validation J resets patience. Warm-up percentages and decay horizons refer to the maximum training budget.
+28
+
+
+Table 19. Action extraction ablations. Robot replay SR (%) for
+IDM variants trained under the same protocol. Avg. is the un-
+weighted mean across the five tasks.
+Variant
+Chip Egg Press Car Erase Avg.
+VeriIDM
+90
+100
+100
+80
+100
+94.0
+w/o auxiliary RGB
+80
+90
+90
+80
+100
+88.0
+w/o spatial residual
+90
+100
+80
+50
+90
+82.0
+w/o temporal residual
+70
+100
+70
+60
+100
+80.0
+w/o gripper correction
+70
+100
+70
+40
+90
+74.0
+D.1.1. Stage-wise Scoring Protocol
+Stage criteria.
+Approach receives 1 when the end effector
+reaches the vicinity of the task target during the trial, and 0
+otherwise. This is a visual assessment without a calibrated
+distance threshold. In Egg Pick, reaching the vicinity of
+the egg can receive Approach credit even if the gripper is
+misaligned for grasping.
+Contact receives 1 for the task-specific interaction and 0
+otherwise. For Pullback Car, the gripper must secure the
+car in a controlled grasp.
+For Egg Pick and Chip Pick,
+the gripper must grasp and acquire the egg or chip. For
+Whiteboard Erase, the gripper must acquire the eraser. For
+Charger Press, the end effector must establish effective con-
+tact with the intended press target. Incidental brushes and
+empty gripper closures receive no Contact credit. A trial can
+retain Contact credit if it establishes the required interaction
+and subsequently fails to complete the task.
+Aggregation.
+Each condition contains five tasks, with ten
+unseen layouts and three trials per layout for each task. For
+each metric, we sum the trial scores and divide by 30 within
+each task, then average the five task means and multiply
+by 100. Equivalently, the plotted percentage is the sum of
+the 150 trial scores divided by 150, times 100. All trials
+enter each denominator, including trials that did not reach
+an earlier stage. A single trial can receive credit for multiple
+stages. Success uses the recorded outcome score.
+D.2. Training Configurations
+For a given policy and task, the data settings within each
+comparison use the same optimization budget and learning-
+rate schedule. Budgets and schedules can vary across tasks,
+policies, and experiments. We evaluate the final checkpoint
+for each policy and task.
+Policy hyperparameters.
+Tables 21–24 list the task-
+specific training schedules. All four policies use AdamW
+with a base learning rate of 5 × 10−5, and ϵ = 10−8. The
+action prediction horizon is 25 frames for chip pick, 15 for
+egg pick and pullback car, 10 for charger press, and 30 for
+whiteboard erase.
+For N0-VTLA, π0.5, and FTP-1, we use AdamW co-
+efficients (0.9, 0.95), weight decay 10−10, 1,000 warmup
+steps, a gradient clipping norm of 1, and 10 inference steps.
+In the 1:1 training configurations, the per-device batch size
+is 12, except for N0-VTLA on egg pick, which uses 24.
+ACT uses a per-device batch size of 64, AdamW coeffi-
+cients (0.9, 0.999), weight decay 10−4, a gradient clipping
+norm of 10, and a visual backbone learning rate of 10−5
+with no warmup. In the schedule tables, No decay indicates
+a constant learning rate after any warmup. Numeric end-
+points indicate when cosine decay reaches 10% of the peak
+rate.
+D.3. Data Scaling
+Table 25 reports the task-specific schedules for data scaling.
+Table 25. N0-VTLA training schedules for the data scaling ex-
+periment. Within each task, the schedule is shared across the four
+real-to-synthetic data ratios.
+Task
+Updates
+Decay endpoint
+chip pick, egg pick
+40,000
+20,000
+charger press, pullback car
+20,000
+No decay
+whiteboard erase
+40,000
+40,000
+For egg pick, the mixed settings vary the size of the synthetic pool and
+sample equally from the real and synthetic sources.
+E. Additional Related Work
+E.1. Visuo-Tactile-Language-Action Models
+Vision-language-action (VLA) models have made rapid
+progress in recent years [7, 18, 23, 52]. By taking a visual
+observation of the scene alongside a natural language in-
+struction, a VLA policy directly predicts robot actions, en-
+abling a single model to handle diverse manipulation tasks
+simply by changing the prompt.
+However, during physical interaction, the gripper often
+occludes the very contact regions a robot needs to perceive.
+Visuo-tactile-language-action (VTLA) models incorporate
+touch to recover this missing feedback. For instance, VLA-
+Touch [6] leverages tactile signals for both high-level plan-
+ning and low-level action refinement, while N0-VTLA [35]
+uses large-scale pretraining to anticipate contact dynamics
+over an upcoming action chunk and guide execution ac-
+cordingly. FTP-1 [50] bridges hardware differences across
+tactile sensors by mapping their readings into a shared,
+morphology-aware representation.
+Building on these ef-
+forts, VeriTouch generates synthetic videos with synchro-
+nized tactile observations and extracts action labels from the
+videos retained after multimodal verification. The result-
+ing synthetic demonstrations are combined with real-world
+demonstrations to train VLA and VTLA policies.
+29
+
+
+Table 20. IDM component ablations on the same 80 real test trajectories. Parentheses give signed percentage changes relative to the
+full VeriIDM model, computed from unrounded errors as 100(eabl/efull −1). Lower is better for every metric. Weighted Error is a
+dimensionless average of normalized test errors,
+ epos/(20 mm) + erot/(5◦) + 3egrip/0.05
+
+/5, computed from unrounded values. The
+same scales apply to every variant. The weights of 1, 1, and 3 for normalized position, rotation, and gripper errors place greater emphasis
+on gripper accuracy.
+Variant
+Action MAE Action MSE
+Pos. (mm)
+Rot. (◦) Gripper MAE Weighted Error ↓
+VeriIDM
+0.05621
+0.01758
+5.515
+2.189
+0.00881
+0.2485
+Without auxiliary RGB
+0.05024
+0.01304
+4.800
+1.890
+0.01224
+0.2705
+(−10.61%)
+(−25.84%) (−12.95%) (−13.63%)
+(+38.86%)
+Without spatial residual
+0.06155
+0.02214
+6.050
+2.282
+0.00870
+0.2561
+(+9.50%)
+(+25.93%)
+(+9.71%)
+(+4.27%)
+(−1.34%)
+Without temporal residual
+0.05991
+0.01777
+5.665
+2.401
+0.00887
+0.2592
+(+6.58%)
+(+1.05%)
+(+2.73%)
+(+9.72%)
+(+0.66%)
+Without gripper correction
+0.05754
+0.01849
+5.982
+1.957
+0.01314
+0.2958
+(+2.36%)
+(+5.14%)
+(+8.48%) (−10.57%)
+(+49.12%)
+Table 21. N0-VTLA training schedule for real-world policy eval-
+uation.
+Task
+Updates
+Decay endpoint
+chip pick
+20,000
+20,000
+egg pick, charger press, pullback
+car, whiteboard erase
+20,000
+No decay
+We use a peak learning rate of 5 × 10−6 for the tactile predictor, tactile
+encoder, and latent projection on all tasks except egg pick. Task schedules
+also apply to the data-source, synthetic tactile, and verifier ablations.
+Table 22. π0.5 training schedule for real-world policy evaluation.
+Task
+Updates
+Decay endpoint
+egg pick
+20,000
+20,000
+chip pick, charger press, pullback
+car, whiteboard erase
+20,000
+No decay
+Table 23. ACT training schedule for real-world policy evaluation.
+Task
+Updates
+Decay endpoint
+chip pick, egg pick, pullback car
+20,000
+No decay
+charger press, whiteboard erase
+40,000
+No decay
+Table 24. FTP-1 training schedule for real-world policy evalua-
+tion.
+Task
+Updates
+Decay endpoint
+chip pick, egg pick, charger press,
+pullback car
+20,000
+20,000
+whiteboard erase
+30,000
+20,000
+E.2. Inverse Dynamics Models for Action Extrac-
+tion
+Inverse dynamics models recover action labels from visual
+observations, allowing generated robot videos to serve as
+policy-training data. DreamGen [19] adapts a video world
+model to the target robot embodiment, generates manipu-
+lation videos from initial images and task instructions, and
+recovers pseudo-actions using an inverse dynamics model
+or a latent action model. The resulting synthetic trajectories
+augment demonstrations for policy learning.
+TACO [25] uses an inverse dynamics and value model
+(IDVM) within a Recognize–Imagine–Label loop for policy
+post-training. Progress estimates identify failure-adjacent
+states in real rollouts, from which a visuo-tactile world
+model generates local corrective clips. The IDVM assigns
+actions and progress scores to these clips. Candidates are
+checked for kinematic feasibility and tactile plausibility, se-
+lected by predicted progress gain, and incorporated into it-
+erative policy post-training.
+EVA [41] uses an IDM to decode action sequences
+from generated videos. It constructs rewards from action
+smoothness and compliance with velocity and acceleration
+limits, and uses these rewards for reinforcement-learning
+post-training of the video generator to improve action ex-
+ecutability. In VeriTouch, VeriEval screens generated vi-
+sual and tactile observations before VeriIDM extracts ac-
+tion labels.
+VeriIDM combines dual-view spatial detail
+with neighboring-frame context to support accurate pose
+and gripper prediction.
+F. Simulation Environment and Data Collec-
+tion
+We use our simulation environment to collect training tra-
+jectories for the world model and the inverse dynamics
+model.
+30
+
+
+F.1. Real-to-Sim Scene Reconstruction
+A calibration board on the tabletop defines a common frame
+for the xArm7, the workspace geometry, and the cameras.
+We reproduce the main camera pose and attach the wrist
+camera to the simulated flange so that its view follows the
+arm. Newton [38] simulates contact and object motion in
+this frame, which the motion planner also uses, and Blender
+Cycles renders the two camera views. Figure 9 shows the
+calibration board and compares the physical Egg Pick setup
+with its reconstruction.
+Simulating fingertip touch.
+We model a Xense Photon
+optical tactile sensor on each gripper finger. When an object
+presses against a fingertip, the simulated gel pad deforms at
+the contact surface. We use the sensor reference mesh from
+the Xense SDK [47] and render each deformed pad with
+the Photon renderer to produce one tactile RGB image per
+fingertip.
+F.2. Task Definition
+Figure 10 shows the robot performing the following five
+tasks in the reconstructed workspace.
+• Chip Pick. Lift a chip from its holder and place it in the
+cup without breaking or dropping it.
+• Egg Pick. Lift the egg from its support and gently place it
+in the egg tray.
+• Charger Press. Press down on the partially inserted USB
+power adapter until it is fully seated in the power strip.
+• Pullback Car. Press the toy car down and pull it backward
+to wind its spring, then release it so it drives across the
+finish line.
+• Whiteboard Erase. Pick up the eraser and keep it in con-
+tact with the board while wiping all marks from the target
+area, then lift it away.
+F.3. Visuo-Tactile Demonstration Collection
+In the five-task policy dataset, we record the main and wrist
+camera views, the robot state, and the action at 15 Hz, and
+the left and right tactile images at 60 Hz. Timestamps and
+frame indices align these streams within each episode.
+We
+collected
+simulated
+demonstrations
+using
+10
+NVIDIA GeForce RTX 4090 GPUs. The simulation dataset
+used for world model adaptation contains 3,639 entries. The
+five target tasks account for 3,006 entries (734 for Chip
+Pick, 673 for Egg Pick, 557 for Charger Press, 653 for Pull-
+back Car, and 389 for Whiteboard Erase). The remaining
+633 come from an additional screw-thread task. The train-
+ing split contains 3,275 entries and the validation split con-
+tains 364. Appendices A.2 and C.2 describe the datasets
+used to train VeriGen and VeriIDM, respectively.
+Table 26. Data and task coverage of each component. Five tar-
+get denotes chip pick, egg pick, charger press, pullback car, and
+whiteboard erase. Trajectory counts are training trajectories un-
+less noted.
+Component
+Data
+Tasks
+TactileVAE
+12,512 OmniViTac
+OmniViTac
+VeriGen pretraining 16,593 OmniViTac;
+3,056 Gello + 3,275
+sim.
+OmniViTac; five target +
+screw thread (sim.)
+VeriGen fine-tuning 200 real
+Five target
+VeriEval (visual)
+∼900 generated
+videos
+Online robot videos
+VeriEval (tactile)
+460 trajectories
+(eval.)
+Eight tasks
+VeriIDM
+355 real + 540 sim.
+Five target + nut removal,
+nut tightening, charger
+insertion
+Policies
+25–50 real demos per
+task + synthetic
+Five target
+OpenViTac pipeline 30–60 demos per task
+Four OpenViTac tasks
+F.4. Task Coverage Across Components
+Table 26 lists the data and tasks used by each component.
+Policy learning and VeriGen fine-tuning use the five target
+tasks. VeriIDM is task-agnostic and is trained on three ad-
+ditional contact-rich tasks (Appendix C.2).
+G. End-to-End Pipeline Evaluation on Open-
+ViTac
+We run the full VeriTouch pipeline on OpenViTac and eval-
+uate the resulting policies on simulated manipulation tasks.
+G.1. Experimental Setup
+We use four simulated tasks from OpenViTac [45]: Pull
+Drawer, Insert USB, Insert Block v1, and Insert Block v2.
+Pull Drawer tests sustained contact during pulling, while
+the three insertion tasks require alignment with a receptacle.
+We use OpenViTac’s Xense sensor configuration, in which
+each trajectory contains main and wrist camera images, left
+and right tactile images, robot states, and actions at 15 Hz.
+We use 30 original simulator demonstrations per task for
+training, except for Insert Block v2, which uses 60. Each
+task has five additional original demonstrations for valida-
+tion.
+G.2. Pipeline Adaptation and Policy Training
+Starting from task instructions and initial observations,
+VeriGen generates candidate sequences, VeriEval screens
+the observations, and VeriIDM assigns action targets to re-
+tained sequences.
+We combine these labeled sequences
+with the original simulator demonstrations for policy train-
+ing. The training configurations cover π0.5, N0-VTLA, and
+FTP-1. For π0.5, we follow the OpenViTac visuo-tactile
+31
+
+
+(a) Calibration target
+(b) Real Egg Pick layout
+(c) Simulated Egg Pick layout
+Figure 9. Materials used to reconstruct the workspace and the Egg Pick task. The calibration target is shown in the physical workspace.
+The real and simulated initial frames show the egg on its support and the placement tray relative to the gripper.
+Figure 10. Main-camera views of the five simulated tasks. Each column follows a single demonstration from top to bottom, with frames
+sampled at 10%, 50%, and 90% of its duration.
+LoRA recipe [45], using four RGB inputs from the main
+camera, wrist camera, and two fingertip sensors.
+VeriGen Adaptation.
+We adapt VeriGen to the OpenVi-
+Tac simulation tasks using the same training settings as
+for the real-robot tasks. We initialize the model from the
+weights pretrained on the Gello–simulation mixture and
+fine-tune it for 1,000 steps on the 352 OpenViTac trajec-
+tories used for world-model training. The training objective
+and trainable modules follow Sec. A.2.3. As in real-robot
+task fine-tuning, the peak learning rates are 10−5 for the
+video expert and 2 × 10−5 for the tactile expert and joint
+attention layers. We train on 12 NVIDIA A800 GPUs with
+two gradient accumulation steps to keep the same global
+batch size of 24 as in the real-robot experiments.
+The
+dataset for VeriGen training and evaluation contains 440
+trajectories, with 110 per task. Each task is split into 88
+training, 11 validation, and 11 test trajectories, yielding 352
+training, 44 validation, and 44 test trajectories across the
+four tasks.
+Tactile RGB Reconstruction.
+OpenViTac renders tactile
+RGB images from simulated depth maps. Their appearance
+differs from that of images produced by the physical sen-
+sors, so the hardware SDK renderer does not directly repro-
+duce the simulator’s tactile observations. We use a learned
+deformation-to-RGB model that takes the predicted 3D dis-
+placement field and a fixed reference tactile image for each
+fingertip. It warps the reference image and applies a learned
+correction for changes in appearance due to contact. The
+same reconstruction approach can also be used with refer-
+ence images and displacement fields from physical sensors.
+32
+
+
+VeriIDM Adaptation.
+We train the VeriIDM architecture
+on 1,400 OpenViTac trajectories (350 per task) and use 60
+additional trajectories (15 per task) for validation. We ini-
+tialize the ResNet-18 backbone with ImageNet weights and
+initialize the prediction heads from scratch.
+The model
+takes synchronized main and wrist RGB clips in 17-frame
+windows with stride 8. At each timestep, the training tar-
+get is the 10-dimensional end-effector command issued by
+the simulator, expressed as 3D position, two columns of the
+rotation matrix, and gripper closure.
+G.3. Visuo-Tactile Generation Quality
+Evaluation Protocol.
+To test how well the shared pre-
+trained model adapts to new task settings, we fine-tune
+VeriGen on the OpenViTac simulation data using the same
+settings as for the real-robot tasks and evaluate generation
+quality with the same protocol. The evaluation set contains
+44 held-out test trajectories across four tasks, with 11 tra-
+jectories per task. For each trajectory, we use the same task
+caption and initial Main/Wrist images to generate videos
+and bilateral tactile deformation sequences with three dif-
+ferent random seeds, yielding 132 generated trajectories in
+total. The metrics and their computation follow Sec. A.4.2,
+covering visual quality, instruction following, physics align-
+ment, and tactile deformation quality. We first average each
+metric over the three rollouts of the same test trajectory and
+then equally across test trajectories, reporting overall results
+across the four tasks.
+Quantitative Results.
+Table 27 summarizes the overall
+results on OpenViTac. VeriGen achieves 23.55 dB PSNR,
+0.70 SSIM, and 0.11 LPIPS, with instruction-following
+scores of 99.24% and 100.00%.
+For tactile generation,
+MSE and 3DEPE are 0.147 mm2 and 0.41 mm, respectively,
+while a Shape Cosine of 0.92 and a Temporal IoU of 0.99
+indicate agreement with ground truth in contact shape and
+timing.
+Table 27. VeriGen visual and tactile generation quality on
+OpenViTac.
+VeriGen
+Visual Quality
+DreamGen Bench
+PSNR ↑
+SSIM ↑
+LPIPS ↓
+IF-Q ↑
+IF-G ↑
+PA ↑
+23.55
+0.70
+0.11
+99.24
+100.00
+54.69
+Tactile Quality
+MSE ↓3DEPE ↓Shape Cosine ↑Temp. IoU ↑Temp. Corr. ↑
+0.147
+0.41
+0.92
+0.99
+0.87
+Qualitative Examples.
+Selected paired GT and VeriGen
+comparisons for the four OpenViTac tasks are provided in
+Appendix H.3.
+G.4. Task Scoring and Evaluation Protocol
+OpenViTac evaluates task completion using simulator
+state [45]. In Pull Drawer, the drawer must travel far enough
+along the pull direction while remaining within the allowed
+vertical displacement. In Insert USB, the evaluator checks
+lateral and depth alignment in the socket frame as well as
+end-effector height and angular alignment. For block inser-
+tion, the evaluator checks whether the target object’s origin
+lies inside the designated success region in the receptacle
+frame after release and settling. Each evaluated rollout con-
+tributes one binary outcome. We report task success as the
+number of successful rollouts divided by the number evalu-
+ated, expressed as a percentage.
+G.5. Downstream Policy Results
+For each policy and task, we compare closed-loop success
+after training on the original simulator demonstrations alone
+with success after adding VeriTouch trajectories. The orig-
+inal demonstration budget is fixed within each comparison.
+We report results separately for each task so that changes in
+drawer pulling and insertion performance can be assessed
+independently.
+Table 28 reports the success rates.
+Table 28.
+Downstream policy performance on OpenViTac.
+Baseline uses only the original simulator demonstrations. Veri-
+Touch adds an equal number of generated demonstrations. Suc-
+cess rates (%) are computed over 30 rollouts per condition. Bold
+indicates a gain over the corresponding baseline.
+Policy
+Method
+Pull
+Drawer
+Insert
+USB
+Insert
+Block v1
+Insert
+Block v2
+Baseline
+23.3
+0.0
+0.0
+6.7
+π0.5 (w/ tactile) VeriTouch
+63.3
+3.3
+13.3
+13.3
+Baseline
+100.0
+0.0
+0.0
+3.3
+N0-VTLA
+VeriTouch
+100.0
+6.7
+10.0
+10.0
+Baseline
+86.7
+0.0
+10.0
+3.3
+FTP-1
+VeriTouch
+100.0
+10.0
+13.3
+6.7
+G.6. Training Configurations
+Table 29 summarizes the policy training settings for the re-
+sults in Table 28. Baseline uses 30 original demonstrations
+for Pull Drawer, Insert USB, and Insert Block v1, and 60
+for Insert Block v2. VeriTouch adds the same number of
+generated demonstrations in each case. The two conditions
+share the training hyperparameters for each policy and task.
+We adapt π0.5 using tactile inputs and LoRA. As in the
+real-world schedule tables, equal peak and terminal rates
+indicate no decay after warmup. Otherwise, the schedule
+uses cosine decay to 10% of the peak rate.
+33
+
+
+Table 29. OpenViTac policy training configurations. The learning-
+rate columns give the peak and terminal rates in units of 10−5.
+Batch sizes are global.
+Tasks
+Policy
+Batch Updates Warmup Peak End
+Pull Drawer, Insert
+USB, Insert Block v1
+π0.5
+16
+30,000
+10,000
+5
+5
+N0-VTLA
+16
+20,000
+1,000
+5
+5
+FTP-1
+16
+20,000
+500
+5
+0.5
+Insert Block v2
+π0.5
+24
+30,000
+10,000
+5
+0.5
+N0-VTLA
+24
+20,000
+500
+2
+0.2
+FTP-1
+24
+20,000
+500
+5
+0.5
+H. Visualization Comparison
+H.1. Real-World Evaluation Layouts
+Each photograph shows one of the ten initial layouts for
+the corresponding task in Appendix D.1. Within each task,
+layouts 1–5 are shown in the top row and layouts 6–10 in
+the bottom row, from left to right.
+Chip Pick
+Egg Pick
+Charger Press
+Pullback Car
+Whiteboard Erase
+H.2. Real-World Qualitative Comparisons
+Figures 11–15 show the task-wise comparisons discussed in
+Appendix A.4.7. Within each task, all methods use the same
+held-out episode and conditioning Main/Wrist images and
+caption. Four target times are selected on the native Dream-
+Tac endpoint grid; each model contributes its nearest exist-
+ing native output, without temporal interpolation or held-
+frame extensions. GT appears at the top and VeriGen at the
+bottom. The tactile vector fields visualize left/right sensor
+XY displacements in millimeters relative to the same initial
+reference, with common axes and a shared 3× display gain.
+Blue arrows denote GT and baseline tactile fields, while or-
+ange arrows denote VeriGen. Dream-Tac and N0-TWAM
+generate tactile RGB images, so we obtain their displace-
+ment fields with the unmodified Photon SDK.
+34
+
+
+Chip Pick
+8.00 s
+Main
+Wrist
+9.33 s
+Main
+Wrist
+10.67 s
+Main
+Wrist
+12.00 s
+Main
+Wrist
+GT
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Cosmos-Nano
+(16B)
+Cosmos-Super
+(64B)
+Wan2.2
+(27B, Active 14B)
+WoW-1
+(14B)
+MiniMax-H3
+(33B)
+Dream-Tac
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+N0-TWAM
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+VeriGen
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Figure 11. Cross-method qualitative comparison for Chip Pick. GT and generated Main/Wrist views at four aligned target times, with
+bilateral tactile XY displacement fields where available. Baseline seeds are selected to illustrate failure modes.
+35
+
+
+Egg Pick
+8.00 s
+Main
+Wrist
+9.33 s
+Main
+Wrist
+10.67 s
+Main
+Wrist
+12.00 s
+Main
+Wrist
+GT
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Cosmos-Nano
+(16B)
+Cosmos-Super
+(64B)
+Wan2.2
+(27B, Active 14B)
+WoW-1
+(14B)
+MiniMax-H3
+(33B)
+Dream-Tac
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+N0-TWAM
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+VeriGen
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Figure 12. Cross-method qualitative comparison for Egg Pick. GT and generated Main/Wrist views at four aligned target times, with
+bilateral tactile XY displacement fields where available. Baseline seeds are selected to illustrate failure modes.
+36
+
+
+Charger Press
+5.33 s
+Main
+Wrist
+6.67 s
+Main
+Wrist
+8.00 s
+Main
+Wrist
+9.33 s
+Main
+Wrist
+GT
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Cosmos-Nano
+(16B)
+Cosmos-Super
+(64B)
+Wan2.2
+(27B, Active 14B)
+WoW-1
+(14B)
+MiniMax-H3
+(33B)
+Dream-Tac
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+N0-TWAM
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+VeriGen
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Figure 13. Cross-method qualitative comparison for Charger Press. GT and generated Main/Wrist views at four aligned target times,
+with bilateral tactile XY displacement fields where available. Baseline seeds are selected to illustrate failure modes.
+37
+
+
+Pullback Car
+6.67 s
+Main
+Wrist
+8.00 s
+Main
+Wrist
+9.33 s
+Main
+Wrist
+10.67 s
+Main
+Wrist
+GT
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Cosmos-Nano
+(16B)
+Cosmos-Super
+(64B)
+Wan2.2
+(27B, Active 14B)
+WoW-1
+(14B)
+MiniMax-H3
+(33B)
+Dream-Tac
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+N0-TWAM
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+VeriGen
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Figure 14. Cross-method qualitative comparison for Pullback Car. GT and generated Main/Wrist views at four aligned target times,
+with bilateral tactile XY displacement fields where available. Baseline seeds are selected to illustrate failure modes.
+38
+
+
+Whiteboard Erase
+8.00 s
+Main
+Wrist
+9.33 s
+Main
+Wrist
+10.67 s
+Main
+Wrist
+12.00 s
+Main
+Wrist
+GT
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Cosmos-Nano
+(16B)
+Cosmos-Super
+(64B)
+Wan2.2
+(27B, Active 14B)
+WoW-1
+(14B)
+MiniMax-H3
+(33B)
+Dream-Tac
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+N0-TWAM
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+VeriGen
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Tactile L
+Tactile R
+Figure 15. Cross-method qualitative comparison for Whiteboard Erase. GT and generated Main/Wrist views at four aligned target
+times, with bilateral tactile XY displacement fields where available. Baseline seeds are selected to illustrate failure modes.
+39
+
+
+H.3. OpenViTac Qualitative Comparisons
+Pull Drawer
+4.00 s
+Main
+Wrist
+8.00 s
+Main
+Wrist
+14.00 s
+Main
+Wrist
+16.00 s
+Main
+Wrist
+GT
+Main · 4.00 s
+Tactile L
+Wrist · 4.00 s
+Tactile R
+Main · 8.00 s
+Tactile L
+Wrist · 8.00 s
+Tactile R
+Main · 14.00 s
+Tactile L
+Wrist · 14.00 s
+Tactile R
+Main · 16.00 s
+Tactile L
+Wrist · 16.00 s
+Tactile R
+VeriGen
+Main · 4.00 s
+Tactile L
+Wrist · 4.00 s
+Tactile R
+Main · 8.00 s
+Tactile L
+Wrist · 8.00 s
+Tactile R
+Main · 14.00 s
+Tactile L
+Wrist · 14.00 s
+Tactile R
+Main · 16.00 s
+Tactile L
+Wrist · 16.00 s
+Tactile R
+Figure 16. Comparison of generated and ground-truth visuo-tactile trajectories for Pull Drawer. Ground truth (top) and VeriGen
+(bottom) are compared at four matched timestamps from a held-out Pull Drawer episode. Main/Wrist images and bilateral tactile XY
+displacement fields are shown.
+Insert USB
+4.00 s
+Main
+Wrist
+6.00 s
+Main
+Wrist
+10.00 s
+Main
+Wrist
+12.00 s
+Main
+Wrist
+GT
+Main · 4.00 s
+Tactile L
+Wrist · 4.00 s
+Tactile R
+Main · 6.00 s
+Tactile L
+Wrist · 6.00 s
+Tactile R
+Main · 10.00 s
+Tactile L
+Wrist · 10.00 s
+Tactile R
+Main · 12.00 s
+Tactile L
+Wrist · 12.00 s
+Tactile R
+VeriGen
+Main · 4.00 s
+Tactile L
+Wrist · 4.00 s
+Tactile R
+Main · 6.00 s
+Tactile L
+Wrist · 6.00 s
+Tactile R
+Main · 10.00 s
+Tactile L
+Wrist · 10.00 s
+Tactile R
+Main · 12.00 s
+Tactile L
+Wrist · 12.00 s
+Tactile R
+Figure 17. Comparison of generated and ground-truth visuo-tactile trajectories for Insert USB. Ground truth (top) and VeriGen
+(bottom) are compared at four matched timestamps from a held-out Insert USB episode. Main/Wrist images and bilateral tactile XY
+displacement fields are shown.
+40
+
+
+Insert Block v2
+Hexagonal Prism
+4.00 s
+Main
+Wrist
+10.00 s
+Main
+Wrist
+12.00 s
+Main
+Wrist
+14.00 s
+Main
+Wrist
+GT
+Main · 4.00 s
+Tactile L
+Wrist · 4.00 s
+Tactile R
+Main · 10.00 s
+Tactile L
+Wrist · 10.00 s
+Tactile R
+Main · 12.00 s
+Tactile L
+Wrist · 12.00 s
+Tactile R
+Main · 14.00 s
+Tactile L
+Wrist · 14.00 s
+Tactile R
+VeriGen
+Main · 4.00 s
+Tactile L
+Wrist · 4.00 s
+Tactile R
+Main · 10.00 s
+Tactile L
+Wrist · 10.00 s
+Tactile R
+Main · 12.00 s
+Tactile L
+Wrist · 12.00 s
+Tactile R
+Main · 14.00 s
+Tactile L
+Wrist · 14.00 s
+Tactile R
+Half Cylinder
+4.00 s
+Main
+Wrist
+10.00 s
+Main
+Wrist
+12.00 s
+Main
+Wrist
+14.00 s
+Main
+Wrist
+GT
+Main · 4.00 s
+Tactile L
+Wrist · 4.00 s
+Tactile R
+Main · 10.00 s
+Tactile L
+Wrist · 10.00 s
+Tactile R
+Main · 12.00 s
+Tactile L
+Wrist · 12.00 s
+Tactile R
+Main · 14.00 s
+Tactile L
+Wrist · 14.00 s
+Tactile R
+VeriGen
+Main · 4.00 s
+Tactile L
+Wrist · 4.00 s
+Tactile R
+Main · 10.00 s
+Tactile L
+Wrist · 10.00 s
+Tactile R
+Main · 12.00 s
+Tactile L
+Wrist · 12.00 s
+Tactile R
+Main · 14.00 s
+Tactile L
+Wrist · 14.00 s
+Tactile R
+Figure 18. Comparison of generated and ground-truth visuo-tactile trajectories for Insert Block v2. Hexagonal-prism insertion
+(upper panel) and half-cylinder insertion (lower panel) are shown using two held-out episodes. Within each panel, ground truth (top) and
+VeriGen (bottom) are compared at four matched timestamps, with Main/Wrist images and bilateral tactile XY displacement fields.
+Insert Block v1
+Cube
+4.00 s
+Main
+Wrist
+6.00 s
+Main
+Wrist
+10.00 s
+Main
+Wrist
+14.00 s
+Main
+Wrist
+GT
+Main · 4.00 s
+Tactile L
+Wrist · 4.00 s
+Tactile R
+Main · 6.00 s
+Tactile L
+Wrist · 6.00 s
+Tactile R
+Main · 10.00 s
+Tactile L
+Wrist · 10.00 s
+Tactile R
+Main · 14.00 s
+Tactile L
+Wrist · 14.00 s
+Tactile R
+VeriGen
+Main · 4.00 s
+Tactile L
+Wrist · 4.00 s
+Tactile R
+Main · 6.00 s
+Tactile L
+Wrist · 6.00 s
+Tactile R
+Main · 10.00 s
+Tactile L
+Wrist · 10.00 s
+Tactile R
+Main · 14.00 s
+Tactile L
+Wrist · 14.00 s
+Tactile R
+Figure 19. Comparison of generated and ground-truth visuo-tactile trajectories for Insert Block v1. Ground truth (top) and VeriGen
+(bottom) are compared at four matched timestamps from a held-out cube-insertion episode. Main/Wrist images and bilateral tactile XY
+displacement fields are shown.
+41
