@@ -48,17 +48,17 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-11-29</span>
+      <span class="dpr-home-dashboard-kicker">2026-11-30</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">共 17 篇</strong>
+    <strong class="dpr-home-dashboard-count">共 14 篇</strong>
   </div>
   <dl class="dpr-home-dashboard-stats">
     <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>1 次</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>6</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>3</dd></div>
     <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>11</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-11-29 00:42:40 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-11-30 01:17:56 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,7 +69,7 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>今天共筛出 17 篇论文，其中精读 6 篇、速读 11 篇，重点集中在机器人操作与视觉-语言-动作模型方向。最值得关注的是两篇 8.0 分精读工作：DexLatentWorld 用 3D 跨具身潜动作世界模型实现零样本操作，WeaveVLA 则把 3D 关系接地引入 VLA。普通读者可先看这两篇精读建立主线，再结合 VTLA-RL、Dr. Grasp-RL 等速读篇目了解抓取与动作生成的应用分支。</p>
+<p>今日精读3篇、速览11篇机器人操作前沿论文，聚焦长程任务强化学习与灵巧操作统一建模。最值得看的是《ReFocus》的进度引导自适应训练和《DexWAC》的世界-动作-评论家统一框架，均为8.0分；速读中“直接视觉强化学习实现仿真到现实迁移”也值得留意。普通读者可先读这两篇精读了解方法主线，再按兴趣挑速读中的迁移与空间预判方向延伸。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -78,12 +78,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">精读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">6 篇</strong>
+    <strong class="dpr-home-dashboard-count">3 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="DexLatentWorld: 3D Cross-Embodiment Latent Action World Models for Zero-Shot Robotic Manipulation">DexLatentWorld: 3D Cross-Embodiment Latent Action World Models for Zero-Shot Robotic Manipulation</span></li><li><span class="dpr-home-dashboard-paper-title" title="WeaveVLA: 3D Relational Grounding for Vision-Language-Action Models">WeaveVLA: 3D Relational Grounding for Vision-Language-Action Models</span></li><li><span class="dpr-home-dashboard-paper-title" title="WISER-RL: A Wake-Sleep Learning Mechanism for Robot Reinforcement Learning from One Demonstration">WISER-RL: A Wake-Sleep Learning Mechanism for Robot Reinforcement Learning from One Demonstration</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="ReFocus: Progress-Guided Adaptive Practice for Long-Horizon Robotic Manipulation Reinforcement Learning">ReFocus: Progress-Guided Adaptive Practice for Long-Horizon Robotic Manipulation Reinforcement Learning</span></li><li><span class="dpr-home-dashboard-paper-title" title="DexWAC: A Unified World-Actor-Critic Model for Dexterous Robot Manipulation">DexWAC: A Unified World-Actor-Critic Model for Dexterous Robot Manipulation</span></li><li><span class="dpr-home-dashboard-paper-title" title="Distractor-Robust Reinforcement Learning via Variational Bisimulation">Distractor-Robust Reinforcement Learning via Variational Bisimulation</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid-rl <strong>6</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid-rl <strong>3</strong></span></div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -94,7 +94,7 @@
     <strong class="dpr-home-dashboard-count">11 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="VTLA-RL: Learning Visuotactile Policies for Load-Adaptive Grasping">VTLA-RL: Learning Visuotactile Policies for Load-Adaptive Grasping</span></li><li><span class="dpr-home-dashboard-paper-title" title="Dr. Grasp-RL: Diverse and Robust Dexterous Grasping via Reinforcement Learning">Dr. Grasp-RL: Diverse and Robust Dexterous Grasping via Reinforcement Learning</span></li><li><span class="dpr-home-dashboard-paper-title" title="SOAR: temporal Structure-guided One-step Action generation for Robotic manipulation">SOAR: temporal Structure-guided One-step Action generation for Robotic manipulation</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="ActField: Learning Action Effects as Continuous-Time Latent Dynamics">ActField: Learning Action Effects as Continuous-Time Latent Dynamics</span></li><li><span class="dpr-home-dashboard-paper-title" title="Foresight Forcing: Learning Spatial Foresight for Robotic Manipulation">Foresight Forcing: Learning Spatial Foresight for Robotic Manipulation</span></li><li><span class="dpr-home-dashboard-paper-title" title="One Phase Is Enough: Sim-to-Real Transfer with Direct Visual Reinforcement Learning">One Phase Is Enough: Sim-to-Real Transfer with Direct Visual Reinforcement Learning</span></li></ul>
   </div>
   <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid-rl <strong>11</strong></span></div>
 </section>

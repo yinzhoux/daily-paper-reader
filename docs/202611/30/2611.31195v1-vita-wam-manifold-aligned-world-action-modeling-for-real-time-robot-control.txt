@@ -1,0 +1,1053 @@
+Title: VITA-WAM: Manifold-Aligned World-Action Modeling for Real-Time Robot Control
+
+URL Source: https://arxiv.org/pdf/2611.31195v1
+
+Published Time: Tue, 24 Nov 2026 06:25:03 GMT
+
+Number of Pages: 28
+
+Markdown Content:
+# VITA-WAM 
+
+# Manifold-Aligned World-Action Modeling for Real-Time Robot Control 
+
+## Boqi Zhao* Dechen Gao* Hanchu Zhou Hang Wang Junshan Zhang† * Equal contributors † Corresponding author 
+
+Project page: ucd-dare.github.io/VITA-WAM 
+
+ABSTRACT 
+
+World action model (WAM) is a promising paradigm for visuomotor control by jointly modeling world dynamics and actions. Notably, existing WAMs often rely on large generative models and iterative sampling which incur substantial latency for action generation, limiting real-time deployment. In particular, there are two root causes of inefficiency in conventional flow matching or diffusion based action models in WAMs: 1) transporting uninformative Gaussian noise into precise actions necessitating multiple ODE steps, and 2) repeatedly injecting task context through expensive cross-attention modules. Our key insight is that jointly learning and aligning the source and action manifolds streamlines the transport between them, substantially accelerating action generation. Building on this insight, we introduce VITA-WAM, a WAM architecture with manifold-aligned flow-matching (VITA flow matching) that directly transports latent observation representations containing visual, language, and proprioceptive information into latent actions. More specifically, a flow latent alignment (FLA) mechanism is employed to facilitate manifold alignment between latent observation and action representations, enabling accurate generation with few ODE steps. The resulting architecture also eliminates costly attention for observation conditioning during repeated denoising steps. Notably, with a single ODE step, VITA-WAM outperforms 10-step FastWAM by 21.47 pp on LIBERO-Plus and by 1.65 pp on LIBERO, achieving these gains through the FLA objective without distillation, while inferring at 55.67 ms latency, a 2.10 × speedup compared to FastWAM. VITA flow matching Conventional flow matching 
+
+Manifold Alignment ↑ 
+
+Gaussian source Learnable source Aligned source z0
+
+Target z1 Learnable target Aligned target z1
+
+Figure 1: Comparing conventional flow matching (left) vs. VITA flow matching (right). Conventional flow matching learns to transport Gaussian noise to the target manifold, necessitating multiple ODE steps. VITA flow matching (right) jointly learns and aligns the source and target representation manifolds with the Flow Latent Alignment (FLA) mechanism, thus enabling generation with simplified transport paths and fewer ODE steps. VITA-WAM employs VITA flow matching, significantly improving the efficiency of WAM action generation. arXiv:2611.31195v1 [cs.RO] 23 Nov 2026 VITA-WAM A Preprint 
+
+1 Introduction 
+
+World Action Models (WAMs) have emerged as a promising paradigm for robot learning by jointly modeling physical dynamics and robot actions (Zhu et al., 2025; Li et al., 2025; Bi et al., 2026; Ye et al., 2026). Learning to predict future dynamics encourages representations that capture how the environment evolves, supporting physical understanding and policy generalization. Notably, existing WAMs often rely on large diffusion or flow matching based video and action models that require iterative sampling. The resulting latency during inference limits robots’ ability to incorporate new observations and respond promptly to environmental changes for real-time control. A central challenge is therefore to reduce the computational cost of action generation while retaining the benefits of world modeling. Recent work has made attempts to address this challenge. Fast-WAM eliminates explicit future video genera-tion at inference while retaining video co-training to learn representations that enhance action prediction (Yuan et al., 2026). Nevertheless, its action model uses conventional flow matching, with multiple ODE integration steps, repeating cross-attention conditioning on task observations at each step. Action generation still remains a computational bottleneck. Complementary approaches reduce the number of sampling steps through distillation or specialized few-step training objectives (Geng et al., 2025; Ye et al., 2026; Akbari et al., 2026), which may incur costly training procedures or even degrade performance. A primary objective of this work is to overcome the inefficiency of action generation for WAMs, while maintaining the performance (e.g., success rate). Our earlier work, VITA flow matching (Gao et al., 2025, 2026), identified the sampling from uninformative Gaussian noise as a potential bottleneck to low-latency action generation. More specifically, conventional flow matching begins with a Gaussian prior as the source of the flow and progressively transforms it into actions, which is inherently inefficient for two reasons: 1) Complex Gaussian-to-action transport. Gaussian noise is uninformative and distant from the target action manifolds, necessitating multiple ODE steps for denoising into precise actions; 2) Heavy computational cost associated with cross-attention based conditioning. When starting from uninformative Gaussian sources, conventional flow-matching models must incorporate task contexts through heavy cross-attention based conditioning at each ODE step. VITA addresses these inefficiencies by jointly learning the source and target latent manifolds and directly modeling the flow from observation latents to action latents. To the best of our knowledge, VITA (Gao et al., 2025) is the first work to apply a non-Gaussian source to flow matching policies, and to develop learnable source and target latents for flow matching. VITA proposed two flow latent objectives, flow latent decoding (FLD) and flow latent consistency (FLC), to enable source–target co-adaptation while preventing latent collapse arising from the training–inference discrepancy, in the sense that during training the target latent is provided by an action encoder, whereas at inference the action latent is generated by solving the ODE using the learned velocity field. The resulting joint optimization promotes alignment between the source and target manifolds, simplifying their transport and facilitating accurate action generation with fewer ODE steps. Moreover, since the source is grounded by observations, VITA eliminates the need for repeated conditioning modules. Nevertheless, VITA studied FLD and FLC mainly through empirical studies, and is task-specific, constrained by a smaller-scale network of around 30M parameters without language conditioning. In this work, we develop VITA-WAM, scaling up VITA to a 6B WAM architecture, formalize flow latent objectives under a unified Flow Latent Alignment (FLA) mechanism, and establish a theoretic foundation for manifold alignment. A key challenge is to learn an informative flow source from visual, language, and proprioceptive representation while matching the dimensionality of latent actions, as required by flow matching. To address this, we develop a Q-Former-based source encoder to effectively extract and fuse multimodal  
+
+> 2VITA-WAM A Preprint
+
+observations into a compact, learnable source representation. The FLA mechanism, designed to minimize the reconstruction loss using ODE-generated latent actions, effectively boils down to the co-optimization of flow matching, and the source and target manifolds in VITA-WAM, thereby driving the source observations and target actions towards aligned manifolds. Our theoretic study shows that aligning the source and target latent representations reduces the coupling cost, facilitating simpler, less curved flow trajectories, and allowing the corresponding ODE to be solved accurately with fewer steps, thereby reducing inference latency, as illustrated in Figure 1. From an optimization perspective, this joint learning shifts part of the action generation burden from the flow matching model to the source encoder, which learns an action-relevant initialization that simplifies the subsequent transport to latent actions. In essence, through FLA-enabled manifold alignment, VITA-WAM streamlines the flow between source latent and action latent, and speeds up the action generation process. 
+
+We conducted comprehensive empirical evaluations across four real-world tasks using a Franka Research 3 robot arm, as well as on the LIBERO and LIBERO-Plus simulation benchmarks. With a single ODE step, VITA-WAM outperforms 10-step FastWAM by 21.47 pp on LIBERO-Plus and 1.65 pp on LIBERO. On LIBERO-Plus, this improvement stems from FLA learning action-relevant representations that are invariant to visual perturbations, thereby improving robustness. With a single ODE step and repeated language and proprioception cross-attention removed, VITA-WAM achieves an inference latency of 55.67 ms, compared to 116.65 ms for 10-step FastWAM and 62.32 ms for 1-step FastWAM. We emphasize that these results are achieved without distillation. Our contributions are: 1) VITA-WAM: A highly efficient WAM architecture. We introduce VITA-WAM, a novel world-action model for visuomotor control that substantially reduces action-generation latency. By jointly optimizing the source and target manifold representations with flow matching, VITA-WAM begins generation from an informative, learnable source and avoids repeated attention to multi-modal observations during denoising. In particular, VITA-WAM learns manifold-aligned source and target latent representations for flow matching, simplifying transport and enabling low-latency action generation for real-time robot control. 2) Flow Latent Alignment (FLA) . We formalize FLA that enables VITA flow learning, and provide theoretic studies to demonstrate that FLA enforces the source and target manifold alignment of flow matching, thus simplifying the transport from the source to the target and reducing the ODE steps needed. The VITA flow using FLA is a general flow matching method that can be applied to the WAM or VLA architecture. 3) State-of-the-art success rates and efficiency. We conduct empirical studies on both real-world and simulation tasks. With a single ODE step, VITA-WAM achieves higher success rates than 10-step FastWAM while providing an 2.1× inference speedup. 
+
+2 Related Work 
+
+Efficient World Action Models. WAMs have shown great promise in visuomotor control by jointly modeling world dynamics and actions (Feng et al., 2025; Pai et al., 2025; Li et al., 2026b; Zhu et al., 2025; Bi et al., 2026; Ye et al., 2026; Yuan et al., 2026). Many state-of-the-art WAMs build on large video foundation models and iteratively generate video and actions, increasing inference latency and memory requirements and limiting real-time deployment. Fast-WAM (Yuan et al., 2026) eliminates explicit future generation at inference. Several methods develop compact or predictive representations to reduce inference cost (Li et al., 2026a; Zhao et al., 2026; Chen et al., 2026; Wang et al., 2026; Zhang et al., 2026), and explore methods that simplify the action model (Li et al., 2026c; Ma et al., 2026) or reduce denoising steps  
+
+> 3VITA-WAM A Preprint
+
+through distillation (Akbari et al., 2026; Ye et al., 2026). A promising direction is to reconsider the source of flow matching itself (Gao et al., 2025; Jia et al., 2026; Dai et al., 2026; Zhou et al., 2026), to simplify the underlying transport required for action generation, which is discussed below: 
+
+Flow Source Design for Flow Matching Policies. Conventional flow matching policies flow from Gaussian sources to actions (Lipman et al., 2023; Chi et al., 2025; Zhang et al., 2025). VITA flow matching (Gao et al., 2025) and Streaming Flow Policy (Jiang et al., 2025) pioneer the design of flow sources for flow matching policies. Departing from the conventional flow matching paradigm, VITA is the first non-Gaussian flow matching policy to jointly learn and align latent sources and latent targets using FLA, while removing repeated conditioning during ODE solving to improve efficiency. VITA can use a deterministic flow that speeds up convergence and improves control precision. However, VITA is task-specific and limited by its small network scale, and FLA has only been studied empirically. Streaming Flow Policy uses historical actions to sample from an informed Gaussian source to facilitate flow matching. A2A (Action-to-Action) (Jia et al., 2026) uses historical actions as the source, while adopting a non-Gaussian source and latent action formulation of FLA. However, when temporal smoothness degrades, the history prior can introduce a strong bias that could hurt performance when adjacent action chunks are dissimilar; additionally, these methods still require costly conditioning. VITA-WAM applies VITA flow matching to action models in WAMs and inherits the noise-free and conditioning-free formulation from VITA. Furthermore, VITA-WAM scales to a 6B WAM, formalizes FLA, and establishes the theoretical foundation for manifold alignment. 
+
+3 VITA-WAM: Manifold-Aligned World-Action Modeling 
+
+3.1 Preliminaries Visuomotor Policy The action model in WAMs can be formulated as a visuomotor policy π(A | O) that predicts action chunks given multimodal observations (Black et al., 2025). The policy is learned using behavioral cloning (Torabi et al., 2018) on a demonstration dataset D = {(O, A )}, where O = ( V, L, P )
+
+comprises current visual observations V , a language instruction L, and the proprioceptive state P . An action chunk is denoted by A = a1: Tpred ∈ RTpred ×Daction , where Tpred is the prediction horizon and Daction is the action dimensionality. 
+
+Flow Matching (Lipman et al., 2023) Flow matching learns a velocity field vθ that transports source samples z0 ∼ p0 to target samples z1 ∼ p1. For paired sources and targets, the linear interpolation 
+
+zt = (1 − t)z0 + tz1 defines a target velocity dzt/dt = z1 − z0. The training objective of a flow matching model minimizes 
+
+LFM = Ez0,z1,t 
+
+h
+
+∥vθ(zt, t ) − (z1 − z0)∥22
+
+i
+
+,
+
+where t ∼ U [0 , 1] . At inference, a numerical solver (e.g., the Euler method) integrates d ˜ zt/dt = vθ( ˜ zt, t )
+
+from ˜z0 = z0 to t = 1 , yielding an approximate target sample ˆz1.Conventional flow matching policies typically use a Gaussian source p0 = N (0 , I ) and an observation-conditioned velocity field vθ(zt, t | O) during both training and inference. 
+
+3.2 VITA Flow Matching (Gao et al., 2025, 2026) 
+
+VITA flows directly from a learned source z0 = Ev(V, P ) encoding visual observations and proprioception to a latent action target z1 = Ea(A). Since task observations are encoded in the source, the velocity field 
+
+vθ(zt, t ) removes extra observation conditioning. Flow matching requires the source z0 and target z1 to have  
+
+> 4VITA-WAM A Preprint
+
+the same dimensionality. VITA therefore introduces an action autoencoder to map raw actions into a latent space with the same dimensionality as the source representations, as discussed below. 
+
+Action Autoencoder (AE). We learn the latent action space using an action autoencoder. The action encoder learns to encode raw action chunks into latent actions, and the action decoder learns to reconstruct raw action chunks from latent actions z1. The AE loss can be written as: 
+
+LAE = E(O,A )∼D [Lact (Da(z1), A )] .
+
+Both latent spaces are learned jointly with the flow using the flow matching objective defined above. At inference, numerical integration from z0 yields ˆz1 = T (z0), which is decoded as ˆA = Da( ˆ z1). Furthermore, VITA introduces Flow Latent Alignment (FLA) to address latent collapse during joint training, discussed below: 
+
+Flow Latent Alignment (FLA). FLA addresses the latent collapse caused by the training-inference mismatch in decoder inputs (Gao et al., 2026): during policy training, latent actions are produced by the action encoder, whereas at inference they are generated by solving the flow ODE. FLA directly supervises latent actions generated by ODE at training time to anchor flow ODE using raw action supervision: 
+
+LFLA = E(O,A )∼D [Lact (Da(T (z0)) , A )] ,
+
+where Lact ( ˆA, A ) = ∥ ˆA − A∥1/D is the L1 reconstruction loss normalized by the latent dimension D.Gradients propagate through the action decoder, numerical solver, and source encoder. 
+
+VITA Loss Function. Combining AE, FLA, and flow matching losses, the overall objective for VITA flow matching is 
+
+L = λFM LFM + λFLA LFLA + λAE LAE ,
+
+where the λFM , λFLA , and λAE are coefficients to the three loss components. 
+
+3.3 VITA-WAM Architecture Architecture. VITA-WAM is distinguished from prior WAM architectures in its way of incorporating multi-modal observations and predicting the flow. Existing WAMs such as FastWAM use an action DiT for action generation which samples from Gaussian noise for flow matching, and their action DiT attends to video, language, and proprioceptive tokens through costly attention at each flow step. In contrast, VITA-WAM replaces the Gaussian source sampling with a learnable source latent that fuses visual features, language embeddings, and proprioceptive states into z0 with a Q-Former (Li et al., 2023). Since task information has been encoded in z0, VITA-WAM removes the action model’s attention to multi-modal observations. The action model therefore operates only on the evolving action latent, avoiding repeated attention to observation features at each flow step. The action decoder decodes the generated latent actions ˆz1 to an action chunk. More specifically, as illustrated in Fig. 2, VITA-WAM builds upon a video diffusion transformer (DiT) architecture, using a pretrained Wan2.2-TI2V-5B video DiT (Team Wan et al., 2025) following prior WAMs (Bi et al., 2026; Li et al., 2026b; Yuan et al., 2026). Language instructions are encoded by a T5 text encoder (Raffel et al., 2020), while proprioceptive states are linearly projected into a token appended to the language embeddings. Visual tokens are produced by the video DiT. 
+
+Learning Sources and Latent Action Targets for VITA-WAM. Flow matching requires the source and target to have identical dimensionalities. However, multimodal observations generally have much higher dimensionality than action representations. We therefore learn a compact source latent z0 to encode observations, and upsample action chunks to target latent actions z1 of the same dimensionality. Specifically,  
+
+> 5VITA-WAM A Preprint
+
+Figure 2: Illustration of VITA-WAM architecture. 1) During training (top), a Q-Former fuses visual, language and proprioception into a latent source z0, where the visual signal is the output of the video DiT supervised by video flow matching. The action encoder maps the action chunk into a target latent z1. The source and target representations are jointly learned with VITA flow matching through FM, AE and FLA objectives, with FLA supervising the action chunk decoded from the ODE-generated latent. 2) During inference (bottom), a single video DiT forward pass extracts current-observation features, which are fused with language and proprioception by the Q-Former to construct the source latent z0. The action DiT then performs conditioning-free ODE integration starting from z0 to generate the action latent ˆz1, which is decoded into an action chunk. the source encoder Es uses a trainable Q-Former that queries and fuses multimodal inputs z0 = Es(O), while the action encoder Ea maps action chunks to target latents z1 = Ea(A), where z0, z1 ∈ RD.
+
+Training. VITA-WAM trains video DiT using video flow matching and action DiT using VITA flow matching. Video flow matching is standard in existing WAMs. The VITA flow matching objectives contain three components, the AE, FLA, and flow matching losses discussed above in Section 3.2. 
+
+Inference . The Q-Former encodes observations into z0, which is transported to latent action z1 without extra observation conditioning through the flow ODE. An action decoder Da maps latent actions to an action chunk. The policy is therefore ˆA = π(O) = Da(T (z0)) , where T denotes the numerical flow map from 
+
+t = 0 to t = 1 .
+
+4 Flow Latent Alignment (FLA): Towards Aligning Source Manifold and Target Manifold for Efficient Flow Matching 
+
+In this section, we first formalize Flow Latent Alignment (FLA) in VITA flow matching. We then present a theoretical framework on manifold alignment between the latent source and target manifold, and show rigorously how FLA reduces flow curvature and thus enables efficient flow matching.  
+
+> 6VITA-WAM A Preprint
+
+Multimodal observation  
+
+> “Hang the mug”
+> Proprio rad
+
+Source encoder Ground-truth action A Action encoder Source manifold Target manifold FLA ODE 
+
+z0
+
+ẑ1
+
+z1
+
+Action decoder FLA 
+
+‖ÂFLA − A‖1
+
+AE 
+
+‖ÂAE − A‖1
+
+Figure 3: Illustration of Flow Latent Alignment (FLA) in VITA-WAM As illustrated in Fig. 3, Flow latent alignment (FLA) closes the training-inference gap by supervising the ODE’s own output. During training, we integrate the flow from the source latent z0 = Ev(O) with the same 
+
+K-step ODE solver used at inference, ˆz1 = Tθ(z0), decode the result, and compare it with the ground-truth action: 
+
+LFLA = E(O,A )∼D 
+
+Lact 
+
+ Da(Tθ(z0)) , A  , Lact ( ˆA, A ) = 1
+
+D ∥ ˆA − A∥1,
+
+where Tθ(z0) = z0 + ∆ t PK−1 
+
+> k=0
+
+vθ(ztk , t k) is the K-step Euler map and D is the action dimension times chunk length. Gradients propagate through the action decoder, every solver step (and hence the flow network 
+
+vθ), and the source encoder Ev. The flow is therefore trained on the states it visits at test time, with raw action supervision that does not pass through the target latent. The target encoder Ea lies off this path and is shaped by the flow-matching and autoencoding terms. 
+
+4.1 Manifold Alignment between Source Manifold and Target Manifold 
+
+In general, manifold alignment is the process of learning “projection functions” from distinct data manifolds into a shared latent space that simultaneously bring corresponding points across manifolds close together while preserving the intrinsic local geometry and neighborhood topology of each individual manifold. In VITA-WAM, let Z0 := Es(O) and Z1 := Ea(A) be the two mappings from the source and target to the latent space, respectively, and both Z0 and Z1 are random variables in the latent space RD, corresponding to the sample latents z0 and z1. Here D is the latent dimension and O = ( V, L, P ) includes visual, language, and proprioceptive inputs. Throughout this section, task-context conditioning is held fixed and left implicit in velocity fields, conditional expectations, variances, and laws (distributions); outer expectations average over task contexts and data with model parameters fixed, and pi = Law( Zi). By definition, for given Es, Ea,manifold alignment between multi-modal observations and actions, is measured by 
+
+C(Es, Ea) := E(O,A ) Ea(A) − E s(O) 2 = E∥Z1 − Z0∥2 
+
+> training coupling γ
+
+Formally, manifold alignment aims to find the optimal coupling γ ∈ Π( p0, p 1) to minimize C(Es, Ea). It is known that the squared Wasserstein distance, 
+
+W2(p0, p 1)2 = min  
+
+> γ∈Π( p0,p 1)
+
+Eγ ∥Z0 − Z1∥2
+
+is a lower bound on the transport cost of any coupling, and is attained when the coupling itself is the optimal transport (OT) one. That is to say, when the pairing (Z0, Z 1) has the OT coupling, E∥Z1 − Z0∥2 = 
+
+> 7VITA-WAM A Preprint
+
+W2(p0, p 1)2. For ease of reference, we define the coupling excess corresponding to the coupling resulted from training as 
+
+Te = C(Es, Ea) − W2(p0, p 1)2
+
+For convenience, let Zt = (1 − t)Z0 + tZ 1 and define rt := vθ(Zt, t ) − (Z1 − Z0). Let eZ1 = T (Z0) be the generated endpoint by solving the ODE and define u := eZ1 − Z0, so eZ1 = Z0 + u. Let ¯u denote the average velocity R 10 vθ(Zt, t ) dt , and define ρ := R 10 rt dt and δ := Z1 − eZ1. Then, the training-inference gap can be measured by ∥¯u − u∥L2 .For a random vector X, write ∥X∥L2 := ( E∥X∥22)1/2 and ∥X∥L1 := E∥X∥1. As introduced in Section 3, we use squared L2 error for flow matching (FM), and L1 reconstruction losses for FLA (flow latent alignment) and AE (action encoder). With D the latent dimension, define the per-sample reconstruction losses 
+
+ℓFLA := ∥D a( eZ1) − A∥1
+
+D , ℓAE := ∥D a(Z1) − A∥1
+
+D .
+
+It follows that the training losses are 
+
+LaFM =
+
+Z 10
+
+E∥rt∥22 dt = E ∥vθ(zt, t ) − (z1 − z0)∥22 ,
+
+LFLA = EℓFLA = ∥D a( bZ1) − A∥L1
+
+D , LAE = EℓAE = ∥D a(Z1) − A∥L1
+
+D .
+
+The normalization constant 1/D can be absorbed into the reconstruction-loss weights. As in the method, timestep weighting is omitted from the displayed FM loss. 
+
+Assumption 1. Da is continuously differentiable ( C1) in the action latent space, with Jacobian singular values bounded as m ≤ σmin ≤ σmax ≤ L in the neighborhood. 
+
+We have the first main result on the relationship between VITA-WAM’s loss functions and manifold alignment between the source and target. 
+
+Theorem 1. Under Assumption 1, manifold alignment between multi-modal observations and actions satisfies pC(Es, Ea) ≤ min 
+
+
+
+∥¯u∥L2 + pLaFM , ∥u∥L2 + Dm ∥ℓFLA + ℓAE ∥L2
+
+
+
+.
+
+The proof is given in Appendix A. We have the following engineering insight based on Theorem 1. 
+
+1) Action-centric representation of multi-modal observations. FLA jointly learns the source and target manifolds along with the flow matching model. In particular, it drives the multi-modal source encoder (Q-Former) and target action encoder to cooperate towards manifold alignment: Es must keep the action-relevant content of O in Z0, and Ea must place Z1 where Z0 can predict it. In this way, Q-Former (multi-modal source encoder) learns action-centric representation of the multi-modal inputs. 
+
+2) Reduced training-inference gap. LFLA runs the ODE from Z0 = Es(O) and requires the rollout endpoint to decode to the true action. Among all functions of Z0 at fixed task context, the conditional mean is the best mean-squared predictor of Z1, so 
+
+E∥Z1 − E[Z1 | Z0]∥22 ≤ D2
+
+m2 E(ℓFLA + ℓAE )2.
+
+The left side is E Var( Z1 | Z0), the amount of the ambiguity in flow matching. Thus small L1 reconstruction errors in the second-moment sense above limit ambiguity at the start of the flow, driving both encoders to  
+
+> 8VITA-WAM A Preprint
+
+cooperate towards manifold alignment. The combined losses therefore shape both encoders: Es is shaped to make Z0 carry the action-relevant content of the observation, and Ea is shaped to place action latents where the flow can reach them. Moreover, LAE encourages the target latent Z1 = Ea(A) to remain decodable with high fidelity. The training–inference gap satisfies 
+
+∥¯u − u∥L2 ≤ pLaFM + Dm ∥ℓFLA + ℓAE ∥L2 .
+
+4.2 Manifold Alignment, Source-Target Transport Cost, and Flow Curvature 
+
+For convenience, let vθ(Z, t ) denote the trained model (parameterized by θ) in the real world, and v∗(x, t ) = 
+
+E[Z1 − Z0 | Zt = x]. In what follows, we first study the ideal case with vθ = v∗, assuming finite second moments and a well-posed ODE that preserves the reference marginals at each fixed task context. For convenience, let { eZt} denote the ODE process induced by ˙eZt = v∗( eZt, t ) with initial condition eZ0 := Z0.Let eZ1 denote its terminal value, which we caution is not the same random variable as the original latent target Z1. Rewrite the ODE process explicitly, 
+
+˙eZt = v∗( eZt, t ), eZ0 := Z0
+
+Let S(eZ) denote the path curvature of the above ODE path: 
+
+S(eZ) := 
+
+Z 10
+
+E ˙eZt − ( eZ1 − eZ0) 2dt 
+
+We have the following result on the source-target coupling cost for the case with vθ = v∗.
+
+Proposition 1 (The case with vθ = v∗). The coupling cost between the source latent Z0 and target latent Z1
+
+can be decomposed as 
+
+E∥Z1 − Z0∥2 = E∥ eZ1 − Z0∥2
+
+| {z }
+
+> realized transport
+
++ S(eZ)
+
+| {z } 
+
+> curvature
+
++ LaFM (v∗)
+
+| {z }
+
+> irreducible FM floor
+
+We emphasize that the coupling cost depends on the joint law, and the two pairs (Z1, Z 0) and ( eZ0, eZ1) have different joint laws in general. More specifically, 
+
+E∥Z1 − Z0∥2 = E∥Z0∥2 + E∥Z1∥2 − 2 E⟨Z0, Z 1⟩.
+
+where the first two terms depend only on the marginals. If Law( eZ0) = Law( Z0) and Law( eZ1) = Law( Z1),they are the same for both pairs. The coupling cost may differ only through the cross term, which is a property of the joint law. Subtracting the two expansions, 
+
+E∥Z1 − Z0∥2 − E∥ eZ1 − eZ0∥2 = 2 
+
+
+
+E⟨ eZ0, eZ1⟩ − E⟨Z0, Z 1⟩
+
+
+
+.
+
+Note that the ODE-induced coupling’s realized transport cost is generally a cheaper, less-crossing pairing. Next, we examine the source-target coupling cost E∥Z1 − Z0∥2 = ∥Z1 − Z0∥2 
+
+> L2
+
+, for the case with vθ̸ = v∗.We use eZθt for the rollout driven by vθ, i.e., ˙eZθt = vθ( eZθt , t ), eZθ 
+
+> 0
+
+= Z0. Recall that ˙eZt = v∗( eZt, t ) with initial condition eZ0 = Z0. By marginal preservation, we have that Law( eZt) = Law( Zt) at each fixed task context, for all t. It is clear that eZt and eZθt are different rollouts path-wise. By the triangle inequality, 
+
+∥Z1 − Z0∥L2 ≤ ∥ Z1 − eZθ 
+
+> 1
+
+∥L2 + ∥ eZθ 
+
+> 1
+
+− Z0∥L2
+
+| {z } 
+
+> realized transport under vθ
+
+Assumption 2. Assume vθ(·, t ) is Λ-Lipschitz in z for all t. Define λ = e2Λ −1−2Λ 4Λ 2 and ¯κ = 1 + Λ √λ.
+
+9VITA-WAM A Preprint 
+
+Theorem 2. (a) Under Assumption 1, we have the following result on the flow path curvature for the case with vθ = v∗:
+
+S(eZ) + LaFM (v∗) ≤ C (Es, Ea) − W2(p0, p 1)2
+
+(b) Under Assumptions 1& 2 , we have the following result on the flow path curvature for the case with 
+
+vθ̸ = v∗:
+
+S(eZ) + E∥ eZθ 
+
+> 1
+
+− Z1∥2 ≤ ¯κ2 C(Es, Ea) − W2(p0, p 1)2 + ∆ F M 
+
+
+
+with ∆FM (θ) = LaFM (θ) − L aFM (v∗).
+
+The detailed proofs of Theorems 1 and 2 can be found in the Appendix. Combining Theorems 1 and 2, we conclude that under Assumptions 1 and 2, smaller FM loss and L1
+
+reconstruction errors tighten the upper bound on the coupling cost E∥Z1 − Z0∥2 for fixed transport terms and decoder conditioning. Since manifold alignment (measured by the source-target coupling cost) serves as an upper bound on the sum of path curvature and regression ambiguity of the ideal flow, better alignment between the source and target would shape the transport map toward an easy-to-represent function, and hence improve the performance of multi-step unrolled training. The FLA mechanism in VITA-WAM serves as a regularizer to drive source-target latent manifold alignment, by “forcing” the decoder to reconstruct real actions from both the encoder’s output and the flow’s rollout endpoint: It implicitly pressures the geometry of the two latent distributions toward each other, not just fitting better functions on top of whatever geometry already exists. When the source and target are well aligned, the coupling cost between Z1 and Z0 is small. Euler’s global error is governed by how much the velocity changes along the trajectory, and this is intimately related to the variation that the path curvature term S(eZ) measures. A smaller coupling cost tightens the upper bound on path curvature, and a good flow matching model results in small LaFM (v∗), making it possible that using fewer Euler steps in solving the ODE can work well and hence reduce the inference latency. Summarizing, training VITA-WAM with the combined loss pushes the source and target latents toward a pairing that is easy to transport. LF LA requires the rollout endpoint to decode to the true action, and the shared decoder then pins that endpoint to the target latent Z1, which therefore must be nearly a function of the source latent Z0, so the visual and world-model latent already carries the action-relevant content. LaF M 
+
+shapes the encoders through its ambiguity floor, discouraging latent arrangements where many (Z0, Z 1) lines cross the same point. By Theorems 1 and 2, at the ideal field the curvature and ambiguity are bounded by the pairing’s suboptimality gap C − W 22 , so a near-optimal, nearly deterministic pairing leaves little room for crossings or bends. A flow that is nearly unambiguous is cheap to integrate. In particular, Euler’s error is governed by how much the velocity changes along the trajectory, which is the curvature, and a constant-velocity flow is integrated exactly in one step. So the number of ODE steps K can drop, and since the steps are sequential evaluations of the flow network, action-generation latency falls roughly in proportion, with one decoder pass added. Training FLA at the same small K used at inference gives a direct certificate that the small-step endpoint can be accurate. The practical result is a lower-latency control loop for real-time manipulation. 
+
+5 Experiments 
+
+5.1 Experimental Setup Simulation Benchmarks. We evaluate VITA-WAM on LIBERO (Liu et al., 2023) and LIBERO-Plus (Fei et al., 2025). For LIBERO, we follow the standard benchmarking practice and train our models on the four LIBERO suites: Spatial, Object, Goal, and Long. Each suite contains 500 demonstrations spanning 10 tasks.  
+
+> 10 VITA-WAM A Preprint
+
+We report success rates for each suite, evaluated over a total of 2000 episodes across 40 tasks. LIBERO-Plus is more challenging and tests robustness under distribution shifts across 10,030 cases that perturb object layouts, camera viewpoints, initial robot states, language instructions, lighting, background textures, and sensor noise. We directly evaluate the checkpoints trained on standard LIBERO without additional training or data augmentation. 
+
+Real-World Benchmarks. We conduct real-world experiments on a Franka Research 3 (FR3) robot arm as shown in Figure 9. We consider four tasks: Pick Place, Stack Cups, Hang Mug, and Store Drawer. We collect 180 demonstrations per task, yielding 720 demonstrations in total (Appendix E). We report task success rates and inference latency per action chunk. 
+
+Training & Evaluation. For LIBERO-40, we train both VITA-WAM and Fast-WAM for 20k steps with a global batch size of 128, evaluate checkpoints every 500 steps, and select the checkpoint with the highest average SRs across all suites in LIBERO-40. We evaluate each policy’s selected checkpoint on LIBERO-Plus, evaluating all 10,030 cases. For the real-world experiments, we train each policy on the 720 demonstrations from all four tasks for 30k steps with a global batch size of 128. We deploy the final checkpoints on the Franka Research 3 robot arm, using VITA-WAM ( K = 1 ) and Fast-WAM ( K = 10 ). We measure inference latency from a recorded observation and instruction to a 32-action chunk on a single NVIDIA RTX 4090 (Appendix F). 
+
+5.2 Main Results Simulation Performance. Table 1 and Table 2 compare VITA-WAM’s performance to state-of-the-art WAM and VLA methods on LIBERO-40 and LIBERO-Plus, respectively. VITA-WAM generates actions using K = 1 or K = 2 ODE steps, while the baselines are evaluated using their reported settings. For Fast-WAM, we additionally evaluate it with K = 1 and K = 2 to compare against VITA-WAM at the same ODE steps. On LIBERO-40, VITA-WAM achieves overall success rates of 98.85% at K = 1 and 98.65% at K = 2 on LIBERO-40, exceeding Fast-WAM at matched step counts by 3.55 and 2.25 pp, and the default Fast-WAM at 10 ODE steps by 1.65 pp. On LIBERO-Plus, VITA-WAM achieves overall success rates of 70.80% at 
+
+K = 1 and 73.05% at K = 2 , outperforming Fast-WAM ( K = 10 ) by 21.47 and 23.72 pp, respectively. Using K = 2 improves overall success by 2.25 pp and raises SRs in six of the seven perturbation categories, with the largest gains on Sensor Noise (+5.00 pp) and Light Conditions (+3.94 pp). The two-step model is within 0.52 pp of Faster-WAM (SparseMoT) using K = 10 .Table 1: LIBERO SRs (%). K is the number of ODE steps for flow matching. Bold values indicate the highest SRs.                                                                    
+
+> Method KSpatial Object Goal Long Overall
+> π0.510 98.80 98.20 98.00 92.40 96.85 LingBot-VA 10 98.50 99.60 97.20 98.50 98.50 Light-WAM –98.20 99.60 97.80 93.00 97.20 Faster-WAM (DoT, v2) 10 99.10 99.50 98.40 96.20 98.30 Faster-WAM (SparseMoT) 10 99.60 99.80 98.20 98.20 98.90
+> Fast-WAM 196.20 99.00 95.40 90.60 95.30 Fast-WAM 297.60 98.80 95.60 93.60 96.40 Fast-WAM 10 98.20 99.60 97.60 93.40 97.20
+> VITA-WAM 1100.00 99.60 98.20 97.60 98.85
+> VITA-WAM 298.40 99.60 98.20 98.40 98.65
+> 11 VITA-WAM A Preprint
+
+Table 2: LIBERO-Plus SRs (%).                                                                                     
+
+> Method Camera Robot Lang. Light BG Noise Layout Overall UniVLA 1.80 46.20 69.60 69.00 81.00 21.20 31.90 42.90 OpenVLA-OFT 56.40 31.90 79.50 88.70 93.30 75.80 74.20 69.60
+> π013.80 6.00 58.80 85.00 81.40 79.00 68.90 53.60
+> π0-Fast 65.10 21.60 61.00 73.20 73.20 74.40 68.80 61.60 WorldVLA 0.10 27.90 41.60 43.70 17.10 10.90 38.00 25.00 Fast-WAM (K=10) 10.01 46.90 67.66 82.57 56.78 28.04 66.75 49.33 Faster-WAM (SparseMoT) (K=10) 53.75 71.57 94.67 96.27 61.29 63.57 79.09 73.57 VITA-WAM (K= 1 )57.72 67.48 85.69 88.53 54.18 64.21 78.23 70.80
+> VITA-WAM (K= 2 )59.66 67.35 87.25 92.47 56.32 69.21 79.87 73.05
+
+Real-World Performance and Efficiency. Across four tasks on the Franka Research 3, VITA-WAM (K = 1 ) succeeds in 77 of 80 episodes (96.25%), compared with 74 of 80 (92.50%) for Fast-WAM ( K = 10 ), a gain of 3.75 pp (Table 3) while generating actions more efficiently. Table 4 compares inference latency per action chunk in the real-world task setting on a single NVIDIA RTX 4090. VITA-WAM ( K = 1 ) generates an action chunk in 62.51 ms, compared with 211.41 ms for Fast-WAM ( K = 10 ), a 3.38 × speedup. At matched ODE step counts, VITA-WAM also has lower latency than Fast-WAM (62.51 versus 66.49 ms at K = 1 and 71.07 versus 81.50 ms at K = 2 ). With compilation, VITA-WAM ( K = 1 ) takes 55.67 ms per chunk, compared with 116.65 ms for Fast-WAM ( K = 10 ), a 
+
+2.10 × speedup. Faster-WAM (DoT), with a single-layer action DiT and 1.03B fewer checkpoint parameters than VITA-WAM, takes 62.56 ms per chunk before compilation, 0.05 ms longer than VITA-WAM ( K = 1 ). With compilation, DoT has the lowest measured latency at 55.28 ms, 0.39 ms lower than VITA-WAM (K = 1 ). Additionally, Table 4 reports the number of floating-point operations (FLOPs) per action chunk. VITA-WAM ( K = 1 ) has the lowest estimated cost, at 2.6876 TFLOPs per chunk, 28.1% lower than Fast-WAM ( K = 10 ). Table 3: Real-world task success rates (%). Each policy is evaluated on 20 episodes per task.               
+
+> Method Pick Place Stack Cups Hang Mug Store Drawer Overall SR (%) Fast-WAM ( K= 10 )100 95 85 90 92.50
+> VITA-WAM (K= 1 )95 100 90 100 96.25
+
+Table 4: Comparison of inference efficiency. We report latency (ms) and computational cost (TFLOPs) per action chunk. All measurements are conducted on a single NVIDIA RTX 4090. K denotes ODE steps used for flow matching. Appendix F details the timing protocol and parameter counts.                                                  
+
+> Method K
+> Action layers Latency (ms) ↓
+> Latency (compiled, ms) ↓
+> TFLOPs per chunk Model Params (B)
+> π0.5-DROID 10 18 123.38 75.02 4.7530 3.62 Faster-WAM (SparseMoT) 10 30 179.21 117.33 4.9236 5.56 Faster-WAM (DoT) 10 162.56 55.28 2.6964 5.03 Fast-WAM 130 66.49 62.32 2.7878 6.02 Fast-WAM 230 81.50 62.99 2.8932 6.02 Fast-WAM 10 30 211.41 116.65 3.7370 6.02
+> VITA-WAM 130 62.51 55.67 2.6876 6.06
+> VITA-WAM 230 71.07 58.06 2.6903 6.06
+
+12 VITA-WAM A Preprint 
+
+5.3 Ablation Studies Ablation of Stochasticity in VITA Flow Matching Source VITA-WAM applies a VITA flow for action generation that starts from observation encoding, while prior work commonly considers the multi-modality enabled by stochasticity to be a key reason for the success of diffusion and flow matching policies. However, VITA shows that determinism can be favored in many robotics tasks to enhance precision, efficiency, and convergence while retaining high success rates. Much Ado about Noising (Pan et al., 2026) shows that multi-modality is not the primary reason for the success of flow matching policies, consistent with these findings. Success rate (%)     
+
+> 50 60 70 80 90 100 2k 4k 6k 8k 10k
+> Training step 512D q-former 1024D q-former 512D q-former + 512D Gaussian 512D q-former + 512D zero-padding
+> Figure 4: Ablation of stochasticity in the latent source on LIBERO.
+
+We empirically study the effect of stochasticity in the VITA flow source and ablate the latent source construction. We first compare the default VITA-WAM, which uses a 512D latent source given by the Q-Former, with a variant that concate-nates this source with a randomly sampled 512D Gaussian vector to introduce stochasticity. To control for the increased source dimensionality, we add a deterministic variant with a directly learned 1024D source. Since this also increases the source-encoder capacity, we further include a variant that pads the 512D source with 512D zeros, increasing dimensionality without adding information. The Gaussian and zero-padding variants share the same architecture and both encode obser-vations in 512D, isolating the effect of the Gaussian noise. Figure 4 shows that the default deterministic source achieves 80.35% success at 2k updates, compared with 59.65% for the Gaussian variant. At 12k updates, all four variants reach similar success rates of 96.40–97.25%. These results indicate that added source stochasticity provides no consistent advantage and that a deterministic action model is sufficient for high success rates on LIBERO. 
+
+Ablation of Q-Former Q-Former (Li et al., 2023) learns compact representations of high-dimensional multimodal observations, which can help capture information relevant to action generation (Garrido et al., 2026). In VITA-WAM, the Q-Former output serves as the source of the VITA flow. To test whether using this compact representation as conditioning can yield similar gains for the baseline, Fast-WAM, we use the same Q-Former to replace Fast-WAM’s language and proprioception (LP) conditioning context. The original Fast-WAM, labeled LP (w/o Q-Former), conditions action generation directly on LP. LP (16 tokens) gives Q-Former the same LP inputs and uses its 16 output tokens as conditioning, testing the effect of learned fusion with the same conditioning modalities fixed. LPV (16 tokens) adds visual features to the inputs of Q-Former, while keeping the output at 16 tokens. LPV (1 token) keeps the same LPV inputs and aggregates the 16 query outputs into one token, which matches the design of VITA-WAM’s source. All Q-Former output tokens are 512D. All four Fast-WAM variants retain the Gaussian action source and video-action MoT and use K = 10 for action generation.  
+
+> 13 VITA-WAM A Preprint
+
+At 8k training steps, LP (16 tokens), LPV (16 tokens), and LPV (1 token) reach 90.05%, 92.25%, and 94.10% success, respectively, compared with 83.90% for LP (w/o Q-Former) (Figure 5). Therefore, compact Q-Former conditioning im-proves early learning in Fast-WAM. When applying the same Q-Former representations for action generation, Fast-WAM LPV (1 token) reaches 92.75% at 12k training steps with the token used as conditioning ( K = 10 ), whereas VITA-WAM reaches 97.50% with the token used as the source of flow match-ing (see K = 1 in Figure 7), demonstrating that WAMs benefit from both compactness of representations and using latent ob-servation as the flow matching source. Success rate (%)         
+
+> 020 40 60 80 100 2k 4k 6k 8k 10k 12k
+> Training step
+> LP (w/o Q-Former) LPV (1 token) LP (16 tokens) LPV (16 tokens) Figure 5: Ablation of Q-Former on Fast-WAM to test the effect of using a compact observation representation.
+
+6 Conclusion 
+
+We develop VITA-WAM, a novel world-action model for visuomotor control that substantially reduces action-generation latency. By jointly optimizing the source and target manifold representations with flow matching using a Flow Latent Alignment (FLA) objective, VITA-WAM learns aligned source and target manifold representations, reducing the number of ODE steps needed for generation. Furthermore, because the flow matching source is grounded by the multi-modal observations, VITA-WAM removes the costly conditioning module in the action model, further improving the efficiency. Additionally, we establish the theoretic foundation for manifold alignment, and demonstrate that FLA facilitates simpler and less curved flow trajectories. We conduct empirical studies on both simulation and real-world manipulation tasks. Compared to 10-step Fast-WAM, VITA-WAM improves success rates by 1.65 pp on LIBERO and 21.47 pp on LIBERO-Plus. When deployed on a single 4090 GPU, VITA-WAM infers at 55.67 ms latency without any additional distillation, achieving a 2.10 × speedup compared to Fast-WAM at the same model size of 6B parameters. 
+
+References 
+
+Arman Akbari, Ci Zhang, Arash Akbari, Lin Zhao, Yixiao Chen, Weiwei Chen, Xuan Zhang, Geng Yuan, and Yanzhi Wang. Flash-WAM: Modality-aware distillation for world action models. arXiv preprint arXiv:2606.05254 , 2026. URL https://arxiv.org/abs/2606.05254 .Hongzhe Bi, Hengkai Tan, Shenghao Xie, Zeyuan Wang, Shuhe Huang, Haitian Liu, Ruowen Zhao, Yao Feng, Chendong Xiang, Yinze Rong, Hongyan Zhao, Hanyu Liu, Zhizhong Su, Lei Ma, Hang Su, and Jun Zhu. Motus: A unified latent action world model. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) , pages 35101–35113, June 2026. URL 
+
+https://openaccess.thecvf.com/content/CVPR2026/html/Bi_Motus_A_Unified_Latent_Ac tion_World_Model_CVPR_2026_paper.html .Kevin Black, Manuel Y. Galliker, and Sergey Levine. Real-time execution of action chunking flow policies, 2025. URL https://arxiv.org/abs/2506.07339 .Jialei Chen, Kai Wang, Kang Chen, Shuaihang Chen, Feng Gao, Wenhao Tang, Zhiyuan Li, Weilin Liu, Zhuyu Yao, Boxun Li, Yuanbo Xu, and Chao Yu. LaWAM: Latent world action models for efficient  
+
+> 14 VITA-WAM A Preprint
+
+dynamics-aware robot policies. arXiv preprint arXiv:2606.15768 , 2026. URL https://arxiv.org/ab s/2606.15768 .Cheng Chi, Zhenjia Xu, Siyuan Feng, Eric Cousineau, Yilun Du, Benjamin Burchfiel, Russ Tedrake, and Shuran Song. Diffusion policy: Visuomotor policy learning via action diffusion. The International Journal of Robotics Research , 44(10-11):1684–1704, 2025. Meipo Dai, Qiyuan Zhuang, He-Yang Xu, Ying-Jie Shuai, Yijun Wang, Qi Dou, and Xiu-Shen Wei. Where should action generation begin? a learnable source prior for generative robot policies, 2026. URL 
+
+https://arxiv.org/abs/2606.17408 .Yilun Du, Sherry Yang, Bo Dai, Hanjun Dai, Ofir Nachum, Josh Tenenbaum, Dale Schuurmans, and Pieter Abbeel. Learning universal policies via text-guided video generation. In Advances in Neural Information Processing Systems , volume 36, pages 9156–9172, 2023. doi: 10.52202/075280-0403. URL 
+
+https://proceedings.neurips.cc/paper_files/paper/2023/hash/1d5b9233ad716a43be5c0 d3023cb82d0-Abstract-Conference.html .Senyu Fei, Siyin Wang, Junhao Shi, Zihao Dai, Jikun Cai, Pengfang Qian, Li Ji, Xinzhe He, Shiduo Zhang, Zhaoye Fei, Jinlan Fu, Jingjing Gong, and Xipeng Qiu. LIBERO-Plus: In-depth robustness analysis of vision-language-action models. arXiv preprint arXiv:2510.13626 , 2025. doi: 10.48550/arXiv.2510.13626. URL https://arxiv.org/abs/2510.13626 .Yao Feng, Hengkai Tan, Xinyi Mao, Chendong Xiang, Guodong Liu, Shuhe Huang, Hang Su, and Jun Zhu. Vidar: Embodied video diffusion model for generalist manipulation. arXiv preprint arXiv:2507.12898 ,2025. URL https://arxiv.org/abs/2507.12898 .Dechen Gao, Boqi Zhao, Andrew Lee, Ian Chuang, Hanchu Zhou, Hang Wang, Zhe Zhao, Junshan Zhang, and Iman Soltani. Vita: Vision-to-action flow matching policy, 2025. URL https://arxiv.org/abs/ 2507.13231 .Dechen Gao, Boqi Zhao, Andrew Lee, Ian Chuang, Hanchu Zhou, Hang Wang, Zhe Zhao, Junshan Zhang, and Iman Soltani. VITA: Vision-to-action flow matching policy. In International Conference on Learning Representations , 2026. URL https://arxiv.org/abs/2507.13231 .Quentin Garrido, Tushar Nagarajan, Basile Terver, Nicolas Ballas, Yann LeCun, and Michael Rabbat. Learning latent action world models in the wild. In Forty-third International Conference on Machine Learning , 2026. Zhengyang Geng, Mingyang Deng, Xingjian Bai, Zico Kolter, and Kaiming He. Mean flows for one-step generative modeling. In Advances in Neural Information Processing Systems , volume 38, 2025. doi: 10.52202/085713-2534. URL https://papers.neurips.cc/paper_files/paper/2025/hash/6d13 e085b79d454da5910e4ca82a3d9d-Abstract-Conference.html .Jindou Jia, Gen Li, Xiangyu Chen, Tuo An, Yuxuan Hu, Jingliang Li, Xinying Guo, and Jianfei Yang. Action-to-Action Flow Matching. In Proceedings of Robotics: Science and Systems , Sydney, Australia, 2026. doi: 10.15607/RSS.2026.XXII.209. Sunshine Jiang, Xiaolin Fang, Nicholas Roy, Tomás Lozano-Pérez, Leslie Pack Kaelbling, and Siddharth Ancha. Streaming flow policy: Simplifying diffusion/flow-matching policies by treating action trajectories as flow trajectories. In Proceedings of the 9th Conference on Robot Learning , volume 305 of Proceedings of Machine Learning Research , pages 238–257. PMLR, 2025. URL https://proceedings.mlr.pres s/v305/jiang25a.html .Jiajun Li, Tiecheng Guo, Yifan Ye, Rongyu Zhang, Xiaowei Chi, Qianpu Sun, Ying Li, Yunfan Lou, Jinqiao Wang, Zhihe Lu, Meng Guo, and Shanghang Zhang. Efficient-WAM: A 1b-parameter world- 
+
+> 15 VITA-WAM A Preprint
+
+action model with low-cost future imagination. arXiv preprint arXiv:2606.10040 , 2026a. URL https: //arxiv.org/abs/2606.10040 .Junnan Li, Dongxu Li, Silvio Savarese, and Steven Hoi. BLIP-2: Bootstrapping language-image pre-training with frozen image encoders and large language models. In Proceedings of the 40th International Conference on Machine Learning , volume 202 of Proceedings of Machine Learning Research , pages 19730–19742. PMLR, 2023. URL https://proceedings.mlr.press/v202/li23q.html .Lin Li, Qihang Zhang, Yiming Luo, Shuai Yang, Ruilin Wang, Fei Han, Mingrui Yu, Zelin Gao, Nan Xue, Xing Zhu, Yujun Shen, and Yinghao Xu. Causal world modeling for robot control. arXiv preprint arXiv:2601.21998 , 2026b. URL https://arxiv.org/abs/2601.21998 .Shuang Li, Yihuai Gao, Dorsa Sadigh, and Shuran Song. Unified video action model. In Proceedings of Robotics: Science and Systems , Los Angeles, CA, USA, June 2025. doi: 10.15607/RSS.2025.XXI.074. URL https://www.roboticsproceedings.org/rss21/p074.html .Ziang Li, Dongzhou Cheng, Yibin Wang, Shiyue Wang, Xiaoyang Xu, Lingxuan Weng, Juan Wang, and Jiaqi Wang. Light-WAM: Efficient world action models with state-fusion action decoding. arXiv preprint arXiv:2606.08242 , 2026c. URL https://arxiv.org/abs/2606.08242 .Yaron Lipman, Ricky T. Q. Chen, Heli Ben-Hamu, Maximilian Nickel, and Matt Le. Flow matching for generative modeling. In International Conference on Learning Representations , 2023. URL https: //openreview.net/forum?id=PqvMRDCJT9t .Bo Liu, Yifeng Zhu, Chongkai Gao, Yihao Feng, Qiang Liu, Yuke Zhu, and Peter Stone. LIBERO: Benchmarking knowledge transfer for lifelong robot learning. In Advances in Neural Information Processing Systems , volume 36, pages 44776–44791, 2023. doi: 10.52202/075280-1939. URL 
+
+https://proceedings.neurips.cc/paper_files/paper/2023/hash/8c3c666820ea055a77726 d66fc7d447f-Abstract-Datasets_and_Benchmarks.html .Liheng Ma, Rui Heng Yang, Amin Abyaneh, George Z. Xue, Behnam Rahmati, Mateo Clemente, Ziwen Hu, Anlin Chen, Tongtong Cao, Zhanguang Zhang, and Yingxue Zhang. Faster-WAM: Do world action models need deep action modules? arXiv preprint arXiv:2608.02365 , 2026. URL https: //arxiv.org/abs/2608.02365 .Jonas Pai, Liam Achenbach, Victoriano Montesinos, Benedek Forrai, Oier Mees, and Elvis Nava. mimic-video: Video-action models for generalizable robot control beyond vlas. arXiv preprint arXiv:2512.15692 ,2025. URL https://arxiv.org/abs/2512.15692 .Chaoyi Pan, Giridharan Anantharaman, Nai-Chieh Huang, Claire Jin, Daniel Pfrommer, Chenyang Yuan, Frank Permenter, Guannan Qu, Nicholas Boffi, Guanya Shi, et al. Much ado about noising: Dispelling the myths of generative robotic control. In International Conference on Learning Representations , volume 2026, pages 90575–90614, 2026. Colin Raffel, Noam Shazeer, Adam Roberts, Katherine Lee, Sharan Narang, Michael Matena, Yanqi Zhou, Wei Li, and Peter J. Liu. Exploring the limits of transfer learning with a unified text-to-text transformer. 
+
+Journal of Machine Learning Research , 21(140):1–67, 2020. URL http://jmlr.org/papers/v21/20 -074.html .Team Wan, Ang Wang, Baole Ai, Bin Wen, Chaojie Mao, Chen-Wei Xie, Di Chen, Feiwu Yu, Haiming Zhao, Jianxiao Yang, Jianyuan Zeng, Jiayu Wang, Jingfeng Zhang, Jingren Zhou, Jinkai Wang, Jixuan Chen, Kai Zhu, Kang Zhao, Keyu Yan, Lianghua Huang, Mengyang Feng, Ningyi Zhang, Pandeng Li, Pingyu Wu, Ruihang Chu, Ruili Feng, Shiwei Zhang, Siyang Sun, Tao Fang, Tianxing Wang, Tianyi Gui, Tingyu Weng, Tong Shen, Wei Lin, Wei Wang, Wei Wang, Wenmeng Zhou, Wente Wang, Wenting  
+
+> 16 VITA-WAM A Preprint
+
+Shen, Wenyuan Yu, Xianzhong Shi, Xiaoming Huang, Xin Xu, Yan Kou, Yangyu Lv, Yifei Li, Yijing Liu, Yiming Wang, Yingya Zhang, Yitong Huang, Yong Li, You Wu, Yu Liu, Yulin Pan, Yun Zheng, Yuntao Hong, Yupeng Shi, Yutong Feng, Zeyinzi Jiang, Zhen Han, Zhi-Fan Wu, and Ziyu Liu. Wan: Open and advanced large-scale video generative models. arXiv preprint arXiv:2503.20314 , 2025. URL 
+
+https://arxiv.org/abs/2503.20314 .Faraz Torabi, Garrett Warnell, and Peter Stone. Behavioral cloning from observation. arXiv preprint arXiv:1805.01954 , 2018. Jiayu Wang, Bin Zhu, Yue Yu, and Jingjing Chen. MoWAM: Explicit future motion prediction for efficient world action models. arXiv preprint arXiv:2609.20709 , 2026. URL https://arxiv.org/abs/2609.2 0709 .Seonghyeon Ye, Yunhao Ge, Kaiyuan Zheng, Shenyuan Gao, Sihyun Yu, George Kurian, Suneel Indupuru, You Liang Tan, Chuning Zhu, Jiannan Xiang, Ayaan Malik, Kyungmin Lee, William Liang, Nadun Ranawaka, Jiasheng Gu, Yinzhen Xu, Guanzhi Wang, Fengyuan Hu, Avnish Narayan, Johan Bjorck, Jing Wang, Gwanghyun Kim, Dantong Niu, Ruijie Zheng, Yuqi Xie, Jimmy Wu, Qi Wang, Ryan Julian, Danfei Xu, Yilun Du, Yevgen Chebotar, Scott Reed, Jan Kautz, Yuke Zhu, Linxi Jim Fan, and Joel Jang. World action models are zero-shot policies. arXiv preprint arXiv:2602.15922 , 2026. URL 
+
+https://arxiv.org/abs/2602.15922 .Tianyuan Yuan, Zibin Dong, Yicheng Liu, and Hang Zhao. Fast-WAM: Do world action models need test-time future imagination? arXiv preprint arXiv:2603.16666 , 2026. URL https://arxiv.org/abs/ 2603.16666 .Qinglun Zhang, Zhen Liu, Haoqiang Fan, Guanghui Liu, Bing Zeng, and Shuaicheng Liu. Flowpolicy: Enabling fast and robust 3d flow-based policy via consistency flow matching for robot manipulation. In 
+
+Proceedings of the AAAI Conference on Artificial Intelligence , volume 39, pages 14754–14762, 2025. Yuyang Zhang, Wenyao Zhang, Zekun Qi, He Zhang, Haitao Lin, Jingbo Zhang, Yao Mu, Xiaokang Yang, Wenjun Zeng, and Xin Jin. Imagewam: Do world action models really need video generation, or just image editing?, 2026. URL https://arxiv.org/abs/2606.19531 .Weiheng Zhao, Haoyi Jiang, Xin Shi, Liu Liu, Fan Huang, Zhizhong Su, Wei Sui, and Xinggang Wang. Faster-WAM: Efficient inference-time future conditioning for robust world action models. arXiv preprint arXiv:2608.04404 , 2026. URL https://arxiv.org/abs/2608.04404 .Hanchu Zhou, Brendan Lynch, Raman Goyal, Dechen Gao, Begum Kasap, Boqi Zhao, and Junshan Zhang. Agile-wam: An agile tactile world action model for contact-rich robot control. arXiv preprint arXiv:2609.20761 , 2026. Chuning Zhu, Raymond Yu, Siyuan Feng, Benjamin Burchfiel, Paarth Shah, and Abhishek Gupta. Unified world models: Coupling video and action diffusion for pretraining on large robotic datasets. In Proceedings of Robotics: Science and Systems , Los Angeles, CA, USA, June 2025. doi: 10.15607/RSS.2025.XXI.015. URL https://www.roboticsproceedings.org/rss21/p015.html . 
+
+> 17 VITA-WAM A Preprint
+
+A From VITA-WAM Training Loss to Manifold Alignment Between Source Latent and Target Latent 
+
+Recall that G := Z1 −Z0, rt := vθ(Zt, t )−G, and ρ := R 10 rt dt . Let eZ1 = T (Z0) be the generated endpoint, 
+
+u := eZ1 −Z0, δ := Z1 − eZ1, and ¯u := R 10 vθ(Zt, t ) dt . For a random vector X, write ∥X∥L2 := ( E∥X∥22)1/2.The identities G = u + δ = ¯ u − ρ hold for the generation procedure used in training and inference. Write the per-example L1 reconstruction errors as 
+
+ℓFLA := ∥D a( eZ1) − A∥1
+
+D , ℓAE := ∥D a(Z1) − A∥1
+
+D .
+
+The training objectives are LFLA = E[ℓFLA ] and LAE = E[ℓAE ]; the quadratic bounds below use the second moment of these per-example L1 errors, which is distinct from their expected loss. The FM loss remains 
+
+LaFM = R 10 E∥rt∥22 dt .By Assumption 1, the decoder’s pairwise lower bound and the triangle inequality through A give, pointwise, 
+
+m∥δ∥2 ≤ ∥D a(Z1) − D a( eZ1)∥2 ≤ ∥D a(Z1) − D a( eZ1)∥1 (1) 
+
+≤ ∥D a(Z1) − A∥1 + ∥D a( eZ1) − A∥1 = D(ℓFLA + ℓAE ).
+
+Taking L2 norms on both sides yields 
+
+∥δ∥L2 ≤ Dm ∥ℓFLA + ℓAE ∥L2 .
+
+Applying Cauchy–Schwarz’s Inequality also gives 
+
+∥ρ∥2 
+
+> L2
+
+= E
+
+Z 10
+
+rt dt 
+
+> 22
+
+≤
+
+Z 10
+
+E∥rt∥22 dt = LaFM .
+
+Applying the triangle inequality to G = u + δ = ¯ u − ρ proves Theorem 1: 
+
+√C ≤ min 
+
+
+
+∥¯u∥L2 + pLaFM , ∥u∥L2 + Dm ∥ℓFLA + ℓAE ∥L2
+
+
+
+.
+
+Manifold alignment bounds curvature-plus-ambiguity through the coupling training actually uses. The shared decoder connects the FLA and AE reconstruction errors to agreement between the rollout endpoint and the target latent, under the stated decoder-conditioning assumption. 
+
+Conditional ambiguity at the start of the flow. At fixed task context, eZ1 = T (Z0) is a function of Z0.Since the conditional mean is the best mean-squared predictor, 
+
+E Var( Z1 | Z0) ≤ E∥Z1 − eZ1∥22 ≤ D2
+
+m2 E(ℓFLA + ℓAE )2.
+
+This controls ambiguity at t = 0 , rather than the time-integrated FM floor. 
+
+The training–inference gap. Subtracting the two identities gives ¯u − u = ρ + δ. Minkowski’s inequality therefore yields 
+
+∥¯u − u∥L2 ≤ pLaFM + Dm ∥ℓFLA + ℓAE ∥L2 .
+
+The left side is the distance between the flow’s average velocity on the training path and its displacement on its own rollout. FM alone need not control this gap without additional stability assumptions: Assumption 2 provides an exact-ODE endpoint bound, while numerical rollouts also require control of solver error. FLA directly supervises the generation procedure used at inference. 
+
+18 VITA-WAM A Preprint 
+
+B Why Does Manifold Alignment Reduce Latency in Action Generation? 
+
+B.1 A Lower Bound on Flow Matching Loss Notation. In this paper, O = ( V, L, P ); uppercase Z denotes a random latent vector and lowercase 
+
+z a realization. Task-context conditioning is held fixed and left implicit in velocity fields, conditional expectations, variances, and laws. Outer expectations average over task contexts and data, t is uniform on [0 , 1] , and Var denotes scalar trace variance. The weights of Es, Ea are ϕs, ϕ a, with ϕ = ( ϕs, ϕ a) and 
+
+C(ϕ) = E∥Z1 − Z0∥2. D is the latent dimension. LaFM is the squared-L2 flow-matching loss, with uniform time and without scheduler weighting. The LFLA and LAE objectives use L1 reconstruction errors, with the fixed normalization 1/D . The generated endpoint is eZ1 = T (Z0).Let Z0 = Es(O) and Z1 = Ea(A). Given a source latent distribution p0 and target latent distribution p1, flow matching learns a time-dependent vector field vθ(z, t ) whose flow transports p0 −→ p1. To construct its training objective, one typically first selects a coupling 
+
+γ ∈ Π( p0, p 1),
+
+then defines a conditional probability path between paired endpoints, such as 
+
+Zt = (1 − t)Z0 + tZ 1.
+
+The target conditional velocity is then G = Z1 − Z0, and the model minimizes 
+
+LaFM = E(Z0,Z 1)∼γt∼U [0 ,1] 
+
+h
+
+∥vθ(Zt, t ) − G∥2i
+
+.
+
+For given Zt, write v(Zt, t ) = c. Applying the bias–variance decomposition pointwise at each (Zt, t ), we have 
+
+E∥G − c∥2 | Zt = z = Var( G | Zt = z)
+
+| {z }
+
+> irreducible
+
++ ∥E[G | Zt = z] − eGt∥2
+
+| {z } 
+
+> reducible, controlled by c
+
+The second term is zero exactly when eGt = E[G | Zt = z] = v∗(z, t ), and strictly positive otherwise. Integrate over all (z, t ). Since this holds pointwise, it holds after taking the outer expectation over Zt:
+
+LaFM (v) = Et,Z t
+
+h
+
+Var( G | Zt, t ) + ∥v∗(Zt, t ) − v(Zt, t )∥2i
+
+≥ Et,Z t
+
+Var( G | Zt, t ) =: LaFM (v∗) (2) with equality iff v = v∗ almost everywhere. So LaFM (v∗) is an irreducible flow matching loss of the underlying coupling geometry, i.e., the intrinsic ambiguity exists at each point of the interpolated path, and no choice of v, however expressive, can push the loss below it. This is the precise sense of a lower bound: it’s the information lost by compressing (Z0, Z 1) down to Zt before predicting the slope. 
+
+Flow Matching Gap in the real-world case with vθ̸ = v∗. Let vθ(Z, t ) denote the trained model in the real world. Write v∗(Zt, t ) = E[G | Zt], and eθ(Zt, t ) := vθ(Zt, t ) − v∗(Zt, t ):
+
+vθ(Zt, t ) − G = eθ(Zt, t )
+
+| {z } 
+
+> function of Zt
+
++ ( v∗(Zt, t ) − G)
+
+| {z }
+
+We then have that 
+
+LaFM (θ) = 
+
+Z 10
+
+E∥vθ(Zt, t ) − v∗(Zt, t )∥2 dt 
+
+| {z } 
+
+> =:∆ FM (θ)≥0
+
++LaFM (v∗)
+
+because the cross term vanishes by the same orthogonality argument as before. Observe that ∆FM (θ) = 
+
+LaFM (θ) − L aFM (v∗) is the amount by which training flow matching loss exceeds its floor, and is exactly the squared L2 distance between vθ and v∗, measured on the training distribution Zt, the ground-truth interpolant. 
+
+19 VITA-WAM A Preprint 
+
+B.2 Decomposition of Source-Target Coupling Cost: The case with vθ = v∗.
+
+In what follows, we first show that E∥Z1 − Z0∥2 = R 10 E∥v∗(Zt, t )∥2 dt + LaFM (v∗) when vθ = v∗.Intuitively, eGt is the orthogonal projection of G onto the subspace of random variables that are functions of 
+
+Zt at fixed task context. Define the residual random variable Rt := G − eGt = ( Z1 − Z0) − v∗(Zt, t ). Clearly, 
+
+E[Rt | Zt] = 0 . Since eGt = g(Zt) for some function g (namely g = v∗(·, t )), use the tower property: 
+
+ER⊤ 
+
+> t
+
+eGt
+
+ = E
+
+h
+
+E[R⊤ 
+
+> t
+
+eGt | Zt]
+
+i
+
+= E
+
+h
+
+E[Rt | Zt]⊤ eGt
+
+i
+
+= E0⊤ eGt
+
+ = 0 
+
+Expand the square, using G = eGt + Rt:
+
+E∥G∥2 = E∥ eGt + Rt∥2 = E∥ eGt∥2 + 2 E[ eG⊤ 
+
+> t
+
+Rt] + E∥Rt∥2
+
+Since the cross term vanishes, we have that for every t, 
+
+E∥Z1 − Z0∥2 = E∥v∗(Zt, t )∥2 + E Z1 − Z0 − v∗(Zt, t ) 2
+
+This holds for every t ∈ [0 , 1] separately. Integrate both sides over t:
+
+Z 10
+
+E∥Z1 − Z0∥2 dt =
+
+Z 10
+
+E∥v∗(Zt, t )∥2 dt +
+
+Z 10
+
+E Z1 − Z0 − v∗(Zt, t ) 2 dt 
+
+The integrand on the left, E∥Z1 − Z0∥2, does not depend on t; G = Z1 − Z0 is the same random vector regardless of t. With the definition of LaFM (v∗) in Eq.2, we have proved 
+
+E∥Z1 − Z0∥2 =
+
+Z 10
+
+E∥v∗(Zt, t )∥2 dt + LaFM (v∗) (3) Note that v∗(Zt, t ) is the conditional expectation of Z1 − Z0 for a given Zt, used in the ODE corresponding to the velocity field. 
+
+ODE-induced process. eZt, defined by ˙eZt = v∗( eZt, t ) with initial condition eZ0 := Z0 (same starting random variable, but a genuinely different process from t > 0 on). Let eZ1 denote its terminal value, which we caution is not the same random variable as the original latent target Z1. Rewrite the ODE process explicitly, 
+
+˙eZt = v∗( eZt, t ), eZ0 := Z0
+
+Since Law( eZt) = Law( Zt) for every t, and the expectation of a function of a random variable depends only on its law, it follows that for any fixed t:
+
+E∥v∗( eZt, t )∥2 = E∥v∗(Zt, t )∥2
+
+By construction ˙eZt = v∗( eZt, t ), so the left side of that equation is literally E∥ ˙eZt∥2.Integrating both sides over t ∈ [0 , 1] gives 
+
+Z 10
+
+E∥v∗(Zt, t )∥2 dt =
+
+Z 10
+
+E∥ ˙eZt∥2 dt 
+
+By the fundamental theorem of calculus, applied pathwise (for each sample realization, not just in expecta-tion): 
+
+eZ1 − eZ0 =
+
+Z 10
+
+˙eZt dt 
+
+20 VITA-WAM A Preprint 
+
+For convenience, Define the per-sample mean velocity and deviation: 
+
+Y := eZ1 − eZ0, Dt := ˙eZt − Y
+
+so that ˙eZt = Y + Dt for every t. Integrate Dt over t for a single fixed sample path: 
+
+Z 10
+
+Dt dt =
+
+Z 10
+
+˙eZt dt −
+
+Z 10
+
+Y dt = eZ1 − eZ0 − Y = Y − Y = 0 
+
+This holds exactly, for every single sample path, not an averaged/expectation statement, a pathwise algebraic identity. Next, we expand the squared norm and integrate, 
+
+Z 10
+
+E∥ ˙eZt∥2 dt =
+
+Z 10
+
+E∥Y + Dt∥2 dt =
+
+Z 10
+
+h
+
+E∥Y ∥2 + 2 E[Y ⊤Dt] + E∥Dt∥2i
+
+dt 
+
+Take each term separately: 
+
+Z 10
+
+E∥Y ∥2 dt = E∥Y ∥2 ·
+
+Z 10
+
+dt = E∥Y ∥2. Applying Fubini’s Theorem to the cross term, we have Z 10
+
+E[Y ⊤Dt] dt = E
+
+h
+
+Y ⊤
+
+Z 10
+
+Dt dt 
+
+i
+
+= EY ⊤ · 0 = 0 
+
+Observe that 
+
+Z 10
+
+E∥Dt∥2 dt is the expected squared deviation of the instantaneous velocity from the average velocity, integrated over the path. This is exactly the path curvature, denoted by S(eZθ):
+
+S(eZθ) = 
+
+Z 10
+
+E ˙eZt − ( eZ1 − eZ0) 2dt 
+
+Summarizing, we have 
+
+Z 10
+
+E∥v∗(Zt, t )∥2 dt =
+
+Z 10
+
+E∥ ˙eZt∥2 dt = E∥ eZ1 − eZ0∥2 + S(eZθ)
+
+Combining the above with Eq.3, we conclude that 
+
+C = E∥Z1 − Z0∥2 = E∥ eZ1 − eZ0∥2
+
+| {z }
+
+> realized transport
+
++ S(eZθ)
+
+| {z } 
+
+> curvature
+
++ LaFM (v∗)
+
+| {z }
+
+> irreducible floor
+
+The left side, E∥Z1 − Z0∥2, is the original coupling’s transport cost for the actual data pairing. The first term on the right, E∥ eZ1 − eZ0∥2, is the ODE-induced coupling’s transport cost, likely a different joint random pair, built by solving the field forward from the same Z0, that shares the original’s marginal laws but is generally a cheaper, less-crossing pairing. 
+
+B.3 Decomposition of Source-Target Coupling Cost: The case with vθ̸ = v∗.
+
+When vθ̸ = v∗, eZt and Zt would follow different distributions (laws) in general, and this is precisely the training and inference distributional mismatch. It is clear that vθ(z, t ) is a fixed function given θ, and the process it drives: 
+
+˙eZ θt = vθ
+
+  eZ θt , t , eZ θ 
+
+> 0
+
+:= Z0
+
+For convenience, define S(eZθ) := R 10 E∥ ˙eZ θt − ( eZ θ 
+
+> 1
+
+− eZ θ 
+
+> 0
+
+)∥2dt . Along the same line as in the case When 
+
+vθ = v∗, we show that Z 10
+
+E vθ
+
+  eZ θt , t  2dt = E eZ θ 
+
+> 1
+
+− eZ θ 
+
+> 0
+> 2
+
++ S(eZθ)
+
+21 VITA-WAM A Preprint 
+
+Next, define the error function eθ(z, t ) := vθ(z, t ) − v∗(z, t ). Expand the square: 
+
+E vθ( eZ θt , t ) 2 = E v∗( eZ θt , t ) 2 + 2 Ev∗( eZ θt , t )⊤eθ( eZ θt , t ) + E eθ( eZ θt , t ) 2
+
+Recall in the case vθ = v∗, eZt solve ˙fZt = v∗( eZt, t ) from Z0, Decompose 
+
+vθ( eZθt , t ) − v∗( eZt, t ) = vθ( eZθt , t ) − vθ(fZt, t ) + ( vθ(fZt, t ) − v∗( eZt, t )) 
+
+For convenience, define eθ = vθ(fZt, t ) − v∗( eZt, t ) It follows directly from Assumption 2 that 
+
+vθ( eZθt , t ) − v∗( eZt, t ) ≤ Λ∥ eZθt − eZt∥.
+
+Appealing to the Grönwall Inequality yields 
+
+∥ eZθt − eZt∥ ≤ 
+
+Z t
+
+> 0
+
+eΛ( t−s)∥eθ( eZs, s )∥L2 ds ≤ pcΛ∆F M .
+
+Since ∥eθ( eZs, s )∥L2 = ∥eθ(Zs, s )∥L2 , we conclude that 
+
+∥vθ( eZθt , t ) − v∗( eZt, t )∥L2 ≤ ΛpcΛ∆F M + p∆F M = κp∆F M .
+
+Define rt = vθ(Zt, t ) − G, and rewrite Wt = [ vθ( eZt, t ) − vθ(Zt, t )] + rt. We then have 
+
+∥W ∥L2 ≤ Λ∥E∥L2 + ∥r∥L2 ≤ ¯κpLaF M ,
+
+which implies 
+
+S(eZθ) ≤ ¯κ2 LaF M − ∥ eZθ 
+
+> 1
+
+− Z1∥2 
+
+> L2
+
+≤ ¯κ2 LaF M − A0
+
+where A0 = E tr Var( Z1 | Z0). The second step holds because eZθ 
+
+> 1
+
+is a function of Z0.Recall that ∆FM (θ) = LaFM (θ) − L aFM (v∗) and LaFM (v∗) ≤ C − W 22 . We conclude 
+
+S(eZθ) ≤ ¯κ2 Te + ∆ F M 
+
+ − ∥ eZθ 
+
+> 1
+
+− Z1∥2
+
+> L2
+
+Corollary 1. Under Assumption 2, we have 
+
+∥Z1 − eZθ 
+
+> 1
+
+∥L2 ≤ pcΛ LaFM ,
+
+where cΛ := ( e2Λ − 1) /(2Λ) ≥ 1.
+
+For convenience, define eθ := vθ − v∗, and G = Z1 − Z0. Let Et = eZθt − Zt, so E0 = 0 . Since 
+
+˙Zt = G = vθ(Zt, t ) − rt with rt = vθ(Zt, t ) − G,
+
+˙Et = vθ( eZθt , t ) − vθ(Zt, t ) + rt
+
+⇒ ∥ Et∥ ≤ 
+
+Z t
+
+> 0
+
+eΛ( t−s)∥rs∥ ds. 
+
+Appealing to Minkowski’s Integral Inequality and Cauchy–Schwarz’s Inequality in s gives 
+
+∥Z1 − eZθ 
+
+> 1
+
+∥L2 ≤ pcΛ LaFM .
+
+Combining the above, we conclude that smaller FM loss and L1 reconstruction errors tighten the upper bound on the coupling cost E∥Z1 − Z0∥2 for fixed transport terms and decoder conditioning. Since manifold alignment (measured by the source-target coupling cost) serves as an upper bound on the sum of path curvature and regression ambiguity of the ideal flow, better alignment between the source and target would shape the transport map toward an easy-to-represent function, and hence improve the performance of multi-step unrolled training. The FLA mechanism in VITA-WAM serves as a regularizer to drive source-target 
+
+22 VITA-WAM A Preprint 
+
+latent manifold alignment, by “forcing” the decoder to reconstruct real actions from both the encoder’s output and the flow’s rollout endpoint: It implicitly pressures the geometry of the two latent distributions toward each other, not just fitting better functions on top of whatever geometry already exists. When the source and target are well aligned, the coupling cost between Z1 and Z0 is small. Euler’s global error is governed by how much the velocity changes along the trajectory, and this is intimately related to the variation that the path curvature term S(eZ) measures. A smaller coupling cost tightens the upper bound on path curvature, and a good flow matching model results in small LaFM (v∗), making it possible that using fewer Euler steps in solving the ODE can work well and hence reduce the inference latency. 
+
+C Extended Related Work 
+
+Efficient World Action Models. WAMs have shown great promise in visuomotor control by jointly modeling world dynamics and actions (Du et al., 2023; Feng et al., 2025; Pai et al., 2025; Li et al., 2026b; Zhu et al., 2025; Bi et al., 2026; Ye et al., 2026; Yuan et al., 2026). State-of-the-art WAMs generally utilize large video foundation models, and iteratively generate videos and actions, incurring substantial time and space complexity and limiting their real-time deployment. The efficiency of WAMs has received extensive attention in recent studies (Yuan et al., 2026; Li et al., 2026a; Ma et al., 2026; Zhao et al., 2026). Fast-WAM (Yuan et al., 2026) eliminates explicit future generation at inference. Faster-WAM (SparseMoT) (Zhao et al., 2026) improves efficiency through selective video-action interactions and feature reuse. Efficient-WAM (Li et al., 2026a) reduces the cost of future generation through compact video modeling and sparse future tokens. LaWAM (Chen et al., 2026) and MoWAM (Wang et al., 2026) leverage compact latent visual subgoals and structured motion representations, respectively. ImageWAM utilizes image-editing models to provide predictive representations for action generation (Zhang et al., 2026). Light-WAM (Li et al., 2026c) employs lightweight state fusion for direct action prediction, while Faster-WAM (DoT) (Ma et al., 2026) reduces the computational cost of action generation through a shallow action expert. Another direction accelerates iterative sampling through distillation, as demonstrated by Flash-WAM (Akbari et al., 2026). These approaches primarily improve efficiency by reducing future modeling overhead, simplifying action architectures, or accelerating sampling. A complementary direction is to reconsider the source of flow matching itself, to simplify the underlying transport required for action generation, which is discussed below.  
+
+> 23 VITA-WAM A Preprint
+
+Figure 6: Training and inference architecture of VITA-WAM (visual conditioning). The Q-Former constructs the source latent from visual observations, language, and proprioception. During ODE integration, the action DiT additionally uses mixed video–action attention with cached video K/V. The action decoder converts the generated latent into an action chunk. 
+
+D Ablation 
+
+D.1 Ablation of Visual Conditioning 
+
+Table 5 and Table 6 compare the proposed conditioning-free VITA-WAM with VITA-WAM using visual conditioning on LIBERO and LIBERO-Plus, respectively. We report the visual-conditioning variant with 
+
+K ∈ { 1, 2} action-flow ODE integration steps. 
+
+Architecture Variants. Figure 6 illustrates the visual-conditioning variant. The video backbone, text encoder, proprioceptive encoding, and multimodal source construction follow the main architecture. A Q-Former fuses visual features, language embeddings, and proprioceptive states into the source latent z0,which initializes the action flow. The action DiT uses mixed attention over video and action tokens in a MoT architecture similar to (Yuan et al., 2026). Visual keys and values are computed by the video backbone and cached for reuse at each ODE integration step. Separate language and proprioception cross-attention is removed, with these modalities incorporated through z0. The action decoder maps the generated latent ˆz1 to an action chunk. We denote this variant as VITA-WAM (visual conditioning) .
+
+Training Convergence. Figure 7 compares the LIBERO training curves of VITA-WAM ( K = 1 ), which uses deterministic action flow, and Fast-WAM. VITA-WAM first exceeds 90% success after 5,500 optimizer  
+
+> 24 VITA-WAM A Preprint
+
+Table 5: Ablation of visual conditioning on LIBERO (SRs, %).                                     
+
+> Method KSpatial Object Goal Long Overall Fast-WAM 10 98.20 99.60 97.60 93.40 97.20
+> VITA-WAM 1100.00 99.60 98.20 97.60 98.85
+> VITA-WAM (visual conditioning) 198.80 100.00 98.20 95.80 98.20 VITA-WAM (visual conditioning) 297.80 99.60 98.20 97.20 98.20 VITA-WAM (visual conditioning) 497.40 99.60 98.80 96.40 98.05
+
+Table 6: Ablation of visual conditioning on LIBERO-Plus (SRs, %).                                                       
+
+> Method KCamera Robot Lang. Light BG Noise Layout Overall Fast-WAM 10 10.01 46.90 67.66 82.57 56.78 28.04 66.75 49.33
+> VITA-WAM 157.72 67.48 85.69 88.53 54.18 64.21 78.23 70.80
+> VITA-WAM (visual conditioning) †137.65 59.16 90.70 89.05 48.98 48.66 74.23 63.49 VITA-WAM (visual conditioning) 231.71 61.68 91.41 89.49 46.10 37.16 74.30 60.96 VITA-WAM (visual conditioning) 429.71 56.19 91.22 87.48 48.42 39.79 73.84 60.13
+
+updates, whereas Fast-WAM first exceeds this threshold after 9,500 updates ( 1.73 × as many). At the final evaluation after 20,000 updates, VITA-WAM achieves 98.70% success and Fast-WAM achieves 96.65%. 020 40 60 80 100 0 5k 10k 15k 20k 
+
+Training step Success rate (%) 
+
+VITA-WAM Fast-WAM 
+
+Figure 7: Training convergence on LIBERO. Each point reports success across 40 tasks with 50 episodes per task. We evaluate both policies every 500 optimizer updates. Figure 8: Q-Former source encoder. 
+
+A learned readout query pools the 16 fused query tokens into the source latent z0.
+
+E Real-World Tasks 
+
+Demonstration collection. An operator teleoperates a Franka Research 3 arm equipped with a Franka Hand using a Meta Quest controller. Three ZED cameras record RGB video at a nominal 30 Hz, one from the wrist and two from external viewpoints. Each demonstration pairs a language instruction and the three video streams with a sequence of robot states and actions. The actions have eight dimensions, comprising seven absolute joint-position targets in radians and one binary gripper command. We retain 180 successful 
+
+25 VITA-WAM A Preprint 
+
+Table 7: Real-world demonstration tasks, instructions, and task outcomes.       
+
+> Task Instruction Outcome Pick Place Pick up the blue cube and place it into the light blue mug. The cube rests inside the upright mug. Stack Cups Stack teal cup to orange cup. Stack orange cup to teal cup. The specified upper cup sits upright inside the receiv-ing cup after release. Hang Mug Hang the dark blue mug by its handle on the wooden stand. Hang the light blue mug by its handle on the wooden stand. The mug hangs by its handle from the peg after re-lease. Store Drawer Put the blue four-lobed block in the drawer and close it. Put the red polygonal block in the drawer and close it. The block is inside the box and the sliding lid covers the opening.
+
+demonstrations per task to train VITA-WAM ( K = 1 ), for a total of 720 demonstrations across the four tasks in Figure 9. Table 7 describes the instructions and the outcomes observed during demonstration review. Pick Place Stack Cups Hang Mug Store Drawer 
+
+Figure 9: Real-world tasks on the Franka Research 3. Each pair shows two stages of the same task in temporal order. 
+
+Training example construction. At each sampled time point, we crop the two external camera images, resize each to 112 × 224 pixels, and stack them vertically. We resize the full wrist image to 224 ×
+
+224 pixels and place it to their right, yielding a 224 × 448 RGB image (height × width). We draw training windows from 33 consecutive frames within a single uninterrupted segment of teleoperation. The instruction, initial image, and initial robot state condition a chunk of H = 32 consecutive eight-dimensional action targets. We normalize the action targets using per-channel minima and maxima from the training demonstrations. Following Fast-WAM, we supervise the video prediction with nine images sampled at frame offsets 0, 4, . . . , 32 .
+
+F Inference Latency 
+
+Evaluating Efficiency. We benchmark action generation at batch size one on a single NVIDIA RTX 4090 for all policies. Each timing starts with three RGB images, the robot state, and the language instruction. We measure wall-clock time through image preprocessing, tokenization, policy inference, and transfer of the predicted action chunk to the CPU. For policies that use UMT5, each call tokenizes the instruction and runs the text encoder once. For each configuration, we run 200 warm-up calls and report the median of 2000 subsequent calls in Table 4. 
+
+G Implementation Details 
+
+The following settings describe the conditioning-free VITA-WAM policies trained on LIBERO and evaluated on LIBERO-Plus without additional training. 
+
+26 VITA-WAM A Preprint 
+
+G.1 Model Architecture Backbone. We use the pretrained Wan2.2-TI2V-5B video backbone, together with its image VAE and text encoder, following Fast-WAM. The action transformer has 30 layers with hidden width 1024 and FFN width 4096. Its attention projections retain 24 heads of dimension 128. We initialize the action backbone from Wan2.2-derived, width-interpolated ActionDiT weights, while its input and output projections, the source encoder, and the action autoencoder are newly initialized. 
+
+Source encoder. Figure 8 shows how the Q-Former combines visual, language, and proprioceptive inputs into the source latent z0. The Q-Former constructs the source from the final video layer’s current-frame K/V, instruction embeddings, and proprioception. Separate linear adapters project visual keys and values from width 3072 to 512, while language and proprioception are projected to the same width. The Q-Former contains four blocks with 16 learned queries, eight attention heads, and FFN width 2048. Each block applies query self-attention, language/proprioception cross-attention, visual cross-attention, and an FFN sequentially. A learned readout query aggregates the resulting queries into one 512-dimensional source token. The current frame remains clean during training, and a first-frame causal mask prevents its features from accessing future observations. At inference, one current-frame video pass at zero video noise supplies the source features. 
+
+Action transformer and action autoencoder. ActionDiT maps the 512-dimensional flow state to hidden width 1024 and predicts a 512-dimensional velocity. Its blocks operate only on the evolving action token, with no language/proprioception cross-attention or video K/V conditioning. We initialize the blocks from the Wan2.2-derived, width-interpolated ActionDiT checkpoint and train the input projection and velocity head from scratch. The action autoencoder maps between a 32 × 7 action chunk and a single 512-dimensional latent token. Its encoder uses four Conv1d–ReLU stages with 512 channels, kernel size five, and stride two, followed by a linear projection. The decoder first maps the latent token to two time positions, each with 256 features. Four upsampling stages expand the sequence to 4, 8, 16, and finally 32 positions. A final projection predicts seven action coordinates at each position. We use the same decoder to reconstruct demonstrations from z1 and to predict actions from the flow endpoint ˆz1 during FLA training and inference. 
+
+G.2 Training Details Joint training. We jointly optimize the video backbone, ActionDiT, source encoder, proprioception projection, and action autoencoder. The image VAE remains frozen, and instruction embeddings are precomputed. Action losses propagate through the source encoder into the video backbone. The video FM, action FM, AE, and FLA objectives have weights 1, 1, 0.5, and 0.25 , respectively. 
+
+FM and FLA Training. Video and action flow times are sampled independently. Action FM samples time uniformly on [0 , 1] and uses a timestep-weighted velocity loss; the video scheduler retains shift 5. For FLA, we construct the source once and integrate it using K explicit Euler steps on a uniform grid from source time t = 0 to target time t = 1 . The endpoint is decoded and supervised with an L1 action loss, with gradients propagated through the integration steps and decoder. AE and FLA losses are averaged over valid action timesteps, excluding padding. FLA is applied on every training update from the start of training. Each configuration uses the same K during training and inference, with all other settings shared. 
+
+Optimization. We follow Fast-WAM’s data preparation and use training-set statistics to normalize actions and proprioception. The external and wrist views are concatenated horizontally into a 224 × 448 input. Each training sample contains a 32-step action chunk and nine video frames sampled at offsets 0, 4, . . . , 32 .
+
+> 27
+
+VITA-WAM A Preprint 
+
+We train jointly on the four LIBERO suites for 20,000 optimizer updates on two NVIDIA H200 GPUs, using BF16 and DeepSpeed ZeRO-1. All trainable modules share one AdamW optimizer and learning-rate schedule. Table 8 summarizes the training configuration. Table 8: LIBERO training configuration. The global batch size is 8 examples per GPU × 2 GPUs × 8
+
+gradient-accumulation steps. Schedule durations refer to optimizer updates. 
+
+Setting Value Training hardware 2 NVIDIA H200 GPUs Distributed strategy / precision DeepSpeed ZeRO-1 / BF16 Optimizer AdamW; β = (0 .9, 0.95) 
+
+Peak / minimum learning rate 10 −4 / 10 −6
+
+Weight decay 0.01 
+
+Learning-rate schedule 1,000-update linear warmup, then cosine decay Training budget 20,000 optimizer updates Global batch size 128 Gradient-norm limit 1.0 Video / action scheduler shift 5 / 1 Video FM / action FM / AE / FLA weights 1 / 1 / 0.5 / 0.25 
+
+Training seed 42 
+
+28
