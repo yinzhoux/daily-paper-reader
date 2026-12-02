@@ -1,0 +1,1267 @@
+HuScale: Scalable Task-Level Data Generation for Humanoid
+Loco-Manipulation with KeypointVLA
+Guanyu Cai1,*
+Zheng Cao2,*
+Quanbao Lin1,*
+Tengjie Zhu1
+Guanzhu Ren1
+Yu Zhang1
+Tianchen Deng1,†
+Yao Mu1,†
+1Shanghai Jiao Tong University
+2Zhejiang University
+*Equal contribution.
+†Corresponding authors.
+Project page https://guanyucai-sjtu.github.io/huscale-project-page/
+Data
+Collection
+SIM
+REAL
+Human Calibration
+GPT6 Astra Calibration
+Door
+Traversal
+Box
+Grasp
+Pedal
+Press
+Bedside
+Open
+Drawer
+Store
+Bottle
+Transfer
+Microwave
+Open
+Cabinet
+Slide
+Faucet
+Turn
+Stove
+Turn
+Pan
+Grasp
+Moka
+Grasp
+Viser
+MuJoCo
+Isaac Sim
+683 trajectories/h  ·  8.62 data h/h
++
+Interactive Generation
+Parallel Collection
+Zero-shot KeypointVLA
+Deployment
+HuScale
+Figure 1. HuScale: scalable task-level data generation for humanoid loco-manipulation with KeypointVLA. Top: Simulated/real
+Pedal Disposal, flanked by human-interactive and GPT6 Astra calibration examples. Bottom: Calibration-to-execution workflow, parallel
+collection, and zero-shot real-robot deployment.
+Abstract
+Scaling humanoid loco-manipulation requires diverse
+demonstrations of whole-body interaction.
+However, re-
+liance on human motion demonstrations or per-trajectory
+engineering remains a major bottleneck to scaling up
+data generation.
+We introduce HuScale, a pipeline for
+scalable task-level data generation and humanoid loco-
+manipulation with KeypointVLA. For data generation,
+reusable atomic skills are calibrated through object-centric
+keypoint poses specified at keyframes by human operators
+or GPT6 Astra. HuScale then composes these skills into
+whole-body reference sequences.
+A shared whole-body
+tracker is trained to execute these references across ran-
+domized scenes, both in simulation and in the real world,
+enabling scalable task-level data generation without task-
+1
+arXiv:2611.36260v1  [cs.RO]  26 Nov 2026
+
+
+specific human motion demonstrations. Successful rollouts
+yield synchronized visual observations and whole-body ac-
+tions paired with task instructions. For policy learning and
+execution, KeypointVLA uses a keypoint-based action head
+to learn spatial targets from the generated demonstrations.
+Conditioned on previous action chunks, it learns through
+blended-target supervision to support error correction and
+continuity across chunks. Experiments show that HuScale
+generates up to 683 trajectories (8.62 hours of demonstra-
+tion data) per hour on a single NVIDIA RTX 4090. A data
+study across three VLA backbones and six tasks verifies the
+utility of the generated demonstrations for policy training.
+We also demonstrate that KeypointVLA, combined with vi-
+sual augmentation, enables zero-shot transfer to a physical
+Unitree G1 without real-world demonstrations.
+1. Introduction
+Humanoid robots are well suited to physical tasks in hu-
+man environments. Such tasks require coordinated locomo-
+tion and whole-body manipulation to interact with rigid and
+articulated objects. Recent advances in vision–language–
+action (VLA) models [13, 17, 26] and whole-body con-
+trol [11, 23, 24, 28, 40, 43] have enabled increasingly capa-
+ble humanoid loco-manipulation. However, training VLA
+policies for diverse humanoid loco-manipulation tasks re-
+mains constrained by the availability of suitable demonstra-
+tions. Unlike fixed-base manipulation, humanoid demon-
+strations must capture locomotion, balance, contact, and
+whole-body coordination across broad spatial and tempo-
+ral scales. For VLA training, these demonstrations further
+include visual observations synchronized with whole-body
+actions, along with task instructions. This motivates gener-
+ating diverse, dynamically feasible demonstrations at scale.
+Recent work has explored motion retargeting [39],
+video-based reconstruction [37], demonstration adapta-
+tion [9, 15, 19, 25], and learned or procedural data gener-
+ation [16, 20, 29, 34]. Although these approaches substan-
+tially reduce direct robot data collection, they rarely address
+task-level scalability, demonstration-level dynamic feasibil-
+ity, reusable execution, and learning-ready whole-body su-
+pervision together. More broadly, we ask whether the task
+itself, rather than an individual trajectory, can become the
+unit of humanoid data scaling.
+We introduce HuScale (Fig. 1), a pipeline for scalable
+task-level data generation and humanoid loco-manipulation
+with KeypointVLA. Human operators or GPT6 Astra cali-
+brate reusable atomic skills through object-centric keypoint
+poses at keyframes. These skills compose into tasks instan-
+tiated across randomized scenes without per-trajectory edit-
+ing. For locomotion, a pretrained SONIC [24] locomotion
+prior converts A* routes into whole-body references; for
+manipulation, online whole-body inverse kinematics gen-
+erates references from skill targets and measured states. A
+trained shared whole-body tracker executes these references
+both in simulation and on hardware. Successful rollouts
+provide synchronized visual observations and whole-body
+actions paired with task instructions, alongside robot states
+and control traces.
+To learn from these demonstrations, we develop Key-
+pointVLA, whose keypoint-based action head predicts
+body-keypoint poses and wrist/finger-joint targets. Previ-
+ous chunk injection conditions training on previous action
+chunks. Blended-target supervision supports corrective up-
+dates, while the temporal loss promotes continuity across
+action chunks. The shared tracker executes these targets
+with live-state feedback, coupling visual replanning with
+whole-body control for multi-stage loco-manipulation in-
+volving articulated-object and foot manipulation.
+Using HuScale, we collect 12,000 demonstrations
+across six tasks (2,000 per task) and evaluate them
+across three VLA backbones. Compatible trajectories are
+also reused with SONIC. With visual augmentation, Key-
+pointVLA achieves zero-shot transfer to a physical Unitree
+G1 without real-world demonstrations or fine-tuning. Our
+contributions are threefold:
+• Task-level scalable and dynamically feasible data gen-
+eration. HuScale enables task-level data scaling by com-
+posing reusable atomic skills into tasks and instantiating
+them across randomized scenes. Closed-loop execution
+of spatial references in simulation and on hardware pro-
+duces synchronized vision–language–whole-body-action
+demonstrations.
+• KeypointVLA with a keypoint-based action head.
+KeypointVLA predicts explicit body-keypoint targets
+across VLA backbones.
+Previous chunk injection,
+blended-target supervision, and a temporal loss support
+error correction and continuity. The shared tracker fol-
+lows the predicted targets for closed-loop control.
+• Systematic evaluation of data utility and transfer. We
+evaluate generation efficiency, data utility across multiple
+VLA backbones, demonstration reuse through alternative
+whole-body execution interfaces, and zero-shot sim-to-
+real transfer of KeypointVLA.
+2. Related Works
+Humanoid data collection and generation.
+Human-
+Plus
+[8]
+uses
+camera-based
+shadowing,
+while
+Om-
+niH2O [10] and TWIST2 [41] support VR teleoperation.
+For generation, DemoHLM [7] adapts one demonstration
+through object-relative transformations, and Humanoid-
+MimicGen [19] combines demonstration adaptation with
+whole-body planning. Zero-HLM [38] combines scene re-
+construction with demonstration-anchored motion synthe-
+sis. GRAIL [37] uses generated interaction videos and task-
+family-specific tracking adaptors. VLK [34] combines mo-
+2
+
+
+Table 1. Comparison with recent humanoid data-generation and loco-manipulation methods. ✓: reported support; ✗: no reported
+support.
+Data generation
+Policy and execution
+Interaction capability
+Method
+No human
+interaction
+demos
+Task
+Composition
+Automated
+real-robot
+collection
+Body
+ref./latent
+Shared
+executor
+Articulated-
+object
+manipulation
+Foot
+manipulation
+DemoHLM [7]
+✗
+✗
+✗
+✗
+✓
+✓
+✗
+HumanoidMimicGen [19]
+✗
+✗
+✗
+✗
+✓
+✓
+✗
+LEGS [16]
+✓
+✓
+✗
+✗
+✓
+✗
+✗
+GRAIL [37]
+✓
+✓
+✗
+✓
+✗
+✗
+✗
+VLK [34]
+✗
+✓
+✗
+✓
+✓
+✗
+✗
+FetchMan [29]
+✓
+✗
+✗
+✗
+✓
+✗
+✗
+Zero-HLM [38]
+✗
+✗
+✓
+✓
+✓
+✓
+✓
+HuScale (ours)
+✓
+✓
+✓
+✓
+✓
+✓
+✓
+tion priors with an interaction generator trained on retar-
+geted demonstrations. LEGS [16] composes motion prim-
+itives and renders observations with Gaussian splatting.
+FetchMan [29] uses scripted control with privileged state,
+while SIMPLE [36] combines arm planning with scripted
+locomotion. On the rendering side, neural scene representa-
+tions support novel-view synthesis [6], and Gaussian SLAM
+methods such as MG-SLAM [22] reconstruct indoor scenes
+from RGB-D observations.
+Table 1 compares data generation, policy and execu-
+tion, and interaction capabilities. HuScale composes atomic
+skills calibrated by humans or GPT6 Astra without requir-
+ing human interaction demonstrations.
+Once calibrated,
+these reusable atomic skills support scene-conditioned col-
+lection without continuous human motion input. It com-
+bines articulated-object and foot manipulation with a shared
+whole-body tracker for simulation and automated real-robot
+collection.
+High-level VLA training.
+GR00T N1 [26] jointly trains
+vision–language and action modules on real-robot, human-
+video, and synthetic data.
+ψ0 [35] separates egocentric-
+video pretraining from humanoid action-expert training.
+OpenHLM [13] adapts a manipulation-pretrained VLA to
+whole-body joint commands and co-trains on stationary in-
+teraction data. Workhorse [12] learns five-link pose plans
+from human demonstrations with augmentations address-
+ing planner–tracker mismatch. KeypointVLA pairs frozen
+vision–language backbones with a common action-head ar-
+chitecture for six-keypoint trajectories (Sec. 3.2). Training
+combines blended-target supervision in physical units with
+previous chunk injection inspired by self-forcing [14].
+Low-level whole-body tracker training.
+OmniH2O [10]
+distills a privileged reinforcement-learning teacher into a
+deployable tracker conditioned on sparse motion goals and
+proprioceptive history. SONIC [24] learns a shared motion-
+token space through PPO [31] with reconstruction and
+alignment objectives. SuperMimic [18] fits differentiable
+dynamics to simulator transitions and improves tracking
+by backpropagating returns through short imagined roll-
+outs. HuScale follows this model-based approach, freez-
+ing the shared tracker across demonstration collection, Key-
+pointVLA training, and execution with a shared spatial in-
+terface.
+3. Method
+We first describe how atomic skill calibration, task com-
+position, and scene-conditioned execution produce demon-
+strations (Fig. 2(a)).
+We then introduce KeypointVLA
+learning and closed-loop execution (Fig. 2(b,c)), followed
+by demonstration reuse, visual augmentation, and real-
+robot deployment.
+3.1. Task-Level Data Generation
+Atomic skills and interactive calibration.
+An atomic
+skill is a reusable object-centric interaction, such as open-
+ing a drawer. It specifies participating entities, approach
+stances, ordered interaction phases, and success criteria.
+Each phase stores object-relative body-keypoint targets,
+timing, and hand commands. A task T = (ℓ, [σ1, . . . , σM])
+combines an instruction ℓwith M atomic skills. In step 1 of
+Fig. 2(a), humans or GPT6 Astra calibrate custom atomic
+skills through the same Viser calibrator. Humans edit tar-
+gets and phases interactively; GPT6 Astra uses tool calls
+to perform the same operations. Physics previews combine
+online whole-body IK with the shared tracker, letting robot
+motion and object responses guide refinement.
+Task instantiation and reference synthesis.
+Step 2 of
+Fig. 2(a) composes compatible atomic skills into different
+tasks and reuses them across randomized scene layouts.
+Their object-relative targets move with the associated ob-
+jects. We sample robot, object, and fixture poses within
+scene-feasible ranges, keeping each task’s semantics and
+3
+
+
+(a) Scalable Task-Level Data Generation
+1 Custom skill calibration
+Human
+or
+GPT6 Astra
+Viser calibrator
+Define phases
+Timing + hand commands
+Pregrasp
+Grasp
+Lift
+Edit object-relative targets
+Physics preview
+Refine
+Custom atomic skills
+Grasp · Press · Open
+2 Compose & reuse
+Compose skills
+Grasp
+Carry
+Place
+Grasp
+Open
+Place
+Randomize scenes
+New task layouts
+3 Synthesize & collect
+Scene-conditioned references
+A* / SONIC navigation
+Online whole-body IK
+Grasp
+Navigate
+Place
+Shared tracker
+Physics execution
+Verified demonstrations
+(b) KeypointVLA
+RGB history
++ instruction
+Frozen VLM
+ψ₀ / π₀.₅ / GR00T
+Action head
+Spatial–temporal decoder
+Action
+expert
+Spatial
+attention
+Temporal
+attention
+Flow
+heads ×3
+RTC action
+chunk
+Blended-target supervision
+Fixed prefix
+Blend
+GT
+Pn Previous
+Bn Blend
+Gn GT
+0
+14
+29
+44
+No loss
+Supervised suffix
+Primary loss
+Match the blended target
+Prediction
+Target
+Error
+(c) Real-Robot Execution
+6 body keypoints
+Head
+Hands ×2
+Pelvis
+Feet ×2
+World-time
+buffer
+Shared
+tracker
+Zero-shot deployment
+Figure 2. HuScale framework. (a) Calibrate atomic skills, compose randomized tasks, and collect demonstrations. (b) KeypointVLA
+with blended-target supervision: previous targets Pn and ground truth (GT) Gn form Bn; primary loss matches the predicted suffix to this
+target. (c) Six-keypoint execution through the shared tracker.
+physical parameters fixed. The compiler checks skill pre-
+conditions and propagates interaction effects, then maps
+calibrated object-relative targets into world coordinates:
+WKref
+i,t = WTo,t
+oKref
+i,t ,
+T, K ∈SE(3).
+(1)
+The two reference-generation branches in step 3 of
+Fig. 2(a) handle navigation and manipulation. A* routes
+are converted into locomotion references by a pretrained
+SONIC [24] prior. Online whole-body IK solves manip-
+ulation references from interpolated keypoint targets and
+the current measured robot pose, subject to joint and root
+bounds. Targets are interpolated at 50 Hz using quintic po-
+sition profiles and quaternion SLERP. Both branches share a
+timeline with phase-aligned hand commands. Regenerating
+interactions from the achieved state yields varied trajecto-
+ries without per-demonstration manual editing.
+Closed-loop execution and synchronized demonstra-
+tions.
+The physics-execution block in Fig. 2(a) tracks
+these references and feeds live state back to reference gener-
+ation. In simulation, keypoint errors trigger IK replanning
+at selected phase boundaries. We retain complete rollouts
+satisfying final outcomes and persistent conditions from
+preceding interactions.
+At each sampled time tn, we pair the egocentric obser-
+vation Itn and instruction ℓwith action chunk An. Labels
+are commanded keypoint and wrist/finger targets; achieved
+states and low-level control traces are auxiliary records.
+3.2. KeypointVLA with Whole-Body Tracking
+Figure 2(b) shows action prediction and its training super-
+vision; Fig. 2(c) shows execution through the shared six-
+keypoint interface.
+Whole-body
+spatial
+representation.
+Each
+action
+chunk [5, 42] An ∈R45×62 contains 45 targets at 20 ms
+intervals. The six-keypoint interface in Fig. 2(c) comprises
+the pelvis, head, both hands, and both feet. Each target con-
+tains their positions pk ∈R3 and unit xyzw quaternions
+4
+
+
+ρk ∈S3, plus six wrist and fourteen finger angles:
+an,j =
+
+(pk
+n,j, ρk
+n,j)6
+k=1, wn,j, fn,j
+
+∈R62.
+(2)
+Each action chunk uses a camera XY/yaw frame fixed at
+prediction time, with the camera’s ground projection as ori-
+gin and its horizontal viewing direction as yaw.
+History-conditioned
+action
+prediction.
+Every
+0.3 s,
+KeypointVLA predicts bAn ∼πθ(· | On, ℓ, Sn, Pn). Here,
+On is image history, Sn ∈R10×62 is measured-state his-
+tory, and Pn contains the previous chunk’s last 30 time-
+aligned targets. Its first 15 valid targets form a fixed pre-
+fix for real-time chunking (RTC) [2, 3]. Previous keypoint
+poses are transported into the current camera frame; wrist
+and finger angles remain unchanged.
+Spatial–temporal action decoder.
+Each frozen VLM
+feeds a common GR00T action-expert architecture [26,
+27] with learned context adapters and spatial condition-
+ing; action-head weights are trained separately for each
+backbone. The spatial–temporal decoder in Fig. 2(b) ex-
+pands action-expert features into six tokens per time step,
+applying spatial attention across keypoints and tempo-
+ral attention along each trajectory.
+Three flow-matching
+heads [21] predict flow velocities for positions, orientations,
+and wrist/finger angles.
+Blended-target supervision.
+Training with ground-truth
+(GT) previous chunks provides no exposure to model er-
+rors [4, 30]. Previous chunk injection adds Pn predicted by
+the training model from preceding samples, teaching cor-
+rection toward GT. However, direct GT supervision risks
+an abrupt transition from the fixed RTC prefix to Gn.
+We therefore use a detached blended target trajectory Bn
+(Fig. 2(b)). For position and joint channels,
+Bn,j = wjPn,j + (1 −wj)Gn,j,
+(3)
+Orientations use SO(3) interpolation with the same
+weights. When the previous chunks are model-generated,
+valid targets in the first 15 steps are fixed to previous
+chunks, without direct loss. The next 15 blend toward GT
+with wj decreasing to zero, just as shown in Fig. 2(b); the
+final 15 use GT. For GT previous chunks, the suffix uses GT
+directly.
+The primary loss compares predicted suffix targets
+with the blended target Bn.
+It combines position,
+relative-displacement, orientation, wrist/finger-angle, and
+rotational-flow errors.
+The temporal loss supervises motion derivatives against
+the same blended target:
+Ltemporal =
+X
+g∈{p,R}
+2
+X
+d=1
+λg,dLg,d + λselfRacc,
+(4)
+where Lg,d matches first- or second-order position/rotation
+derivatives to the blended target on valid stencils. Racc reg-
+ularizes position and wrist accelerations. Fixed prefix tar-
+gets receive no direct loss but supply detached boundary
+conditions for suffix derivatives.
+The total training objective is
+L = Lprimary + αLtemporal,
+(5)
+where adaptive α limits the temporal term’s contribution to
+the total loss.
+Learning the shared whole-body tracker.
+We train
+the
+tracker
+independently
+of
+KeypointVLA
+using
+a
+SuperMimic-style objective [18] and freeze it for demon-
+stration collection and deployment. The tracker follows the
+predicted body-keypoint targets in closed loop, while wrist
+and finger targets use synchronized PD control.
+3.3. Data Reuse and Real-World Extension
+SONIC-compatible reuse.
+Following GRAIL [37], we
+optionally train task-specific RL motion adaptors to re-
+execute collected references with native SONIC [24]. Only
+successful re-executions are retained for this alternative in-
+terface, evaluated in Sec. 4.5.
+Replay-based visual augmentation.
+We rerender veri-
+fied demonstrations under varied visual conditions [32] and
+pair the resulting images with the original task instructions
+and action labels at matching control steps. This expands
+visual coverage without adding demonstrations.
+Real-robot collection.
+On physical robots, we use the
+same calibrated atomic skills and reference generation pro-
+cedure.
+We record observations and commanded targets
+synchronously and retain successful rollouts.
+Between
+phases, the robot waits for the online IK solution, while the
+simulation clock pauses during each solve.
+4. Experiments
+We evaluate task customization and collection efficiency,
+six-task KeypointVLA performance, previous chunk injec-
+tion and closed-loop execution, comparison with SONIC,
+and real-world collection and deployment.
+4.1. Experimental Setup
+Robot and task suite.
+We use a Unitree G1 in Mu-
+JoCo [33] for six tasks: Pick-and-Lift (T1), Pick-and-Place
+(T2), Pedal Disposal (T3), Bedside Cabinet (T4), Drawer
+Storage (T5), and Two-Object Transport (T6). Collection
+and KeypointVLA use a shared whole-body tracker, frozen
+during both stages.
+5
+
+
+Scene randomization.
+Scene layouts combine shared
+robot–scene transforms with local pose perturbations. Ob-
+jects are sampled within feasible regions on supporting sur-
+faces; materials, backgrounds, and lighting are varied. Only
+layouts satisfying support, clearance, room-boundary, and
+initial-visibility constraints are executed. Detailed random-
+ization and implementation settings are provided in the sup-
+plementary material.
+Data and training.
+The six-task corpus contains 12,000
+accepted demonstrations, 2,000 per task. Each backbone
+(ψ0, π0.5 [1], and GR00T) is trained jointly on all six tasks
+using frozen VLM weights and separately trained action-
+head weights. Visual re-renders do not add demonstrations.
+Evaluation protocol.
+The six-task benchmark uses 30
+held-out scenes per task (25 within training ranges, five be-
+yond), with three robot starts each (90 trials). Placement re-
+quires at least 80% object volume inside the target; drawer
+closure allows at most 25% remaining opening.
+4.2. Task Expansion and Collection Efficiency
+Task customization and atomic skill reuse.
+Table 2 sep-
+arates calibration from post-calibration collection.
+HuS-
+cale’s recorded session averages 7.3 minutes per atomic
+skill. With calibration costs comparable to other methods,
+HuScale supports full task customization with the short-
+est 50-demo collection time among the compared pipelines,
+even up to a 74× speedup over end-to-end GPT6 Astra.
+Once calibrated, these skills can generate diverse demon-
+strations of the same task across randomized scenes without
+further manual adjustment. What’s more, seven calibrated
+atomic skills can be composed into tens of tasks, of which
+T1–T6 are six representative examples.
+GPT6 Astra batch calibration.
+GPT6 Astra calibrated
+41 distinct atomic skills across 37 assets, counting unique
+object–interaction pairs with at least one accepted physi-
+cal preview. The recorded interval from the first physical-
+preview launch to the saved batch report lasted 1.87 h. Fig-
+ure 3 illustrates how GPT6 Astra calibration extends the
+reusable atomic skill library across diverse assets.
+Data generation throughput.
+On an NVIDIA RTX 4090
+(48 GB), HuScale reaches 683 trajectories and 8.62 mo-
+tion hours per wall-clock hour.
+Figure 4 compares
+these rates with published automated loco-manipulation
+pipelines. Both rates support the scalability.
+4.3. KeypointVLA Across Six Tasks
+Backbone performance.
+Figure 5 shows successful loco-
+manipulation across six tasks with each of the three pre-
+trained VLM backbones. GR00T performs best on most
+(a) Moka grasp
+(b) Flashlight grasp
+(c) Bimanual box carry
+(d) Toycar placement
+Figure 3. GPT6 Astra calibration examples. Isaac Sim renders
+across assets and scenes.
+Table 2. Calibration and 50-demo collection time (min). −: un-
+available; /: no calibration step.
+Method / setup
+Calibration
+time
+50-demo
+time
+LEGS [16]
+< 15
+30
+SIMPLE (MP) [36]
+6.6
+125
+Zero-HLM [38]
+-
+47.6
+HuScale (interactive)
+7.3
+4.4
+HuScale (reuse)
+0
+4.4
+GPT6 Astra (end-to-end)
+/
+324.9
+0
+200
+400
+600
+800
+HuScale
+683
+LEGS
+100
+SIMPLE (MP)
+24.0
+Zero-HLM
+7.9
+0
+2
+4
+6
+8
+10
+8.62
+1.12
+1.00
+0.04
+Demonstrations / hour
+Motion hours / hour
+Figure 4. Data generation throughput per GPU. Purple: trajec-
+tories/hour; teal: motion hours/hour.
+tasks, while π0.5 leads on Drawer Storage (T5). Together,
+these results demonstrate the utility of HuScale’s generated
+demonstrations and the effectiveness of KeypointVLA’s
+spatial action design across different backbone families and
+interaction types.
+4.4. Previous Chunk Injection
+Recorded-observation protocol.
+We compare two his-
+torical GR00T checkpoints trained without and with previ-
+ous chunk injection. The former uses GT previous chunks
+6
+
+
+during training.
+For each checkpoint, we fix recorded
+RGB/state observations and supply either GT previous
+chunks or causal model predictions.
+Figure 6 reports
+cumulative end-effector position RMSE over 50 training
+episodes. Although the GT-only checkpoint achieves lower
+one-step error with ground-truth previous chunks, its er-
+rors accumulate during autoregressive rollout. With previ-
+ous chunk injection, the checkpoint has slightly higher one-
+step error but suppresses this accumulation, yielding sub-
+stantially more stable long-horizon predictions.
+Physical execution.
+Both checkpoints execute in simula-
+tion once for 90 s in 50 scenes from collection data, simulat-
+ing asynchronous autoregressive inference under real-world
+deployment conditions.
+With previous chunk injection,
+end effector errors, measured as palm-to-bottle surface dis-
+tances, cluster closer to the collection reference (Fig. 7), in-
+dicating more reliable interaction localization during phys-
+ical execution.
+T1
+Pick-and-Lift
+T2
+Pick-and-Place
+T3
+Pedal Disposal
+0
+50
+100
+93.3
+90.0
+65.6
+83.3
+81.1
+38.9
+72.2
+81.1
+62.2
+T4
+Bedside Cabinet
+T5
+Drawer Storage
+T6
+Two-Object
+Transport
+0
+50
+100
+53.3
+46.7
+70.0
+11.1
+64.4
+54.4
+12.2
+34.4
+21.1
+Task success (%)
+GR00T
+π0.5
+ψ0
+Figure 5. KeypointVLA success across six tasks.
+0
+10
+20
+30
+Recorded time (s)
+0.0
+2.5
+5.0
+7.5
+10.0
+Cumulative RMSE (cm)
+GT-only
+model previous
+GT-only
+GT previous
+Previous chunk injection
+model previous
+Previous chunk injection
+GT previous
+Figure 6. Autoregressive prediction error. Solid/dashed: causal
+model/GT previous chunks. Shading: pointwise 95% episode-
+bootstrap intervals.
+GT-only
+Previous chunk
+injection
+Collection
+0
+2
+4
+6
+8
+10
+30
+100
+300
+log scale above 10 cm
+10 cases >250 cm
+End effector error (cm)
+Mean 7.64 cm†
+Mean 2.75 cm
+Mean 1.36 cm
+Figure 7. End effector error distributions. Width: episode fre-
+quency. Errors above 250 cm are pooled; the axis is logarithmic
+above 10 cm. †GT-only mean excludes ten pooled outliers.
+4.5. KeypointVLA Execution Comparison
+Comparison with SONIC-based execution.
+Following
+GRAIL [37], we train RL adaptors with task-specific re-
+wards to obtain SONIC-compatible [24] re-executions of
+HuScale references. We adapt its released pick-and-place
+reward implementation and restrict the comparison to T1,
+T2, and T6, which are compatible with this setup.
+We
+convert 200 demonstrations per task and train both policies
+with this budget, evaluating them on the same 90 trials per
+task under aligned randomization. We also regenerate 200
+demonstrations per task under lower randomization to train
+a separate native GR00T+SONIC model, evaluated under
+the narrower setting.
+Closed-loop task success.
+Figure 8 shows that Key-
+pointVLA outperforms GR00T+SONIC on all three tasks
+under aligned randomization, achieving 78.1% versus
+24.8% overall success.
+Reducing training and evalua-
+T1
+T2
+T6
+Mean
+0
+50
+100
+Task success (%)
+31.1
+31.1
+12.2
+24.8
+56.7
+61.1
+33.3
+50.4
+91.1
+95.6
+47.8
+78.1
+GR00T+SONIC (aligned randomization)
+GR00T+SONIC (low randomization)
+KeypointVLA (ours)
+Figure 8.
+KeypointVLA versus GR00T+SONIC. Error bars
+show 95% Wilson intervals.
+7
+
+
+Approach
+Grasp
+Carry
+Press pedal
+Release
+Retract foot
+Approach
+Grasp
+Carry
+Open drawer
+Place
+Close drawer
+Approach
+Grasp
+Lift
+Carry
+Position
+Release
+(a) R3 Pedal Disposal: physical collection
+(b) R2 Bedside Cabinet: physical collection
+(c) R1 Green-Box Placement: closed-loop KeypointVLA
+Figure 9. Real-world collection (a,b) and zero-shot KeypointVLA deployment (c).
+tion randomization improves GR00T+SONIC to 50.4%,
+confirming that it can learn effective policies in sim-
+pler settings; KeypointVLA remains ahead despite the
+broader scene distribution. The advantage also extends to
+multi-stage Two-Object Transport (T6), supporting Key-
+pointVLA’s ability to sustain closed-loop task completion
+across varied scenes and composed interactions.
+4.6. Real-World Collection and Policy Execution
+A replacement G1 head carries a ZED 2i stereo camera
+for a wider field of view, supplying left and right RGB
+images without depth maps to the policy. We distinguish
+collector-driven demonstrations from learned policy execu-
+tion on Green-Box Placement (R1), Bedside Cabinet (R2),
+and Pedal Disposal (R3).
+Physical demonstration collection.
+The collector uses
+calibrated atomic skills and object poses with online IK and
+the shared tracker. We use success rate and mean execu-
+tion time as collection metrics (Table 3). Figure 9(a,b) illus-
+trates R3 and R2 collection, including approach and multi-
+stage interactions, supporting real-robot collection through
+the shared spatial interface.
+Zero-shot deployment from synthetic demonstrations.
+We train GR00T-based KeypointVLA with 2,000 synthetic
+demonstrations per task and material/lighting augmenta-
+tion, without real-robot demonstrations or real-data fine-
+tuning. The deployment protocol uses the same tasks and
+metrics (Table 3). Figure 9(c) shows qualitative closed-loop
+execution on R1. These results support transferring syn-
+thetic demonstrations to physical closed-loop execution.
+Table 3. Real-World Collection and Zero-Shot Deployment.
+Task
+Collection
+Zero-shot deployment
+Success
+Time (s)
+Success
+Time (s)
+R1: Box
+9/10
+58
+8/10
+39
+R2: Cabinet
+7/10
+109
+7/10
+58
+R3: Bin
+5/10
+71
+4/10
+47
+Failure analysis.
+In real-world VLA rollouts, visual er-
+rors can accumulate over long-horizon tasks and lead to in-
+accurate distance estimates. During sustained crouching or
+single-leg stance, joint actuator overheating can cause low-
+level tracking oscillations and compromise balance. Both
+can lead to task failure.
+5. Conclusion
+We presented HuScale, a pipeline for scalable task-level
+data generation and humanoid loco-manipulation. By com-
+8
+
+
+posing reusable atomic skills calibrated by humans or GPT6
+Astra, HuScale generates physically feasible demonstra-
+tions without per-trajectory editing. KeypointVLA learns
+six-keypoint trajectories with previous chunk injection and
+blended-target supervision, using the shared whole-body
+tracker for closed-loop execution. Experiments across six
+tasks and three VLA backbones support the utility of the
+generated data, while G1 demonstrations illustrate real-
+robot collection and zero-shot deployment.
+Future work
+will extend the data generation pipeline to support more di-
+verse and complex tasks, such as dexterous in-hand manip-
+ulation.
+LLM Usage Statement
+GPT6 Astra was used to calibrate atomic skills (Sec. 4.2),
+including proposing and refining interaction targets using
+physics-based preview feedback. OpenAI Codex assisted
+with manuscript drafting and revision, literature searches
+and reference checks, implementation and debugging of re-
+search and evaluation code, analysis of experiment logs, and
+preparation of figures and tables. The authors remain re-
+sponsible for the research design, validation, interpretation,
+and all submitted content.
+References
+[1] Kevin Black, Noah Brown, James Darpinian, Karan Dha-
+balia, Danny Driess, Adnan Esmail, Michael Robert Equi,
+Chelsea Finn, Niccolo Fusai, Manuel Y. Galliker, Dibya
+Ghosh, Lachy Groom, Karol Hausman, Brian Ichter, Szy-
+mon Jakubczak, Tim Jones, Liyiming Ke, Devin LeBlanc,
+Sergey Levine, Adrian Li-Bell, Mohith Mothukuri, Suraj
+Nair, Karl Pertsch, Allen Z. Ren, Lucy Xiaoyang Shi, Laura
+Smith, Jost Tobias Springenberg, Kyle Stachowicz, James
+Tanner, Quan Vuong, Homer Walke, Anna Walling, Haohuan
+Wang, Lili Yu, and Ury Zhilinsky. π0.5: a vision-language-
+action model with open-world generalization. In Proceed-
+ings of The 9th Conference on Robot Learning, pages 17–40.
+PMLR, 2025.
+[2] Kevin Black, Manuel Galliker, and Sergey Levine.
+Real-
+Time Execution of Action Chunking Flow Policies. In Ad-
+vances in Neural Information Processing Systems, pages
+33383–33407. Curran Associates, Inc., 2025.
+[3] Kevin Black, Allen Z. Ren, Michael Equi, and Sergey
+Levine.
+Training-Time Action Conditioning for Efficient
+Real-Time Chunking, 2025.
+[4] Boyuan Chen, Diego Mart´ı Mons´o, Yilun Du, Max Sim-
+chowitz, Russ Tedrake, and Vincent Sitzmann.
+Diffusion
+Forcing: Next-token Prediction Meets Full-Sequence Diffu-
+sion. In Advances in Neural Information Processing Systems,
+pages 24081–24125. Curran Associates, Inc., 2024.
+[5] Cheng Chi, Siyuan Feng, Yilun Du, Zhenjia Xu, Eric
+Cousineau, Benjamin Burchfiel, and Shuran Song. Diffusion
+Policy: Visuomotor Policy Learning via Action Diffusion. In
+Robotics: Science and Systems XIX, 2023.
+[6] Tianchen Deng, Yue Pan, Shenghai Yuan, Dong Li, Chen
+Wang, Mingrui Li, Long Chen, Lihua Xie, Danwei Wang,
+Jingchuan Wang, Javier Civera, Hesheng Wang, and Wei-
+dong Chen. What is the best 3D scene representation for
+robotics?
+from geometric to foundation models.
+arXiv
+preprint arXiv:2512.03422, 2025.
+[7] Yuhui Fu, Feiyang Xie, Chaoyi Xu, Jing Xiong, Haoqi Yuan,
+and Zongqing Lu. Demohlm: From one demonstration to
+generalizable humanoid loco-manipulation, 2025.
+[8] Zipeng Fu, Qingqing Zhao, Qi Wu, Gordon Wetzstein, and
+Chelsea Finn. HumanPlus: Humanoid shadowing and imita-
+tion from humans, 2024.
+[9] Caelan Reed Garrett, Ajay Mandlekar, Bowen Wen, and Di-
+eter Fox. SkillMimicGen: Automated Demonstration Gen-
+eration for Efficient Skill Learning and Deployment. In Pro-
+ceedings of The 8th Conference on Robot Learning, pages
+2750–2790. PMLR, 2025.
+[10] Tairan He, Zhengyi Luo, Xialin He, Wenli Xiao, Chong
+Zhang, Weinan Zhang, Kris Kitani, Changliu Liu, and
+Guanya Shi. OmniH2O: Universal and dexterous human-
+to-humanoid whole-body teleoperation and learning, 2024.
+[11] Tairan He, Wenli Xiao, Toru Lin, Zhengyi Luo, Zhenjia Xu,
+Zhenyu Jiang, Jan Kautz, Changliu Liu, Guanya Shi, Xiao-
+long Wang, Linxi Jim Fan, and Yuke Zhu. HOVER: Ver-
+satile Neural Whole-Body Controller for Humanoid Robots.
+In 2025 IEEE International Conference on Robotics and Au-
+tomation (ICRA), pages 9989–9996, 2025.
+[12] Songbo Hu, Qiayuan Liao, Yufeng Chi, Kevin Zakka,
+Yakun Sophia Shao, Pieter Abbeel, and Koushil Sreenath.
+Workhorse: Learning robust whole-body humanoid loco-
+manipulation from human data, 2026.
+[13] Yingdong Hu, Haodong Zhu, Boyuan Zheng, Yihang Hu,
+Tong Zhang, Zunhao Chen, Junming Zhao, Ruiqian Nai, and
+Yang Gao. Openhlm: An empirical recipe for whole-body
+humanoid loco-manipulation. In 10th Annual Conference on
+Robot Learning (CoRL 2026), 2026. Spotlight.
+[14] Xun Huang, Zhengqi Li, Guande He, Mingyuan Zhou,
+and Eli Shechtman.
+Self forcing:
+Bridging the train-
+test gap in autoregressive video diffusion.
+arXiv preprint
+arXiv:2506.08009, 2025.
+[15] Zhenyu Jiang, Yuqi Xie, Kevin Lin, Zhenjia Xu, Weikang
+Wan, Ajay Mandlekar, Linxi Fan, and Yuke Zhu. DexMim-
+icGen: Automated Data Generation for Bimanual Dexterous
+Manipulation via Imitation Learning. In 2025 IEEE Inter-
+national Conference on Robotics and Automation (ICRA),
+2025.
+[16] Hojune Kim, Timothy Chen, Jiankai Sun, Lars W. Os-
+terberg, Qianzhong Chen, Ke Wang, and Mac Schwager.
+LEGS: Fine-tuning teleop-free VLAs for humanoid loco-
+manipulation in an embodied gaussian splatting world, 2026.
+[17] Moo Jin Kim, Karl Pertsch, Siddharth Karamcheti, Ted Xiao,
+Ashwin Balakrishna, Suraj Nair, Rafael Rafailov, Ethan P
+Foster, Pannag R Sanketi, Quan Vuong, Thomas Kollar,
+Benjamin Burchfiel, Russ Tedrake, Dorsa Sadigh, Sergey
+Levine, Percy Liang, and Chelsea Finn.
+OpenVLA: An
+Open-Source Vision-Language-Action Model. In Proceed-
+ings of The 8th Conference on Robot Learning, pages 2679–
+2713. PMLR, 2025.
+[18] Qiayuan Liao, Yiyang Shao, Junfeng Long, Kevin Za-
+kka,
+Roberto Horowitz,
+Pieter Abbeel,
+and Koushil
+9
+
+
+Sreenath. SuperMimic: Scaling humanoid whole-body con-
+trol with one differentiable world model.
+arXiv preprint
+arXiv:2610.28480, 2026.
+[19] Kevin Lin, Ajay Mandlekar, Caelan Reed Garrett, Nikita
+Chernyadev, Yu Fang, Runyu Ding, Yuqi Xie, Justin Tran,
+Linxi Fan, and Yuke Zhu. HumanoidMimicGen: Data gener-
+ation for loco-manipulation via whole-body planning, 2026.
+[20] Zeyu Ling, Xinyao Yu, Renye Yan, Jikang Cheng, Zhanke
+Wang, Qing Shuai, and Changqing Zou. Gentrack: Physical
+alignment for robot-native motion generation and zero-shot
+humanoid tracking. arXiv preprint arXiv:2608.01410, 2026.
+[21] Yaron Lipman, Ricky T. Q. Chen, Heli Ben-Hamu, Maxi-
+milian Nickel, and Matt Le. Flow matching for generative
+modeling. In International Conference on Learning Repre-
+sentations (ICLR), 2023.
+[22] Shuhong Liu, Tianchen Deng, Heng Zhou, Liuzhuozheng Li,
+Hongyu Wang, Danwei Wang, and Mingrui Li. MG-SLAM:
+Structure Gaussian splatting SLAM with Manhattan world
+hypothesis. IEEE Transactions on Automation Science and
+Engineering, 22:17034–17049, 2025.
+[23] Zhengyi Luo, Jinkun Cao, Alexander Winkler, Kris Kitani,
+and Weipeng Xu.
+Perpetual Humanoid Control for Real-
+time Simulated Avatars. In Proceedings of the IEEE/CVF
+International Conference on Computer Vision (ICCV), pages
+10895–10904, 2023.
+[24] Zhengyi Luo, Ye Yuan, Tingwu Wang, Chenran Li, Fernando
+Casta˜neda, Sirui Chen, Zi-Ang Cao, Jiefeng Li, David Mi-
+nor, Qingwei Ben, Jinhyung Park, David Sami, Zi Wang,
+Xingye Da, Runyu Ding, Cyrus Hogg, Lina Song, Edy Lim,
+Eugene Jeong, Tairan He, Haoru Xue, Wenli Xiao, Simon
+Yuen, Jan Kautz, Yan Chang, Umar Iqbal, Linxi Jim Fan, and
+Yuke Zhu. SONIC: Supersizing motion tracking for natural
+humanoid whole-body control. Science Robotics, 11(117):
+eaed4592, 2026.
+[25] Ajay Mandlekar, Soroush Nasiriany, Bowen Wen, Iretiayo
+Akinola, Yashraj Narang, Linxi Fan, Yuke Zhu, and Dieter
+Fox. MimicGen: A Data Generation System for Scalable
+Robot Learning using Human Demonstrations. In Proceed-
+ings of The 7th Conference on Robot Learning, pages 1820–
+1864. PMLR, 2023.
+[26] NVIDIA, Johan Bjorck, Fernando Casta˜neda, Nikita Cherni-
+adev, Xingye Da, Runyu Ding, Linxi Jim Fan, Yu Fang, Di-
+eter Fox, Fengyuan Hu, Spencer Huang, Joel Jang, Zhenyu
+Jiang, Jan Kautz, Kaushil Kundalia, Lawrence Lao, Zhiqi
+Li, Zongyu Lin, Kevin Lin, Guilin Liu, Edith Llontop, Loic
+Magne, Ajay Mandlekar, Avnish Narayan, Soroush Nasiri-
+any, Scott Reed, You Liang Tan, Guanzhi Wang, Zu Wang,
+Jing Wang, Qi Wang, Jiannan Xiang, Yuqi Xie, Yinzhen Xu,
+Zhenjia Xu, Seonghyeon Ye, Zhiding Yu, Ao Zhang, Hao
+Zhang, Yizhou Zhao, Ruijie Zheng, and Yuke Zhu. Gr00t n1:
+An open foundation model for generalist humanoid robots,
+2025.
+[27] William Peebles and Saining Xie. Scalable Diffusion Mod-
+els with Transformers. In Proceedings of the IEEE/CVF In-
+ternational Conference on Computer Vision (ICCV), pages
+4195–4205, 2023.
+[28] Xue Bin Peng, Ze Ma, Pieter Abbeel, Sergey Levine, and
+Angjoo Kanazawa. Amp: Adversarial motion priors for styl-
+ized physics-based character control. ACM Transactions on
+Graphics, 40(4):1–20, 2021.
+[29] Omar Rayyan, Zhi Li, Max Argus, Yuxin Jiang, Chang Yu,
+Chenfanfu Jiang, and Yuchen Cui.
+FetchMan: Learning
+visual humanoid loco-manipulation policies from simulated
+experiences, 2026.
+[30] Stephane Ross, Geoffrey Gordon, and Drew Bagnell. A Re-
+duction of Imitation Learning and Structured Prediction to
+No-Regret Online Learning.
+In Proceedings of the Four-
+teenth International Conference on Artificial Intelligence
+and Statistics, pages 627–635. PMLR, 2011.
+[31] John Schulman, Filip Wolski, Prafulla Dhariwal, Alec Rad-
+ford, and Oleg Klimov. Proximal policy optimization algo-
+rithms. arXiv preprint arXiv:1707.06347, 2017.
+[32] Josh Tobin, Rachel Fong, Alex Ray, Jonas Schneider, Woj-
+ciech Zaremba, and Pieter Abbeel. Domain randomization
+for transferring deep neural networks from simulation to the
+real world. In 2017 IEEE/RSJ International Conference on
+Intelligent Robots and Systems (IROS), pages 23–30, 2017.
+[33] Emanuel Todorov, Tom Erez, and Yuval Tassa. MuJoCo: A
+physics engine for model-based control. In IEEE/RSJ In-
+ternational Conference on Intelligent Robots and Systems
+(IROS), pages 5026–5033. IEEE, 2012.
+[34] Yen-Jen Wang, Jiaman Li, Sirui Chen, Takara E. Truong, Pei
+Xu, Pieter Abbeel, Rocky Duan, Koushil Sreenath, Angjoo
+Kanazawa, Carmelo Sferrazza, Guanya Shi, and C. Karen
+Liu. VLK: Learning humanoid loco-manipulation from syn-
+thetic interactions in reconstructed scenes, 2026.
+[35] Songlin Wei, Hongyi Jing, Boqian Li, Zhenyu Zhao, Jia-
+geng Mao, Zhenhao Ni, Sicheng He, Jie Liu, Xiawei Liu,
+Kaidi Kang, Sheng Zang, Weiduo Yuan, Marco Pavone, Di
+Huang, and Yue Wang. Ψ0: An open foundation model to-
+wards universal humanoid loco-manipulation. arXiv preprint
+arXiv:2603.12263, 2026.
+[36] Songlin Wei, Zhenhao Ni, Jie Liu, Zhenyu Zhao, Junjie Ye,
+Hongyi Jing, Junkai Xia, Xiawei Liu, Michael Leong, Liang
+Heng, Di Huang, and Yue Wang.
+SIMPLE: Simulation-
+based policy learning and evaluation for humanoid loco-
+manipulation, 2026.
+[37] Tianyi Xie, Haotian Zhang, Jinhyung Park, Zi Wang, Bowen
+Wen, Jiefeng Li, Xueting Li, Qingwei Ben, Haoyang Weng,
+Yufei Ye, David Minor, Tingwu Wang, Chenfanfu Jiang,
+Sanja Fidler, Jan Kautz, Linxi Fan, Yuke Zhu, Zhengyi Luo,
+Umar Iqbal, and Ye Yuan. GRAIL: Generating humanoid
+loco-manipulation from world models, 2026.
+[38] Dianyi Yang, Mengya Liu, Zhumei Wang, Yu Liu, Xiaochen
+Zhang, Yixuan Li, Le Ma, Yuhang Yang, Weiqi Huang, Wei
+Liang, Baoxiong Jia, and Siyuan Huang. Zero-HLM: Gen-
+eralizable humanoid loco-manipulation without real robot
+data. arXiv preprint arXiv:2610.35075, 2026.
+[39] Lujie Yang, Xiaoyu Huang, Zhen Wu, Angjoo Kanazawa,
+Pieter Abbeel, Carmelo Sferrazza, C. Karen Liu, Rocky
+Duan, and Guanya Shi. Omniretarget: Interaction-preserving
+data generation for humanoid whole-body loco-manipulation
+and scene interaction, 2025.
+[40] Zhaohui Yang, Quanbao Lin, Chengqi Shi, Zhenglang
+Weng, Jicheng Lin, Boyu Chen, Tengjie Zhu, Guanzhu
+Ren, Jiahao Xu, Yang Feng, Xiaokang Yang, and Yao
+10
+
+
+Mu.
+SP-HLM: Sparse-pose-driven motion generation and
+whole-body control for humanoid loco-manipulation. arXiv
+preprint arXiv:2610.30044, 2026.
+[41] Yanjie Ze, Siheng Zhao, Weizhuo Wang, Angjoo Kanazawa,
+Rocky Duan, Pieter Abbeel, Guanya Shi, Jiajun Wu, and
+C. Karen Liu. TWIST2: Scalable, portable, and holistic hu-
+manoid data collection system, 2025.
+[42] Tony Zhao, Vikash Kumar, Sergey Levine, and Chelsea Finn.
+Learning Fine-Grained Bimanual Manipulation with Low-
+Cost Hardware. In Robotics: Science and Systems XIX, 2023.
+[43] Tengjie Zhu, Guanyu Cai, Zhaohui Yang, Guanzhu Ren,
+Haohui Xie, Junsong Wu, ZiRui Wang, Jingbo Wang, Xi-
+aokang Yang, Yao Mu, and Yichao Yan. CLOT: Closed-loop
+global motion tracking for whole-body humanoid teleopera-
+tion. arXiv preprint arXiv:2602.15060, 2026.
+11

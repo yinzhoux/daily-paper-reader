@@ -1,0 +1,3120 @@
+Preprint version
+MOTION CHAIN OF THOUGHT:
+DISENTANGLING MOTION SEMANTICS FROM
+VISUAL APPEARANCE FOR ROBOTIC MANIPULATION
+Xiangkai Ma1
+Xinyi Wang1
+Junjie Wang2
+Sheng Xu2
+Mingyang Li3
+Yue Ma4
+Han Zhang1
+Yuzheng Zhuang5
+Wenzhong Li1,B
+Zhihao Yuan5,B
+1Nanjing University
+2The Chinese University of Hong Kong, Shenzhen
+3Tsinghua University
+4Hong Kong University of Science and Technology
+5Joy Future Academy, JD
+https://pilot-wam-2026.github.io/
+(a) Existing VLAs and WAMs paradigm, with Textual or VisualCoT.
+Task
+Obs
+Sub-task
+Action
+1. First, pick up the red block;
+2. Move the gripper above the plate;
+3. Control gripper to release red block;
+Task
+Obs
+Future
+Action
+T1
+…
+T2
+Tn
+Task
+Obs
+Future
+Query
+Motion
+(b) Our PILOT framework, with Motion CoT.
+Action
+T1
+…
+T2
+Tn
+Vision Language
+Model
+Action 
+Model
+Video Model
+Action 
+Model
+Video Model
+Action Model
+T1:n
+Figure 1: We propose PILOT, a framework that separates motion-semantic representation learning from tra-
+jectory refinement. Representational Deduction (RD) supervises learnable Motion-CoT tokens derived from
+observation and instruction using future representations as training targets. Motion-CoT enables the action
+model to focus on fine-grained trajectory refinement while alleviating representational entanglement.
+ABSTRACT
+World Action Models (WAMs) aim to construct a unified architecture capable of
+understanding world state evolution and guiding action generation. However, ex-
+isting visual branches focus on predicting static visual observation, rather than re-
+flecting potential transition information that captures the evolution of world states
+under motion interactions. This leads to representational entanglement between
+high-level physical condition evolution and low-level action trajectory generation
+within the Action Model, creating a structural bottleneck while weakening the
+predictive capability of world evolution modeling for action generation. We pro-
+pose PILOT (Physical Inference for Latent Optimized Trajectories), whose core
+Representational Deduction (RD) bridges this gap by integrating motion chain-
+of-thought (CoT) guidance as a native model capability. Specifically, RD aims to
+encourage the action branch to explicitly model potential state transition tokens,
+which are retained as CoT in the reasoning space to guide fine-grained motion
+trajectory. Experiments demonstrate that RD not only improves the success rate
+and generalization ability of WAMs in complex robotic manipulation tasks but
+also enhances the model’s physical interpretability by decoupling high-level mo-
+tion semantics from low-level trajectory details. Furthermore, the abundant state
+transition supervision signals introduced by RD effectively alleviate the sparse su-
+pervision in action generation, supporting data-efficient real-robot adaptation with
+reduced demonstration sets.
+BThe corresponding authors are Wenzhong Li (lwz@nju.edu.cn) and Zhihao Yuan
+(zhihaoyuan@link.cuhk.edu.cn). Additional contact: Xiangkai Ma (xiangkai.ma@smail.nju.edu.cn).
+1
+arXiv:2611.32241v1  [cs.RO]  24 Nov 2026
+
+
+Preprint version
+1
+INTRODUCTION
+World Models Hafner et al. (2023); Bruce et al. (2024) and Embodied Intelligence Brohan et al.
+(2022; 2023); Black et al. (2024); Intelligence et al. (2025); Kim et al. (2024); Xu et al. (2026)
+are dedicated to “understanding how the physical world evolves during human interaction” and
+“planning the action trajectory based on current observations,” respectively.
+(a) The "motion semantics" when producing trajectories of different action types
+grab
+lift
+put
+stack
+(b) The "future visual representations" during the inference phase
+Figure 2: Visualization in (a) shows representations of exist-
+ing WAMs (left) are entangled across actions, and PILOT (right)
+cleanly clusters by motion semantics. (b) PCA overlay shows PI-
+LOT focuses prediction on end-effector-object interaction, while
+baseline is distracted by background.
+The unification of these paradigms
+represents a significant step toward
+General Spatial Intelligence Yang
+et al. (2025). Recent World Action
+Models (WAMs) Bi et al. (2026);
+Lyu et al. (2026); Team et al. (2026);
+Li et al. (2026b;a) approach this
+goal by leveraging world models to
+predict future states and introduc-
+ing the Inverse Dynamics Module
+(IDM) Chen et al. (2025); Liu et al.
+(2026a); Zhang et al. (2026c) to con-
+vert these predictions into trajectory.
+However, future states are confined
+to the visual latent space constructed
+by frozen VAEs Pai et al. (2025);
+Cen et al. (2025a); Zhang et al.
+(2026b). This structural bottleneck
+causes the joint optimization objective of WAMs to primarily target visual reconstruction over tra-
+jectory generation. Guiding WAMs to focus on motion semantic representations to eliminate the
+visual bottleneck via an end-to-end framework remains a long-term goal.
+Recent experiments Yuan et al. (2026); Yang et al. (2026c); Sun et al. (2026b) indicate that while
+explicit future prediction aids training, it provides limited foresight for trajectory generation during
+inference. The effectiveness of WAMs stems from the future supervision to World Model, promot-
+ing the learning of physically meaningful visual priors. We attribute this to the fact that static visual
+representations at a single moment fail to reflect the evolution process of physical states under ac-
+tion interactions. Without explicit modeling of state transitions, directly generating actions through
+the diffusion process leads to representational entanglement, which is visualized in Fig. 2. To ad-
+dress this, we propose that action model should simultaneously learn high-level motion intention
+structures and low-level manipulation details from the same inputs.
+How to supervise the model to learn the motion semantic representations that contain state transition
+information? The existing WAM Ye et al. (2026b); Gao et al. (2026); Cen et al. (2025b); Feng et al.
+(2025) can precisely predict what will happen in the future, but still doesn’t know how to do it. Most
+relevant works are Latent Action Models (LAMs), which typically capture pixel-level differences
+and reconstruct future frames from the current frame via IDM Ye et al. (2025); Bu et al. (2025);
+Routray et al. (2025). However, this kind of visual-aware-only supervision, fails to prompt the model
+to understand what action conditions led to the variation in the visual state. Instead of deriving latent
+motions directly from consecutive frames, we employ them exclusively as supervision, guiding
+the model to summarize physical state transitions and motion semantics within learnable tokens.
+We propose not to pursue to capture motion-related state transition semantics from pixel variations
+between two frames, but rather to use variations in physical spatial states as supervisions.
+In this paper, we propose Physical Inference for Latent Optimized Trajectories (PILOT), an end-to-
+end framework grounded in the Representational Deduction (RD) mechanism that bridges the gap
+between static visual prediction and dynamic action manipulation by establishing motion semantic
+CoT reasoning as an innate capability of WAMs. Architecturally, PILOT decouples the World Model
+into understanding and generation pipelines to substitute explicit future image prediction with the
+Motion-CoT during inference, thereby accelerating deployment speed while improving both simula-
+tion and real-world. Specifically, the Action Model derives high-level Motion-CoT tokens from the
+current observation, instruction, and proprioceptive state; future observations are used only as train-
+ing supervision for learning predictive state-transition representations. Subsequently, we freeze the
+2
+
+
+Preprint version
+pre-trained VJEPA-as-Encoder Assran et al. (2025); Mur-Labadia et al. (2026); Maes et al. (2026) to
+capture deterministic features tightly coupled with action conditions, and train a Causal Dynamics
+Engine (CDE) to predict future spatial positions, trajectories, shapes, and interaction relationships
+conditioned on motion semantic CoT, rather than probabilistic underlying visual rendering details.
+Meanwhile, these motion semantics are retained as context tokens in the reasoning space, allowing
+the subsequent diffusion process to concentrate on refining fine-grained end-effector trajectories and
+achieve representational decoupling. This brings an additional benefit: Motion-CoT serves as an
+extra supervision signal, alleviating the sparse supervision problem faced by the action model due
+to the low information density of action signals. Our contributions can be summarized as follows.
+• We propose PILOT, a novel WAM framework that decouples motion intention from trajec-
+tory generation via a Representational Deduction mechanism, and internalizes latent state
+transition information as Motion CoT to alleviate representational entanglement.
+• We introduce a Causal Dynamics Engine for future-representation supervision and asym-
+metric attention in Action-Perceiver that prevents noised actions from influencing motion-
+semantic queries, enabling action inference without future pixel reconstruction.
+• PILOT achieves 97.9%, 80.3%, and 59.75% success on LIBERO, LIBERO-Plus, and
+RoboCasa-GR1, respectively, and 82.5% average success on the eight standard real-world
+tasks. A separate pipeline-timing comparison reports 91.6% lower latency for action-only
+inference than predict-then-act inference.
+2
+RELATED WORK
+World Models for Robotic Manipulations
+Recently, WAMs Cen et al. (2025b); Li et al.
+(2026b;a); Cen et al. (2025a); Zhang et al. (2026b;d) have emerged as a promising paradigm that
+leverages world model to predict future, thereby guiding motion manipulation. Existing video-
+model-based WAMs Kim et al. (2026) generally follow two paradigms. The serial-paradigm first
+predicts future observation and then reconstructs actions via an inverse dynamic Pai et al. (2025);
+Chen et al. (2025); Zhou et al. (2024), while the parallel-paradigm jointly models the visual-action
+space through shared attention mechanism (MoT) Bi et al. (2026); Lyu et al. (2026); Yuan et al.
+(2026) or joint denoising Ye et al. (2026b); Gao et al. (2026). Unlike generative pixel reconstruction
+strategies, joint embedding predictive frameworks (JEPA) Maes et al. (2026); Assran et al. (2025);
+Mur-Labadia et al. (2026) focus on predicting dynamic features such as object spatial positions and
+trajectories. Some studies Nilaksh et al. (2026); Su et al. (2026) incorporated JEPA-as-encoder to
+obtain abundant representations. Most relevant to our work is VLA-JEPA Sun et al. (2026b), which
+introduces JEPA to extract latent states, addressing the challenges of pixel reconstruction bias and
+future information leakage. Related JEPA-based WAMs provide predictive guidance through visual-
+transition or stage prediction Lin et al. (2026); Liu et al. (2026c), visual-instruction embeddings Liu
+et al. (2026b), or future-scene representations jointly predicted with trajectories Wang et al. (2026a).
+However, purely visual supervision fails to provide state transition information. This inherent dis-
+crepancy causes the deviation of co-training from the motion semantics, resulting in fragile transfer-
+ability and inefficient fine-tuning; conversely, completely removing visual supervision and relying
+solely on sparse action supervision leads to representation collapse of video model. To address this,
+we propose Representational Deduction, which bridges the aforementioned gap by incorporating
+additional motion semantics and physical state transition information.
+Latent Action Learning for Robotics
+LAMs Routray et al. (2025); Liu et al. (2026a); Bruce et al.
+(2024) aim to pre-train backbones on large-scale human videos lacking action labels, thereby estab-
+lishing prior knowledge of latent motion. Existing approaches Ye et al. (2025); Bu et al. (2025);
+Chen et al. (2025); Zhang et al. (2026c); Yang et al. (2026b) typically align vision and manipulation
+representations using Q-former Li et al. (2023) and unified codebook Zhang et al. (2026a); Ma et al.
+(2026b); Chen et al. (2025; 2026) to integrate robotic manipulation into the Next-Token-Prediction
+framework. Despite the promise of LAMs, their performance is hindered by noise from camera-
+induced background variations and future frame leakage, which encourages trivial encoding of fu-
+ture frames rather than learning state transitions Sun et al. (2026b). These issues cause structural
+bottlenecks in learning control-oriented latent actions. Recent works mitigate this via latent con-
+straints Luo et al. (2026b) or multi-encoder-query Su et al. (2026). However, the LAMs inherently
+3
+
+
+Preprint version
+current frame
+future frame
+future frame
+vision-language 
+context
+Put the correction 
+fluid in the storage 
+basket
+instruction
+World-Model 
+Branch
+generation 
+pipeline
+comprehension 
+pipeline
+input
+Action-Perceiver
+Branch
+proprioceptive 
+state
+motion-semantic
+learnable
+query 
+noised
+action
+action
+VJEPA-Enc
+current frame
+CDE
+Representational 
+Deduction 
+physical state 
+transition
+(a) Overview of the PILOT framework
+Causal decoupling 
+attention
+AdaLN
+time
+LN
+LN
+MLP
+AdaLN
+time
+LN
+vision-language context
+proprioceptive state
+query / motion-semantic
+action / noised action
+decoupling attn
+(b) Action Perceiver Block
+(c) Causal Dynamics Engine Block
+Motion t4
+Motion t3
+Motion t2
+current 
+frame
+Causal Dynamics Engine (CDE)
+(separate model calls, rather than temporally ordered query slots)
+Motion t1
+future 
+frame
+Figure 3: Overview of the PILOT framework. In the World-Model (a), current observations and instructions
+are encoded into a unified context. Subsequently, the Action-Perceiver employs learnable query tokens to distill
+motion-semantic context via a causally-decoupled attention mechanism (b), which guides the flow-matching
+action decoder. Simultaneously, we leverage a Causal Dynamics Engine (c) to supervise the motion semantics
+by learning physical state transition information. The labels Motion t1-t4 in (c) denote representations obtained
+from separate model calls, rather than temporally ordered query slots within a single forward pass.
+aligns latent actions with visual space rather than actionable control signals. PILOT fundamentally
+avoids these defects by ensuring that future visual information is used exclusively as a supervision
+target, not as a source for capturing latent motion representations, thereby guaranteeing that model
+focuses on dynamic representations independent of camera motion and background changes.
+3
+METHOD
+As illustrated in Fig. 3, PILOT combines a Cosmos-Predict2.5 world model (NVIDIA et al., 2025)
+for vision–language context and auxiliary future prediction, a Perceiver-style Action Model (Jaegle
+et al., 2021) for motion-semantic queries and flow-matching action decoding, and an RD branch for
+VJEPA2-AC future-representation supervision (Assran et al., 2025).
+3.1
+PROBLEM FORMULATION AND NOTATION.
+At time t, the policy receives an RGB observation ot, instruction ℓ, and proprioceptive state st ∈
+Rds, and predicts an H-step action chunk at = (at, . . . , at+H−1) ∈RH×da. Training additionally
+uses a future observation ot+∆from the same trajectory. With context c = WMθ(ot, ℓ), policy is
+pΘ(at | ot, ℓ, st) =
+Z
+pΘ(at | m, c, st) pΘ(m | c, st) dm,
+(1)
+where m = fΘ(c, st) ∈RK×d is deterministic, so its conditional distribution is a point mass. The
+action decoder uses motion semantics, visual context, and proprioceptive state together.
+3.2
+MOTION-COT FROM LEARNABLE QUERIES
+Vision-language context.
+In the comprehension pipeline, we repurpose Cosmos-Predict2.5 as a
+vision-language encoder. The video tokenizer encodes observation ot into clean latents and the text
+encoder embeds instruction ℓ; a single conditional forward pass yields the context sequence
+c = WMθ(ot, ℓ) ∈RNc×dc,
+(2)
+where WMθ denotes the trainable world-model parameters, and Nc and dc are the number and
+dimension of context tokens. The pre-trained video prior in WMθ provides visual and physical cues
+for downstream action generation.
+4
+
+
+Preprint version
+Learnable motion-semantic queries.
+We introduce K learnable queries Q ∈RK×dh in a
+Perceiver-style flow-matching head, with initialization and internal width dh = 768. The final slot
+projection produces Motion-CoT outputs of width d = 1024. Motion-CoT denotes these learned
+semantic slots: their indices have no prescribed temporal ordering and are distinct from the H ac-
+tion steps. At a sampled flow time τ, the noised action chunk aτ
+t = (1 −τ) ϵ + τ at is embedded
+into action tokens Aτ ∈RH×dh, where ϵ ∼N(0, I). The state st is mapped into a state token
+S ∈R1×dh, and the latent sequence [S; Q; Aτ] attends to c through a stack of L blocks.
+Causally-decoupled attention mechanism.
+To prevent motion semantics from absorbing diffu-
+sion noise, we decouple the attention inside each Perceiver block. Denoting the non-action latents
+as Z = [S; Q], each block applies
+Z ←Z + Attn
+ Z, [c; Z]
+
+,
+(3)
+Aτ ←Aτ + Attn
+ Aτ, [c; Z; Aτ]
+
+,
+(4)
+where Z attends to itself and visual context, while action tokens also attend to Z. Here, “causally-
+decoupled” describes the directed information flow: queries condition actions, while reverse atten-
+tion from noised actions to queries is blocked. Time-conditioned AdaLN is applied only to action
+tokens, and Z uses plain layer normalization to remain invariant to the flow time τ. After the final
+block and the dh →d output projection, we read out the query slots as the motion-semantic context:
+O = Act.Per.(Z, Aτ, c; τ) ∈R(1+K+H)×d,
+m = O[:, 1:K+1, :] ∈RK×d.
+(5)
+Flow-matching action decoding.
+Action tokens after the last block are projected back to the ac-
+tion space and supervised with the conditional flow-matching velocity objective:
+Lact = Eτ,ϵ
+ Projact
+ O[:, K+1 :, :]
+
+−(at −ϵ)
+2,
+(6)
+where Projact is an MLP mapping action tokens to the action dimension da. At inference, Euler
+integration starts from Gaussian noise, conditioned on m, c, and st.
+3.3
+REPRESENTATIONAL DEDUCTION WITH A CDE
+RD trains m to support prediction of a future representation. The CDE models a directed current-
+to-future mapping conditioned on motion semantics and robot state.
+Frozen state representations.
+Given the current and future observations (ot, ot+∆), frozen
+VJEPA2-AC encoder Eψ produces per-frame patch representations rt=Eψ(ot), rt+∆=Eψ(ot+∆),
+where each representation lies in RP ×dr, with P patch tokens and token dimension dr. The image
+encoder provides the representation targets; action conditioning belongs to the pretrained predictor.
+RD uses the encoded future observation only as a training target, while queries are computed from
+current context and state.
+Causal dynamics engine.
+The CDE Gξ is initialized from the pre-trained VJEPA2-AC predictor
+and remains trainable. Instead of using the original action and state inputs of the predictor, we
+condition the CDE on learned motion semantics and robotic state. Two lightweight linear projectors
+first map the motion semantics and proprioceptive state to encoder feature dimensionality:
+˜m = Wm m ∈RK×dr,
+˜s = Ws st ∈R1×dr.
+(7)
+Inside the CDE, these conditioning tokens are further mapped from dr=1408 to the predictor’s
+internal width, dp=1024, and concatenated with the projected current-frame patch features. The
+predictor outputs are then mapped back to dr=1408 to obtain the future patch-feature grid:
+ˆrt+∆= Gξ
+ rt ; ˜m, ˜s
+
+∈RP ×dr.
+(8)
+Conditioning tokens are prepended to current-frame patches, and one P ×dr future representation is
+returned. The K query slots jointly condition this prediction rather than represent successive future
+states.
+5
+
+
+Preprint version
+Replace surf.
+Flash+Cam.Offs.
+(a) Place the book vertically in the rightmost slot of storage.
+(b) Insert the pen into the top slot.
+Standard
+Replace surf.
+Flash+Cam.Offs.
+Standard
+Replace surf.
+Standard
+Flash+Cam.Offs.
+(c) Put the trash in the box.
+Figure 4: Real-world evaluation on Agibot-G1. Panels show temporal snapshots of (a) placing a book upright
+in a storage slot, (b) inserting a pen into a slot, and (c) placing trash in a box. Rows compare Standard, Replace
+surface (Desk), and Flash+Camera Offset conditions, illustrating execution under changed surfaces, lighting,
+and viewpoints. Quantitative success rates are reported in Table 4.
+representational deduction loss.
+We supervise the CDE by matching its prediction to the frozen
+encoder representation of the ground-truth future frame:
+LRD = SmoothL1
+ ˆrt+∆, rt+∆
+
+.
+(9)
+Gradients from LRD propagate through the CDE and the projector Wm to the learnable queries,
+encouraging m to encode transition information that is predictive of future VJEPA2-AC represen-
+tations. This objective supplies transition-oriented representation supervision alongside the action
+loss and the auxiliary future-frame objective.
+3.4
+WORLD-MODEL BRANCH AND TRAINING OBJECTIVE
+Future-frame latent prediction.
+In the generation pipeline, the world model retains its generative
+capability through an auxiliary future-frame objective. We encode the short clip [ ot, ot+∆] into
+clean video latents, using the current-frame latents as conditions and the future-frame latents as
+prediction targets. Flow-matching noise is applied only to the target latents, and the world model is
+trained to predict the corresponding target velocity:
+Lwm = Eτ,ϵ
+ WMθ(zτ; ot, ℓ, τ) −(ϵ −z∗)
+2
+⊙Mzτ ,
+(10)
+where WMθ denotes the trainable world-model parameters, z∗are the clean target latents, zτ is
+their noised version, and Mzτ restricts the loss to future-frame positions. This objective preserves
+the instruction-grounded future prior of the pre-trained generator, while the generation pipeline is
+disabled during inference to avoid the visual bottleneck.
+Overall objective.
+The three branches are trained jointly with a single weighted objective:
+L = Lact + λwm Lwm + λRD LRD,
+(11)
+where λwm and λRD balance the auxiliary future-frame and Representational Deduction losses
+against the action objective. In practice, the VJEPA2-AC encoder is frozen; the world model and
+CDE are fine-tuned from their pre-trained weights; and the Action Model together with the two
+projectors is trained from scratch.
+Inference.
+At test time, the world model encodes (ot, ℓ) into c, the state-conditioned queries pro-
+duce m, and the flow-matching head generates the action chunk from (m, c, st). The RD branch
+and future-frame prediction serve only as training-time supervision and incur no additional inference
+cost; the generative decoder can be optionally invoked for future-frame visualization.
+6
+
+
+Preprint version
+4
+EXPERIMENTS
+Figure 5: RoboCasa-GR1 success and latency.
+PI-
+LOT’s released-checkpoint score is 59.75%. Timings
+and other points are retained from separate earlier mea-
+surements. Marker size denotes model size.
+10 2
+10 3
+Robocasa-GR1 Success Rate (%)
+Inference cost (ms)
+𝜋0.5
+GR00T N1.5
+GR00T N1.6
+StarVLA
+LDA
+PILOT
+(Motion-CoT)
+PILOT
+(pred-than-act)
+2B
+4B
+6B
+Model Size
+45
+48
+51
+54
+57
+60
+latency reduce 91.6%
+(VLAs/LAMs)
+(WAMs)
+DiT4DiT
+59.75%
+Implementation Details
+Our codebase is
+built upon the StarVLA project (Ye et al.,
+2026a).
+PILOT is implemented with three
+cooperative branches.
+The World-Model
+branch builds on a pre-trained Cosmos-
+Predict2.5 video diffusion transformer, which
+simultaneously serves as a visual-language en-
+coder (providing a 196×2048 context) and a
+trainable latent future-frame generator.
+The
+Action-Model branch uses K = 64 learn-
+able query tokens with initialization and in-
+ternal width dh = 768, projected to Motion-
+CoT outputs of width d = 1024, and a DiT-
+based flow-matching action decoder with 20
+denoising steps. The Representational De-
+duction branch employs a frozen VJEPA2-
+AC encoder that produces current and future
+patch-level representations (256×1408), and a
+lightweight Causal Dynamics Engine that pre-
+dicts future representations conditioned on motion semantics and proprioceptive state.
+4.1
+SIMULATION BENCHMARKS
+LIBERO.
+LIBERO Liu et al. (2023) is a tabletop manipulation benchmark with a Franka Panda
+robot, featuring four task suites of increasing complexity: Spatial, Object, Goal, and Long-horizon.
+Table 1: Evaluation on LIBERO (Liu et al., 2023).
+Success rates (%) on Spatial, Object, Goal, and Long-
+horizon suites. Size denotes parameter count (B: bil-
+lions); † denotes trainable parameters for PILOT, with
+its parameter breakdown in Appendix C.2. Avg. av-
+erages the four suite scores. Baselines are published
+results.
+VLA/LAM/WAM group vision-language-,
+latent-, and world-action models.
+Group Method
+Size
+Spatial Object Goal Long Avg.
+VLA
+CoT-VLA
+7B
+87.5
+91.6
+87.6 69.0
+83.9
+π0.5
+3.5B
+98.8
+98.2
+98.0 92.4
+96.9
+GR00T-N1.6
+3.3B
+97.5
+98.5
+97.5 94.4
+97.0
+OpenVLA-OFT
+7B
+97.6
+98.4
+97.9 94.5
+97.1
+LAM
+LAPA∗
+7B
+73.8
+74.6
+58.8 55.4
+65.7
+UniVLA
+7B
+96.5
+96.8
+95.6 92.0
+95.2
+Mantis
+5.8B
+98.8
+99.2
+94.4 94.2
+96.7
+VLA-JEPA
+3B
+96.2
+99.6
+97.2 95.8
+97.2
+WAM
+F1
+4B
+98.2
+97.8
+95.4 91.3
+95.7
+Fast-WAM
+6B
+98.2
+100.0
+97.0 95.2
+97.6
+Motus
+8B
+96.8
+99.8
+96.6 97.6
+97.7
+PILOT (Ours)
+2.5B†
+97.1
+99.2
+98.1 97.2
+97.9
+As shown in Table 1, PILOT achieves 97.9%
+average success rate with approximately 2.5B
+trainable parameters.
+This success rate sur-
+passes all baselines, including Motus (97.7%)
+and π0.5 (96.9%).
+Notably, PILOT excels
+on the challenging Goal (98.1%) and Long-
+horizon (97.2%) suites, where understanding
+the intent of manipulation is critical for long-
+horizon planning. This validates our central
+thesis: decoupling motion semantics from tra-
+jectory generation via Representational De-
+duction effectively alleviates representational
+entanglement.
+LIBERO-Plus.
+As reported in Table 2,
+PILOT
+achieves
+80.3%
+condition-count-
+weighted success rate, exceeding PokeVLA
+(79.3%) by 1.0 percentage point in the dis-
+played comparison.
+The improvement is
+particularly pronounced on Robot (70.0%
+vs. 46.1%) and Layout (82.0% vs. 77.2%),
+suggesting that the motion-semantic tokens
+learned by Representational Deduction en-
+code transition dynamics rather than superficial appearance, making the policy inherently more
+robust to structural perturbations.
+7
+
+
+Preprint version
+Table 2: Evaluation on LIBERO-Plus (Fei et al., 2025). Success rates (%) under Camera, Robot, Language,
+Light, Background, Noise, and Layout perturbations. Policies trained on standard LIBERO are evaluated
+by zero-shot transfer, testing robustness beyond the training distribution. VLA/LAM/WAM denote vision-
+language-, latent-, and world-action models; Size is parameter count, with † denoting trainable parameters for
+PILOT (Appendix C.2), and Avg. the condition-count-weighted mean recomputed from the displayed category
+scores. The appendix specifies the aggregation weights.
+Group
+Method
+Size
+Cam.
+Rob.
+Lang.
+Light
+Back.
+Noise
+Layout
+Avg.
+VLA
+ECoT
+7B
+0.3
+26.8
+40.2
+42.6
+16.4
+10.2
+36.9
+24.3
+Spatial Forcing
+7B
+20.1
+13.4
+40.9
+29.1
+33.4
+25.7
+39.3
+28.5
+π0-FAST
+3.3B
+65.1
+21.6
+61.0
+73.2
+73.2
+74.4
+68.8
+61.6
+OpenVLA-OFT
+7B
+56.4
+31.9
+79.5
+88.7
+93.3
+75.8
+74.2
+69.6
+PokeVLA
+1.22B
+84.7
+46.1
+84.8
+94.6
+82.6
+89.8
+77.2
+79.3
+LAM
+UniVLA
+7B
+1.8
+46.2
+69.6
+69.0
+81.0
+21.2
+31.9
+42.9
+WAM
+WorldVLA
+7B
+0.1
+27.9
+41.6
+43.7
+17.1
+10.9
+38.0
+25.0
+Fast-WAM
+6B
+16.4
+44.5
+68.9
+78.2
+53.7
+37.7
+60.7
+50.0
+PILOT (Ours)
+2.5B†
+76.0
+70.0
+84.0
+92.0
+85.0
+78.0
+82.0
+80.3
+Table 3: RoboCasa-GR1: Category success rates (%). Comparison of 13 methods across 24 tasks; paren-
+theses give task counts. PILOT uses the released step-340000 checkpoint, with 50 rollouts/task and 717/1200
+successes. Category scores average their constituent tasks; overall scores weight all 24 tasks equally. PnP de-
+notes pick-and-place; other groups denote novel source locations. Best and second-best values are shaded
+per row; ties share a shade. D4D: DiT4DiT; UWM: UWM-XL; QG: QwenGR00T; VP: VP-VLA; Phys.:
+PhysBrain-4B; Lang.: LangForce. TwinB.: TwinBrainVLA (Qwen3-VL); StarVLA: StarVLA-alpha General-
+ist. Full PILOT and nine-baseline task results are in Appendix C.14.
+Category
+GR00T
+N1.5
+GR00T
+N1.6
+D4D
+UWM
+QG
+LDA
+VP
+Phys.
+Lang.
+TwinB.
+StarVLA
+ABot-M0
+PILOT
+PnP Close (6)
+45.3
+24.2
+50.3
+30.7
+50.3
+56.3
+54.3
+52.7
+55.7
+56.67
+54.00
+61.67
+47.67
+Cuttingboard (5)
+46.4
+56.9
+57.6
+17.4
+52.8
+64.2
+60.8
+52.0
+53.2
+59.20
+57.20
+61.60
+70.00
+Placemat (4)
+45.5
+51.9
+39.0
+10.0
+38.0
+47.8
+54.5
+48.0
+48.0
+46.50
+59.00
+51.00
+54.50
+Tray (5)
+48.8
+55.1
+46.4
+17.2
+39.2
+53.4
+46.0
+46.0
+47.2
+49.60
+53.80
+56.80
+73.20
+Plate (4)
+56.5
+57.6
+60.0
+16.3
+58.5
+53.0
+53.5
+62.5
+58.5
+60.00
+65.00
+58.00
+53.50
+Average
+48.2
+47.6
+50.8
+19.3
+47.8
+55.4
+53.8
+52.0
+52.6
+54.58
+57.29
+58.25
+59.75
+Cuttingboard to Pot
+Cuttingboard to Cardboardbox
+Tray to Pot
+Tray to Cardboardbox
+Figure 6: RoboCasa-GR1 representations. T-SNE
+visualization of Motion-CoT token embeddings across
+four RoboCasa-GR1 pick-and-place tasks with differ-
+ent source locations and target containers. Marker col-
+ors indicate source (Cuttingboard/Tray); circles/trian-
+gles indicate target (Pot/Cardboardbox).
+RoboCasa-GR1.
+As shown in Table 3,
+the released step-340000 PILOT checkpoint
+achieves 59.75% success (717/1200 episodes)
+over 24 tasks with 50 rollouts each, exceed-
+ing the strongest displayed baseline, ABot-M0
+(58.25%), by 1.50 percentage points.
+Dark
+gray marks its best overall score and leading
+Cuttingboard (70.00%) and Tray (73.20%) re-
+sults; light gray marks its second-best Place-
+mat score (54.50%), tied with VP-VLA. The
+largest category gain is on Tray (73.20% vs.
+56.80% for ABot-M0), an improvement of
+16.40 points.
+Within Tray, success reaches
+84% for Pot, 82% for Cardboardbox, and 80%
+for Plate. PnP Close and Plate average 47.67%
+and 53.50%, respectively.
+Cuttingboard-to-
+Pan and Cuttingboard-to-Pot reach 90% and
+92%, while Placemat-to-Basket reaches 84%.
+Against the nine baselines with complete task-
+level results in Appendix C.14, PILOT ranks
+first on 11 tasks and second on one.
+The overall score weights each of the 24 tasks equally.
+Checkpoint-specific evaluation settings and public logs are documented in Appendix C.11.
+8
+
+
+Preprint version
+4.2
+REAL-WORLD EVALUATION
+Standard Tasks.
+Each of the eight standard desk tasks is evaluated over 50 rollouts. Table 4
+compares PILOT with π0, GR00T-N1.7, and π0.5. PILOT leads on six tasks: Pen, Eraser, Charger,
+Pencil Case, Stapler, and Trash. Gains over π0.5 reach 32 points on Eraser, 18 on Stapler and Trash,
+16 on Pencil Case, and 12 on Charger. Compared with π0, PILOT improves all eight standard tasks
+by 16–50 points, with the largest gain on Eraser. Pen reaches 90%, providing the full-data reference
+below.
+Generalization Transfer.
+All three experiments use the Pen task, fixing the manipulation objec-
+tive while changing visual conditions. PILOT reaches 72% under Flash+Camera Offset and 68% on
+the replaced Desk, each 10 points above π0.5. On Color, it reaches 64%, versus 62% for π0. These
+scores compare directly with the clean Pen reference. Relative to that reference, PILOT retains
+80.0% under F+C and 75.6% under Desk, compared with 70.5% and 65.9% for π0.5, respectively.
+This task-matched comparison measures transfer across changes in illumination, viewpoint, and
+tabletop appearance.
+Reduced-Data Training.
+This experiment also uses the Pen task on Agibot-G1, with 400 of
+its 3,965 demonstrations. PILOT achieves 78%, versus 68% for π0, 66% for π0.5, and 30% for
+GR00T-N1.7, exceeding the strongest baseline by 10 points. It retains 86.7% of its full-data Pen
+performance (78% vs. 90%); π0.5 retains 75.0% (66% vs. 88%). Their gap increases from 2 to 12
+points, supporting the value of motion-semantic representations with fewer demonstrations.
+Table 4: Real-world evaluation on Agibot-G1. Success rates (%) for eight standard desk tasks. All three
+generalization experiments—F+C (strobe lighting with camera offset), Desk (replaced surface), and Color
+(changed object colors)—and the reduced-data experiment are conducted on the Pen task. All methods share
+400 Pen demonstrations for reduced-data training; Avg. is the arithmetic mean within each setting. Era.: eraser;
+CF: correction fluid; Chg.: charger; PC: pencil case; Sta.: stapler; Tr.: trash. Best results are bold.
+Method
+Standard Tasks
+Avg.
+Generalization
+Avg.
+400
+demos
+Pen
+Era.
+CF
+Chg.
+PC
+Sta.
+Book
+Tr.
+F+C
+Desk
+Color
+π0
+74
+46
+42
+66
+28
+64
+52
+74
+55.8
+46
+54
+62
+54.0
+68
+GR00T-N1.7
+38
+52
+30
+64
+24
+74
+80
+82
+55.5
+18
+24
+28
+23.3
+30
+π0.5
+88
+64
+86
+82
+40
+70
+84
+76
+73.8
+62
+58
+70
+63.3
+66
+PILOT (Ours)
+90
+96
+70
+94
+56
+88
+72
+94
+82.5
+72
+68
+64
+68.0
+78
+4.3
+ABLATION STUDIES
+Table 5 shows the results of progressively adding components. Starting from a bare backbone
+without future prediction or Motion-CoT adding future-frame prediction improves LIBERO by 2.3
+points, indicating that the auxiliary future-frame objective provides useful visual grounding. Replac-
+ing future-frame prediction with Motion-CoT alone yields a gain (0.9 point), indicating that distilled
+semantic tokens are a more effective information bottleneck than pixel-level generation. Adding the
+Representational Deduction branch with Causal Dynamics Engine supervision further boosts bench-
+marks (1.6 points), validating that explicit dynamics prediction regularizes motion-semantic tokens
+toward physically meaningful transitions. Enabling causally-decoupled attention further improves
+LIBERO success by 0.8 percentage points, supporting the benefit of isolating motion-semantic
+queries from noised action tokens while allowing action tokens to attend to both the queries and
+visual context. Finally, combining future-frame prediction with the full Motion-CoT pipeline yields
+the best results, demonstrating that the two complementary objectives-pixel-level visual grounding
+and semantic-level transition prediction-jointly achieve optimal performance.
+4.4
+REPRESENTATIONAL ANALYSIS
+CDE Predictive Representation Quality
+The Causal Dynamics Engine predicts future VJEPA2-
+AC representations conditioned on current state and Motion-CoT tokens. In Figure 6, we compare
+four RoboCasa-GR1 pick-and-place tasks with different source locations and target containers. The
+visualization suggests that the CDE can capture patterns in the evolution of future latent representa-
+tions.
+9
+
+
+Preprint version
+Figure 7: PCA RGB pseudo-color visualization of
+Causal Dynamics Engine predicted future represen-
+tations.
+Motion Embed
+Dumping cups
+Motion Embed
+Stack blocks
+Table 5: LIBERO component ablation. Fut. Pred:
+future-frame prediction; MotionCoT: queries; RD:
+Representational Deduction; CDE: Causal Dynam-
+ics Engine; Decoup.: decoupled attention. Check-
+s/crosses: enabled/disabled; dashes: not applicable.
+We further enhanced the performance on three libero-
+plus tasks to evaluate generalization.
+Fut.Pred M.CoT RD CDE Dec. LIBERO Cam. Rob. Lan.
+×
+×
+–
+–
+–
+91.3
+44.3
+45.6 60.1
+✓
+×
+–
+–
+–
+93.6
+60.7
+49.8 71.7
+×
+✓
+×
+×
+×
+94.5
+49.1
+47.5 62.4
+×
+✓
+✓
+✓
+×
+96.1
+65.9
+54.3 77.9
+×
+✓
+✓
+✓
+✓
+96.9
+69.3
+62.6 80.5
+✓
+✓
+✓
+✓
+✓
+97.9
+76.0
+70.2 84.1
+PCA RGB pseudo-color visualization.
+We apply PCA to reduce the 1408-dimensional predicted
+tokens to RGB channels for a 16×16 pseudo-color image. Figure 7 shows that the CDE predictions
+produce coherent spatial structures that closely match the ground-truth future PCA colors, while
+differing from the current state. The spatial coherence of the predicted pseudo-color images confirms
+that the CDE does not merely predict token-level averages but captures structured, region-aware state
+transitions.
+5
+CONCLUSION AND LIMITATION
+Conclusion.
+We present PILOT, which combines future-representation supervision of Motion-
+CoT with noise-isolated action decoding. Current-context queries guide trajectory refinement along-
+side visual features, while auxiliary prediction branches are omitted at inference. The evaluations
+examine manipulation success, robustness under selected shifts, and data-efficient adaptation on
+Agibot-G1. These results support transition-oriented representation learning as a practical comple-
+ment to action supervision.
+Limitation.
+The current implementation uses a fixed number of motion queries and a fixed future-
+prediction interval. Adapting these choices to task duration may improve flexibility. Moreover, our
+visualizations are qualitative and do not assign a human-readable meaning to individual query slots.
+Developing lightweight diagnostics for these representations is a useful direction for future work.
+10
+
+
+Preprint version
+AI USE STATEMENT
+Generative AI assisted manuscript preparation, including LATEX formatting, layout adaptation, cita-
+tion and consistency checks, prose revision, and removal of repeated exposition.
+REPRODUCIBILITY STATEMENT
+The model formulation and training objectives are specified in Section 3. The appendix provides
+training and inference pseudocode, architecture and optimization hyperparameters, evaluation pro-
+tocols, dataset descriptions, and complete task-level RoboCasa-GR1 results (Section C.14).
+REFERENCES
+Ali Abouzeid, Malak Mansour, Qinbo Sun, Zezhou Sun, and Dezhen Song. Geoaware-vla: Implicit
+geometry aware vision-language-action model. arXiv:2509.14117, 2025.
+Mido Assran, Adrien Bardes, David Fan, Quentin Garrido, Russell Howes, Matthew Muckley, Am-
+mar Rizvi, Claire Roberts, Koustuv Sinha, Artem Zholus, et al. V-jepa 2: Self-supervised video
+models enable understanding, prediction and planning. arXiv:2506.09985, 2025.
+Hongzhe Bi, Hengkai Tan, Shenghao Xie, Zeyuan Wang, Shuhe Huang, Haitian Liu, Ruowen Zhao,
+Yao Feng, Chendong Xiang, Yinze Rong, et al. Motus: A unified latent action world model. In
+CVPR, pp. 35101–35113, 2026.
+Johan Bjorck, Fernando Castañeda, Nikita Cherniadev, Xingye Da, et al. Gr00t n1: An open foun-
+dation model for generalist humanoid robots. arXiv:2503.14734, 2025.
+Kevin Black, Noah Brown, Danny Driess, Adnan Esmail, Michael Equi, Chelsea Finn, Niccolo
+Fusai, Lachy Groom, Karol Hausman, Brian Ichter, et al. pi_0: A vision-language-action flow
+model for general robot control. arXiv:2410.24164, 2024.
+Anthony Brohan, Noah Brown, Justice Carbajal, Yevgen Chebotar, Joseph Dabis, Chelsea Finn,
+Keerthana Gopalakrishnan, Karol Hausman, Alex Herzog, Jasmine Hsu, et al. Rt-1: Robotics
+transformer for real-world control at scale. arXiv:2212.06817, 2022.
+Anthony Brohan, Noah Brown, Justice Carbajal, Yevgen Chebotar, Xi Chen, Krzysztof Choroman-
+ski, Tianli Ding, Danny Driess, Avinava Dubey, Chelsea Finn, et al. Rt-2: Vision-language-action
+models transfer web knowledge to robotic control. arXiv preprint arXiv:2307.15818, 2023.
+Jake Bruce, Michael D Dennis, Ashley Edwards, Jack Parker-Holder, Yuge Shi, Edward Hughes,
+Matthew Lai, Aditi Mavalankar, Richie Steigerwald, Chris Apps, et al. Genie: Generative inter-
+active environments. In ICML, 2024.
+Qingwen Bu, Yanting Yang, Jisong Cai, Shenyuan Gao, Guanghui Ren, Maoqing Yao, Ping
+Luo, and Hongyang Li.
+Univla: Learning to act anywhere with task-centric latent actions.
+arXiv:2505.06111, 2025.
+Jun Cen, Siteng Huang, Yuqian Yuan, Kehan Li, Hangjie Yuan, Chaohui Yu, Yuming Jiang, Jiayan
+Guo, Xin Li, Hao Luo, et al. Rynnvla-002: A unified vision-language-action and world model.
+arXiv:2511.17502, 2025a.
+Jun Cen, Chaohui Yu, Hangjie Yuan, Yuming Jiang, Siteng Huang, Jiayan Guo, Xin Li, Yib-
+ing Song, Hao Luo, Fan Wang, et al. Worldvla: Towards autoregressive action world model.
+arXiv:2506.21539, 2025b.
+Jialei Chen, Kai Wang, Kang Chen, Shuaihang Chen, Feng Gao, Wenhao Tang, Zhiyuan Li, Weilin
+Liu, Zhuyu Yao, Boxun Li, et al. Lawam: Latent world action models for efficient dynamics-
+aware robot policies. arXiv:2606.15768, 2026.
+11
+
+
+Preprint version
+Yi Chen, Yuying Ge, Weiliang Tang, Yizhuo Li, Yixiao Ge, Mingyu Ding, Ying Shan, and Xi-
+hui Liu. Moto: Latent motion token as the bridging language for learning robot manipulation
+from videos. In Proceedings of the IEEE/CVF International Conference on Computer Vision, pp.
+19752–19763, 2025.
+Senyu Fei, Siyin Wang, Junhao Shi, Zihao Dai, Jikun Cai, Pengfang Qian, Li Ji, Xinzhe He, Shiduo
+Zhang, Zhaoye Fei, et al. Libero-plus: In-depth robustness analysis of vision-language-action
+models. arXiv:2510.13626, 2025.
+Yao Feng, Hengkai Tan, Xinyi Mao, Chendong Xiang, Guodong Liu, Shuhe Huang, Hang Su, and
+Jun Zhu. Vidar: Embodied video diffusion model for generalist manipulation. arXiv:2507.12898,
+2025.
+Shenyuan Gao, William Liang, Kaiyuan Zheng, Ayaan Malik, Seonghyeon Ye, Sihyun Yu, Wei-
+Cheng Tseng, Yuzhu Dong, Kaichun Mo, Chen-Hsuan Lin, et al. Dreamdojo: A generalist robot
+world model from large-scale human videos. arXiv:2602.06949, 2026.
+Danijar Hafner, Jurgis Pasukonis, Jimmy Ba, and Timothy Lillicrap. Mastering diverse domains
+through world models. arXiv:2301.04104, 2023.
+Physical Intelligence, Kevin Black, Noah Brown, James Darpinian, Karan Dhabalia, Danny Driess,
+Adnan Esmail, Michael Equi, Chelsea Finn, Niccolo Fusai, et al. pi_0.5: a vision-language-action
+model with open-world generalization. arXiv:2504.16054, 2025.
+Andrew Jaegle, Felix Gimeno, Andy Brock, Oriol Vinyals, Andrew Zisserman, and Joao Carreira.
+Perceiver: General perception with iterative attention. In ICML, pp. 4651–4664, 2021.
+Moo Jin Kim, Karl Pertsch, Siddharth Karamcheti, Ted Xiao, Ashwin Balakrishna, Suraj Nair,
+Rafael Rafailov, Ethan Foster, Grace Lam, Pannag Sanketi, et al.
+Openvla: An open-source
+vision-language-action model. arXiv:2406.09246, 2024.
+Moo Jin Kim, Chelsea Finn, and Percy Liang. Fine-tuning vision-language-action models: Opti-
+mizing speed and success. arXiv:2502.19645, 2025.
+Moo Jin Kim, Yihuai Gao, Tsung-Yi Lin, Yen-Chen Lin, Yunhao Ge, Grace Lam, Percy Liang,
+Shuran Song, Ming-Yu Liu, Chelsea Finn, et al. Cosmos policy: Fine-tuning video models for
+visuomotor control and planning. arXiv:2601.16163, 2026.
+Junnan Li, Dongxu Li, Silvio Savarese, and Steven Hoi. Blip-2: Bootstrapping language-image
+pre-training with frozen image encoders and large language models. In International conference
+on machine learning, pp. 19730–19742. PMLR, 2023.
+Lin Li, Qihang Zhang, Yiming Luo, Shuai Yang, Ruilin Wang, Fei Han, Mingrui Yu, Zelin Gao,
+Nan Xue, Xing Zhu, et al. Causal world modeling for robot control. arXiv:2601.21998, 2026a.
+Shalfun Li, Victor Yao, Charles Yang, Truth Qu, Regis Cheng, Ryan Yu, Howard Lu, Newton Von,
+Vincent Chen, Yohann Tang, et al. Wall-wm: Carving world action modeling at the event joints.
+arXiv:2606.01955, 2026b.
+Wei Li, Renshan Zhang, Rui Shao, Jie He, and Liqiang Nie. Cogvla: Cognition-aligned vision-
+language-action models via instruction-driven routing & sparsification. Advances in neural infor-
+mation processing systems, 38:137646–137675, 2026c.
+Shijie Lian, Bin Yu, Xiaopeng Lin, Laurence Tianruo Yang, Zhaolong Shen, Changti Wu, YuZhuo
+Miao, Cong Huang, Kai Chen, et al. Langforce: Bayesian decomposition of vision language
+action models via latent action queries. In ICML, 2026.
+Minghui Lin et al. HiF-VLA: Hindsight, insight and foresight through motion representation for
+vision-language-action models. arXiv preprint arXiv:2512.09928, 2025a.
+Xiaopeng Lin, Shijie Lian, Bin Yu, Ruoqi Yang, Zhaolong Shen, Changti Wu, Yuzhuo Miao, Yurun
+Jin, Yukun Shi, Jiyan He, et al.
+Physbrain: Human egocentric data as a bridge from vision
+language models to physical intelligence. arXiv:2512.16793, 2025b.
+12
+
+
+Preprint version
+Yihan Lin, Jiawei He, Shifeng Bao, Chen Zhao, Yang Li, Xiaobo Wang, Yan Wang, Cheng Chi, and
+Jing Zhang. Jepa-wam: Learning vision-language-action policies with joint-embedding world
+modeling. arXiv preprint arXiv:2608.09381, 2026.
+Bo Liu, Yifeng Zhu, Chongkai Gao, Yihao Feng, Qiang Liu, Yuke Zhu, and Peter Stone. Libero:
+Benchmarking knowledge transfer for lifelong robot learning. NeurIPS, 36:44776–44791, 2023.
+Mengya Liu, Baoxiong Jia, Jiangyong Huang, Jingze Zhang, and Siyuan Huang. Lara: Latent action
+representation alignment for vision-language-action models. arXiv:2606.07100, 2026a.
+Songming Liu, Lingxuan Wu, Bangguo Li, et al. Rdt-1b: a diffusion foundation model for bimanual
+manipulation. In ICLR, volume 2025, pp. 29982–30009, 2025.
+Tianbin Liu, Jian Zhu, Taiyi Su, Jianjun Zhang, Chong Ma, Zitai Huang, and Yi Xu. Jepa-wam:
+Connecting generated visual instructions to world action models through jepa latent representa-
+tions. arXiv preprint arXiv:2609.20277, 2026b.
+Xiao Liu, Yuguang Yang, Xi Wang, Kai Jiang, Cheng Chi, Yong Xu, Wenchao Ding, Yilun Chen,
+and Yan Wang. Stagewam: Joint-embedding stage prediction for world-action models in robot
+manipulation. arXiv preprint arXiv:2608.10780, 2026c.
+Hao Luo, Ye Wang, Wanpeng Zhang, Haoqi Yuan, Yicheng Feng, Haiweng Xu, Sipeng Zheng, and
+Zongqing Lu. Joint-aligned latent action: Towards scalable vla pretraining in the wild. In Pro-
+ceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition, pp. 35047–
+35058, 2026a.
+Hao Luo, Wanpeng Zhang, Yicheng Feng, Sipeng Zheng, Haiweng Xu, Chaoyi Xu, Ziheng Xi,
+Yuhui Fu, and Zongqing Lu. Being-h0. 7: A latent world-action model from egocentric videos.
+arXiv:2605.00078, 2026b.
+Qi Lv, Weijie Kong, Hao Li, et al. F1: A vision-language-action model bridging understanding and
+generation to actions. arXiv:2509.06951, 2025.
+Jiangran Lyu, Kai Liu, Xuheng Zhang, Haoran Liao, Yusen Feng, Wenxuan Zhu, Tingrui Shen,
+Jiayi Chen, Jiazhao Zhang, Yifei Dong, et al. Lda-1b: Scaling latent dynamics action model via
+universal embodied data ingestion. arXiv:2602.12215, 2026.
+Teli Ma, Jia Zheng, Zifan Wang, et al. Dit4dit: Jointly modeling video dynamics and actions for
+generalizable robot control. arXiv:2603.10448, 2026a.
+Xiangkai Ma, Lekai Xing, Han Zhang, Wenzhong Li, and Sanglu Lu. Unifying perception and
+action: A hybrid-modality pipeline with implicit visual chain-of-thought for robotic action gener-
+ation. In CVPR, pp. 22380–22390, 2026b.
+Lucas Maes, Quentin Le Lidec, Damien Scieur, Yann LeCun, and Randall Balestriero. Leworld-
+model: Stable end-to-end joint-embedding predictive architecture from pixels. arXiv:2603.19312,
+2026.
+Lorenzo Mur-Labadia, Matthew Muckley, Amir Bar, Mido Assran, Koustuv Sinha, Mike Rabbat,
+Yann LeCun, Nicolas Ballas, and Adrien Bardes. V-jepa 2.1: Unlocking dense features in video
+self-supervised learning. arXiv:2603.14482, 2026.
+Nilaksh, Saurav Jha, Artem Zholus, and Sarath Chandar. Reconstruction or semantics? what makes
+a latent space useful for robotic world models. arXiv:2605.06388, 2026.
+NVIDIA, Arslan Ali, Junjie Bai, Maciej Bala, Yogesh Balaji, et al. World simulation with video
+foundation models for physical ai. arXiv:2511.00062, 2025.
+Jonas Pai, Liam Achenbach, Victoriano Montesinos, Benedek Forrai, Oier Mees, and Elvis
+Nava.
+mimic-video:
+Video-action models for generalizable robot control beyond vlas.
+arXiv:2512.15692, 2025.
+Karl Pertsch, Kyle Stachowicz, Brian Ichter, et al. Fast: Efficient action tokenization for vision-
+language-action models. arXiv:2501.09747, 2025.
+13
+
+
+Preprint version
+Delin Qu, Haoming Song, Qizhi Chen, Yuanqi Yao, Xinyi Ye, Yan Ding, Zhigang Wang, JiaYuan
+Gu, Bin Zhao, Dong Wang, et al.
+Spatialvla: Exploring spatial representations for visual-
+language-action model. arXiv:2501.15830, 2025.
+Sandeep Routray, Hengkai Pan, Unnat Jain, Shikhar Bahl, and Deepak Pathak. Vipra: Video pre-
+diction for robot actions. arXiv:2511.07732, 2025.
+Yue Su, Sijin Chen, Haixin Shi, Mingyu Liu, Zhengshen Zhang, Ningyuan Huang, Weiheng Zhong,
+Zhengbang Zhu, Yuxiao Liu, and Xihui Liu. World guidance: World modeling in condition space
+for action generation. arXiv:2602.22010, 2026.
+Guoheng Sun, Tingting Du, Kaixi Feng, Chenxiang Luo, Xingguo Ding, Zheyu Shen, Ziyao Wang,
+Yexiao He, and Ang Li. Rocket: Residual-oriented multi-layer alignment for spatially-aware
+vision-language-action models. arXiv:2602.17951, 2026a.
+Jingwen Sun, Wenyao Zhang, Zekun Qi, Shaojie Ren, Zezhi Liu, Hanxin Zhu, Guangzhong Sun,
+Xin Jin, and Zhibo Chen. Vla-jepa: Enhancing vision-language-action model with latent world
+model. arXiv:2602.10098, 2026b.
+MotuBrain Team, Chendong Xiang, Fan Bao, Haitian Liu, Hengkai Tan, Hongzhe Bi, James Li,
+Jiabao Liu, Jingrui Pang, Kiro Jing, et al. Motubrain: An advanced world action model for robot
+control. arXiv:2604.27792, 2026.
+Alexander Tong, Kilian Fatras, Nikolay Malkin, Guillaume Huguet, Yanlei Zhang, Jarrid Rector-
+Brooks, Guy Wolf, and Yoshua Bengio. Improving and generalizing flow-based generative models
+with minibatch optimal transport. arXiv:2302.00482, 2023.
+Xinlin Wang, Yujiao Xiang, Yuheng Zhou, Jingqi Wang, Minqing Huang, Jiajie Huang, Dongxu
+Wei, Tingguang Zhou, Xiyang Wang, Gong Chen, et al. Wa-jepa: Rethinking the video jepa
+paradigm for world-action modeling in autonomous driving. arXiv preprint arXiv:2608.20974,
+2026a.
+Zixuan Wang, Yuxin Chen, Yuqi Liu, et al. Vp-vla: Visual prompting as an interface for vision-
+language-action models. arXiv:2603.22003, 2026b.
+Sheng Xu, Ruixing Jin, Huayi Zhou, Bo Yue, Guanren Qiao, Yunxin Tai, Yueci Deng, Kui Jia, and
+Guiliang Liu. From reaction to anticipation: Proactive failure recovery through agentic task graph
+for robotic manipulation. arXiv:2605.11951, 2026.
+Fuxiang Yang, Donglin Di, Lulu Tang, Xuancheng Zhang, Lei Fan, Hao Li, Wei Chen, Tonghua Su,
+and Baorui Ma. Chain of world: World model thinking in latent motion. In Proceedings of the
+IEEE/CVF Conference on Computer Vision and Pattern Recognition, pp. 6675–6684, 2026a.
+Jiange Yang, Yansong Shi, Haoyi Zhu, Mingyu Liu, Kaijing Ma, Yating Wang, Gangshan Wu, Tong
+He, and Limin Wang. Como: Learning continuous latent motion from internet videos for scalable
+robot learning. In CVPR, pp. 42352–42363, 2026b.
+Jihan Yang, Shusheng Yang, Anjali W Gupta, Rilyn Han, Li Fei-Fei, and Saining Xie. Thinking in
+space: How multimodal large language models see, remember, and recall spaces. In CVPR, pp.
+10632–10643, 2025.
+Yi Yang, Xueqi Li, Yiyang Chen, Jin Song, Yihan Wang, Zipeng Xiao, Jiadi Su, You Qiaoben,
+Pengfei Liu, and Zhijie Deng. Mantis: A versatile vision-language-action model with disentan-
+gled visual foresight. In CVPR, pp. 42505–42515, 2026c.
+Jinhui Ye, Ning Gao, Senqiao Yang, Jinliang Zheng, Zixuan Wang, Yuxin Chen, Pengguang Chen,
+Yilun Chen, Shu Liu, and Jiaya Jia. Starvla-α: Reducing complexity in vision-language-action
+systems. arXiv preprint arXiv:2604.11757, 2026a.
+Seonghyeon Ye, Joel Jang, Byeongguk Jeon, Se June Joo, Jianwei Yang, Baolin Peng, Ajay Man-
+dlekar, Reuben Tan, Yu-Wei Chao, Bill Yuchen Lin, et al. Latent action pretraining from videos.
+In ICLR, volume 2025, pp. 28213–28239, 2025.
+14
+
+
+Preprint version
+Seonghyeon Ye, Yunhao Ge, Kaiyuan Zheng, Shenyuan Gao, Sihyun Yu, George Kurian, Suneel
+Indupuru, You Liang Tan, Chuning Zhu, Jiannan Xiang, et al. World action models are zero-shot
+policies. arXiv:2602.15922, 2026b.
+Tianyuan Yuan, Zibin Dong, Yicheng Liu, and Hang Zhao. Fast-wam: Do world action models need
+test-time future imagination? arXiv:2603.16666, 2026.
+Chubin Zhang, Jianan Wang, Zifeng Gao, Yue Su, Tianru Dai, Cai Zhou, Jiwen Lu, and Yansong
+Tang. Clap: Contrastive latent action pretraining for learning vision-language-action models from
+human videos. arXiv:2601.04061, 2026a.
+Wenyao Zhang, Hongsi Liu, Zekun Qi, Yunnan Wang, Xinqiang Yu, Jiazhao Zhang, Runpei Dong,
+Jiawei He, He Wang, Zhizheng Zhang, et al. Dreamvla: a vision-language-action model dreamed
+with comprehensive world knowledge. NeurIPS, 38:24195–24228, 2026b.
+Wenyao Zhang, Bozhou Zhang, Zekun Qi, Wenjun Zeng, Xin Jin, and Li Zhang. Disentangled robot
+learning via separate forward and inverse dynamics pretraining. arXiv preprint arXiv:2604.16391,
+2026c.
+Yuyang Zhang, Wenyao Zhang, Zekun Qi, et al. Imagewam: Do world action models really need
+video generation, or just image editing? arXiv:2606.19531, 2026d.
+Yupeng Zheng, Xiang Li, Songen Gu, Yuhang Zheng, Shuai Tian, Weize Li, Linbo Wang, Senyu
+Fei, Pengfei Li, Yinfeng Gao, et al. Pokevla: Empowering pocket-sized vision-language-action
+model with comprehensive world knowledge guidance. arXiv:2604.20834, 2026.
+Siyuan Zhou, Yilun Du, Jiaben Chen, Yandong Li, Dit-Yan Yeung, and Chuang Gan. Robodreamer:
+Learning compositional world models for robot imagination. arXiv:2404.12377, 2024.
+Chuning Zhu, Raymond Yu, Siyuan Feng, et al. Unified world models: Coupling video and action
+diffusion for pretraining on large robotic datasets. arXiv:2504.02792, 2025.
+15
+
+
+Preprint version
+A
+ADDITIONAL ANALYSES AND EXPERIMENTS
+This section quantifies the contributions of Motion-CoT and world-model context, analyzes predic-
+tive conditioning, clarifies evaluation variability and reduced-data protocols, and reports additional
+real-world and motion-based baseline comparisons. The RoboCasa analyses below use separate tra-
+jectory and scene batches from the 1200-episode released-checkpoint benchmark in Section C.14;
+they are not a rerun of that evaluation.
+A.1
+CONTRIBUTIONS OF MOTION-COT AND WORLD-MODEL CONTEXT
+Using frozen PILOT weights trained on RoboCasa-GR1, we conduct three analyses: attention al-
+location, separate blocking of the query and context pathways, and replacement of query content
+while keeping the receiving policy’s inputs fixed.
+Attention allocation.
+Motion queries (Q), world-model context (C), state (S), and actions (A)
+contain 64/196/1/16 tokens, respectively. For each action row, we apply softmax to the scaled query-
+key logits over all 277 source tokens and sum the weights within each group. We average these group
+totals over 16 action rows, 16 heads, 16 layers, 20 flow steps, and 60 policy calls per trajectory, then
+average trajectories equally. Q/token and C/token divide the respective attention masses by 64 and
+196.
+Table 6: Action-token attention allocation on RoboCasa-GR1. Each task uses 10 trajectories. Group masses
+and per-token weights are percentages; the final column is the Q-to-C per-token ratio.
+Task
+Q mass
+(%)
+C mass
+(%)
+S mass
+(%)
+A mass
+(%)
+Q/token
+(%)
+C/token
+(%)
+Q/C
+per token
+CuttingboardToBasket
+39.44
+53.71
+1.14
+5.71
+0.616
+0.274
+2.248
+PlacematToPlate
+40.37
+52.78
+1.17
+5.68
+0.631
+0.269
+2.343
+PlateToBowl
+39.93
+53.13
+1.14
+5.80
+0.624
+0.271
+2.302
+CuttingboardToPan
+39.87
+53.29
+1.14
+5.71
+0.623
+0.272
+2.291
+TrayToCardboardbox
+39.77
+53.34
+1.13
+5.76
+0.621
+0.272
+2.283
+As shown in Table 6, the 64 motion-query tokens receive 39.44–40.37% of total action attention,
+compared with 52.78–53.71% for the 196 context tokens. Per-token weights are 0.616–0.631%
+and 0.269–0.274%, respectively: Motion-CoT receives 2.248–2.343 times the attention per token of
+context. These measurements quantify attention allocation; the following interventions test whether
+successful execution depends on the two pathways.
+Separately blocking information pathways.
+The w/o query-KV variant prevents action tokens
+from reading motion-query keys/values while retaining world-model context. The w/o direct WM-
+context variant blocks direct reads of world-model context while retaining motion-query input. Both
+preserve raw proprioception and action self-attention. We also block the corresponding reads by
+state tokens in every layer, closing the indirect query/context-to-state-to-action route.
+Table 7: Separate query and context blocking. Entries are successful rollouts out of 12. Each intervention is
+paired with its original-policy control within its own scene batch.
+Task
+Query-batch
+original
+W/o
+query-KV
+Context-batch
+original
+W/o direct
+WM-context
+CuttingboardToPot
+8/12
+1/12
+11/12
+0/12
+TrayToPlate
+10/12
+0/12
+8/12
+0/12
+Removing query access changes success from 66.7% to 8.3% on CuttingboardToPot and from 83.3%
+to 0% on TrayToPlate. Removing direct context access changes success from 91.7% to 0% and from
+66.7% to 0%, respectively (Table 7). Visual-language context does not recover performance when
+16
+
+
+Preprint version
+query access is removed; context-conditioned queries likewise do not recover performance when
+direct context access is removed. Successful execution in the trained policy depends on both reading
+pathways.
+Replacing query content.
+Receiver and Donor are two inference passes through the same frozen
+model. At each Receiver observation, both passes use the same image, robot state, and noisy action
+tokens, but the Donor receives a modified instruction. At every layer, we replace the Receiver’s
+query-token keys/values with the corresponding Donor keys/values. The Receiver retains its original
+visual-language context, proprioception, and action noise. An identical-input control, in which the
+Donor also receives the original instruction, reproduces the original actions.
+We compare two content interventions:
+• Same action type, different target receptacle. Both instructions require picking and placing
+the same object, but designate visually different receptacles in the same scene. For example, the
+Receiver is instructed to place the eggplant in the pot, whereas the Donor is instructed to place it
+in the bowl. The image is unchanged; only the instruction-designated destination changes.
+• Same object, different action type. The instructions refer to the same object but request incom-
+patible operations: for example, placing the eggplant in the pot versus cutting the eggplant with a
+knife.
+Table 8: Query-content replacement. Success is measured against the Receiver’s original instruction using
+12 paired scenes per task and condition.
+Task
+Original
+Same action type,
+different destination
+Same object,
+different action type
+CuttingboardToPot
+8/12
+6/12
+0/12
+TrayToPlate
+10/12
+10/12
+1/12
+Preserving the action type while changing the destination retains substantial performance: success
+changes from 66.7% to 50.0% on CuttingboardToPot and remains at 83.3% on TrayToPlate. Chang-
+ing the action type while retaining the same object reduces success to 0% and 8.3%, respectively
+(Table 8). Thus, incompatible action content disrupts execution more strongly than a conflicting
+destination, despite unchanged Receiver inputs. Together with pathway blocking, these results sup-
+port the use of motion-specific query content alongside direct world-model context. The destination
+intervention changes the instruction, not the image, and is therefore not an isolated appearance per-
+turbation.
+A.2
+PREDICTIVE INFORMATION BEYOND THE CURRENT SCENE AND STATE
+We analyze both the dependence of the pretrained CDE on Motion-CoT and the effect of training
+with different predictive inputs.
+Frozen-model representation analysis on RoboCasa-GR1.
+For each task, we select 5 reference
+trajectories and 25 evaluation trajectories. We sample four times t ∈{0, 120, 360, 600} per trajec-
+tory, forming current-future pairs (It, It+16). This gives 20 reference pairs and 100 evaluation pairs
+per task. The frozen encoder produces zt = E(It) and zt+16 = E(It+16), and the frozen policy
+produces mt from the current observation, instruction, and proprioceptive state st. Writing CDE
+input projections implicitly, we compare:
+• Original: G(zt, st, mt) uses the observation-specific Motion-CoT.
+• Zero query: G(zt, st, 0) retains current features and robot state but replaces Motion-CoT with
+zeros.
+• Reference mean: G(zt, st, ¯mtask) uses one fixed task representation, averaging the 20 reference
+Motion-CoTs at each corresponding slot and feature dimension.
+• Copy current: ˆzt+16 = zt directly uses current features as the future prediction.
+17
+
+
+Preprint version
+Table 9: Future-feature SmoothL1 prediction error. The encoder, policy, and CDE are frozen; lower error
+is better.
+Task
+Original
+Zero query
+Reference mean
+Copy current
+CuttingboardToPot
+0.0154 ± 0.0012
+0.1042 ± 0.0075
+0.0261 ± 0.0023
+0.2082 ± 0.0161
+TrayToPlate
+0.0151 ± 0.0015
+0.0953 ± 0.0082
+0.0228 ± 0.0026
+0.2079 ± 0.0227
+The reference mean substantially improves over zero queries, suggesting that a shared motion pattern
+supplies a useful task-level prior. Observation-specific Motion-CoT further reduces error by 33.8–
+41.0% relative to the reference mean (Table 9). The shared pattern must therefore still be adapted to
+the current scene and robot configuration. Zero queries outperform copying current features because
+current features and robot state already provide some cues about future evolution. Motion-CoT adds
+episode-specific transition guidance beyond these cues and a fixed task prior.
+Training with different predictive inputs.
+All variants retain query tokens as action-generation
+context. They differ in whether the CDE reads those queries and whether reconstruction gradients
+supervise them:
+• Vanilla query token. Queries are trained only through action loss. A separate CDE predicts
+ˆzt+∆= Gϕ(zt, st), without reading or supervising the queries.
+• Stop gradient.
+Both action generation and the CDE read the queries, but ˆzt+∆
+=
+Gϕ(zt, st, stopgrad(mt)) blocks reconstruction gradients to the query-producing model, where
+mt = Fθ(current context, st). Queries are trained only through action loss.
+• Motion-CoT (PILOT). Both pathways read the queries, and action and CDE losses jointly train
+them, with ˆzt+∆= Gϕ(zt, st, mt).
+Table 10: Effect of predictive inputs and query supervision. CDE loss is lower-is-better; LIBERO success is
+higher-is-better. Loss summaries use the last 100 training steps and reflect minibatch-to-minibatch fluctuations,
+not independent training runs.
+Metric
+Vanilla
+query token
+Stop
+gradient
+Motion-CoT
+(PILOT)
+CDE reconstruction loss
+0.0253 ± 0.005
+0.0191 ± 0.003
+0.0185 ± 0.002
+LIBERO success (%)
+94.5
+94.5
+97.9
+Action-trained queries reduce CDE reconstruction loss by 24.5% relative to current features and
+state alone. RD supervision further reduces loss by 3.1%, while increasing control success by 3.4
+percentage points (Table 10). Prediction error alone therefore does not capture Motion-CoT’s control
+value: joint predictive and action supervision makes the representation useful for anticipating state
+changes and generating their realizing trajectories. This supports learning high-level guidance and
+low-level actions inside the same action model; it does not by itself establish superiority over every
+alternative supervision location.
+A.3
+EVALUATION VARIABILITY AND REDUCED-DATA PROTOCOLS
+Variability across evaluation seeds.
+Each ablation configuration is evaluated using seeds 907,
+908, and 909. The weights for each configuration come from a single training run with seed 42.
+Table 11 reports per-seed results and their mean and sample standard deviation. The standard devi-
+ations reflect evaluation-seed variability, not variability across independent training runs.
+18
+
+
+Preprint version
+Table 11: LIBERO component ablations across evaluation seeds. Abbreviations follow Table 5. Mean ±
+SD summarizes the three evaluation seeds for each single-training-run checkpoint.
+Fut.Pred. M.CoT RD CDE Dec. Seed 907 Seed 908 Seed 909
+Mean ± SD
+×
+×
+–
+–
+–
+90.6
+92.5
+90.8 91.3 ± 1.04
+✓
+×
+–
+–
+–
+93.1
+92.8
+94.9 93.6 ± 1.14
+×
+✓
+×
+×
+×
+95.9
+93.9
+93.7 94.5 ± 1.22
+×
+✓
+✓
+✓
+×
+96.8
+96.2
+95.3 96.1 ± 0.75
+×
+✓
+✓
+✓
+✓
+95.2
+97.6
+97.9 96.9 ± 1.48
+✓
+✓
+✓
+✓
+✓
+97.0
+98.3
+98.4 97.9 ± 0.78
+PILOT outperforms the bare and future-supervised baselines in every evaluation seed, with average
+gains of 6.6 and 4.3 percentage points. Adding RD/CDE to the query pathway raises mean success
+from 94.5% to 96.1%; decoupled attention and future prediction further raise it to 96.9% and 97.9%,
+respectively.
+Pen generalization and reduced-data protocol.
+We randomly select 400 complete trajectories
+from the 3,965 Pen demonstrations and fix this subset for PILOT and all compared baselines. Both
+the action-DiT loss and CDE reconstruction loss use this subset for reduced-data training. For each
+generalization and reduced-data setting, PILOT and the baselines are trained from scratch rather
+than continued from a full-data Pen-trained model. Each condition uses 50 rollouts, with success
+measured as the fraction completing the task. We use reduced-data training, rather than few-shot
+learning, to describe the 400-demonstration setting.
+Extension beyond Pen.
+The Book upright-placement experiment in Appendix A.4 and Table 12
+extends this evidence to grasping, orientation adjustment, and precise placement into a rack. PILOT
+and π0.5 share a fixed subset of 400 Book trajectories for reduced-data training. PILOT improves
+over π0.5 by 10/15/15 points under lighting/camera, desk, and object-color changes, and by 25 points
+in the reduced-data setting. The full protocol and results are reported once in the next subsection.
+A.4
+BOOK GENERALIZATION AND REDUCED-DATA EVALUATION
+Book upright placement requires grasping, orientation adjustment, and precise placement into a stor-
+age rack. For reduced-data training, PILOT and π0.5 use the same fixed subset of 400 Book trajec-
+tories. The Standard column in Table 12 retains the full-data results from 50 rollouts. The next three
+columns evaluate lighting and camera changes (F+C), a changed desk surface/background (Desk),
+and changed object color (Color), using 20 rollouts per condition. The final column evaluates the
+reduced-data models under standard visual conditions, also using 20 rollouts.
+Table 12: Book upright-placement success rates (%). Standard uses 50 rollouts; every other condition uses
+20. Reduced-data models use 400 demonstrations. Best results in each column are bold.
+Method
+Standard
+F+C
+Desk
+Color
+Reduced-data
+(400 demos)
+π0.5
+84
+25
+35
+40
+20
+PILOT
+72
+35
+50
+55
+45
+PILOT improves over π0.5 by 10/15/15 percentage points under F+C/Desk/Color and by 25 points
+with reduced data. It retains 62.5% of its full-data success with 400 demonstrations, compared
+with 23.8% for π0.5. Despite π0.5’s higher full-data result, PILOT performs better in every tested
+generalization and reduced-data condition. These results extend the robustness and data-efficiency
+evidence beyond Pen to orientation-sensitive placement. The term reduced-data and the explicit
+demonstration count delimit the scope of this evidence.
+19
+
+
+Preprint version
+A.5
+COMPARISON WITH MOTION-BASED VLA METHODS
+Table 13 compares PILOT with the reported standard-LIBERO results of HiF-VLA (Lin et al.,
+2025a) and CoWVLA (Yang et al., 2026a). The baseline results come from Table 4 of HiF-VLA
+and Table 1 of CoWVLA, respectively, and retain their original evaluation protocols.
+Table 13: Standard-LIBERO comparison with motion-based methods. Success rates (%);
+best and
+second-best values are shaded per column.
+Method
+Spatial
+Object
+Goal
+Long
+Average
+HiF-VLA
+98.8
+99.4
+97.4
+96.4
+98.0
+CoWVLA
+97.2
+97.8
+94.6
+92.8
+95.6
+PILOT
+97.1
+99.2
+98.1
+97.2
+97.9
+PILOT achieves comparable overall success to HiF-VLA (97.9% versus 98.0%), with higher Goal
+and Long success by 0.7 and 0.8 percentage points. Compared with CoWVLA, PILOT improves the
+average by 2.3 points, with gains of 1.4/3.5/4.4 points on Object/Goal/Long. Its strongest relative
+results are on goal-conditioned and long-horizon manipulation.
+The methods also differ in how motion guidance is learned. HiF-VLA integrates motion-vector
+representations with action learning, whereas CoWVLA learns latent motion from video representa-
+tions factorized into structure and motion. PILOT learns queries inside the flow-based action model
+and supervises them as conditions for current-to-future representation prediction. The same action
+model thus learns predictive motion guidance and fine-grained trajectory generation, while asym-
+metric attention keeps the guidance independent of action-sampling noise.
+20
+
+
+Preprint version
+B
+EXTENDED RELATED WORK
+book
+pen
+stapler
+trash
+Verify the generalization ability of PILOT 
+under various background lighting conditions and head camera rotations
+Figure 8: Qualitative demonstrations under the Flash + Camera Offset setting, with strobe-light interference
+and a shifted head-mounted camera. The examples include multiple tasks; the quantitative generalization results
+in Table 4 are evaluated on the Pen task only.
+This section expands the related-work discussion in the main text.
+B.1
+VISION-LANGUAGE-ACTION MODELS
+Vision-Language-Action (VLA) models (Brohan et al., 2022; Kim et al., 2024; Black et al., 2024;
+Intelligence et al., 2025; Bjorck et al., 2025) combine visual observations and language instructions
+with action prediction. Many recent designs adapt pretrained vision-language models (VLMs) using
+robot demonstrations. RT-1 (Brohan et al., 2022) predicts discretized actions with a robot-trained
+transformer, while RT-2 (Brohan et al., 2023) adapts a pretrained vision-language model to predict
+action tokens. This paradigm has been extended through several architectural innovations: parallel
+decoding for improved efficiency (Kim et al., 2025), flow-matching action experts for continuous
+action spaces (Black et al., 2024; Intelligence et al., 2025), diffusion-based action prediction (Liu
+et al., 2025), and compact open-source VLMs for broader accessibility.
+Recent efforts have scaled VLAs to larger backbones and more diverse embodiments.
+GR00T (Bjorck et al., 2025) and the π family (Black et al., 2024; Intelligence et al., 2025) com-
+bine vision-language backbones with continuous action generation and heterogeneous robot data.
+UniVLA (Bu et al., 2025) learns task-centric latent actions, whereas CogVLA (Li et al., 2026c)
+uses instruction-driven routing and sparsification. SpatialVLA (Qu et al., 2025) introduces Ego3D
+position encoding and adaptive discretized action grids. ROCKET (Sun et al., 2026a) aligns mul-
+tiple VLA layers with a geometric foundation model through a shared residual-stream projector.
+GeoAware-VLA (Abouzeid et al., 2025) uses a frozen geometric vision encoder and a trainable
+projection into the policy decoder.
+B.2
+WORLD ACTION MODELS
+World Action Models (WAMs) (Cen et al., 2025b; Li et al., 2026a) leverage world modeling, pre-
+dicting future visual states, to support downstream action prediction. We follow (Cen et al., 2025b)
+to use this terminology, as these models unify world state evolution modeling and action generation
+within a single framework.
+WAMs differ in how prediction interacts with control. In predict-then-act designs, predicted visual
+states supply inputs for planning or action decoding. Mimic-Video (Pai et al., 2025) conditions
+flow-based control on intermediate features of its video generator, avoiding the need to reconstruct
+21
+
+
+Preprint version
+a complete video before producing actions. ImageWAM (Zhang et al., 2026d) studies image editing
+as an alternative to video generation for learning action models.
+Other designs jointly model future states and actions. Motus (Bi et al., 2026) integrates video and
+action modeling through a mixture-of-transformers architecture. LDA, short for Latent Dynam-
+ics Action (Lyu et al., 2026), models dynamics and actions in a DINO-based representation space
+using a multimodal diffusion transformer. Cosmos Policy (Kim et al., 2026) incorporates actions
+and future values into a video model’s diffusion process. FastWAM (Yuan et al., 2026) compares
+training-time video co-modeling with test-time future imagination and reports that video co-training
+accounts for the main gains in its experiments. DreamZero (Ye et al., 2026b) jointly generates video
+and actions with system-level deployment optimizations; its Flash variant additionally decouples
+video and action noise schedules.
+PILOT complements its auxiliary future-frame objective with RD supervision in the representation
+space of a frozen VJEPA2-AC encoder. During training, the CDE predicts a future representation
+from current features, motion-semantic queries, and robot state. The action-only inference path
+retains direct visual context together with Motion-CoT and does not require the auxiliary prediction
+branches. This combination couples transition-oriented supervision with a dedicated, noise-isolated
+query pathway rather than requiring future images as an intermediate input to the policy.
+B.3
+JOINT EMBEDDING PREDICTIVE ARCHITECTURES
+Joint Embedding Predictive Architectures (JEPA) (Assran et al., 2025; Mur-Labadia et al., 2026)
+predict target features in a learned representation space rather than reconstructing pixels. This
+changes the prediction target, but does not by itself guarantee invariance to texture or the recov-
+ery of physical state variables.
+VJEPA2-AC (Assran et al., 2025) couples an observation encoder with an action-conditioned pre-
+dictor. PILOT uses the former to encode current and future observations and initializes the trainable
+CDE from the latter. LeWorld (Maes et al., 2026) applies JEPA-style prediction to world modeling
+for planning. A comparative study evaluates reconstruction-oriented and semantic encoders, includ-
+ing VJEPA2.1, for robotic world models (Nilaksh et al., 2026). WoG instead learns a compact action-
+conditioning space from pretrained visual encoders and, in its second stage, predicts those conditions
+from current inputs (Su et al., 2026). VLA-JEPA (Sun et al., 2026b) learns time-indexed latent action
+tokens from current inputs through future-state prediction, retaining this objective alongside action
+loss during robot fine-tuning. PILOT instead learns unordered query slots within its flow-matching
+action head and jointly optimizes action, future-video, and future-representation objectives.
+B.4
+LATENT ACTION MODELS
+Latent action learning derives compact transition representations from video. LAPA (Ye et al.,
+2025) learns discrete latent actions without action labels and uses them for policy pretraining.
+UniVLA (Bu et al., 2025) learns task-centric discrete actions and adapts them to robot controls.
+These are specific designs, rather than a single architecture shared by all latent-action methods.
+CoMo instead learns continuous latent motion using early temporal differences and temporal con-
+trastive learning (Yang et al., 2026b).
+Being-H0.7 (Luo et al., 2026b) aligns latent-query hidden states in a current-input prior branch with
+a training-only, future-conditioned posterior branch. WoG learns action conditions using multi-
+encoder queries (Su et al., 2026). CoWVLA factorizes video into structure and motion latents, learns
+a continuous motion chain from an instruction and initial frame, and aligns that representation with
+action decoding (Yang et al., 2026a). JALA learns transition-aware predictive action embeddings
+aligned with inverse dynamics and real actions, bypassing full visual reconstruction (Luo et al.,
+2026a).
+PILOT combines three choices: frozen VJEPA future representations as supervision targets, motion-
+semantic queries derived from current observation context and state, and trained through future-
+representation supervision, and asymmetric attention within the Action-Perceiver. Future frames
+supervise the CDE and auxiliary video branch during training. The deployed policy uses current
+inputs, with actions attending to both queries and visual context. Thus, the comparison concerns the
+target representation, query construction, and decoder information flow.
+22
+
+
+Preprint version
+Figure 9: Overview of the real-world experimental setup. From left to right: the Agibot-G1 dual-arm humanoid
+robot, the standard tabletop scene, a scene with changed target objects, and a scene with a replaced desk surface.
+These scene illustrations are distinct from the Flash + Camera Offset demonstrations in Figure 8.
+B.5
+FLOW-MATCHING FOR ACTION GENERATION
+Flow matching learns a continuous-time vector field for transforming a prior distribution into a
+data distribution (Tong et al., 2023). In robotic action generation, π0 (Black et al., 2024) uses
+a flow-matching action expert to generate continuous action chunks, and π0.5 (Intelligence et al.,
+2025) extends the training recipe with heterogeneous data and hierarchical prediction. By contrast,
+OpenVLA-OFT (Kim et al., 2025) uses Optimized Fine-Tuning: parallel decoding, action chunking,
+continuous action representations, and an L1 regression objective.
+The action objective in Eq. 6 regresses the velocity along a linear interpolation between noise and
+a target action chunk. The decoder combines visual context and Motion-CoT to produce an action
+chunk without requiring auxiliary future prediction.
+C
+IMPLEMENTATION DETAILS
+C.1
+ARCHITECTURE AND INFORMATION FLOW
+We follow the notation of Eq. 1: H is the action horizon, and ds and da are the state and action
+dimensions. RD is designed to learn predictive, action-relevant state-transition representations, with
+asymmetric attention enforcing directed information flow.
+PILOT uses a trainable Cosmos-Predict2.5-2B transformer (NVIDIA et al., 2025) in two modes that
+share weights. The understanding mode extracts the last-layer context from one conditional forward
+pass on the current observation and instruction. The auxiliary generation mode predicts future video
+latents during training. The accompanying text encoder and VAE are frozen. At a world-model
+input resolution of 224 × 224, the understanding path returns Nc = 196 context tokens of width
+dc = 2048. The implementation samples the VAE latent distribution rather than using its mean.
+Query invariance to action noise is conditional on the resulting context, not a claim that repeated
+image encoding is deterministic.
+Action-Perceiver.
+The action head has 16 Perceiver blocks (Jaegle et al., 2021) and 16 attention
+heads. The Action-Perceiver uses an internal width of dh = 768 and produces Motion-CoT outputs
+of width d = 1024. One state token, K = 64 learned query tokens, and H noised action tokens form
+the latent sequence. The context is projected from 2048 to 768 dimensions before attention. State
+and query tokens attend to their own group and the visual context; action tokens additionally attend
+to the noised action group. Time conditioning is restricted to action tokens. Thus, action noise and
+flow time do not enter the query pathway. The final query outputs constitute Motion-CoT, with no
+prescribed temporal ordering of the K slots. A 1024 →1024 →da MLP decodes the action-token
+outputs into velocities.
+Representational Deduction.
+The frozen VJEPA2-AC ViT-G encoder (Assran et al., 2025) sup-
+plies P = 256 patch features of width dr = 1408. Current and future images are processed sepa-
+rately, each duplicated into a two-frame clip and resized/cropped to 256 × 256 using the encoder’s
+preprocessing. Layer-normalized future features are supervision targets, not inputs to the policy or
+predictor.
+23
+
+
+Preprint version
+Table 14: Architecture of the supplied implementation. Input/internal and output widths are distinguished
+explicitly.
+Component
+Configuration
+World-model transformer
+28 layers; 196 context tokens, width 2048
+Action-Perceiver
+16 layers, 16 heads; internal width 768
+Motion-CoT
+64 query slots; output width 1024
+Action head FFN
+Expansion factor 4, squared ReLU
+VJEPA encoder features
+256 × 1408 patch grid
+CDE
+24 layers; internal width 1024; 321 input tokens
+The CDE is initialized from the 24-layer VJEPA2-AC predictor, with internal width dp = 1024.
+Current patch features are projected from 1408 to 1024 dimensions. Current patch features are
+projected from 1408 to 1024 dimensions. Motion and state tokens are first projected to the encoder
+feature dimensionality, dr = 1408, and subsequently mapped to the predictor width, dp = 1024.
+We denote the resulting predictor-space conditioning tokens by ˜m and ˜s:
+˜m ∈RK×dp,
+˜s ∈R1×dp.
+(12)
+These conditions are prepended to the current patch tokens, giving K + 1 + P = 321 tokens. The
+predictor retains the patch outputs and maps them back to 1408 dimensions. The original predictor’s
+action, state, and extrinsics encoders are bypassed and frozen. The conditioning width dp must not
+be confused with the encoder output width dr.
+C.2
+PARAMETER BREAKDOWN
+For PILOT, the total parameter count is approximately 11.956B, of which 2.525B are trainable.
+Tables 1 and 2 report the trainable count, rounded to 2.5B and marked with †. Table 15 lists the
+component counts and training status. The shared Cosmos transformer is counted once across its
+understanding and generation modes.
+C.3
+ACTIONENCODER AND TOKEN INITIALIZATION
+The following equations specialize to the RoboCasa configuration; benchmark-specific horizons and
+interface dimensions are listed in Table 17. We omit the batch dimension and write Linearu→v for an
+affine map. The action horizon is H = 16. Given aτ ∈RH×da, the action time is discretized as qτ =
+trunc(1000τ), where truncation is toward zero, matching integer conversion in the implementation:
+ea = Linearda→dh(aτ),
+(13)
+ωj = 10000−j/(dh/2),
+j = 0, . . . , dh/2 −1,
+(14)
+eτ = [ sin(qτω); cos(qτω) ],
+(15)
+Aenc = Lineardh→dh (SiLU (Linear2dh→dh([ ea; repeatH(eτ) ]))) .
+(16)
+The concatenation in Eq. 16 is along the feature dimension; sequence concatenations below are
+along the token dimension. Learned horizon-position embeddings pi ∈R768 distinguish the H
+action positions. The Perceiver has a separate time embedding:
+hτ = Linear768→768 (SiLU (Linear320→768(SinCos320(qτ)))) ,
+(17)
+bτ = Linear768→768(SiLU(hτ)),
+(18)
+A(0)
+i
+= (Aenc)i + pi + bτ,
+(19)
+S = Linear1024→768 (ReLU(Linear64→1024(st))) ,
+Z(0) = [ S; Q ].
+(20)
+Here SinCos320 uses the timestep encoder’s cosine-then-sine ordering, and Q ∈R64×768 is learned.
+Only the action tokens receive the horizon embedding and time bias. The context is separately
+projected as C = Linear2048→768(c).
+C.4
+LAYER-LEVEL ACTION-PERCEIVER
+For layer l = 0, . . . , 15, Z(l) contains the state and query tokens, and A(l) contains action tokens.
+With layer-specific parameters, adaptive normalization is
+AdaLN(X, hτ) = (1 + γτ) ⊙LN0(X) + βτ,
+[ βτ; γτ ] = Linear768→1536(SiLU(hτ)). (21)
+24
+
+
+Preprint version
+Table 15: PILOT parameter breakdown. Counts are approximate and reported in billions (B).
+Module
+Parameters (B)
+Training status
+Cosmos-Predict2.5 DiT
+2.059
+Trainable
+Cosmos-Reason1 / Qwen2.5-VL encoder
+8.292
+Frozen
+Wan VAE
+0.127
+Frozen
+V-JEPA2 ViT-g encoder
+1.012
+Frozen
+V-JEPA2-AC predictor
+0.305
+Primarily trainable
+Time-aware Perceiver action head
+0.160
+Trainable
+State and feature projectors
+0.0011
+Trainable
+Total
+11.956
+Trainable
+2.525
+Frozen
+9.431
+LN0 has no learned affine parameters. The modulation map is initialized to zero, so the multiplier
+is 1 + γτ, not γτ alone. The attention and feed-forward sublayers have separate normalization
+parameters. One complete block computes
+¯Z = LNl,z(Z(l)),
+¯
+A = AdaLNl,a(A(l), hτ),
+¯C = LNl,c(C),
+(22)
+UZ = Z(l) + MHAl( ¯Z, [ ¯Z; ¯C ]),
+(23)
+UA = A(l) + MHAl( ¯
+A, [ ¯Z; ¯
+A; ¯C ]),
+(24)
+Z(l+1) = UZ + FFNl(LNl,zf(UZ)),
+(25)
+A(l+1) = UA + FFNl(AdaLNl,af(UA, hτ)).
+(26)
+Both attention calls use the same module within a layer and the pre-update normalized tokens. In
+particular, UZ is not used as the key/value input for the action attention in that layer. There are 16
+heads of width 48. The shared feed-forward map is
+FFNl(X) = Linear3072→768
+ ReLU(Linear768→3072(X))2
+.
+(27)
+The non-action and action branches have 261 and 277 key/value tokens, respectively. Since the
+former sees neither A(l) nor hτ, its outputs are invariant to action noise and time conditional on
+fixed context and state. This statement assumes the state token is present. The final outputs are
+O = LN
+
+Linear768→1024([ Z(16); A(16) ])
+
+,
+(28)
+m = Oquery,
+ˆv = Linear1024→da (ReLU(Linear1024→1024(Oaction))) .
+(29)
+C.5
+LAYER-LEVEL CAUSAL DYNAMICS ENGINE
+Let rt ∈R256×1408 denote the layer-normalized current-image representation. The CDE input is
+Xpatch = Linear1408→1024(rt),
+(30)
+˜m = Linear1024→1408(m),
+(31)
+˜s = Linear64→1408(st),
+(32)
+¯m = Pm( ˜m),
+(33)
+¯s = Ps(˜s),
+(34)
+X(0) = [ ˜m; ˜s; Xpatch ] ∈R321×1024.
+(35)
+For each of the 24 predictor blocks,
+Y (l) = X(l) + Attnrope
+l
+(LNl,1(X(l)); B),
+(36)
+X(l+1) = Y (l) + Linear4096→1024
+
+GELU
+
+Linear1024→4096(LNl,2(Y (l)))
+
+.
+(37)
+For each attention head, the normalized inputs are projected to q, k, v of width 64. The attention
+output before head concatenation and output projection is
+softmax
+R(q)R(k)⊤
+√
+64
++ B
+
+v.
+(38)
+25
+
+
+Preprint version
+R denotes the inherited rotary implementation. The 65 conditioning tokens use temporal position
+zero; patch tokens use temporal position zero and their 16 × 16 spatial coordinates. The predictor
+has 16 heads and no dropout in the supplied construction. After the last block, the conditioning
+tokens are removed:
+ˆrt+∆= Linear1024→1408
+
+LN(X(24)
+patch)
+
+∈R256×1408.
+(39)
+Attention-mask strategy.
+The supplied adaptation slices the pretrained frame-block mask rather
+than rebuilding it for 65 conditioning tokens. Its original block size is 256 + 2 = 258. For the
+321-token input, the additive mask actually used in Eq. 38, with zero-based indices, is
+Bij =
+−∞,
+0 ≤i < 258,
+258 ≤j < 321,
+0,
+otherwise.
+(40)
+This is not a within-frame autoregressive mask or an unrestricted single-frame mask. The reported
+model uses this attention-mask strategy. No future-image features enter the CDE inputs.
+C.6
+TRAINING OBJECTIVES
+The codebase builds on StarVLA (Ye et al., 2026a). Each training example provides current and
+future observations, an instruction, robot state, and a target action chunk with its dimension mask.
+The three objectives are optimized jointly:
+L = Lact + λwmLwm + λRDLRD.
+(41)
+For the released step-340000 RoboCasa checkpoint, λwm = 1 and λRD = 0.1, as recorded in its
+archived configuration. The world-model transformer, action head, CDE, and conditioning projec-
+tors are trainable; the VJEPA encoder, text encoder, and VAE remain frozen.
+Action flow matching.
+Training uses a straight probability path (Tong et al., 2023), aτ = (1 −
+τ)ϵ + τa, with Gaussian ϵ and velocity target a −ϵ. The squared error is averaged over the
+entries selected by the action dimension mask. This mask excludes unused dimensions, not temporal
+padding at episode boundaries. The action time is sampled by
+b ∼Beta(1.5, 1.0),
+τ = clip
+0.999 −b
+0.999
+, 0, 1
+
+.
+(42)
+The clipped transformation ensures that the action time lies in [0, 1]. Each example is repeated R = 4
+times with independent action noise; query outputs are averaged over replicas for RD supervision.
+The repeats do not multiply the number of independent demonstration examples in a batch.
+Auxiliary future-latent objective.
+The VAE encodes a short clip consisting of the current image
+followed by four repetitions of the future target. This gives one current and one future latent group
+for the supplied single-image setting. Current latents remain clean, and only the future group is
+noised. With u ∼N(0, 1), the world-model noise level is
+˜τ ′ = sigmoid(u),
+τ ′ =
+5˜τ ′
+1 + 4˜τ ′ .
+(43)
+The target interpolation is (1 −τ ′)z∗+ τ ′ϵ′, whose velocity target is ϵ′ −z∗. The auxiliary future-
+latent objective is:
+Lwm =
+P
+j Mj
+ ˆvj −(ϵ′
+j −z∗
+j )
+2
+P
+j Mj
+,
+(44)
+where M selects future temporal positions.
+Future-representation objective.
+The CDE predicts the layer-normalized future VJEPA features
+from current features, Motion-CoT, and state. RD uses mean SmoothL1 loss with the default transi-
+tion parameter of one. Future observations are used only in the auxiliary training branches.
+26
+
+
+Preprint version
+Algorithm 1 PILOT training
+Require: Current observation ot, future observation ot+∆, instruction ℓ, state st, actions at, dimen-
+sion mask M
+1: c ←WMenc
+θ
+(ot, ℓ)
+2: Repeat current context, state, actions, and mask R = 4 times
+3: Sample independent action noise and clipped transformed Beta times
+4: Compute action velocities, masked Lact, and the average query output m using the Action-
+Perceiver
+5: Compute future-only Lwm with the shared world-model transformer
+6: Encode current and future observations independently with frozen Eψ; layer-normalize the re-
+sulting patch features
+7: Project m and st to ˜m and ˜s
+8: ˆrt+∆←Gξ(rt; ˜m, ˜s)
+9: LRD ←SmoothL1(ˆrt+∆, rt+∆)
+10: Backpropagate the weighted sum through trainable components
+C.7
+ACTION INFERENCE AND OPTIONAL VISUALIZATION
+Action inference requires the understanding path and action head only. The deployed action branch
+uses 20 conditional Euler updates and does not evaluate a null-language branch for classifier-free
+guidance. The CDE and auxiliary future-generation branch are not needed for action prediction.
+Algorithm 2 PILOT conditional action inference
+Require: Current observation ot, instruction ℓ, state st, N = 20
+1: c ←WMenc
+θ
+(ot, ℓ)
+2: a(0) ∼N(0, I)
+3: for n = 0, . . . , N −1 do
+4:
+τ ←n/N
+5:
+ˆv ←ActionModelϕ(a(n), τ, c, st)
+6:
+a(n+1) ←a(n) + ˆv/N
+7: end for
+8: return a(N)
+With future-video decoding disabled, the action-only inference path bypasses the generation
+pipeline. Future videos can optionally be generated for visualization, at additional denoising and
+VAE decoding cost. Historical evaluation commands override its visual denoising count to 5, with-
+out changing the action head’s 20 Euler updates. Action-only latency must therefore be measured
+with visual generation explicitly disabled.
+C.8
+SEPARATE UNDERSTANDING AND GENERATION PIPELINES
+Algorithms 3 and 4 separate the two uses of the shared Cosmos transformer. The former returns
+context tokens for Algorithm 2; the latter returns a video for optional visualization, not an input
+required by the action head. The pseudocode specializes to one 224 × 224 observation. The text
+encoder, VAE, and transformer parameters are shared between the two pipelines.
+27
+
+
+Preprint version
+Algorithm 3 Understanding pipeline: single-pass context extraction
+Require: Current observation ot, instruction ℓ
+1: p ←TextEncoder(ℓ)
+▷Frozen; conditional only
+2: o ←Preprocess224(ot)
+3: zobs ∼qVAE(z | o)
+▷Frozen VAE
+4: zobs ←(zobs −µ)/σ
+5: Set the observation condition mask to one and padding mask to zero
+6: Set the conditional-frame timestep to 0.1
+7: Run the shared Cosmos transformer once on (zobs, p)
+8: c ←last-block hidden states, reshaped to 196 × 2048
+9: return c
+▷No scheduler, future noise, CFG, or VAE decode
+Algorithm 4 Generation pipeline: optional future-video visualization
+Require: Current observation ot, instruction ℓ, visual steps Ng, guidance g, output frame count F
+1: Encode ℓas p; encode the negative prompt as p−if g > 1
+2: Preprocess and pad the conditioning clip to F frames
+3: Sample and normalize VAE latents zcond of that clip
+4: Construct condition mask M and temporal indicator I for the observed frame
+5: z(0) ∼N(0, I)
+6: Initialize UniPC timesteps {ti} and noise levels {σi}
+7: vcond ←M ⊙(z(0) −zcond)
+8: for i = 0, . . . , Ng −1 do
+9:
+xi ←M ⊙zcond + (1 −M) ⊙z(i)
+10:
+ti ←0.1I + (1 −I)σi
+11:
+v+ ←vcond + (1 −M) ⊙WMθ(xi, ti, p; M)
+12:
+if g > 1 then
+13:
+v−←vcond + (1 −M) ⊙WMθ(xi, ti, p−; M)
+14:
+vi ←v+ + g(v+ −v−)
+15:
+else
+16:
+vi ←v+
+17:
+end if
+18:
+z(i+1) ←UniPCStep(z(i), vi, ti)
+19: end for
+20: Decode σ ⊙z(Ng) + µ with the frozen VAE
+21: return the decoded video or its selected future frame
+Algorithm 4 follows the locally inspected Cosmos-Predict2.5 Diffusers pipeline. For image condi-
+tioning, the input image is followed by zero-valued image tensors before preprocessing, and only
+the first latent frame is marked as observed. The velocity on observed positions is replaced by vcond;
+the transformer sees clean observed latents at every iteration. The displayed guidance formula uses
+this implementation’s v+ + g(v+ −v−) convention, not v−+ g(v+ −v−). Guidance is confined to
+video generation; the action branch has no CFG. The released configuration uses F = 5, Ng = 20,
+and g = 7, with one conditioning latent frame, matching the supervised current/future temporal
+construction. This optional diagnostic visualization is disabled in the reported 59.75% action-only
+benchmark; it is not a demonstrated long-video rollout.
+C.9
+INFERENCE EFFICIENCY
+Operation-count comparison.
+The action-only path requires one understanding forward and 20
+Action-Perceiver evaluations per chunk. Neither the VJEPA encoder nor the CDE is needed for
+this path. Optional video generation adds an iterative use of the shared world model and one VAE
+decoding call. Table 16 retains a separate pipeline-timing comparison using Cosmos-Predict2.5 and
+lists the released checkpoint’s RoboCasa result for the action-only strategy.
+28
+
+
+Preprint version
+Table 16: Pipeline strategy comparison on RoboCasa using Cosmos-Predict2.5. Latency is reported in mil-
+liseconds; frequency is calculated as 1000/latency. The decoupled success rate is the released step-340000
+checkpoint’s 717/1200 result. The latency values and predict-then-act score are retained from a separate mea-
+surement, not a paired evaluation of that checkpoint.
+Strategy
+RoboCasa
+success (%)
+Latency
+(ms)
+Frequency
+(Hz)
+Predict-then-Act
+56.5
+1329.95
+0.75
+Decoupled (Ours)
+59.75
+111.60
+8.96
+Cost decomposition.
+Let Cenc denote text/VAE preprocessing for understanding, CU its single
+transformer forward, and CA one action-head evaluation. Action inference has the approximate cost
+Caction = Cenc + CU + 20CA + Coutput.
+(45)
+Coutput includes action conversion and transfer. Generation additionally incurs
+Cvideo = C′
+enc + Ng (κCG + Cscheduler) + Cdecode + Cpost,
+κ = 1 + I[g > 1].
+(46)
+CG is a transformer call on the video latent sequence. It need not equal CU: the released understand-
+ing input contains one latent frame, whereas optional five-frame generation uses the observed and
+future latent frames. When optional visualization is enabled, the wrapper first generates the video
+and then predicts the action chunk before returning the combined response. The cost decomposi-
+tion assumes one logical VAE decode per video request, irrespective of internal tiling. It excludes
+exceptional retries and assumes one selected sample.
+Interpretation and measurement protocol.
+Training-time RD can supervise the action queries
+without invoking the CDE or decoding future video at action-only inference.
+In the Cosmos-
+Predict2.5 comparison in Table 16, decoupled inference reduces latency from 1329.95 ms to
+111.60 ms, a 91.6% reduction (11.9× speedup).
+The released action-only checkpoint obtains
+59.75% RoboCasa success. The retained 56.5% predict-then-act score and the timing measurements
+come from a separate experiment; they do not establish a matched-checkpoint success improvement
+or a fresh latency measurement for this release. In particular, backbone-call ratios are not runtime
+ratios: sequence length, guidance, preprocessing, action decoding, and scheduling all contribute.
+The timing comparison in Table 16 was performed on a single NVIDIA H20 GPU. Action-only mea-
+surement must explicitly disable future-image decoding; the evaluation wrapper’s enabled default
+otherwise measures a different mode.
+For latency Tchunk in milliseconds, the maximum serial replanning rate is 1000/Tchunk Hz. Divid-
+ing Tchunk by the horizon gives an amortized per-action cost, not a closed-loop control rate. The
+supplied RoboCasa client predicts 16 actions and executes 12 before replanning; a physical control
+frequency additionally depends on the execution schedule and communication overhead. In our real-
+world setup, the policy server runs on a cloud server cluster and communicates with a local client,
+so network latency can fluctuate. We therefore report a latency-derived inference frequency, us-
+ing the same reciprocal-latency convention for both strategies. This provides a consistent reporting
+convention, not a measurement of end-to-end closed-loop control frequency.
+C.10
+TRAINING CONFIGURATIONS ACROSS BENCHMARKS
+Table 17 summarizes the training and inference settings for LIBERO, RoboCasa, and real-world
+experiments. For RoboCasa, the action horizon is H = 16, and the evaluation client executes 12
+actions before replanning. The training future target is selected after the action window, correspond-
+ing to ∆= 16 away from episode boundaries. For RoboCasa, padded state and action dimensions
+are 64 and 32, respectively. Each branch uses its own image preprocessing; a common ImageNet
+normalization for all branches is not assumed.
+Configuration scope.
+The layer equations above specialize to the supplied RoboCasa implemen-
+tation; benchmark-specific settings are listed in Table 17. BF16 mixed precision does not imply that
+every component operates exclusively in BF16. The selected RoboCasa run uses seed 42, a planned
+budget of 400,000 updates, and checkpoint selection at update 340,000. Its cosine schedule specifies
+29
+
+
+Preprint version
+Table 17: Training and inference hyperparameters for the three benchmarks. Image size refers to the world-
+model input. For RoboCasa, the absolute minimum learning rate applies to all trainable groups, and video
+steps and CFG describe optional visualization, not action guidance. Global batch counts demonstrations per
+optimizer update, before action-noise replication. A dash indicates that the released RoboCasa configuration
+does not establish the historical GPU count or global batch.
+Parameter
+LIBERO
+RoboCasa
+Real-World
+Data and interfaces
+World-model image size
+224 × 224
+224 × 224
+224 × 224
+Selected training views
+Primary
+Single ego view
+3-view
+Video reading backend
+torchvision_av
+Decord
+Decord
+Future offset ∆
+16
+16
+16
+Action dimension
+7
+32
+32
+State dimension
+8
+64
+64
+Action horizon H
+50
+16
+30
+Optimization and learning rates
+Optimizer
+AdamW
+AdamW
+AdamW
+Adam β1, β2
+(0.9, 0.95)
+(0.9, 0.999)
+(0.9, 0.999)
+Weight decay
+0.1
+0.1
+0.1
+Selected training step
+100,000
+340,000
+100,000
+Configured warmup
+1,000
+2,000
+1,000
+Minimum learning rate
+10−6
+2 × 10−7
+10−7
+Gradient clipping
+1.0
+1.0
+1.0
+World-model peak LR
+10−5
+10−5
+10−5
+Action-head peak LR
+10−4
+5 × 10−5
+5 × 10−5
+CDE peak LR
+10−4
+5 × 10−5
+5 × 10−5
+Motion/state projector LR
+10−4
+5 × 10−5
+5 × 10−5
+Batch, hardware, and checkpointing
+GPUs
+32 × H20
+–
+32 × H20
+Per-device batch size
+16
+14
+16
+Global batch size
+512
+–
+512
+Precision
+BF16 mixed
+BF16 mixed
+BF16 mixed
+Save interval (steps)
+10,000
+10,000
+10,000
+Flow and optional visualization
+Video inference steps
+20
+20
+20
+Action inference steps
+20
+20
+20
+CFG scale
+1.5
+7.0
+5.0
+Independent action repeats
+4
+4
+4
+30
+
+
+Preprint version
+an absolute minimum learning rate of 2 × 10−7, rather than a group-wise minimum-to-peak ratio.
+The archived per-device batch size is 14; the released configuration does not establish the historical
+number of training devices.
+Continuation and checkpoint provenance.
+The reported RoboCasa result uses the original step-
+340000 weight export, whose checkpoint identity is recorded with the public logs. The export does
+not include the historical optimizer, scheduler, random-number-generator state, or data cursor. Later
+bounded fine-tuning/resume checks are separate runs and do not inherit this checkpoint’s 59.75%
+benchmark result. The warmup in Table 17 is the archived configured value, not evidence of an
+additional warmup at checkpoint selection.
+C.11
+ADDITIONAL EXPERIMENTAL DETAILS
+LIBERO benchmark.
+We evaluate on the Spatial, Object, Goal, and Long-horizon suites of
+LIBERO (Liu et al., 2023). The LIBERO score is the average across the four suite scores. LIBERO-
+Plus evaluates the standard-LIBERO-trained policy under held-out perturbations, without training
+on the augmented evaluation conditions (Fei et al., 2025; Zhang et al., 2026d). The action space is
+7-dimensional (EE pose + gripper), and the proprioceptive state is 8-dimensional. LIBERO training
+settings are summarized in Table 17.
+RoboCasa-GR1
+benchmark.
+We
+use
+the
+GR-1
+Tabletop
+benchmark
+introduced
+with
+GR00T (Bjorck et al., 2025), as implemented by the supplied RoboCasa-GR1 environment. It
+is distinct from the single-arm RoboCasa Kitchen benchmark in the same report. Our task suite
+contains 24 manipulation tasks across 5 categories: PnP Close (6), novel transfers from Cutting-
+board (5), Placemat (4), Tray (5), and Plate (4). For the results in Tables 3 and 19, we use the
+released step-340000 checkpoint and 50 episodes per task. The overall success rate is 59.75%
+(717/1200), averaging equally over all 24 tasks. The supplied mixture uses end-effector-pose data
+and the video.ego_view RGB observation, resized to 224×224 for the world-model branch.
+State and action vectors use per-dimension min-max normalization and are padded to 64 and 32
+dimensions, respectively. The evaluation client removes unused output dimensions, unnormalizes
+27 active action values, and converts each arm’s 6D end-effector pose to 7 joint commands through
+inverse kinematics. Hand and waist commands are passed through their respective controls. Thus,
+the padded action width is not the number of directly controlled robot joints.
+Baseline sources and method identities.
+GR00T-N1.6 follows Table 1 of StarVLA-α (Ye et al.,
+2026a). LAPA∗denotes the Prismatic-7B reimplementation reported in Table I of UniVLA (Bu
+et al., 2025), not an original-paper LAPA evaluation; UniVLA uses the same table’s full-pretraining
+row. OpenVLA-OFT, Mantis, VLA-JEPA, and the pretrained F1 variant use their respective re-
+ports (Kim et al., 2025; Yang et al., 2026c; Sun et al., 2026b; Lv et al., 2025). The original methods
+retain their own training and evaluation protocols.
+LIBERO averages are computed across the four displayed suite scores. For LIBERO-Plus, we re-
+compute all aggregates from the displayed category scores, weighting Camera, Robot, Language,
+Light, Background, Noise, and Layout by 1599, 1550, 1537, 1142, 1076, 1601, 1525, respectively
+(10,030 evaluation conditions in total) (Fei et al., 2025). This applies a common weighting rule
+to all displayed rows. Since the source category rates are rounded, the recomputed aggregates are
+approximate summaries rather than reconstructions of raw success counts.
+RoboCasa task-level results for GR00T-N1.5 and VP-VLA follow the VP-VLA report (Wang et al.,
+2026b). GR00T-N1.6, UWM-XL, and LDA follow Table VI of LDA (Lyu et al., 2026); UWM-
+XL is that paper’s 1B-parameter UWM variant with Qwen3-VL encoding, not the original 140M-
+parameter UWM (Zhu et al., 2025). DiT4DiT, PhysBrain-4B, and LangForce follow their respective
+reports (Ma et al., 2026a; Lin et al., 2025b; Lian et al., 2026). The QwenGR00T column is the
+Qwen3-VL-based GR00T-style policy reported in the VP-VLA and PhysBrain comparisons, not
+the later StarVLA-α model. The PhysBrain column specifically denotes PhysBrain-4B. In the full
+task table, baseline category and overall scores are recomputed from the displayed task values and
+rounded to one decimal place. PILOT aggregates are computed from the recorded success counts and
+reported to two decimal places. The summary table additionally retains the supplied TwinBrainVLA,
+31
+
+
+Preprint version
+book
+charger
+eraser
+pen
+trash
+Verify the generalization ability of PILOT 
+under the condition of changing the desktop background
+Figure 10: Qualitative demonstrations under the Desk setting, with a replaced desk surface and background.
+Multiple tasks are illustrated here; the quantitative Desk success rates in Table 4 are evaluated on the Pen task
+only.
+StarVLA-α, and ABot-M0 aggregates, whose complete task-level columns are not included in the
+full table. The overall average uses all 24 tasks, not an unweighted category mean.
+The compared methods use distinct mechanisms. π0 and π0.5 employ continuous-action flow match-
+ing (Black et al., 2024; Intelligence et al., 2025). GR00T N1 uses the Eagle-2 vision-language
+backbone (Bjorck et al., 2025).
+OpenVLA-OFT denotes Optimized Fine-Tuning, with parallel
+continuous-action decoding and an L1 objective (Kim et al., 2025).
+FAST compresses action
+chunks using a discrete cosine transform and tokenization (Pertsch et al., 2025). PokeVLA is a
+pocket-sized VLA with embodied-knowledge pretraining, goal-aware supervision, and geometry
+alignment (Zheng et al., 2026). StarVLA-α studies a simplified VLA baseline with a pretrained
+VLM and a lightweight action head (Ye et al., 2026a). VP-VLA uses visual prompting to com-
+municate grounded plans to a VLA (Wang et al., 2026b). LangForce uses Bayesian decomposition
+and latent action queries to strengthen language grounding (Lian et al., 2026). FastWAM examines
+video co-training and the role of future imagination at inference (Yuan et al., 2026).
+Evaluation protocol.
+The PILOT RoboCasa-GR1 evaluation in Tables 3 and 19 uses 50 rollouts
+per task, scene seeds 9000–9049 within each task, and a maximum of 720 executed physical steps.
+Success is the native task predicate becoming true at any executed physical step, including within an
+action chunk. Evaluation does not terminate early on success, and the inverse-kinematics cache is
+cleared at each episode reset. The released weights use legacy latent coordinates, 20 action-sampling
+steps, and 12 executed actions per 16-action prediction; future-image generation is disabled. Robo-
+Casa category scores average their constituent tasks; the overall score averages all 24 tasks, equiv-
+alently weighting the five categories by 6:5:4:5:4. The public evaluation logs contain all 24 task
+result files and 1200 episode diagnostics. They report 717 successes under this any-physical-step
+definition. Scoring the same trajectories only at action-chunk endpoints gives 712 successes, and
+final-step-only scoring gives 637; these are alternative scoring rules, not additional model runs.
+Real-World benchmark.
+We deploy PILOT on an Agibot-G1 dual-arm humanoid robot to eval-
+uate its performance on real-world desk manipulation tasks.
+The robot features 7-DOF arms
+on each side, a 1-DOF gripper per hand, a 2-DOF head (pan/tilt), and a 2-DOF waist.
+The
+policy interface uses a 32-dimensional action vector and a 64-dimensional proprioceptive state;
+these vector dimensions should not be equated with the sum of the listed mechanical degrees
+of freedom.
+Observations are obtained from three RGB cameras:
+a head-mounted camera
+(image_head_color), a left-hand wrist camera (image_hand_left), and a right-hand wrist
+32
+
+
+Preprint version
+book
+stapler
+trash
+Verify the generalization ability of PILOT 
+under various shapes and colors of target objects
+Figure 11: Additional qualitative demonstrations with changed object shapes and colors. These examples
+involve Book, Stapler, and Trash, and are not the Pen-only quantitative Color evaluation reported in Table 4.
+camera (image_hand_right), providing complementary global and egocentric viewpoints. The
+224×224 resolution refers to preprocessing for the world-model input, rather than native camera
+capture. Figure 9 shows the Agibot-G1 robot, the standard evaluation scene, and illustrative changes
+to the target objects and desk surface.
+The demonstration data is collected via teleoperation. The desk_all_3view data mixture com-
+prises 8 sub-datasets collected under consistent desk-top conditions, each corresponding to a manip-
+ulation task with objects commonly found on office desks. In total, the mixture aggregates 32 source
+recording sessions, comprising 31,720 demonstration trajectories across eight tasks, with 3,965 tra-
+jectories per task and a combined total of 7.1M frames. Visual observations are recorded at native
+capture resolutions of 480×848 for the two wrist-mounted RealSense D405 cameras and 800×1280
+for the head-mounted camera. All three cameras operate at 30 fps. The data is stored in the LeRobot
+format with min-max normalization applied to all state and action keys. We use the following 8
+standard tasks for evaluation: pen, eraser, correction fluid, pencil case, stapler, book, trash, and
+charger. Figure 12 illustrates PILOT deployed on the Agibot-G1 robot performing the 8 standard
+tasks, including inserting a pen into a grid slot, grasping desktop objects, and picking up a book and
+placing it upright into a storage rack.
+33
+
+
+Preprint version
+book
+charger
+eraser
+pen
+stapler
+trash
+correction
+fluid
+pencil 
+case
+The PILOT was deployed on the Agibot-G1 robot and tested
+on eight challenging desktop tasks
+Figure 12: PILOT deployed on the Agibot-G1 robot performing 8 standard desk manipulation tasks. The
+examples include inserting a pen into a grid slot, grasping and placing desktop objects, and placing a book
+upright into a storage rack.
+Table 18 summarizes the dataset statistics for each task.
+Table 18: Real-world desk manipulation dataset statistics. Traj. = number of demonstration trajectories; Len.
+= total frames divided by the reported trajectory count, rounded to the nearest integer; Frames = total frames;
+Freq. = control frequency (Hz). Trajectory counts are reported per task; the data mixture comprises 32 source
+recording sessions.
+Task
+Traj.
+Len.
+Frames
+Freq.
+Pen
+3,965
+248
+983,400
+30
+Eraser
+3,965
+158
+625,110
+30
+Correction fluid
+3,965
+220
+872,097
+30
+Pencil case
+3,965
+260
+1,030,137
+30
+Stapler
+3,965
+209
+830,546
+30
+Book
+3,965
+418
+1,657,390
+30
+Trash
+3,965
+135
+537,195
+30
+Charger
+3,965
+151
+599,312
+30
+Total
+31,720
+—
+7,135,187
+—
+Evaluation settings. We evaluate under three settings following the main text: (1) Standard: 50
+rollouts per task with the default initial state distribution; (2) Generalization: all three variants are
+evaluated on the Pen task—Flash + Camera Offset, which introduces sudden lighting changes and
+a shifted camera position; Desk, which replaces the desk surface and background; and Color, which
+replaces object colors with unseen variants; Figures 8 and 10 provide additional qualitative examples
+under lighting/viewpoint and desk changes. Figure 11 illustrates object-appearance changes on other
+tasks; it is not a record of the Pen-only Color success-rate experiment.
+(3) Reduced-data (400 demonstrations): evaluated on the Pen task using the same fixed subset
+of 400 complete trajectories for all methods. The protocol is detailed in Appendix A.3; additional
+Book results are in Appendix A.4.
+34
+
+
+Preprint version
+C.12
+ADDITIONAL REPRESENTATIONAL ANALYSIS
+Figure 7 visualizes 1408-dimensional CDE representations through a three-component PCA projec-
+tion onto RGB channels. A 16 × 16 patch grid describes spatial locations within one representation,
+not an ordering of the K Motion-CoT slots. The overlays provide qualitative comparisons of spatial
+structure; they are not calibrated attention maps or quantitative prediction-error measurements.
+C.13
+ADDITIONAL ABLATION INTERPRETATION
+Table 5 reports component ablations on LIBERO. Relative to the bare backbone, future-frame pre-
+diction and Motion-CoT alone add 2.3 and 3.2 percentage points. Adding RD/CDE to Motion-CoT
+gives 1.6 points, followed by 0.8 from decoupled attention and 1.0 from future-frame prediction.
+Decoupled attention blocks action-noise input to queries; the complete model retains all training
+objectives, while action prediction requires only the understanding–action pathway. Because RD
+and CDE are enabled together in this table, their individual effects are not isolated.
+35
+
+
+Preprint version
+C.14
+FULL ROBOCASA-GR1 RESULTS
+Table 19 gives all 24 tasks for PILOT and nine baselines. PILOT obtains 717/1200 successes,
+or 59.75%, with category means of 47.67/70.00/54.50/73.20/53.50% for PnP Close/Cuttingboard-
+/Placemat/Tray/Plate, respectively.
+The corresponding success counts are 143/300, 175/250,
+109/200, 183/250, and 107/200. Within this ten-method table, PILOT leads Cuttingboard and Tray
+and ties VP-VLA for first on Placemat. In the thirteen-method summary, StarVLA-α leads Place-
+mat and PILOT ties VP-VLA for second. PILOT leads 11 individual tasks, including all five Tray
+tasks, Cuttingboard-to-Pot (92%), Cuttingboard-to-Pan (90%), and Plate-to-Plate (80%). Placemat-
+to-Tieredshelf is second (30%), behind GR00T-N1.5 (36%).
+Table 19: RoboCasa-GR1: full task results (%) (Bjorck et al., 2025). PILOT uses the released step-340000
+checkpoint and 50 rollouts per task (717/1200 successes). Averages use equal task weights; baseline sources are
+in Appendix C.11. D4D: DiT4DiT; UWM: UWM-XL; QG: QwenGR00T; VP: VP-VLA; Phys.: PhysBrain-
+4B; Lang.: LangForce. Best and second-best values are shaded per row, including ties.
+Task
+GR00T
+N1.5
+GR00T
+N1.6
+D4D
+UWM
+QG
+LDA
+VP
+Phys.
+Lang.
+PILOT
+PnP Close
+PnP Bottle to Cab.
+54
+51.5
+48
+41
+46
+76
+54
+74
+72
+64
+PnP Can to Drawer
+50
+13
+74
+53
+80
+71
+72
+68
+78
+62
+PnP Cup to Drawer
+38
+8.5
+52
+12
+54
+41
+44
+42
+46
+26
+PnP Milk to Micro.
+60
+14
+50
+25
+48
+52
+74
+54
+56
+50
+PnP Potato to Micro.
+32
+41.5
+36
+29
+28
+41
+34
+24
+36
+56
+PnP Wine to Cab.
+38
+16.5
+42
+24
+46
+57
+48
+54
+46
+28
+PnP Close (Avg)
+45.3
+24.2
+50.3
+30.7
+50.3
+56.3
+54.3
+52.7
+55.7
+47.67
+PnP Novel From Cuttingboard
+NvCB to Basket
+38
+58
+52
+18
+48
+65
+66
+62
+66
+78
+NvCB to CbBox
+46
+46.5
+48
+14
+40
+69
+54
+44
+40
+46
+NvCB to Pan
+58
+68.5
+76
+20
+68
+75
+74
+56
+68
+90
+NvCB to Pot
+62
+65
+62
+25
+52
+61
+54
+58
+48
+92
+NvCB to TBasket
+28
+46.5
+50
+10
+56
+51
+56
+40
+44
+44
+Cuttingboard * (Avg)
+46.4
+56.9
+57.6
+17.4
+52.8
+64.2
+60.8
+52.0
+53.2
+70.00
+PnP Novel From Placemat
+NvPM to Basket
+30
+58.5
+50
+16
+42
+53
+48
+42
+54
+84
+NvPM to Bowl
+60
+57.5
+56
+10
+44
+55
+74
+56
+62
+50
+NvPM to Plate
+56
+63
+32
+12
+48
+59
+70
+80
+52
+54
+NvPM to TShelf
+36
+28.5
+18
+2
+18
+24
+26
+14
+24
+30
+Placemat * (Avg)
+45.5
+51.9
+39.0
+10.0
+38.0
+47.8
+54.5
+48.0
+48.0
+54.50
+PnP Novel From Tray
+NvTR to CbBox
+52
+51.5
+38
+25
+38
+65
+44
+40
+50
+82
+NvTR to Plate
+48
+71
+56
+18
+56
+63
+66
+66
+58
+80
+NvTR to Pot
+60
+64.5
+54
+25
+50
+55
+38
+52
+62
+84
+NvTR to TBasket
+52
+57
+46
+16
+36
+51
+58
+50
+44
+76
+NvTR to TShelf
+32
+31.5
+38
+2
+16
+33
+24
+22
+22
+44
+Tray * (Avg)
+48.8
+55.1
+46.4
+17.2
+39.2
+53.4
+46.0
+46.0
+47.2
+73.20
+PnP Novel From Plate
+NvPL to Bowl
+58
+57
+56
+8
+60
+53
+52
+54
+54
+52
+NvPL to CbBox
+44
+43.5
+58
+10
+50
+43
+44
+50
+48
+44
+NvPL to Pan
+60
+51
+68
+20
+54
+55
+56
+68
+54
+38
+NvPL to Plate
+64
+78.7
+58
+27
+70
+61
+62
+78
+78
+80
+Plate * (Avg)
+56.5
+57.6
+60.0
+16.3
+58.5
+53.0
+53.5
+62.5
+58.5
+53.50
+Overall average
+48.2
+47.6
+50.8
+19.3
+47.8
+55.4
+53.8
+52.0
+52.6
+59.75
+Abbreviations: PnP = Pick and Place; Nv = Novel; CB = Cuttingboard; CbBox = Cardboardbox; PM =
+Placemat; TR = Tray; PL = Plate; TBasket = Tieredbasket; TShelf = Tieredshelf; Cab. = Cabinet; Micro. =
+Microwave.
+36
