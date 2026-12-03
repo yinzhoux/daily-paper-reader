@@ -1,0 +1,1397 @@
+Motion Conditioned World Modeling for Embodied Visual Tracking
+Jiahao Zhang1
+Xuan Yao1,2
+Junyu Gao1,2*
+Changsheng Xu1,2,3
+1State Key Laboratory of Multimodal Artificial Intelligence Systems (MAIS),
+Institute of Automation, Chinese Academy of Sciences, Beijing, China
+2School of Artificial Intelligence, University of Chinese Academy of Sciences (UCAS), Beijing, China
+3Peng Cheng Laboratory, Shenzhen, China
+jahaozhang@163.com, yaoxuan2022@ia.ac.cn, junyu.gao@nlpr.ia.ac.cn, csxu@nlpr.ia.ac.cn
+Abstract
+World models support embodied decision-making by pre-
+dicting future environment states.
+In embodied visual
+tracking, uncertain target motion and robot-induced view-
+point changes jointly affect visual observations, making
+future-state prediction challenging.
+We propose Motion-
+Conditioned World Modeling, which incorporates pre-
+dicted target-motion distributions and robot ego-motion
+into latent state transitions. A Geometry–Progress module
+jointly models geometric paths and single-step travel dis-
+tances through shared motion modes and path-conditioned
+progress distributions.
+This formulation captures uncer-
+tainty in route selection and motion progress while preserv-
+ing their dependence. Action-induced coordinate transfor-
+mations express predicted paths in the next robot frame,
+providing geometrically grounded conditions for future
+visual-state prediction. Future visual feature reconstruction
+supervises the motion predictor through the conditioned
+transition branch, linking explicit motion representations
+to subsequent observations. The model is jointly optimized
+with motion likelihood, feature reconstruction, and expert-
+action supervision, enabling the tracking policy to combine
+visual context with predictive motion cues.
+Experiments
+on three embodied tracking benchmarks demonstrate im-
+proved tracking performance and cross-environment gener-
+alization with a lightweight 0.5B backbone.
+1. Introduction
+Embodied Visual Tracking (EVT) is an important task in
+embodied intelligence that requires a mobile robot to con-
+tinuously perceive, identify, and follow a designated target
+in a dynamic environment while actively adjusting its view-
+point through its own motion to maintain stable tracking.
+This task tightly couples target perception with robot mo-
+*Corresponding author.
+Figure 1.
+Uncertain geometric routes and single-step progress
+yield different target-motion hypotheses, while robot ego-motion
+changes the observation frame. Their joint effects shape future
+observations, motivating motion-conditioned world-state predic-
+tion for tracking. Dashed figures represent alternative futures of
+the same target.
+tion control and provides a fundamental capability for ser-
+vice robotics, companion robotics, and human–robot col-
+laboration.
+Unlike conventional visual object tracking, which pri-
+marily relies on passive visual observations, EVT requires
+the robot to understand the dynamics of both the target
+and its environment while actively controlling its motion
+to keep the target observable. The task therefore involves
+a tight coupling among target motion modeling, dynamic
+environment perception, and robot decision-making. How-
+ever, target turns, occlusions, and interactions with distrac-
+tors can lead to missing observations and perceptual am-
+1
+arXiv:2611.32900v1  [cs.CV]  24 Nov 2026
+
+
+biguity. Meanwhile, the robot’s own translation and rota-
+tion alter the target’s position and appearance in its field of
+view. Reliable tracking therefore requires estimating how
+the target moves and anticipating how robot actions affect
+subsequent observations. World models integrate historical
+observations into latent states and learn action-conditioned
+state evolution, offering a suitable framework for address-
+ing these challenges. By linking current perception to future
+prediction, they provide predictive information for tracking
+through occlusions and viewpoint changes.
+However, existing world models primarily construct la-
+tent states from visual observations and rely on learned state
+transitions to predict future environmental changes. When
+applied to EVT, this reliance on implicit visual represen-
+tations for dynamics modeling has two limitations. First,
+target motion and robot ego-motion have distinct physi-
+cal meanings: the target’s movement, turning, and mo-
+tion progress determine its future spatial position, whereas
+changes in the robot’s pose alter the viewpoint and the spa-
+tial relationship between the robot and the target.
+Both
+forms of motion jointly shape consecutive visual observa-
+tions, and learning state transitions solely from visual fea-
+tures makes it difficult to fully exploit the physically mean-
+ingful information underlying these dynamics. Second, fu-
+ture target motion is uncertain, particularly when the target
+turns, becomes occluded, or is affected by environmental
+disturbances. A single predicted future position cannot fully
+capture the different motion behaviors the target may ex-
+hibit. These limitations restrict the ability of world models
+to predict complex dynamics in embodied tracking scenar-
+ios and support subsequent tracking decisions.
+To address these limitations,
+we propose Motion-
+Conditioned World Modeling for EVT, which uses motion
+information with explicit geometric meaning to guide the
+evolution of latent world states. To account for the coupling
+between target motion and robot ego-motion, we explic-
+itly represent the geometric relationship between target dis-
+placement and changes in the observation coordinate frame,
+enabling the world model to predict future states under their
+combined effects. To capture uncertainty in future target
+motion, we model a joint distribution over the target’s route
+choice and motion progress, incorporating multiple plausi-
+ble motion outcomes into future prediction. Furthermore,
+we link motion modeling to future observations, allowing
+the learned motion representations to be supervised by both
+motion annotations and subsequent observations. The re-
+sulting motion information provides predictive guidance for
+the tracking policy.
+Our main contributions are as follows:
+• We propose a motion-conditioned world model for EVT
+that transforms predicted target-path distributions into the
+next robot frame using action-induced ego-motion, pro-
+viding geometric conditions for latent state transitions.
+• We introduce Geometry–Progress joint probabilistic
+modeling of geometric paths without temporal indexing
+and single-step travel distances. Shared mixture modes
+and path-conditioned progress distributions capture their
+dependence and uncertainty.
+• We conduct extensive experiments on EVT-Bench, Gym-
+UnrealCV, and UnrealZoo,
+demonstrating improved
+tracking performance and cross-environment generaliza-
+tion with a 0.5B backbone. Ablation studies validate the
+key design choices, while zero-shot deployment on a Uni-
+tree GO2 robot further demonstrates sim-to-real transfer.
+2. Related Work
+World Models. World models learn environment dynam-
+ics for prediction and control. Early studies learn action-
+conditioned transitions over compact latent states, support-
+ing planning or policy optimization through imagined tra-
+jectories [8–10]. Recent approaches predict future represen-
+tations in pretrained visual feature spaces to capture control-
+relevant dynamics [1, 42]. Another line generates future im-
+ages or videos to simulate action consequences and guide
+decision-making [2].
+In embodied tracking, future ob-
+servations jointly reflect target motion and robot-induced
+viewpoint changes.
+Tracking-oriented world models im-
+prove prediction using structured scene and target states or
+constraints on action-dependent information flow [11, 31].
+Our approach explicitly couples target-motion uncertainty
+with changes in the observer’s coordinate frame.
+Using
+action-induced ego-motion, we transform predicted geo-
+metric paths into the next robot frame, providing geomet-
+rically defined motion conditions for latent state transitions.
+Embodied Visual Tracking.
+Embodied visual tracking
+couples target identification with autonomous control to
+maintain visibility and an appropriate following distance.
+Early methods learn tracking policies through end-to-end
+reinforcement learning and multi-agent interaction [17, 39].
+Language-conditioned approaches connect instruction un-
+derstanding with low-level control through hierarchical spa-
+tial goals [27].
+TrackVLA jointly learns target recogni-
+tion and tracking trajectory generation using shared vision-
+language representations [24], while TrackVLA++ intro-
+duces spatial reasoning and long-term memory to im-
+prove tracking under occlusion and interference [15]. Co-
+MaTrack introduces competitive multi-agent reinforcement
+learning, training VLA trackers against adaptive opponents
+to improve planning and robustness to interference [16].
+Occlusion-aware planning supports target recovery [23],
+and embodiment-adaptive methods use interaction history
+to accommodate platform-specific control constraints [5,
+28]. Our approach connects probabilistic motion predic-
+tion with world-state learning, allowing the tracking policy
+to combine current visual context with predictive motion
+cues.
+2
+
+
+Figure 2. Overview of Motion-Conditioned World Modeling. A VLM and history encoder maintain a shared latent state from observa-
+tions and instructions. (1) Geometry–Progress jointly models geometric paths and single-step travel distance, capturing their dependence
+and uncertainty. (2) The target-motion distribution is expressed in the next robot frame and combined with action-induced ego-motion to
+predict the next latent state. Future visual feature reconstruction supervises both motion prediction and state transitions. The policy uses
+the current state and predicted target motion to generate tracking actions. Gray dashed arrows indicate training-only computations.
+Probabilistic Motion Prediction. Future target motion is
+inherently multimodal, as the same history may lead to dif-
+ferent route choices and amounts of progress. Conditional
+generative methods model multiple possible futures, incor-
+porating agent interactions, scene information, or kinematic
+models to balance prediction diversity and motion plausi-
+bility [6, 22]. Spatially structured methods use endpoints,
+waypoints, and paths as hierarchical conditions for goal- or
+route-guided prediction [19, 20]. Incorporating road topol-
+ogy further separates route selection from motion along
+a route, decomposing different sources of uncertainty [4].
+Building on these ideas, we learn a joint distribution over
+geometric paths without temporal indices and arc-length
+progress within a single control interval. This representa-
+tion preserves the dependence between path geometry and
+motion progress and, together with robot ego-motion, con-
+ditions world-state transitions.
+Future visual feature re-
+construction provides additional supervision from subse-
+quent observations, connecting probabilistic motion predic-
+tion with world-model learning for embodied tracking.
+3. Method
+We model embodied visual tracking (EVT) with a latent
+world model. The robot must identify and follow a speci-
+fied target from sequential visual observations while adjust-
+ing its viewpoint through its own motion. Since the robot
+receives only local observations, we maintain a recurrent la-
+tent world state that summarizes visual history and supports
+target motion prediction and action generation.
+Under the assumptions of planar robot motion and target
+motion along a geometric path, path geometry specifies a
+possible spatial route, while single-step travel distance de-
+termines progress along that route. Together, they define a
+future target position in a fixed reference frame. The trans-
+lation and yaw change induced by a robot action then map
+this position into the next robot coordinate frame. These
+quantities specify the kinematic relation between target mo-
+tion and observer motion over one control interval. We use
+them as explicit conditions for world-state transitions, while
+the latent visual state represents scene structure, target ap-
+pearance, and occlusion.
+Visual history contains motion cues, but the latent state
+does not explicitly specify separately supervised path geom-
+3
+
+
+etry, motion progress, or their uncertainty. Under occlusion
+or at a path junction, similar observations may admit differ-
+ent routes. Even along the same route, different travel dis-
+tances lead to different future positions. Collapsing these
+possibilities into a single prediction may overlook plausi-
+ble routes or produce an intermediate position, biasing the
+estimated target-relative position and consequently affect-
+ing steering and following-distance control. We therefore
+jointly model path geometry and single-step progress to rep-
+resent alternative routes and the corresponding progress dis-
+tributions. Motion labels assign explicit geometric mean-
+ings to these variables, and future visual feature recon-
+struction provides an additional training signal through the
+motion-conditioned transition branch.
+Given the current observation Ot and tracking instruc-
+tion I, a pretrained vision-language model (VLM) extracts
+visual semantic features, and a history encoder updates the
+world state:
+ht = ψVLM(Ot, I) ∈Rdh,
+st = Fenc(st−1, ht) ∈Rds.
+(1)
+Here, ht aggregates the VLM output tokens for the cur-
+rent observation, whereas st incorporates historical infor-
+mation; dh and ds denote their feature dimensions. From st,
+the model predicts a joint distribution over target paths and
+single-step progress. This distribution is encoded into a mo-
+tion representation and combined with action-induced robot
+ego-motion to predict the next world state. The tracking
+policy also uses the predicted motion representation. The
+training and inference procedures are described in Sec. 3.2.
+3.1. Motion-Conditioned World Modeling
+We first define a probabilistic representation of target path
+geometry and motion progress, and then describe how it
+conditions world-state transitions together with robot ego-
+motion.
+Probabilistic Target Dynamics Modeling. We represent
+the target’s geometric path Gt in the fixed current robot
+frame Rt. The path starts at the current target position gt,0
+and continues through J ordered spatial anchors describing
+its shape. Each node gt,j is specified by a bearing angle
+θt,j, measured from the robot’s forward direction, and a ra-
+dial distance rt,j. The node indices indicate spatial ordering
+along the path and do not specify future arrival times.
+The travel distance dt describes the target’s arc-length
+progress along the path during one control interval. It mea-
+sures single-step movement rather than the total path length
+or the straight-line displacement between endpoints. This
+distinction allows the same geometric path to admit differ-
+ent progress values, while the same travel distance can cor-
+respond to different paths.
+The path nodes and single-step travel distance together
+form the structured target-motion variables. Conditioned
+only on the current latent state st, the model predicts their
+joint distribution to capture the dependence and uncertainty
+of path geometry and motion progress. To represent uncer-
+tainty in route selection and progress, we use a joint mixture
+distribution with K motion modes:
+pϕ(Gt, dt | st)
+=
+K
+X
+k=1
+πt,k pϕ,k(Gt | st) pϕ,k(dt | Gt, st),
+(2)
+where πt,k ≥0 and PK
+k=1 πt,k = 1. The shared mode
+and the path-conditioned progress distribution capture the
+dependence between route geometry and travel distance.
+Let L(Gt) denote the total path arc length, computed af-
+ter converting the polar nodes to Cartesian coordinates. The
+progress distribution has support 0 ≤dt ≤L(Gt), so the
+predicted path must cover the target’s movement over the
+next control interval.
+To pass the motion distribution to downstream modules,
+we encode the mode probabilities and distribution parame-
+ters:
+eT
+t+1 = ϕT
+ {[πt,k; ηt,k]}K
+k=1
+
+∈Rde.
+(3)
+Here, ηt,k ∈Rdη contains the path and progress distribution
+parameters of the k-th joint component. The encoder maps
+each component to a motion token and aggregates these to-
+kens into a de-dimensional representation. The structured
+variable xT
+t has explicit geometric meaning, whereas eT
+t+1
+is a neural encoding of its predictive distribution, including
+mode weights and uncertainty parameters. The next-step
+embedding eT
+t+1 is computed at time t, before conditioning
+on the robot action.
+Motion-Conditioned World State Transition. Target mo-
+tion changes the target position in a fixed reference frame,
+while robot ego-motion changes the observation frame. We
+account for these effects before applying the latent state
+transition by combining the predicted target motion with the
+pose change induced by the robot action.
+For an action at ∈Rda, a robot motion model predicts a
+planar pose increment and its encoding:
+∆P R
+t = fR(at; ξR
+t ) = [∆pR
+t ; ∆ψR
+t ],
+eR
+t = ϕR(∆P R
+t ) ∈Rdr.
+(4)
+Here, ∆P R
+t
+∈R3 consists of a translation ∆pR
+t ∈R2 ex-
+pressed in Rt and a yaw increment ∆ψR
+t . The variable ξR
+t
+contains the current robot state and parameters required by
+the motion model. The pose increment is predicted from the
+action, without access to the actual future robot pose.
+Let R(·) denote a two-dimensional rotation matrix, and
+let ΓGt(dt) ∈R2 be the Cartesian target position obtained
+by arc-length interpolation along Gt after converting its po-
+lar nodes to Cartesian coordinates. For each predicted path-
+progress pair, the future target position in the next robot
+4
+
+
+frame is
+epT
+t+1(at) = R(−∆ψR
+t )
+
+ΓGt(dt) −∆pR
+t
+
+.
+(5)
+In implementation, we apply the same rigid transformation
+to the Cartesian coordinates of all predicted path nodes and
+convert the transformed nodes back to polar coordinates,
+obtaining eGt(at). The along-path progress dt remains un-
+changed under this transformation.
+We then encode the
+transformed joint distribution using the same motion en-
+coder to obtain the action-conditioned target representation
+eT
+t+1(at). The world-state transition is
+bst+1 = Ftrans
+ st, eT
+t+1(at), eR
+t
+
+∈Rds.
+(6)
+The transition thus takes the current latent state, the tar-
+get motion distribution expressed in the next robot frame,
+and the robot ego-motion encoding as inputs. Its predicted
+state is subsequently decoded to reconstruct future visual
+features.
+3.2. Learning Objectives
+We jointly learn the target motion distribution, the condi-
+tioned world-state transition, and the tracking policy. Path
+labels, future observations, and expert actions are used dur-
+ing training and are not required at test time.
+Target Dynamics Learning. We construct geometric path
+labels G∗
+t and single-step progress labels d∗
+t from the train-
+ing sequences.
+The path labels are generated using a
+shortest-path algorithm, with all spatial nodes expressed in
+the fixed current robot frame Rt. The progress label is com-
+puted by summing the Euclidean distances between consec-
+utive dense target positions within the current control inter-
+val. All positions are expressed in a common fixed coordi-
+nate frame, ensuring that the accumulated distance reflects
+target movement independently of robot ego-motion. We
+supervise the joint motion distribution using the negative
+log-likelihood over valid annotations:
+Lmot = −Et[log pϕ(G∗
+t , d∗
+t | st)] .
+(7)
+This objective encourages the model to assign higher prob-
+ability to the annotated path-progress pairs and learn their
+statistical dependence.
+Future World State Reconstruction. To train the condi-
+tioned state transition against subsequent observations, we
+decode the predicted state into the visual feature space:
+bht+1 = Dobs(bst+1) ∈Rdh.
+(8)
+We align it with the semantic features of the observed next
+frame using
+Lwm = Et
+bht+1 −ht+1
+
+2
+2
+
+.
+(9)
+For this reconstruction branch, at is the recorded action
+paired with the observed transition, while the target mo-
+tion conditions are obtained from the predicted distribution.
+Ground-truth future paths and travel distances are not sub-
+stituted for the predicted motion conditions. Reconstruc-
+tion gradients propagate through Ftrans and the motion en-
+coders to the differentiable distribution-parameter predic-
+tion branches and the shared state encoder. The reconstruc-
+tion target is a visual semantic feature vector, so the model
+learns future dynamics in feature space.
+Overall Training Objective. The tracking policy predicts
+the control action from the current state and the target mo-
+tion representation computed before the action-dependent
+coordinate transformation:
+bat = πω(st, eT
+t+1) ∈Rda.
+(10)
+The action loss Lact is computed as the ℓ1 loss between
+predicted actions bat and ground-truth expert actions aGT
+t
+.
+The overall training objective is
+Ltotal = Lmot + Lwm + Lact.
+(11)
+The motion likelihood learns the joint statistics of path ge-
+ometry and progress, feature reconstruction connects the
+motion conditions to future observations, and action super-
+vision trains tracking control.
+4. Experiments
+We evaluate our approach on EVT-Bench [24], Gym-
+UnrealCV [21], and UnrealZoo [41] to examine tracking
+performance across different environments, distractor con-
+figurations, and target appearances.
+Benchmarks. EVT-Bench [24] is a Habitat-based bench-
+mark spanning 804 scenes and 100 humanoid avatars, with
+25,986 episodes in total. We use its three test splits: Single-
+Target Tracking (STT), Distracted Tracking (DT), and Am-
+biguity Tracking (AT), each containing 1,405 episodes.
+These settings evaluate basic following, language-guided
+target discrimination, and tracking among visually ambigu-
+ous targets.
+Gym-UnrealCV
+[21]
+measures
+zero-shot
+transfer
+through three scenarios:
+Single Target, Distractor, and
+Unseen Objects. Episodes are limited to 500 control steps,
+and tracking is evaluated within the standard 90◦sector
+with a range of 7.5 m.
+This benchmark tests whether
+the learned policy can sustain tracking under unfamiliar
+environments, distractors, and target appearances.
+UnrealZoo [41] extends the evaluation to photorealistic
+virtual environments with diverse scene layouts and occlu-
+sions. We assess single-target following using the Gym-
+UnrealCV tracking protocol, focusing on sustained tracking
+across different scenes.
+5
+
+
+Table 1. Performance on EVT-Bench. The evaluation metrics are defined as follows: Success Rate (SR), the proportion of episodes
+that the agent ends correctly oriented within 1–3m of the target; Tracking Rate (TR), the proportion of timesteps with successful target
+tracking; and Collision Rate (CR), the proportion of episodes terminated due to collisions with the target. †: Uses GroundingDINO as
+the detector. ‡: Uses SoM [30] + GPT-4o [12] as the visual foundation model. Bold indicates improvement over baselines, and underline
+denotes the best result. * indicates experimental results that we have reproduced in this work.
+Methods
+Single-Target Tracking (STT)
+Distracted Tracking (DT)
+Ambiguity Tracking (AT)
+SR↑
+TR↑
+CR↓
+SR↑
+TR↑
+CR↓
+SR↑
+TR↑
+CR↓
+IBVS† [7]
+42.9
+56.2
+3.75
+10.6
+28.4
+6.14
+15.2
+39.5
+4.90
+PoliFormer† [32]
+4.67
+15.5
+40.1
+2.62
+13.2
+44.5
+3.04
+15.4
+41.5
+EVT [40]
+24.4
+39.1
+42.5
+3.23
+11.2
+47.9
+17.4
+21.1
+45.6
+EVT‡ [40]
+32.5
+49.9
+40.5
+15.7
+35.7
+53.3
+18.3
+21.0
+44.9
+Uni-NaVid(Vicuna-7B) [34]
+25.7
+39.5
+41.9
+11.3
+27.4
+43.5
+8.26
+28.6
+43.7
+OpenTrackVLA(Qwen-0.6B) [14]
+64.8
+84.4
+5.00
+33.6
+66.3
+8.84
+39.6
+76.7
+6.38
+OpenTrackVLA(Qwen-0.6B)* [14]
+47.2
+58.7
+5.72
+22.5
+42.8
+8.93
+28.6
+51.8
+6.37
+BWM(Qwen2.5-0.5B) [31]
+86.3
+84.8
+3.90
+36.5
+56.6
+10.8
+52.6
+69.7
+6.10
+USS ([29])
+70.8
+72.1
+3.13
+49.8
+54.6
+9.89
+34.2
+35.8
+28.2
+Qwen-RobotNav (Qwen3-VL-4B) [35]
+77.4
+90.0
+6.40
+-
+-
+-
+-
+-
+-
+TrackVLA(Vicuna-7B) [24]
+85.1
+78.6
+1.65
+57.6
+63.2
+5.80
+50.2
+63.7
+17.1
+NavFoM(Qwen2-7B) [33]
+85.0
+80.5
+-
+61.4
+68.2
+-
+-
+-
+-
+TrackVLA++(Qwen-7B) [15]
+86.0
+81.0
+2.10
+66.5
+68.8
+4.71
+51.2
+63.4
+15.9
+VLingNav(LLaVA-Video-7B) ([25])
+88.4
+81.2
+2.07
+67.6
+73.5
+5.51
+-
+-
+-
+Qwen2.5-VLA-Adapter-0.5B [26]
+52.2
+59.1
+30.1
+22.6
+47.2
+26.8
+33.3
+59.5
+23.0
+Ours(Qwen2.5-0.5B)
+87.9
+86.6
+4.57
+41.2
+59.4
+17.4
+55.4
+71.5
+11.6
+Table 2. Zero-shot Performance on Gym-UnrealCV. The eval-
+uation metrics are defined as follows: Episode Length (EL), the
+average number of steps before episode termination (maximum is
+500); and Success Rate (SR), the proportion of episodes com-
+pleted for the full 500-step duration. Bold indicates improvement
+over baselines, and underline denotes the best result. * denotes
+results evaluated using official code.
+Methods
+Single Target
+Distractor
+Unseen Objects
+EL↑
+SR↑
+EL↑
+SR↑
+EL↑
+SR↑
+DiMP [3]
+367
+0.58
+309
+0.27
+-
+-
+SARL [18]
+394
+0.57
+240
+0.14
+-
+-
+AD-VAT [36]
+416
+0.62
+220
+0.12
+-
+-
+AD-VAT+ [37]
+454
+0.76
+224
+0.12
+-
+-
+TS [38]
+474
+0.86
+371
+0.48
+-
+-
+EVT [40]
+490
+0.95
+459
+0.81
+480
+0.96
+OpenTrackVLA* [14]
+465
+0.82
+436
+0.76
+232
+0.35
+BWM [31]
+500
+1.00
+461
+0.83
+500
+1.00
+TrackVLA [24]
+500
+1.00
+474
+0.91
+500
+1.00
+TrackVLA++ [15]
+500
+1.00
+484
+0.92
+500
+1.00
+Qwen2.5-VLA-Adapter-0.5B [26]
+494
+0.98
+397
+0.64
+460
+0.71
+Ours
+500
+1.00
+466
+0.84
+500
+1.00
+Implementation Details.
+Our model is built upon
+Qwen2.5-VLA-Adapter-0.5B [26], which combines the
+Prismatic VLM framework with Qwen2.5-0.5B and em-
+ploys the bridge-attention mechanism from VLA-Adapter.
+Target positions are encoded by their bearing angles and ra-
+dial distances in the robot coordinate frame. The policy op-
+erates in a three-dimensional continuous action space com-
+prising forward, lateral, and angular velocities. Training
+takes approximately five hours on two NVIDIA RTX 5090
+GPUs. Additional implementation details are provided in
+the Supplementary Material.
+4.1. Comparison with State-of-the-Art Models
+Performance on EVT-Bench. As shown in Table 1, our
+method consistently achieves higher SR and TR across all
+three subtasks than traditional methods without VLMs. SR
+reaches 87.9%, 41.2%, and 55.4% on STT, DT, and AT,
+respectively. With a 0.5B backbone, it achieves competitive
+or better SR and TR on STT and AT compared with methods
+based on 7B-scale multimodal models. However, it remains
+behind several of these methods on DT. This gap may partly
+reflect differences in language understanding and language-
+related training data, which are particularly relevant to the
+fine-grained target descriptions in DT.
+Compared with BWM [31], which uses a similarly sized
+backbone, our method improves SR and TR across all three
+subtasks. Geometry–Progress jointly models path geometry
+and single-step travel distance, retaining uncertainty in both
+route selection and motion progress. We then use action-
+induced robot pose changes to express the predicted motion
+in the next robot frame, providing geometrically grounded
+conditions for latent state transitions. This separates target
+displacement from changes in the observation frame before
+latent prediction, reducing the need to infer their geometric
+relationship solely from visual features. Future visual fea-
+6
+
+
+Table 3. Performance on UnrealZoo. Performance comparison across ten environments with dynamic instruction changes. Each cell
+reports Average Accumulated Reward (AR), Average Episode Length (EL), and Success Rate (SR) in the format AR / EL / SR. During
+each episode, the user instruction randomly changes four times, testing adaptation to shifting goals. Bold indicates improvement over
+baselines, and underline denotes the best result. * denotes results evaluated using official checkpoints.
+Method
+FPS
+Environment Name
+FlexibleRoom
+Suburb
+Supermarket
+Parking Lot
+Old Factory
+Bbox-based PID [27]
+50
+154 / 365 / 0.50
+124 / 386 / 0.36
+175 / 298 / 0.26
+112 / 356 / 0.38
+80 / 309 / 0.30
+Ensembled RL [40]
+50
+183 / 330 / 0.36
+126 / 294 / 0.22
+114 / 393 / 0.38
+169 / 301 / 0.42
+64 / 334 / 0.36
+OpenVLA [13]
+8
+123 / 253 / 0.25
+63 / 311 / 0.18
+68 / 233 / 0.10
+12 / 205 / 0.08
+5 / 226 / 0.12
+GPT-4o [12]
+0.38
+15 / 194 / 0.10
+14 / 241 / 0.20
+54 / 286 / 0.16
+23 / 286 / 0.30
+5 / 297 / 0.32
+VLM-Assistant (GPT-4o) [12]
+-
+-
+-
+325 / 493 / 0.94
+313 / 470 / 0.88
+315 / 484 / 0.92
+HIEVT [27]
+50
+278 / 500 / 1.00
+166 / 445 / 0.72
+212 / 422 / 0.64
+169 / 491 / 0.93
+128 / 469 / 0.84
+OpenTrackVLA* [14]
+5.6
+285 / 475 / 0.89
+202 / 341 / 0.33
+293 / 430 / 0.64
+313 / 435 / 0.69
+288 / 422 / 0.61
+BWM [31]
+10
+355 / 500 / 1.00
+361 / 475 / 0.88
+276 / 470 / 0.87
+342 / 483 / 0.94
+297 / 473 / 0.91
+Qwen2.5-VLA-Adapter-0.5B [26]
+10
+251 / 500 / 1.00
+249 / 426 / 0.64
+187 / 406 / 0.63
+220 / 483 / 0.93
+212 / 462 / 0.80
+Ours
+10
+364 / 500 / 1.00
+363 / 477 / 0.89
+265 / 473 / 0.89
+336 / 480 / 0.93
+301 / 474 / 0.91
+Method
+FPS
+Environment Name
+Container Yard
+Desert Ruins
+Brass Garden
+Modular Old Town
+Roof City
+Bbox-based PID [27]
+50
+140 / 369 / 0.42
+128 / 297 / 0.26
+120 / 302 / 0.38
+73 / 305 / 0.32
+64 / 289 / 0.34
+Ensembled RL [40]
+50
+27 / 327 / 0.24
+56 / 368 / 0.34
+-8 / 348 / 0.34
+14 / 356 / 0.32
+19 / 322 / 0.38
+OpenVLA [13]
+8
+43 / 232 / 0.08
+22 / 219 / 0.12
+30 / 236 / 0.08
+-9 / 213 / 0.16
+96 / 303 / 0.22
+GPT-4o [12]
+0.38
+-43 / 149 / 0.00
+-5 / 249 / 0.26
+3 / 243 / 0.18
+29 / 304 / 0.28
+18 / 256 / 0.20
+VLM-Assistant (GPT-4o) [12]
+-
+-
+-
+-
+-
+-
+HIEVT [27]
+50
+156 / 469 / 0.76
+148 / 434 / 0.74
+126 / 425 / 0.72
+85 / 433 / 0.64
+86 / 400 / 0.58
+OpenTrackVLA* [14]
+5.6
+297 / 432 / 0.70
+296 / 427 / 0.74
+206 / 390 / 0.43
+290 / 436 / 0.72
+283 / 414 / 0.66
+BWM [31]
+10
+366 / 500 / 1.00
+402 / 483 / 0.91
+305 / 477 / 0.90
+373 / 493 / 0.97
+254 / 468 / 0.88
+Qwen2.5-VLA-Adapter-0.5B [26]
+10
+353 / 493 / 0.97
+402 / 475 / 0.90
+214 / 431 / 0.73
+190 / 473 / 0.89
+195 / 460 / 0.84
+Ours
+10
+369 / 494 / 0.99
+410 / 486 / 0.93
+311 / 478 / 0.91
+379 / 491 / 0.96
+262 / 466 / 0.89
+ture reconstruction further supervises the motion predictor
+through this transition branch, linking motion annotations
+with subsequent observations. Together, these mechanisms
+provide predictive motion cues for tracking decisions. Nev-
+ertheless, CR remains higher than that of BWM [31], par-
+ticularly on DT and AT, indicating room for improvement
+in collision avoidance.
+Zero-Shot Performance on Gym-UnrealCV. Table 2 re-
+ports results without additional training on this benchmark.
+Our model achieves EL of 500 and SR of 1.00 in both Sin-
+gle Target and Unseen Objects, matching the best reported
+results. It sustains tracking over the full 500-step horizon
+in all 100 evaluation episodes per setting, despite unfamil-
+iar environments and target appearances. In Distractor, it
+reaches SR of 0.84 and EL of 466, compared with 0.64
+and 397 for the backbone and 0.83 and 461 for BWM [31].
+Despite these improvements, it remains below the 7B-scale
+TrackVLA [24] and TrackVLA++ [15] in this setting.
+On Unseen Objects, SR increases from 0.35 for Open-
+TrackVLA [14] to 1.00, with EL increasing from 232 to
+500. Geometry–Progress represents motion using geomet-
+ric quantities whose meanings remain consistent across tar-
+get appearances, while ego-motion conditioning accounts
+for viewpoint changes through explicit coordinate transfor-
+mations. Future feature reconstruction links these condi-
+tions to observed dynamics, encouraging the reuse of mo-
+tion cues across visual domains. These properties help ex-
+plain the observed zero-shot generalization to unfamiliar
+targets and environments.
+Performance on UnrealZoo. Table 3 evaluates tracking
+across ten environments with diverse layouts and occlu-
+sions, with four random instruction changes per episode.
+Compared with the backbone, our model improves AR in
+all ten environments and SR in eight, matching it in the re-
+maining two. Mean AR increases from 247.3 to 336.0, EL
+from 460.9 to 481.9, and SR from 0.833 to 0.930, a gain
+of 9.7 percentage points. The lowest scene-level SR also
+rises from 0.63 to 0.89, showing improvements in environ-
+ments where the backbone performs poorly. Compared with
+BWM [31], our model obtains higher AR in eight environ-
+ments, with mean AR increasing from 333.1 to 336.0 and
+mean SR from 0.926 to 0.930. The path–progress repre-
+sentation provides a common geometric description across
+scene layouts, and its joint distribution preserves alternative
+routes and progress when several motion continuations are
+possible. Ego-motion conditioning accounts for viewpoint
+7
+
+
+Table 4. Component ablation on EVT-Bench STT. PMP de-
+notes probabilistic motion prediction, and WM denotes world-
+model learning. All metrics are percentages. Bold indicates the
+best results.
+Variant
+Components
+Single-Target Tracking
+PMP
+WM
+SR↑
+TR↑
+CR↓
+Backbone
+✗
+✗
+52.2
+59.1
+30.10
+(a) w/o WM
+✓
+✗
+80.4
+81.8
+9.06
+(b) w/o PMP
+✗
+✓
+81.6
+83.3
+9.28
+Ours
+✓
+✓
+87.9
+86.6
+4.57
+Table 5.
+Ablation of Geometry–Progress modeling on STT.
+Pos.: direct position prediction; GP: Geometry–Progress; Prob.:
+probabilistic prediction.
+The WM baseline corresponds to the
+world-model-only variant in Table 4. Bold indicates the best re-
+sults.
+Variant
+Motion prediction
+Single-Target Tracking
+Pos.
+GP
+Prob.
+SR↑
+TR↑
+CR↓
+WM baseline
+✗
+✗
+✗
+81.6
+83.3
+9.28
+(a) Position only
+✓
+✗
+✗
+81.8
+83.9
+5.87
+(b) Det. GP
+✗
+✓
+✗
+83.7
+84.8
+5.87
+Ours
+✗
+✓
+✓
+87.9
+86.6
+4.57
+changes through coordinate relations shared across environ-
+ments, while future feature reconstruction trains these mo-
+tion cues to support prediction of subsequent observations.
+The gains across environments support improved multi-
+scene tracking generalization and robustness, although the
+average advantage over BWM [31] remains modest.
+4.2. Further Remarks
+Ablation Study of Motion Prediction and World Mod-
+eling. Table 4 examines the contributions of probabilistic
+motion prediction (PMP) and world-model learning (WM)
+on EVT-Bench STT. Adding PMP to the backbone increases
+SR from 52.2% to 80.4%, while WM alone achieves 81.6%.
+Combining both yields the best SR of 87.9%, TR of 86.6%,
+and CR of 4.57%, with SR gains of 7.5 and 6.3 percent-
+age points over the PMP-only and WM-only variants, re-
+spectively. These results demonstrate the complementary
+contributions of PMP and WM to tracking performance.
+PMP supplies the policy with structured future-motion cues,
+while WM constrains the shared state through future vi-
+sual feature reconstruction. Conditioning the state transition
+on predicted motion connects these learning objectives, en-
+abling motion prediction and future-state learning to jointly
+support tracking control.
+Geometry–Progress and Probabilistic Prediction. Start-
+ing from the WM-only baseline, Table 5 compares differ-
+ent target-motion representations. Direct position predic-
+tion gives only marginal SR and TR gains, although it re-
+Figure 3. Experiments on Real Robots. Real-world deployment
+on the Unitree GO2 quadruped robot. Given natural language in-
+structions, our method enables stable target-following in outdoor
+environments.
+duces CR from 9.28% to 5.87%. Compared with direct
+position prediction, deterministic Geometry–Progress im-
+proves SR and TR by 1.9 and 0.9 percentage points, re-
+spectively, with unchanged CR. Probabilistic modeling fur-
+ther improves SR and TR by 4.2 and 1.8 percentage points
+and reduces CR by 1.30 percentage points. The determinis-
+tic comparison supports describing future motion through
+complementary route geometry and single-step progress,
+which provide richer motion information than a single fu-
+ture position. The additional gains from probabilistic mod-
+eling support retaining uncertainty in routes and progress to
+provide the policy with multiple future-motion hypotheses.
+4.3. Real-World Experiments
+We deploy our motion-conditioned world model on a Uni-
+tree GO2 quadruped robot to assess its applicability to real-
+world target tracking. Given sequential visual observations
+and a natural-language target description, the policy gener-
+ates tracking actions from the current latent state and pre-
+dicted target-motion representation. The robot is equipped
+with an Intel RealSense D435i RGB-D camera, whose RGB
+observations serve as visual inputs. The policy is trained
+entirely in simulation and deployed without additional real-
+world training or fine-tuning, enabling zero-shot sim-to-
+real evaluation. Figure 3 presents qualitative tracking se-
+quences.
+The robot continuously follows the designated
+target in outdoor environments. Geometry–Progress pro-
+vides predictive motion cues that complement visual ap-
+pearance, while ego-motion-conditioned world-state learn-
+ing accounts for viewpoint changes induced by robot move-
+ment. Together, these components are designed to support
+tracking under diverse motion patterns and viewing condi-
+tions during real-world deployment.
+5. Conclusion
+We present Motion-Conditioned World Modeling for em-
+bodied visual tracking, which incorporates predicted target-
+8
+
+
+motion distributions and robot ego-motion into latent state
+transitions. Geometry–Progress jointly models uncertainty
+in geometric paths and single-step travel distance, while
+coordinate transformations express predicted paths in the
+next robot frame to account for observer motion. Future
+visual feature reconstruction supervises both state transi-
+tions and motion prediction, linking explicit motion con-
+ditions to subsequent observations. Experiments on EVT-
+Bench, Gym-UnrealCV, and UnrealZoo demonstrate im-
+proved tracking and cross-environment generalization with
+a 0.5B backbone, complemented by zero-shot deploy-
+ment on a Unitree GO2 robot.
+Future work will focus
+on longer-horizon motion-conditioned prediction, collision-
+aware control, and enhanced spatial perception of relation-
+ships among the robot, target, and surrounding environ-
+ment to improve tracking robustness and safety in complex
+scenes with clutter and occlusion.
+References
+[1] Mido Assran, Adrien Bardes, David Fan, Quentin Garrido,
+Russell Howes, Mojtaba Komeili, Matthew Muckley, Am-
+mar Rizvi, Claire Roberts, Koustuv Sinha, Artem Zholus,
+Sergio Arnaud, Abha Gejji, Ada Martin, Francois Robert
+Hogan, Daniel Dugas, Piotr Bojanowski, Vasil Khalidov,
+Patrick Labatut, Francisco Massa, Marc Szafraniec, Kapil
+Krishnakumar, Yong Li, Xiaodong Ma, Sarath Chandar,
+Franziska Meier, Yann LeCun, Michael Rabbat, and Nico-
+las Ballas. V-JEPA 2: Self-supervised video models enable
+understanding, prediction and planning, 2025. 2
+[2] Amir Bar, Gaoyue Zhou, Danny Tran, Trevor Darrell, and
+Yann LeCun. Navigation world models. In CVPR, pages
+15791–15801, 2025. 2
+[3] Goutam Bhat, Martin Danelljan, Luc Van Gool, and Radu
+Timofte. Learning discriminative model prediction for track-
+ing. In ICCV, pages 6182–6191, 2019. 6
+[4] Nachiket Deo, Eric Wolff, and Oscar Beijbom. Multimodal
+trajectory prediction conditioned on lane-graph traversals. In
+CoRL, pages 203–212, 2022. 3
+[5] Yufei Guo, Yinan Wu, Haoran Duan, Guiguang Ding,
+and Jungong Han. Phaselora: Control-regime-conditioned
+low-rank adaptation for continuous-action vision-language-
+action policies. arXiv preprint arXiv:2608.15285, 2026. 2
+[6] Agrim Gupta, Justin Johnson, Li Fei-Fei, Silvio Savarese,
+and Alexandre Alahi. Social GAN: Socially acceptable tra-
+jectories with generative adversarial networks.
+In CVPR,
+pages 2255–2264, 2018. 3
+[7] Meenakshi Gupta, Swagat Kumar, Laxmidhar Behera, and
+Venkatesh K Subramanian. A novel vision-based tracking
+algorithm for a human-following mobile robot. IEEE Trans-
+actions on Systems, Man, and Cybernetics: Systems, 47(7):
+1415–1427, 2016. 6
+[8] David Ha and J¨urgen Schmidhuber. World models, 2018. 2
+[9] Danijar Hafner, Timothy Lillicrap, Ian Fischer, Ruben Ville-
+gas, David Ha, Honglak Lee, and James Davidson. Learning
+latent dynamics for planning from pixels. In ICML, pages
+2555–2565, 2019.
+[10] Danijar Hafner, Jurgis Pasukonis, Jimmy Ba, and Timothy
+Lillicrap.
+Mastering diverse control tasks through world
+models. Nature, 640:647–653, 2025. 2
+[11] Junyi Hu, Shuaihang Yuan, Jiazhao Liang, and Yi Fang.
+CST-WM: A causally structured world model for embodied
+visual tracking, 2026. 2
+[12] Aaron Hurst, Adam Lerer, Adam P Goucher, Adam Perel-
+man, Aditya Ramesh, Aidan Clark, AJ Ostrow, Akila Weli-
+hinda, Alan Hayes, Alec Radford, et al. Gpt-4o system card.
+arXiv preprint arXiv:2410.21276, 2024. 6, 7
+[13] Moo Jin Kim, Karl Pertsch, Siddharth Karamcheti, Ted Xiao,
+Ashwin Balakrishna, Suraj Nair, Rafael Rafailov, Ethan
+Foster, Grace Lam, Pannag Sanketi, et al.
+Openvla: An
+open-source vision-language-action model. arXiv preprint
+arXiv:2406.09246, 2024. 7
+[14] Kyusong
+Lee
+and
+Tiancheng
+Zhao.
+Opentrackvla:
+Open-source visual language action model for visual
+navigation
+and
+following.
+https://github.com/om-ai-
+lab/OpenTrackVLA, 2025. 6, 7
+[15] Jiahang Liu, Yunpeng Qi, Jiazhao Zhang, Minghan Li,
+Shaoan Wang, Kui Wu, Hanjing Ye, Hong Zhang, Zhibo
+Chen, Fangwei Zhong, Zhizheng Zhang, and He Wang.
+Trackvla++: Unleashing reasoning and memory capabilities
+in vla models for embodied visual tracking, 2025. 2, 6, 7
+[16] Youzhi Liu, Li Gao, Liu Liu, Mingyang Lv, and Yang
+Cai.
+Comatrack: Competitive multi-agent game-theoretic
+tracking with vision-language-action models. arXiv preprint
+arXiv:2603.22846, 2026. 2
+[17] Wenhan Luo, Peng Sun, Fangwei Zhong, Wei Liu, Tong
+Zhang, and Yizhou Wang. End-to-end active object track-
+ing via reinforcement learning. In ICML, pages 3286–3295,
+2018. 2
+[18] Wenhan Luo, Peng Sun, Fangwei Zhong, Wei Liu, Tong
+Zhang, and Yizhou Wang. End-to-end active object track-
+ing and its real-world deployment via reinforcement learn-
+ing. IEEE TPAMI, 42(6):1317–1332, 2019. 6
+[19] Karttikeya Mangalam, Harshayu Girase, Shreyas Agarwal,
+Kuan-Hui Lee, Ehsan Adeli, Jitendra Malik, and Adrien
+Gaidon. It is not the journey but the destination: Endpoint
+conditioned trajectory prediction. In ECCV, 2020. 3
+[20] Karttikeya Mangalam, Yang An, Harshayu Girase, and Ji-
+tendra Malik. From goals, waypoints & paths to long term
+human trajectory forecasting. In ICCV, pages 15233–15242,
+2021. 3
+[21] Weichao Qiu, Fangwei Zhong, Yi Zhang, Siyuan Qiao, Zi-
+hao Xiao, Tae Soo Kim, and Yizhou Wang. Unrealcv: Virtual
+worlds for computer vision. In ACM MM, pages 1221–1224,
+2017. 5
+[22] Tim Salzmann, Boris Ivanovic, Punarjay Chakravarty, and
+Marco Pavone. Trajectron++: Dynamically-feasible trajec-
+tory forecasting with heterogeneous data. In ECCV, 2020.
+3
+[23] Haowei Sun, Kai Zhou, Hao Gao, Shiteng Zhang, Jinwu
+Hu, Xutao Wen, Qixiang Ye, and Mingkui Tan. Instance-
+level visual active tracking with occlusion-aware planning.
+In CVPR, pages 42494–42504, 2026. 2
+[24] Shaoan Wang, Jiazhao Zhang, Minghan Li, Jiahang Liu,
+Anqi Li, Kui Wu, Fangwei Zhong, Junzhi Yu, Zhizheng
+9
+
+
+Zhang, and He Wang. TrackVLA: Embodied visual track-
+ing in the wild, 2025. 2, 5, 6, 7
+[25] Shaoan Wang, Yuanfei Luo, Xingyu Chen, Aocheng Luo,
+Dongyue Li, Chang Liu, Sheng Chen, Yangang Zhang, and
+Junzhi Yu.
+Vlingnav: Embodied navigation with adap-
+tive reasoning and visual-assisted linguistic memory. arXiv
+preprint arXiv:2601.08665, 2026. 6
+[26] Yihao Wang, Pengxiang Ding, Lingxiao Li, Can Cui, Zirui
+Ge, Xinyang Tong, Wenxuan Song, Han Zhao, Wei Zhao,
+Pengxu Hou, Siteng Huang, Yifan Tang, Wenhui Wang,
+Ru Zhang, Jianyi Liu, and Donglin Wang.
+Vla-adapter:
+An effective paradigm for tiny-scale vision-language-action
+model. arXiv preprint arXiv:2509.09372, 2025. 6, 7
+[27] Kui Wu, Hao Chen, Churan Wang, Fakhri Karray, Zhou-
+jun Li, Yizhou Wang, and Fangwei Zhong.
+Hierarchical
+instruction-aware embodied visual tracking, 2025. 2, 7
+[28] Kui Wu, Hao Chen, Jinzhu Han, Haijun Liu, Churan Wang,
+Yizhou Wang, Zhoujun Li, Si Liu, and Fangwei Zhong.
+AdaTracker: Learning adaptive in-context policy for cross-
+embodiment active visual tracking, 2026. 2
+[29] Yuchen Xie, Xinyu Zhou, Kuangji Zuo, Yanshuo Lu, Fengrui
+Huang, Boyu Ma, and Jianfei Yang. Uss: Unified spatial-
+semantic prompts for embodied visual tracking with latent
+dynamics learning. arXiv preprint arXiv:2606.25880, 2026.
+6
+[30] Jianwei Yang, Hao Zhang, Feng Li, Xueyan Zou, Chunyuan
+Li, and Jianfeng Gao.
+Set-of-mark prompting unleashes
+extraordinary visual grounding in gpt-4v.
+arXiv preprint
+arXiv:2310.11441, 2023. 6
+[31] Xuan Yao, Jiahao Zhang, Junyu Gao, Yong Rui, and Chang-
+sheng Xu. Bipartite world modeling: Unifying egocentric
+and allocentric dynamics for embodied target tracking. In
+ACM MM, pages 13502–13511, 2026. 2, 6, 7, 8
+[32] Kuo-Hao Zeng, Zichen Zhang, Kiana Ehsani, Rose Hendrix,
+Jordi Salvador, Alvaro Herrasti, Ross Girshick, Aniruddha
+Kembhavi, and Luca Weihs. Poliformer: Scaling on-policy
+rl with transformers results in masterful navigators. CoRL,
+2024. 6
+[33] Jiazhao Zhang, Anqi Li, Yunpeng Qi, Minghan Li, Jiahang
+Liu, Shaoan Wang, Haoran Liu, Gengze Zhou, Yuze Wu,
+Xingxing Li, Yuxin Fan, Wenjun Li, Zhibo Chen, Fei Gao,
+Qi Wu, Zhizheng Zhang, and He Wang. Embodied naviga-
+tion foundation model, 2025. 6
+[34] Jiazhao Zhang, Kunyu Wang, Shaoan Wang, Minghan Li,
+Haoran Liu, Songlin Wei, Zhongyuan Wang, Zhizheng
+Zhang, and He Wang.
+Uni-navid: A video-based vision-
+language-action model for unifying embodied navigation
+tasks. Robotics: Science and Systems, 2025. 6
+[35] Jiazhao Zhang, Gengze Zhou, Hale Yin, Yiyang Huang, Zix-
+ing Lei, Qihang Peng, Haoqi Yuan, Jie Zhang, Xudong Guo,
+Xiaoyue Chen, et al.
+Qwen-robotnav technical report: A
+scalable navigation model designed for an agentic navigation
+system. arXiv preprint arXiv:2606.18112, 2026. 6
+[36] Fangwei Zhong, Peng Sun, Wenhan Luo, Tingyun Yan, and
+Yizhou Wang. Ad-vat: An asymmetric dueling mechanism
+for learning visual active tracking. In ICLR, 2019. 6
+[37] Fangwei Zhong, Peng Sun, Wenhan Luo, Tingyun Yan, and
+Yizhou Wang. Ad-vat+: An asymmetric dueling mechanism
+for learning and understanding visual active tracking. IEEE
+TPAMI, 43(5):1467–1482, 2019. 6
+[38] Fangwei Zhong, Peng Sun, Wenhan Luo, Tingyun Yan, and
+Yizhou Wang. Towards distraction-robust active visual track-
+ing. In ICML, pages 12782–12792. PMLR, 2021. 6
+[39] Fangwei Zhong, Peng Sun, Wenhan Luo, Tingyun Yan, and
+Yizhou Wang. Towards distraction-robust active visual track-
+ing. In ICML, pages 12782–12792, 2021. 2
+[40] Fangwei Zhong, Kui Wu, Hai Ci, Churan Wang, and Hao
+Chen.
+Empowering embodied visual tracking with visual
+foundation models and offline rl. In ECCV, pages 139–155.
+Springer, 2024. 6, 7
+[41] Fangwei Zhong, Kui Wu, Churan Wang, Hao Chen, Hai Ci,
+Zhoujun Li, and Yizhou Wang. Unrealzoo: Enriching photo-
+realistic virtual worlds for embodied ai.
+In ICCV, pages
+5769–5779, 2025. 5
+[42] Gaoyue Zhou, Hengkai Pan, Yann LeCun, and Lerrel Pinto.
+DINO-WM: World models on pre-trained visual features
+enable zero-shot planning. In ICML, pages 79115–79135,
+2025. 2
+10

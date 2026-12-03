@@ -1,0 +1,2213 @@
+Vision Pretraining for Efficient Online Reinforcement Learning
+Kuo-Han Hung* Perry Dong* Dorsa Sadigh
+Chelsea Finn
+Stanford University
+Abstract
+Visual representations play a central role in the sample
+efficiency of vision-based online reinforcement learning
+(RL), yet current methods mostly initialize the encoder from
+general-purpose vision models or from imitation learning.
+We find that these pretrained representations do not reli-
+ably help online RL: they often perform similarly to or
+worse than a randomly initialized encoder. In this work,
+we present Value Representation Pretraining (VRP), a vi-
+sual representation pretraining method for online RL. VRP
+combines TD learning with an action-contrastive loss to
+learn representations that capture task progress and how
+each action changes the expected future return, informa-
+tion the critic needs during fine-tuning. With the off-policy
+algorithm EXPO, VRP improves sample efficiency over a
+randomly initialized encoder by 2.08× across 3 robomimic
+and 15 RLBench tasks, whereas encoders pretrained with
+non-RL pretraining methods like imitation learning, time-
+contrastive learning, or DINOv2 provide little to no im-
+provement. With the on-policy algorithm PPO, VRP also
+achieves the highest average success rate on robomimic,
+raising it from 86.4% with random initialization to 96.8%.
+Website: https://khhung-906.github.io/vrp/
+1. Introduction
+Reinforcement learning (RL) fine-tuning has emerged as
+a promising way to improve pretrained robot policies [8,
+9, 52]. These policies are typically pretrained with imita-
+tion learning (IL) on a small set of task-specific demonstra-
+tions, and the same demonstrations remain available dur-
+ing RL fine-tuning.
+In vision-based control, the choice
+of visual representation strongly shapes downstream pol-
+icy learning [5, 19, 37], and the same holds for RL fine-
+tuning. Most existing RL fine-tuning methods initialize the
+visual encoder from imitation pretraining [40, 52, 54, 56],
+on the premise that RL can build on the same prior knowl-
+edge as the pretrained policy. Yet, how an IL-pretrained en-
+coder compares to other choices for RL fine-tuning remains
+*Equal contribution. {perryd,khhung}@stanford.edu
+largely untested. IL only needs to identify the demonstrated
+action, so its encoder is free to discard information the critic
+depends on, such as how alternative actions compare or how
+close a state is to failure. This raises the question: can we
+pretrain visual representations that are better suited to RL
+fine-tuning?
+Several approaches offer potential starting points for rep-
+resentation learning in RL. These approaches fall into three
+categories. The first category consists of encoders learned
+through imitation learning [52, 54], which are optimized to
+predict demonstrated actions. As we show in Figure 1, these
+approaches can leave performance on the table when reused
+for the critic. The second category consists of encoders pre-
+trained on general vision tasks [34, 37, 46, 51, 53] to capture
+broadly useful visual features. However, these methods are
+not trained to reflect how actions affect future outcomes,
+which is what the critic must predict. Lastly, some works
+use RL objectives to pretrain the encoder on large multi-task
+datasets [25, 26] or videos [3, 28], showing that represen-
+tations learned with offline RL on diverse data can transfer
+to new tasks. Unlike these works, we consider the com-
+mon RL fine-tuning setting, where a small set of successful
+demonstrations for the target task is available. Here, we find
+that offline RL objectives that train the critic with the TD
+loss alone learn useful but limited visual representations:
+because the robot state alone predicts progress on success-
+ful demonstrations, the critic fits its target mostly from pro-
+prioception and the encoder receives a weak visual signal,
+a failure we call the proprioception shortcut. Transferring
+the pretrained Q-function itself does not help either: ini-
+tializing online RL with an offline-trained Q-function gives
+little benefit over random initialization [12].
+Our key insight is that offline value learning transfers
+through its representation, not its Q-values: the Q-values
+grow stale as the policy improves, but features that track
+task progress and rank actions remain useful. Building on
+this insight, we present Value Representation Pretraining
+(VRP), a method for pretraining visual representations for
+downstream RL. Starting from the soft actor-critic objec-
+tive [17], which trains a critic with a TD loss and an actor
+to maximize the critic’s value, we augment the objective
+with an action-contrastive loss that trains the Q-function
+1
+arXiv:2611.38518v1  [cs.LG]  28 Nov 2026
+
+
+"
+	
+	"
+	
+""
+
+"
+"
+
+"
+"
+"
+""
+ 
+!
+
+
+Offline Representation Pretraining
+Images ot
+Proprio qt
+Online Reinforcement Learning
+Action  + Proprio 
+at
+qt
+Visual 
+Encoder
+Critic 
+Q(st, at)
+Eθ
+Transfer to online RL
+Discard after pretraining
+Lπ
+Actor 
+π(at ∣st)
+fϕ
+  
+  
+LTD + LAC
+Eθ, fϕ
+Transfer
+Online RL (EXPO)
+Offline 
+Dataset
+zt
+Training Progress (%)
+Success Rate (%)
+IL
+Random init
+VRP
+ht
+Figure 1. Overview of VRP. VRP pretrains visual representations to make online RL more sample efficient. Left: VRP pretrains
+the representation with a TD objective and an action-contrastive objective, then transfers the visual encoder and the first critic layer
+to downstream online RL. Right: Evaluation success rates during online RL with EXPO initialized with VRP representations versus
+randomly initialized and imitation-learned representations, averaged across 15 RLBench tasks and 3 robomimic tasks.
+to separate actions in and out of the demonstration distri-
+bution. Specifically, we push up the Q-values of dataset
+actions and actions sampled from a separately trained im-
+itation learning policy, and push down a soft maximum of
+the Q-values over all actions, which concentrates on the ac-
+tions the critic currently overvalues. With these two objec-
+tives, the TD loss lets VRP capture how far the task has pro-
+gressed and how each action affects future returns, while the
+action-contrastive loss requires the critic to judge the rela-
+tive optimality of actions from the visual scene. This forces
+the encoder to capture task-relevant object information.
+Our main contribution is a representation pretraining
+method for sample-efficient RL fine-tuning. We first show
+that offline RL on these demonstrations already learns rep-
+resentations that benefit online RL, but that the proprio-
+ception shortcut limits this benefit. We then propose VRP,
+which avoids this shortcut with an action-contrastive objec-
+tive and learns representations that capture task-relevant vi-
+sual information. We evaluate VRP on 3 robomimic [31]
+and 15 RLBench [20] tasks with both an off-policy algo-
+rithm, EXPO [11], and an on-policy algorithm, PPO [41].
+With PPO on robomimic, VRP raises the average success
+rate from 86.4% to 96.8% relative to a randomly initialized
+encoder. With EXPO, VRP improves sample efficiency by
+2.08× and raises the average success rate from 81.0% to
+91.7% over a randomly initialized encoder, whereas non-
+RL pretraining methods, including imitation learning, time-
+contrastive learning, and DINOv2, provide little to no im-
+provement.
+2. Related Work
+Visual representations for manipulation.
+A good vi-
+sual representation can make learning manipulation poli-
+cies more data-efficient. One line of work pretrains the vi-
+sion encoder on large out-of-domain data with standard vi-
+sion objectives, such as supervised or self-supervised image
+learning [5, 37], masked autoencoding [39, 51], or predict-
+ing the features of masked regions with joint-embedding
+predictive architectures (JEPA) [1, 2], and then freezes
+or fine-tunes the encoder for downstream policy learn-
+ing.
+Another line of work exploits the temporal struc-
+ture of video, mostly of humans: time-contrastive learn-
+ing [34, 45], video-language alignment [34], language-
+conditioned reconstruction and generation [21], and an im-
+plicit goal-conditioned value objective whose embedding
+distance serves as a reward [30].
+A third line pretrains
+the encoder with dynamics objectives on in-domain demon-
+strations, training it to predict forward or inverse dynam-
+ics from the target domain’s own data [4, 7]. These objec-
+tives are typically evaluated with imitation learning, leaving
+it unclear whether they transfer to online RL. We instead
+study which pretraining objectives yield representations that
+are effective for online visual RL.
+Representations for visual RL. Reinforcement learning
+from pixels is difficult, since the agent must learn percep-
+tion and control together from its own interaction, and prior
+work has approached it in several ways. When demonstra-
+tions are available, one approach reuses the backbone of an
+imitation policy: BPR [54] pretrains the encoder by imi-
+tating the dataset’s actions and runs offline RL on top, and
+RL Token [52] trains a small actor-critic on a compressed
+embedding of a frozen, imitation-pretrained VLA. Another
+uses an encoder pretrained on vision tasks, such as a frozen
+ImageNet-pretrained ResNet [46, 53]. A third adds aux-
+iliary losses that give the encoder training signal beyond
+the reward, such as instance or temporal contrastive learn-
+2
+
+
+ing [27, 33, 47, 55, 57]. A related line uses predictive objec-
+tives, expecting features that predict the future to also serve
+control: latent dynamics prediction during RL [16, 42], or
+latent and inverse dynamics pretrained on offline data [43].
+Finally, the RL objective itself can shape the representa-
+tion: offline Q-learning or value-based contrastive learning
+on multi-task data [25, 26, 28], and TD learning on human
+video [3], yield representations that transfer to new tasks.
+Unlike these works, which study how well RL-learned rep-
+resentations transfer across tasks, we show that even a small
+set of demonstrations for the target task can be used to learn
+a task-relevant representation that makes online RL more
+sample-efficient.
+Reinforcement learning fine-tuning.
+Reinforcement
+learning fine-tuning aims to improve a pretrained policy
+through online interaction. One line of work studies offline-
+to-online RL [10, 13, 15, 18, 23, 24, 29, 35, 38, 50], where a
+critic and a policy are first trained with offline RL and then
+further improved with online interaction. Another line of
+work fine-tunes expressive pretrained policies, such as dif-
+fusion and flow-matching policies, either with policy gra-
+dients through the sampling process or by steering the pol-
+icy with a learned Q-function [11, 29, 32, 40, 56]. More
+recently, some of these methods have been extended to
+VLAs [8, 9, 49, 52]. In this setting, the policy is typically
+pretrained with imitation learning separately from any value
+function. A natural way to speed up online learning is to
+also pretrain the Q-function on offline data, but prior work
+has shown that this gives little benefit over random initial-
+ization [12]. In this work, we find that the useful part of
+offline value learning is not the Q-values, which become
+stale as the policy improves, but the representation beneath
+them. Transferring only this representation, and reinitializ-
+ing the rest of the agent, substantially improves the sample
+efficiency of online RL and is complementary to existing
+fine-tuning algorithms.
+3. Preliminaries
+We formulate the problem as a Markov decision process
+(MDP) defined by (S, A, ρ, r, γ, P, H), where S is the state
+space, A is the action space, ρ(s) is the initial state distribu-
+tion, P(s′ | s, a) is the transition probability, r : S×A →R
+is the reward function, γ ∈[0, 1) is the discount factor, and
+H is the horizon. Each state st = (ot, qt) includes an RGB
+image ot and the robot proprioceptive state qt. The objec-
+tive is to learn a policy π(at | st) that maximizes the ex-
+pected discounted return Eπ
+hPH−1
+t=0 γtr(st, at)
+i
+.
+We consider two stages: offline representation pretrain-
+ing followed by online RL fine-tuning. We assume access to
+a fixed offline dataset of transitions from successful demon-
+strations, Doffline = {(s, a, r, s′)}, which is used in both
+stages. During online fine-tuning, we parameterize the Q-
+function as Q(s, a) = hψ
+ fϕ(Eθ(o), q, a)
+
+, where Eθ is a
+visual encoder (shared with the policy), fϕ is the first layer
+of the critic, including a small proprioception encoder, that
+fuses the image embedding with proprioception and action,
+and hψ is the output head. During pretraining, a method
+optimizes an objective Lpre on Doffline to learn the represen-
+tation Eθ, possibly together with auxiliary modules (e.g.,
+fϕ and a value head, or a decoder). Pretraining methods
+differ only in Lpre and in which modules they learn. At the
+start of online fine-tuning, we transfer Eθ and, for meth-
+ods that learn it, fϕ. All remaining parameters, including
+hψ and the policy head, are randomly initialized, and any
+auxiliary pretraining modules are discarded. The agent then
+interacts with the environment for Ns steps, storing transi-
+tions (st, at, rt, st+1) in a replay buffer D initialized with
+Doffline, and updates both the policy and the Q-function us-
+ing D. Our main question is how pretraining Eθ and fϕ
+affects the sample efficiency and final performance of on-
+line RL fine-tuning.
+EXPO [11]. We use EXPO as the off-policy RL algorithm
+in our analysis of representation pretraining. EXPO is a re-
+cent RL algorithm that is stable and sample-efficient. EXPO
+uses two policies: a base diffusion policy πbase trained with
+a supervised loss, and a lightweight edit policy πedit. Given
+a base action at, the edit policy outputs an edit ˆat ∈[−β, β],
+and the edited action is ˜at = at + ˆat. The edit policy is
+trained to maximize the Q-value of the edited action with
+an entropy term weighted by the temperature η:
+L(πedit) = −E(st,at)∼D, ˆat∼πedit
+h
+Q(st, at + ˆat)
+−η log πedit(ˆat | st, at)
+i (1)
+With this design, gradients do not need to pass through
+the base policy, while TD backups still use near-optimal ac-
+tions. For both inference and TD backups, EXPO uses an
+on-the-fly (OTF) policy. It samples N base actions, com-
+putes their edited versions, and selects the candidate with
+the highest Q-value:
+˜a∗=
+arg max
+a ∈SN
+i=1{ai, ˜ai}
+Q(s, a),
+(2)
+where Q is trained with the TD objective in Equation (3).
+PPO [41]. In addition to EXPO, we evaluate representa-
+tion pretraining with PPO, an on-policy policy gradient al-
+gorithm. PPO improves the policy with advantages esti-
+mated from a learned state-value function V (s), and clips
+the probability ratio between the new and old policies so
+that each update stays close to the policy that collected the
+data. Since PPO trains only on fresh on-policy rollouts and
+its critic does not take actions as input, we transfer only the
+visual encoder Eθ.
+4. Value Representation Pretraining
+In this section, we present VRP, a method for pretraining
+representations that improve the sample efficiency of on-
+3
+
+
+line RL. It combines offline value learning with an action-
+contrastive objective, so that the learned representation cap-
+tures task-relevant structure and substantially accelerates
+online learning. We first describe the general procedure we
+use to pretrain encoders with value-based objectives (Sec-
+tion 4.1), then introduce our action-contrastive objective
+that enables the pretrained representations to distinguish be-
+tween actions and encode more action-relevant information
+(Section 4.2), and lastly describe implementation details
+(Section 4.3).
+4.1. Pretraining Encoders with Value-Based Objec-
+tives
+Our goal is to pretrain the visual encoder offline, from the
+demonstrations alone, so that before any online interaction
+it already captures what determines the value of an action.
+We start from the SAC objective [17], a simple way to train
+an encoder through a value function, and optimize it offline
+on the demonstration dataset Doffline.
+The actor and critic share a visual encoder Eθ mapping
+an image ot to ht = Eθ(ot), each with its own MLP head:
+the critic takes (ht, qt, at) and the actor takes (ht, qt), where
+qt is proprioception and st = (ot, qt) is the full state. The
+critic minimizes the TD loss:
+LTD = E(st,at,rt,st+1)∼D
+h yt −Q(st, at)
+2i
+(3)
+where yt = rt + γ ¯Q(st+1, ˜a∗
+t+1) is the TD target, ¯Q is
+a target network, and ˜a∗
+t+1 is the next action chosen by the
+RL policy. The actor minimizes the SAC policy loss:
+Lπ = Es∼D, a∼π(·|s)
+
+η log π(a | s) −Q(s, a)
+
+(4)
+where η is the entropy temperature. Both losses update the
+shared encoder Eθ.
+Our analysis in Section 5.3 and Supp. Section A.1 shows
+that value learning alone yields a representation that benefits
+online RL more than an imitation-pretrained one, though it
+recovers only part of the gain of VRP. Section 5.4 traces
+this to a proprioception shortcut that arises when the critic
+is trained with the TD loss alone. We address this in the
+next section with an additional action-contrastive loss.
+4.2. Action-Contrastive Representation Learning
+To prevent the critic from fitting its target through the pro-
+prioception shortcut, we add an action-contrastive objec-
+tive that requires the critic to distinguish actions at every
+state. It must assign higher values to actions drawn from the
+data distribution than to other actions. Because the correct
+ranking depends on the scene rather than on proprioception
+alone, this objective forces the encoder to capture the task-
+relevant visual information needed for decision making.
+We define a good action distribution at each state. The
+good distribution covers the actions that solve the task: the
+dataset action aD and samples from an imitation-trained
+policy πIL fit to Doffline:
+p+(a | s) = 1
+2 δaD(a) + 1
+2 πIL(a | s)
+(5)
+We estimate the soft maximum below by importance
+sampling from a proposal p−(a | s) that mixes uniform ran-
+dom actions and samples of the current policy π at both the
+current state s and the next state s′. The action-contrastive
+loss is:
+LAC = Es∼D
+h
+log
+X
+a
+exp Q(s, a)
+−Ea∼p+(·|s)
+
+Q(s, a)
+i
+(6)
+so the critic is trained to rank the whole good distribution
+above a soft maximum of Q over all actions, estimated with
+importance-weighted samples from p−as in CQL [24]. The
+critic minimizes LQ = LTD + α LAC. The IL policy πIL
+is a Gaussian policy trained by maximum likelihood on de-
+tached features.
+With p+ = δaD, Equation (6) reduces to the CQL regu-
+larizer. The key difference is the positives. CQL pushes up
+only the logged action at each state, so with a single positive
+the critic can satisfy the loss by singling out that one action
+rather than learning what separates good actions from bad
+ones. By adding samples from πIL to p+, we require the
+critic to rank a whole region of good actions above a soft
+maximum over all actions, a ranking that depends on the vi-
+sual scene rather than on proprioception alone. We also use
+the objective differently. CQL uses it as a pessimism con-
+straint for offline policy learning, whereas we use it only
+to pretrain the encoder and the first critic layer, and discard
+the rest of the agent before online fine-tuning (Section 4.3).
+Empirically, pretraining with the standard CQL regularizer,
+i.e., VRP without the IL push-up, gives a smaller gain than
+VRP (93% vs. 98% average success rate; Section 5.3), sug-
+gesting that a single positive action per state is a weaker
+signal for representation learning.
+4.3. Implementation Details
+After pretraining, we fine-tune online with EXPO [11]. As
+shown in Figure 1, we do not transfer the whole pretrained
+agent. We transfer only the visual encoder Eθ and the first
+layer of the critic, fϕ, which includes the critic’s small pro-
+prioception encoder. Its output zt = fϕ(ht, qt, at) is the
+first point where the critic combines the image, the robot
+proprioception and the action. The remaining critic layers
+(which map zt to Q(st, at)), the actor, and the entropy tem-
+perature are initialized from scratch. We test two sizes of
+the visual encoder Eθ, a ViT [14]: ViT-2M and ViT-20M,
+named by their parameter counts (Supp. Table 4). The im-
+ages from all cameras are encoded together into the embed-
+ding ht. We use DrQ-style augmentation [22]: 4-pixel edge
+padding and random cropping back to 84×84. Every critic
+4
+
+
+0
+25
+50
+75
+100
+Training Progress (%)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Success Rate
+Average (3 tasks)
+0
+100
+200
+300
+Environment Steps (x1000)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Success Rate
+Square
+0
+50
+100
+150
+200
+Environment Steps (x1000)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Success Rate
+Can
+0
+10
+20
+30
+40
+50
+Environment Steps (x1000)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Success Rate
+Lift
+0
+25
+50
+75
+100
+Training Progress (%)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Success Rate
+Average (3 tasks)
+0
+100
+200
+300
+Environment Steps (x1000)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Success Rate
+Square
+0
+50
+100
+150
+200
+Environment Steps (x1000)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Success Rate
+Can
+0
+10
+20
+30
+40
+50
+Environment Steps (x1000)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Success Rate
+Lift
+ViT-2M
+ViT-20M
+VRP
+IL
+Offline EXPO
+TCN
+DINOv2
+Random init
+Figure 2. Online RL results on robomimic (ViT-2M and ViT-20M). All methods use the same online RL algorithm (EXPO) and differ
+only in the encoder initialization. Curves show the mean over 3 seeds and shaded regions the standard error.
+and actor head is a 3-layer MLP with 256 hidden units, and
+only the critic heads use LayerNorm. The online policies
+follow EXPO’s architecture. Both stages use an ensemble
+of K = 10 critic heads as in REDQ [6]: each head has its
+own MLP, and the TD target takes the minimum over two
+heads drawn at random. We transfer fϕ head by head, so
+each online critic head starts from its pretrained counter-
+part. In the offline TD target, ˜a∗
+t+1 is the highest-valued of
+10 actions sampled from the current policy.
+5. Experiments
+In this section, we design experiments to evaluate whether
+representations pretrained with VRP enable more sample-
+efficient online RL fine-tuning. We first describe the exper-
+imental setup (Section 5.1) and then present results orga-
+nized around the following questions:
+(Q1) Does VRP improve the sample efficiency and perfor-
+mance of online RL fine-tuning? (Section 5.2)
+(Q2) How does each component of VRP contribute to its
+performance? (Section 5.3)
+(Q3) Why is offline RL alone not enough? (Section 5.4)
+(Q4) What do the representations learned by VRP capture?
+(Section 5.5)
+5.1. Experimental Setup
+Environments.
+We evaluate VRP on 3 robomimic
+tasks [31] and 15 RLBench tasks [20]. All tasks use sparse
+success rewards and 84 × 84 RGB observations from two
+cameras (agentview, wrist) in robomimic and four (front,
+wrist, two shoulders) in RLBench. Learning these tasks effi-
+ciently and reliably requires a visual representation that cap-
+tures task-relevant state while remaining invariant to nui-
+sance variation. For example, the position and orientation
+of the entire task setup are resampled every episode, so ob-
+jects appear at different locations, orientations, and scales
+across episodes. Several tasks also hinge on small visual
+cues, and some contain visually similar distractors.
+Comparisons. We compare VRP against several visual rep-
+resentation pretraining methods: (i) Imitation-pretrained
+encoder: a diffusion policy is trained end-to-end with an
+imitation learning objective on the demonstration data, and
+its visual encoder is used as the initialization. (ii) Time-
+contrastive encoder (TCN) [45]: following R3M [34],
+we pretrain the encoder on the same demonstrations with
+R3M’s time-contrastive InfoNCE objective, omitting the
+video-language alignment loss since our data has no lan-
+guage annotations. (iii) DINOv2 [36]: we use the small-
+est released DINOv2 model (ViT-S/14), distilled from ViT-
+g/14 and pretrained with self-supervised self-distillation on
+142M curated images.
+(iv) Offline EXPO [11]: to test
+whether offline value learning alone yields useful represen-
+tations, we pretrain with the offline EXPO objective and
+transfer its encoder in the same way as VRP. (v) Random
+init: a randomly initialized encoder with the same architec-
+ture as VRP, trained from scratch together with the policy
+and value function during online RL fine-tuning.
+5
+
+
+0
+25
+50
+75
+100
+Training Progress (%)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Success Rate
+Average (15 tasks)
+0
+10
+20
+30
+40
+50
+Environment Steps (x1000)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Success Rate
+Take money out safe
+0
+20
+40
+60
+80
+100
+Environment Steps (x1000)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Success Rate
+Push buttons
+0
+100
+200
+300
+Environment Steps (x1000)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Success Rate
+Reach and drag
+0
+10
+20
+30
+40
+50
+Environment Steps (x1000)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Success Rate
+Reach target
+0
+20
+40
+60
+80
+100
+Environment Steps (x1000)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Success Rate
+Close laptop lid
+0
+10
+20
+30
+40
+50
+Environment Steps (x1000)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Success Rate
+Toilet seat down
+0
+20
+40
+60
+80
+100
+Environment Steps (x1000)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Success Rate
+Take lid off saucepan
+0
+50
+100
+150
+Environment Steps (x1000)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Success Rate
+Open drawer
+0
+100
+200
+300
+Environment Steps (x1000)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Success Rate
+Open door
+0
+100
+200
+300
+Environment Steps (x1000)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Success Rate
+Insert USB in computer
+0
+50
+100
+150
+200
+Environment Steps (x1000)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Success Rate
+Pick up cup
+0
+50
+100
+150
+200
+250
+Environment Steps (x1000)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Success Rate
+Toilet seat up
+0
+50
+100
+150
+200
+250
+Environment Steps (x1000)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Success Rate
+Basketball in hoop
+0
+100
+200
+300
+Environment Steps (x1000)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Success Rate
+Put money in safe
+0
+50
+100
+150
+200
+Environment Steps (x1000)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Success Rate
+Meat on grill
+VRP
+IL
+Offline EXPO
+TCN
+DINOv2
+Random init
+Figure 3. Online RL results on RLBench (ViT-2M). All methods use the same online RL algorithm (EXPO) and differ only in the
+encoder initialization. Curves show the mean over 3 seeds and shaded regions the standard error.
+5.2. Does VRP Improve Online RL Fine-Tuning?
+Main results.
+We first evaluate whether the representa-
+tion pretrained with VRP improves the sample efficiency
+and final performance of online RL fine-tuning. Figure 2
+and Figure 3 show the results on 3 robomimic tasks and
+15 RLBench tasks. VRP outperforms all baselines on both
+benchmarks, improving the average final success rate over
+a randomly initialized encoder from 90.6% to 97.8% on
+robomimic and from 79.1% to 90.5% on RLBench, and
+reaching the same success rates with 2.08× fewer envi-
+ronment steps on average (Supp. Section C). The gains are
+largest on tasks that require fine-grained perception of task-
+relevant objects, such as insert USB in computer on RL-
+Bench and square on robomimic. In contrast, with EXPO,
+prior pretraining methods do not help: on average, encoders
+pretrained with IL, TCN, or DINOv2 perform similarly to or
+worse than an encoder trained from scratch. Offline EXPO,
+which pretrains the encoder with offline RL alone, supports
+our claim that offline RL benefits representation learning
+for online RL but is not enough on its own: it improves
+over random initialization on RLBench (83.7% vs. 79.1%)
+but falls below it on robomimic (89.7% vs. 90.6%), which
+we trace to the proprioception shortcut in Section 5.4. VRP
+avoids this shortcut and outperforms offline EXPO on both
+benchmarks.
+Scaling the encoder. To test whether VRP remains effec-
+tive as the backbone grows, we repeat the robomimic exper-
+iments with a larger encoder, ViT-20M. As shown in Fig-
+6
+
+
+Encoder init.
+Square
+Can
+Lift
+Avg.
+Random init
+64.2 ±16.5
+95.4 ±1.5
+99.6 ±0.4
+86.4
+IL
+86.7 ±5.2
+95.4 ±1.1
+100.0 ±0.0
+94.0
+Offline EXPO
+90.4 ±1.5
+97.9 ±0.4
+98.8 ±0.7
+95.7
+TCN
+75.4 ±5.3
+95.4 ±2.2
+97.9 ±2.1
+89.6
+DINOv2
+81.3 ±2.8
+92.1 ±1.8
+98.3 ±1.1
+90.6
+VRP
+93.8 ±2.9
+97.1 ±1.1
+99.6 ±0.4
+96.8
+Table 1. Online RL fine-tuning with PPO. Final success rate
+(%) on robomimic (mean ± s.e. over 3 seeds). All methods use
+the same PPO setup and differ only in the encoder initialization.
+ure 2, VRP continues to outperform the other representa-
+tion pretraining methods with the larger encoder, reaching
+higher success rates with fewer environment steps.
+Beyond off-policy RL. In addition to off-policy RL,
+we also evaluate VRP with the on-policy policy-gradient
+method PPO [41] on the robomimic tasks, keeping every-
+thing fixed except the encoder initialization.
+As shown
+in Table 1, VRP achieves the highest average success rate
+(96.8%, compared with 95.7% for offline EXPO, 94.0% for
+IL, and 86.4% for random initialization), with the largest
+gain on square, where it reaches 93.8% while offline EXPO,
+IL, and random initialization reach 90.4%, 86.7%, and
+64.2%, respectively. Offline EXPO is the second-best en-
+coder under PPO, further indicating that offline value learn-
+ing yields useful representations. These results show that
+the benefits of VRP extend from off-policy to on-policy RL
+fine-tuning.
+Additional results and experimental details are in
+Supp. Section A and Supp. Section D.
+5.3. Ablation Studies
+We conduct ablation studies to evaluate the contribution of
+each component in VRP. We compare VRP with four vari-
+ants: (1) removing the IL push-up in Equation (5); (2) re-
+moving LAC in Equation (6); (3) using only the TD loss for
+critic training, with IL as an actor regularizer; and (4) omit-
+ting the pretrained weights of the critic’s first MLP layer
+fϕ. The results are shown in Figure 4. First, removing the
+IL push-up in Equation (5) lowers the average success rate
+from 0.98 to 0.93. Without it, LAC raises Q-values only
+at dataset actions, which likely provides the encoder with
+a weaker signal for the object–gripper relation captured by
+VRP (Section 5.5). Removing LAC results in a similar drop,
+to 0.92, close to training from scratch (0.91). Without LAC,
+the critic is trained using the TD loss alone. As we show
+in Figure 5, such a critic predicts values primarily from
+proprioception and largely ignores visual inputs, so its en-
+coder learns little beyond a randomly initialized one. We
+also evaluate SAC+IL, which adds an IL term to the ac-
+tor objective instead of regularizing the critic. It performs
+w/o IL
+push-up
+w/o
+LAC
+SAC+IL
+w/o fÁ
+VRP
+0.8
+0.9
+1.0
+Success Rate
+.93
+.92
+.82
+.91
+.98
+Random init
+Figure 4.
+Ablation studies.
+Final success rate averaged over
+square, can, and lift. The dashed line is training from scratch.
+Removing or replacing any component lowers performance.
+SAC
+SAC+IL
+Offline
+EXPO
+VRP
+0.00
+0.25
+0.50
+0.75
+1.00
+output follows the swap
+.90
+.94
+.62
+.35
+swap proprioception
+SAC
+SAC+IL
+Offline
+EXPO
+VRP
+.09
+.06
+.33
+.53
+swap image
+Figure 5. Proprioception shortcut. Offline RL critics trained
+on successful demonstrations rely mostly on proprioception and
+largely ignore the image, while VRP uses both.
+even worse than random initialization (0.82 vs. 0.91); as
+Section 5.4 shows, its critic relies almost entirely on propri-
+oception, leaving the encoder with little visual signal. Fi-
+nally, randomly initializing the first critic layer fϕ while still
+transferring the pretrained encoder lowers the success rate
+to 0.91, on par with training from scratch. This indicates
+that VRP also learns useful information in fϕ about how
+states and actions relate, and that transferring the encoder
+together with fϕ is important for downstream RL.
+5.4. The Proprioception Shortcut in Offline RL
+As shown in Section 5.3 and Supp. Section A.1, the offline
+RL objective alone provides only part of the benefit of VRP.
+We attribute this to a phenomenon we call the propriocep-
+tion shortcut: when the critic is trained with the TD loss
+alone on successful demonstrations, it predicts value heav-
+ily from the proprioceptive state q and largely ignores the
+visual input, giving the image encoder little learning signal.
+To quantify this, we measure how much Q-functions trained
+with different objectives (offline EXPO, SAC, SAC+IL, and
+VRP) rely on q versus the image latent Eθ(o) in Figure 5.
+We pair each demonstration state i with a random state j,
+replace only q (or only Eθ(o)) with j’s, regress the result-
+ing change in Q onto Qj −Qi over all pairs, and report the
+least-squares slope (1: Q fully follows that input; 0: Q ig-
+7
+
+
+IL
+TCN
+DINOv2
+VRP
+0.0
+0.5
+1.0
+t / T
+Figure 6. t-SNE of learned representations. t-SNE embeddings of features from different representations on robomimic square. Each
+dot is a single observation, colored by its timestep within the episode; darker dots correspond to later timesteps.
+IL
+action
+TCN
+goal dist.
+DINOv2
+pose probe
+VRP
+Q(s, a)
+Figure 7. Grad-CAM. Grad-CAM saliency maps on the agentview camera in square for different encoders, computed with respect to each
+encoder’s target (IL: predicted action; TCN: distance to the goal embedding; DINOv2: an object pose probe; VRP: Q(s, a)).
+IL
+TCN
+DINOv2
+VRP
+0.00
+0.25
+0.50
+0.75
+1.00
+relative yaw probe R²
+.50
+.60
+.60
+.81
+Random init
+Figure 8.
+Object–gripper orientation probing.
+R2 of lin-
+ear probes predicting the object’s yaw relative to the gripper on
+robomimic square, evaluated on held-out demonstrations. Dashed
+line: randomly initialized encoder.
+nores it; Supp. Section B.2). The SAC and SAC+IL critics
+follow q almost entirely (0.90, 0.94) and barely respond to
+the image (0.09, 0.06), and offline EXPO still relies mainly
+on q (0.62 vs. 0.33). Because the robot state alone already
+predicts task progress on demonstrations, these critics can
+fit the value without learning visual features. In contrast,
+VRP avoids this shortcut through the action-contrastive loss
+LAC: its Q-function relies more on the image than on pro-
+prioception (0.53 vs. 0.35), which yields better visual rep-
+resentations.
+5.5. What Does VRP Learn?
+To understand why VRP helps online RL, we analyze the
+learned representations on robomimic square: how they or-
+ganize observations over a task, and whether they capture
+task-relevant object state.
+t-SNE [48] analysis.
+Figure 6 shows t-SNE embed-
+dings of demonstration observations, colored by normal-
+ized timestep t/T. In the IL embedding, observations from
+different stages of the task are interleaved, suggesting that
+predicting actions does not require organizing states by
+task progress. DINOv2 forms clusters that do not follow
+task stage, consistent with its generic image-level objec-
+tive. TCN produces elongated structures that largely sep-
+arate individual trajectories, so the same task stage from
+different demonstrations is not grouped together. In con-
+trast, VRP arranges observations along a smooth progres-
+sion from early to late timesteps shared across episodes. We
+attribute this to value learning: since the value of a state in-
+creases with task progress, states at the same stage of dif-
+ferent episodes tend to be mapped to nearby features.
+Grad-CAM [44] and object probes.
+We next examine
+how well each encoder captures information about the task-
+relevant object.
+Figure 7 shows where each encoder at-
+tends, and Figure 8 reports how well a linear probe on
+its features predicts the object’s yaw relative to the grip-
+per. Attending to the object alone is not sufficient. The
+IL encoder attends to the object, yet its probe reaches only
+R2 = 0.50, barely above a randomly initialized encoder
+(0.45). DINOv2 spreads attention across every object in the
+scene and reaches 0.60, as its features are not specialized
+8
+
+
+to the task-relevant object. TCN also reaches 0.60, likely
+because its features mainly separate individual demonstra-
+tions rather than encode how the object relates to the grip-
+per. In contrast, VRP concentrates on the object and its
+contact with the gripper, and achieves the highest R2 (0.81).
+Such object-centric information is what the critic needs to
+judge which actions lead to success, giving online RL a bet-
+ter starting point than the other encoders.
+6. Discussion
+We presented VRP, a visual representation pretraining
+method for online RL fine-tuning. By pairing TD learning
+with an action-contrastive objective, VRP avoids the propri-
+oception shortcut that arises when the critic is trained with
+the TD loss alone, and learns representations aligned with
+task progress and object information. These representations
+give the online critic a strong starting point, which leads
+to more sample-efficient fine-tuning across both off-policy
+and on-policy RL algorithms.
+While these results are promising, VRP has several lim-
+itations. It pretrains a separate encoder for each task from
+that task’s demonstrations, so it does not yet produce a gen-
+eral visual representation that transfers across tasks; extend-
+ing the objective to multi-task data is a natural next step.
+The action-contrastive loss also assumes that the offline data
+consists of successful demonstrations, and its behavior on
+suboptimal or mixed-quality data remains to be studied. Fi-
+nally, our experiments are limited to simulation; evaluat-
+ing VRP on real robots and with large pretrained backbones
+such as VLAs is an important direction for future work.
+Acknowledgment
+This work was supported in part by NSF CAREER, NSF
+#1941722, RAI Institute, ONR grant N00014-22-1-2293,
+and ONR grant N00014-22-1-2621.
+We thank Google
+Cloud for providing TPU resources and credits.
+References
+[1] Mido Assran, Adrien Bardes, David Fan, Quentin Garrido,
+Russell Howes, Mojtaba, Komeili, Matthew Muckley, Am-
+mar Rizvi, Claire Roberts, Koustuv Sinha, Artem Zholus,
+Sergio Arnaud, Abha Gejji, Ada Martin, Francois Robert
+Hogan, Daniel Dugas, Piotr Bojanowski, Vasil Khalidov,
+Patrick Labatut, Francisco Massa, Marc Szafraniec, Kapil
+Krishnakumar, Yong Li, Xiaodong Ma, Sarath Chandar,
+Franziska Meier, Yann LeCun, Michael Rabbat, and Nico-
+las Ballas. V-jepa 2: Self-supervised video models enable
+understanding, prediction and planning, 2025. 2
+[2] Adrien Bardes, Quentin Garrido, Jean Ponce, Xinlei Chen,
+Michael Rabbat, Yann LeCun, Mido Assran, and Nicolas
+Ballas. Revisiting feature prediction for learning visual rep-
+resentations from video. Transactions on Machine Learning
+Research, 2024. Featured Certification. 2
+[3] Chethan Bhateja, Derek Guo, Dibya Ghosh, Anikait Singh,
+Manan Tomar, Quan Vuong, Yevgen Chebotar, Sergey
+Levine, and Aviral Kumar.
+Robotic offline rl from inter-
+net videos via value-function learning.
+In 2024 IEEE In-
+ternational Conference on Robotics and Automation (ICRA),
+pages 16977–16984, 2024. 1, 3
+[4] David Brandfonbrener, Ofir Nachum, and Joan Bruna. In-
+verse dynamics pretraining learns good representations for
+multitask imitation. In Advances in Neural Information Pro-
+cessing Systems, pages 66953–66978. Curran Associates,
+Inc., 2023. 2
+[5] Kaylee Burns, Zach Witzel, Jubayer Ibn Hamid, Tianhe Yu,
+Chelsea Finn, and Karol Hausman. What makes pre-trained
+visual representations successful for robust manipulation?
+In Proceedings of The 8th Conference on Robot Learning,
+pages 4525–4545. PMLR, 2025. 1, 2
+[6] Xinyue Chen, Che Wang, Zijian Zhou, and Keith Ross. Ran-
+domized ensembled double q-learning: Learning fast with-
+out a model, 2021. 5
+[7] Zichen Jeff Cui, Hengkai Pan, Aadhithya Iyer, Siddhant Hal-
+dar, and Lerrel Pinto. Dynamo: In-domain dynamics pre-
+training for visuo-motor control. In Advances in Neural In-
+formation Processing Systems, pages 33933–33961. Curran
+Associates, Inc., 2024. 2
+[8] Perry Dong, Kuo-Han Hung, Tian Gao, Dorsa Sadigh, and
+Chelsea Finn.
+Expo-ft:
+Sample-efficient reinforcement
+learning finetuning for vision-language-action models, 2026.
+1, 3
+[9] Perry Dong, Kuo-Han Hung, Dorsa Sadigh, and Chelsea
+Finn. Reinforcement learning for real-time vision-language-
+action policies, 2026. 1, 3
+[10] Perry Dong, Kuo-Han Hung, Alexander Swerdlow, Dorsa
+Sadigh, and Chelsea Finn. TQL: Scaling q-functions with
+transformers by preventing attention collapse. In Proceed-
+ings of the 43rd International Conference on Machine Learn-
+ing, pages 25856–25876. PMLR, 2026. 3
+[11] Perry Dong, Qiyang Li, Dorsa Sadigh, and Chelsea Finn.
+EXPO: Stable reinforcement learning with expressive poli-
+cies. In The Fourteenth International Conference on Learn-
+ing Representations, 2026. 2, 3, 4, 5
+[12] Perry Dong, Ron Polonsky, Dorsa Sadigh, and Chelsea Finn.
+Do you really need to pretrain q-functions for online rl fine-
+tuning?, 2026. 1, 3
+[13] Perry Dong, Chongyi Zheng, Chelsea Finn, Dorsa Sadigh,
+and Benjamin Eysenbach. Value flows. In International Con-
+ference on Learning Representations (ICLR), 2026. 3
+[14] Alexey Dosovitskiy, Lucas Beyer, Alexander Kolesnikov,
+Dirk Weissenborn, Xiaohua Zhai, Thomas Unterthiner,
+Mostafa Dehghani, Matthias Minderer, Georg Heigold, Syl-
+vain Gelly, Jakob Uszkoreit, and Neil Houlsby. An image
+is worth 16x16 words: Transformers for image recognition
+at scale. In 9th International Conference on Learning Rep-
+resentations, ICLR 2021, Virtual Event, Austria, May 3-7,
+2021. OpenReview.net, 2021. 4
+[15] Scott Fujimoto and Shixiang (Shane) Gu.
+A minimalist
+approach to offline reinforcement learning.
+In Advances
+in Neural Information Processing Systems, pages 20132–
+20145. Curran Associates, Inc., 2021. 3
+9
+
+
+[16] Carles Gelada, Saurabh Kumar, Jacob Buckman, Ofir
+Nachum, and Marc G. Bellemare. DeepMDP: Learning con-
+tinuous latent space models for representation learning. In
+Proceedings of the 36th International Conference on Ma-
+chine Learning, pages 2170–2179. PMLR, 2019. 3
+[17] Tuomas Haarnoja, Aurick Zhou, Pieter Abbeel, and Sergey
+Levine. Soft actor-critic: Off-policy maximum entropy deep
+reinforcement learning with a stochastic actor, 2018. 1, 4
+[18] Philippe Hansen-Estruch, Ilya Kostrikov, Michael Janner,
+Jakub Grudzien Kuba, and Sergey Levine.
+Idql: Implicit
+q-learning as an actor-critic method with diffusion policies,
+2023. 3
+[19] Yingdong Hu, Renhao Wang, Li Erran Li, and Yang Gao.
+For pre-trained vision models in motor control, not all policy
+learning methods are created equal. In Proceedings of the
+40th International Conference on Machine Learning, pages
+13628–13651. PMLR, 2023. 1
+[20] Stephen James, Zicong Ma, David Rovick Arrojo, and An-
+drew J. Davison. Rlbench: The robot learning benchmark &
+learning environment, 2019. 2, 5, 13
+[21] Siddharth Karamcheti, Suraj Nair, Annie S Chen, Thomas
+Kollar, Chelsea Finn, Dorsa Sadigh, and Percy Liang.
+Language-Driven Representation Learning for Robotics. In
+Proceedings of Robotics: Science and Systems, Daegu, Re-
+public of Korea, 2023. 2
+[22] Ilya Kostrikov, Denis Yarats, and Rob Fergus. Image aug-
+mentation is all you need: Regularizing deep reinforcement
+learning from pixels. In International Conference on Learn-
+ing Representations, 2021. 4
+[23] Ilya Kostrikov, Ashvin Nair, and Sergey Levine. Offline rein-
+forcement learning with implicit q-learning. In International
+Conference on Learning Representations, 2022. 3
+[24] Aviral Kumar, Aurick Zhou, George Tucker, and Sergey
+Levine.
+Conservative q-learning for offline reinforcement
+learning. In Advances in Neural Information Processing Sys-
+tems, pages 1179–1191. Curran Associates, Inc., 2020. 3, 4
+[25] Aviral Kumar, Rishabh Agarwal, Xinyang Geng, George
+Tucker, and Sergey Levine.
+Offline q-learning on di-
+verse multi-task data both scales and generalizes.
+In The
+Eleventh International Conference on Learning Representa-
+tions, 2023. 1, 3
+[26] Aviral Kumar, Anikait Singh, Frederik D Ebert, Mitsuhiko
+Nakamoto, Yanlai Yang, Chelsea Finn, and Sergey Levine.
+Pre-Training for Robots: Offline RL Enables Learning New
+Tasks in a Handful of Trials. In Proceedings of Robotics:
+Science and Systems, Daegu, Republic of Korea, 2023. 1, 3
+[27] Michael Laskin, Aravind Srinivas, and Pieter Abbeel.
+CURL: Contrastive unsupervised representations for rein-
+forcement learning. In Proceedings of the 37th International
+Conference on Machine Learning, pages 5639–5650. PMLR,
+2020. 3
+[28] Kiran Lekkala, Henghui Bao, Sumedh A. Sontakke, Erdem
+Bıyık, and Laurent Itti. Value explicit pretraining for learning
+transferable representations. IEEE Robotics and Automation
+Letters, 11(5):5749–5756, 2026. 1, 3
+[29] Qiyang Li and Sergey Levine.
+Q-learning with adjoint
+matching, 2026. 3
+[30] Yecheng Jason Ma, Shagun Sodhani, Dinesh Jayaraman, Os-
+bert Bastani, Vikash Kumar, and Amy Zhang. VIP: Towards
+universal visual reward and representation via value-implicit
+pre-training. In The Eleventh International Conference on
+Learning Representations, 2023. 2
+[31] Ajay Mandlekar, Danfei Xu, Josiah Wong, Soroush Nasiri-
+any, Chen Wang, Rohun Kulkarni, Li Fei-Fei, Silvio
+Savarese, Yuke Zhu, and Roberto Mart´ın-Mart´ın. What mat-
+ters in learning from offline human demonstrations for robot
+manipulation. In arXiv preprint arXiv:2108.03298, 2021. 2,
+5, 13
+[32] David McAllister, Songwei Ge, Brent Yi, Chung Min Kim,
+Ethan Weber, Hongsuk Choi, Haiwen Feng, and Angjoo
+Kanazawa. Flow matching policy gradients, 2025. 3
+[33] Yao Mark Mu, Shoufa Chen, Mingyu Ding, Jianyu Chen,
+Runjian Chen, and Ping Luo. CtrlFormer: Learning transfer-
+able state representation for visual control via transformer.
+In Proceedings of the 39th International Conference on Ma-
+chine Learning, pages 16043–16061. PMLR, 2022. 3
+[34] Suraj Nair, Aravind Rajeswaran, Vikash Kumar, Chelsea
+Finn, and Abhinav Gupta.
+R3m: A universal visual rep-
+resentation for robot manipulation. In Proceedings of The
+6th Conference on Robot Learning, pages 892–909. PMLR,
+2023. 1, 2, 5, 17
+[35] Mitsuhiko Nakamoto, Simon Zhai, Anikait Singh, Max
+Sobol Mark, Yi Ma, Chelsea Finn, Aviral Kumar, and Sergey
+Levine.
+Cal-ql: Calibrated offline rl pre-training for effi-
+cient online fine-tuning. In Advances in Neural Information
+Processing Systems, pages 62244–62269. Curran Associates,
+Inc., 2023. 3
+[36] Maxime Oquab, Timoth´ee Darcet, Th´eo Moutakanni, Huy
+Vo, Marc Szafraniec, Vasil Khalidov, Pierre Fernandez,
+Daniel Haziza, Francisco Massa, Alaaeldin El-Nouby, Mah-
+moud Assran, Nicolas Ballas, Wojciech Galuba, Russell
+Howes, Po-Yao Huang, Shang-Wen Li, Ishan Misra, Michael
+Rabbat, Vasu Sharma, Gabriel Synnaeve, Hu Xu, Herv´e Je-
+gou, Julien Mairal, Patrick Labatut, Armand Joulin, and Piotr
+Bojanowski. Dinov2: Learning robust visual features with-
+out supervision, 2024. 5, 18
+[37] Simone Parisi, Aravind Rajeswaran, Senthil Purushwalkam,
+and Abhinav Gupta. The unsurprising effectiveness of pre-
+trained vision models for control.
+In Proceedings of the
+39th International Conference on Machine Learning, pages
+17359–17371. PMLR, 2022. 1, 2
+[38] Seohong Park, Qiyang Li, and Sergey Levine.
+Flow q-
+learning. In International Conference on Machine Learning
+(ICML), 2025. 3
+[39] Ilija Radosavovic, Tete Xiao, Stephen James, Pieter Abbeel,
+Jitendra Malik, and Trevor Darrell. Real-world robot learn-
+ing with masked visual pre-training. In Proceedings of The
+6th Conference on Robot Learning, pages 416–426. PMLR,
+2023. 2
+[40] Allen Z. Ren, Justin Lidard, Lars L. Ankile, Anthony
+Simeonov, Pulkit Agrawal, Anirudha Majumdar, Benjamin
+Burchfiel, Hongkai Dai, and Max Simchowitz.
+Diffusion
+policy policy optimization, 2024. 1, 3
+[41] John Schulman, Filip Wolski, Prafulla Dhariwal, Alec Rad-
+10
+
+
+ford, and Oleg Klimov. Proximal policy optimization algo-
+rithms, 2017. 2, 3, 7
+[42] Max Schwarzer, Ankesh Anand, Rishab Goel, R Devon
+Hjelm, Aaron Courville, and Philip Bachman. Data-efficient
+reinforcement learning with self-predictive representations.
+In International Conference on Learning Representations,
+2021. 3
+[43] Max Schwarzer, Nitarshan Rajkumar, Michael Noukhovitch,
+Ankesh Anand, Laurent Charlin, R Devon Hjelm, Philip
+Bachman, and Aaron Courville.
+Pretraining representa-
+tions for data-efficient reinforcement learning. In Advances
+in Neural Information Processing Systems, pages 12686–
+12699. Curran Associates, Inc., 2021. 3
+[44] Ramprasaath R. Selvaraju, Michael Cogswell, Abhishek
+Das, Ramakrishna Vedantam, Devi Parikh, and Dhruv Ba-
+tra. Grad-CAM: Visual explanations from deep networks via
+gradient-based localization. In Proceedings of the IEEE In-
+ternational Conference on Computer Vision (ICCV), 2017.
+8
+[45] Pierre Sermanet, Corey Lynch, Jasmine Hsu, and Sergey
+Levine.
+Time-contrastive networks:
+Self-supervised
+learning from multi-view observation.
+arXiv preprint
+arXiv:1704.06888, 2017. 2, 5, 17
+[46] Rutav M Shah and Vikash Kumar.
+Rrl: Resnet as repre-
+sentation for reinforcement learning. In Proceedings of the
+38th International Conference on Machine Learning, pages
+9465–9476. PMLR, 2021. 1, 2
+[47] Adam Stooke, Kimin Lee, Pieter Abbeel, and Michael
+Laskin. Decoupling representation learning from reinforce-
+ment learning.
+In Proceedings of the 38th International
+Conference on Machine Learning, pages 9870–9879. PMLR,
+2021. 3
+[48] Laurens van der Maaten and Geoffrey Hinton. Visualizing
+data using t-SNE. Journal of Machine Learning Research, 9
+(86):2579–2605, 2008. 8
+[49] Andrew Wagenmaker, Perry Dong, Raymond Tsao, Chelsea
+Finn, and Sergey Levine. Posterior behavioral cloning: Pre-
+training BC policies for efficient RL finetuning. In Forty-
+third International Conference on Machine Learning, 2026.
+3
+[50] Che Wang, Xufang Luo, Keith Ross, and Dongsheng Li.
+Vrl3: A data-driven framework for visual deep reinforce-
+ment learning. In Advances in Neural Information Process-
+ing Systems, pages 32974–32988. Curran Associates, Inc.,
+2022. 3
+[51] Tete Xiao, Ilija Radosavovic, Trevor Darrell, and Jitendra
+Malik. Masked visual pre-training for motor control, 2022.
+1, 2
+[52] Charles Xu, Jost Tobias Springenberg, Michael Robert Equi,
+Ali Amin, Adnan Esmail, Sergey Levine, and Liyiming Ke.
+RL token: Bootstrapping online RL with vision-language-
+action models. In 10th Annual Conference on Robot Learn-
+ing, 2026. 1, 2, 3
+[53] Zhecheng Yuan, Zhengrong Xue, Bo Yuan, Xueqian Wang,
+YI WU, Yang Gao, and Huazhe Xu. Pre-trained image en-
+coder for generalizable visual reinforcement learning.
+In
+Advances in Neural Information Processing Systems, pages
+13022–13037. Curran Associates, Inc., 2022. 1, 2
+[54] Hongyu Zang, Xin Li, Jie Yu, Chen Liu, Riashat Islam,
+Remi Tachet des Combes, and Romain Laroche. Behavior
+prior representation learning for offline reinforcement learn-
+ing. In The Eleventh International Conference on Learning
+Representations, 2023. 1, 2
+[55] Albert Zhan, Ruihan Zhao, Lerrel Pinto, Pieter Abbeel, and
+Michael Laskin. Learning visual robotic control efficiently
+with contrastive pre-training and data augmentation. In 2022
+IEEE/RSJ International Conference on Intelligent Robots
+and Systems (IROS), pages 4040–4047, 2022. 3
+[56] Tonghe Zhang, Chao Yu, Sichang Su, and Yu Wang. Re-
+inflow: Fine-tuning flow matching policy with online rein-
+forcement learning, 2026. 1, 3
+[57] Ruijie Zheng, Xiyao Wang, Yanchao Sun, Shuang Ma, Jieyu
+Zhao, Huazhe Xu, Hal Daum´e III, and Furong Huang. Taco:
+Temporal latent action-driven contrastive loss for visual re-
+inforcement learning.
+In Advances in Neural Information
+Processing Systems, pages 48203–48225. Curran Associates,
+Inc., 2023. 3
+11
+
+
+Vision Pretraining for Efficient Online Reinforcement Learning
+Supplementary Material
+A. Full Experiment Results
+A.1. Offline RL Representations for Online RL
+Section 5.3 shows that pretraining the encoder with value
+learning alone recovers only part of the gain of VRP. To
+check whether this holds for standard offline RL objectives
+in general, we pretrain the encoder with SAC, SAC+IL
+(SAC with an imitation term added to the actor loss), and
+offline EXPO on the same demonstrations. We then run
+the same online RL algorithm for every method. As shown
+in Supp. Figure 9, none of these objectives matches VRP.
+SAC speeds up early learning compared to a randomly ini-
+tialized encoder but converges to a similar final success rate,
+while offline EXPO does not improve over random initial-
+ization on these robomimic tasks, even though it does on
+RLBench (Section 5.2) and under PPO (Table 1). SAC+IL
+learns more slowly than random initialization and ends at
+a lower success rate, consistent with its result in the abla-
+tion (Section 5.3). The gap is largest on square, which re-
+quires precise spatial information about the nut and the peg.
+This matches the proprioception shortcut analyzed in Sec-
+tion 5.4. When trained only on successful demonstrations,
+these critics can fit the value from the robot state alone,
+so the encoder gets little signal to learn the visual features
+that precise manipulation needs. VRP avoids this shortcut
+with the action-contrastive loss, which makes the critic, and
+therefore the encoder, depend on the image.
+A.2. Full PPO Plots
+We show the full learning curves of PPO fine-tuning on the
+three robomimic tasks in Supp. Figure 10, which comple-
+ment Table 1 in the main paper. Unlike with EXPO, every
+pretrained encoder improves over random initialization un-
+der PPO. One possible reason is that in PPO the encoder is
+also trained by the policy loss (Supp. Section D.3), so fea-
+tures that predict demonstrated actions are directly useful to
+the actor. In EXPO, the encoder is trained only by the critic
+loss, which needs information about how actions affect fu-
+ture return. VRP is the only initialization that helps in both
+settings.
+B. Additional Analysis
+B.1. Full Grad-CAM Results
+We present the full Grad-CAM visualizations for differ-
+ent visual encoders over a complete episode in Supp. Fig-
+ure 11. Throughout the episode, the representations learned
+by VRP focus on objects relevant to task completion, shift-
+ing from the square nut at the start to the peg during the
+aiming stage. In contrast, other methods either fail to fo-
+cus on these objects or distribute their attention across task-
+irrelevant regions.
+B.2. Proprioception Swap Test
+We train each critic (offline EXPO, SAC, SAC+IL and
+VRP) offline for 300k steps on the 200 square demon-
+strations with the ViT-2M encoder, using 3 seeds.
+Let
+z = Eθ(o).
+The critic output is y = Q(z, q, a) at the
+dataset action, averaged over the 10 Q-heads. We use every
+state from the first 50 training demonstrations, each trun-
+cated at its first reward. We randomly permute the states
+so that each state i is paired with a state j, and compute
+the original output yi = Q(zi, qi, ai), the output of the full
+partner state yj = Q(zj, qj, aj), and the output with one
+input swapped: yq
+i = Q(zi, qj, ai) for proprioception and
+yz
+i = Q(zj, qi, ai) for the image. For c ∈{q, z}, we fit a
+single least-squares slope over all pairs,
+followc =
+P
+i(yc
+i −yi)(yj −yi)
+P
+i(yj −yi)2
+,
+rather than averaging per-pair ratios, so that pairs with a
+small yj −yi cannot dominate. A value of 1 means that
+swapping only that input moves Q all the way to the part-
+ner’s value, and 0 means that Q ignores it. We compute this
+once per seed and report the mean ± s.e. over seeds (Fig-
+ure 5). The two values need not sum to 1: yj also uses the
+partner’s action, and the joint effect of z and q on Q is not
+attributed to either input alone.
+C. Measuring Sample Efficiency
+Let Sk
+m(t) be the success rate of method m on task k after
+t environment steps (mean over 3 seeds, linearly interpo-
+lated between evaluations), and let τ k
+m(y) be the first step
+at which Sk
+m(t) ≥y. For each task, we take 400 evenly
+spaced success levels Yk between where both curves start
+and the final success rate of Random init, and average the
+ratio of steps needed to reach each level:
+ρk =
+1
+|Yk|
+X
+y∈Yk
+τ k
+Random init(y)
+τ k
+VRP(y)
+.
+(7)
+Levels that VRP never reaches are excluded. We aggre-
+gate over the 18 tasks with the geometric mean, ¯ρ =
+exp
+  1
+18
+P
+k ln ρk
+
+, which treats speed-ups and slow-downs
+symmetrically and limits the influence of a single task with
+a large ratio.
+12
+
+
+0
+25
+50
+75
+100
+Training Progress (%)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Success Rate
+Average (3 tasks)
+0
+100
+200
+300
+Environment Steps (x1000)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Success Rate
+Square
+0
+50
+100
+150
+200
+Environment Steps (x1000)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Success Rate
+Can
+0
+10
+20
+30
+40
+50
+Environment Steps (x1000)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Success Rate
+Lift
+VRP
+SAC
+SAC+IL
+Offline EXPO
+Random init
+Figure 9. Online RL on robomimic with encoders pretrained by different offline RL objectives. All methods use the same online RL
+algorithm (EXPO) and differ only in encoder initialization. On these tasks, most offline RL methods yield limited improvement compared
+to random initialization. Curves show the mean over 3 seeds and shaded regions the standard error.
+0
+25
+50
+75
+100
+Training Progress (%)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Success Rate
+Average (3 tasks)
+0
+100
+200
+300
+PPO Updates
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Success Rate
+Square
+0
+50
+100
+150
+200
+PPO Updates
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Success Rate
+Can
+0
+50
+100
+150
+PPO Updates
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Success Rate
+Lift
+VRP
+IL
+Offline EXPO
+TCN
+DINOv2
+Random init
+Figure 10. Online RL results on robomimic with PPO. All methods use the same PPO setup and differ only in the encoder initialization.
+Curves show the mean over 3 seeds and shaded regions the standard error.
+D. Experiment Details
+D.1. Benchmarks and Evaluation
+We evaluate on three robomimic tasks [31] and fifteen RL-
+Bench tasks [20]. All of them are vision-based manipula-
+tion tasks with a single Franka Panda arm and a sparse suc-
+cess reward. The policy observes RGB images from several
+cameras together with low-dimensional proprioception. It
+never observes privileged object states. All methods use the
+same demonstrations, the same environment interface and
+the same evaluation protocol on a given task.
+robomimic [31].
+We use three tasks from robomimic.
+They are simulated in MuJoCo through robosuite. Supp. Ta-
+ble 2 lists the tasks, and Supp. Figure 12 shows them.
+Observations. Each observation has two 84 × 84 RGB
+images: one from the third-person agentview camera,
+which faces the robot across the table, and one from the
+wrist camera (robot0 eye in hand). It also has 9-D
+proprioception: the end-effector position (3) and quater-
+nion (4), and the two gripper finger positions (2). Actions.
+The action is 7-D: a delta end-effector pose (3-D trans-
+lation and 3-D axis-angle rotation) tracked by robosuite’s
+operational-space controller (OSC POSE) at 20 Hz, plus a
+gripper open/close command.
+Demonstrations. We use robomimic’s human teleoper-
+ation datasets in their image form. We subsample a fixed
+random subset of demonstrations for each task (Supp. Ta-
+ble 2). All methods and all seeds share the same subset.
+PH denotes the proficient-human dataset and MH the multi-
+human dataset.
+RLBench [20].
+We use fifteen tasks from RLBench. They
+are simulated in CoppeliaSim through PyRep. Every task
+uses variation 0, so the goal is the same in every episode
+(e.g., always the bottom drawer, or always the red cup).
+The episodes still differ, because RLBench places the task
+at a random position on the table, with a random rotation
+about the vertical axis, at every reset. Several tasks also
+randomize individual objects; Supp. Table 3 lists these, and
+Supp. Figure 13 shows all fifteen tasks.
+Observations. Each observation has four 84 × 84 RGB
+images, from the front, wrist, left-shoulder and right-
+shoulder cameras, stacked along the channel axis. It also
+has 8-D proprioception: the seven joint positions and a bi-
+nary gripper-open state. Actions. The action is 8-D: seven
+delta joint positions and a discrete gripper command (open
+when above 0.5). Actions are normalized to [−1, 1] with
+the per-dimension minimum and maximum of the demon-
+strations, widened by 20% on each side.
+Demonstrations. We collect 100 demonstrations per task
+with RLBench’s scripted motion planner. Each planner tra-
+13
+
+
+IL
+action
+TCN
+goal dist.
+DINOv2
+pose probe
+VRP
+Q(s, a)
+Figure 11. Grad-CAM. Full Grad-CAM saliency maps on the agentview camera in robomimic square for different encoders, computed
+with respect to each encoder’s target (IL: predicted action; TCN: distance to the goal embedding; DINOv2: an object pose probe; VRP:
+Q(s, a)).
+Table 2. The three robomimic tasks, the demonstrations used for
+each, and their online interaction budgets. PH: proficient-human;
+MH: multi-human.
+Task
+Goal and scene
+Demos
+Online
+steps
+Lift
+Pick up a small cube from the
+table and lift it above a height
+threshold. The cube’s position
+and orientation on the table are
+randomized.
+5 PH
+50k
+Can
+Pick a soda can out of a bin and
+place it in the matching com-
+partment of a second bin. The
+can’s initial pose in the source
+bin is randomized.
+100 MH
+200k
+Square
+Pick up a square nut by its han-
+dle and fit it onto a square peg.
+The nut’s position and yaw are
+randomized.
+The task needs
+precise alignment of the nut
+with the peg.
+200 PH
+300k
+jectory is converted to delta-joint actions, together with the
+next gripper state. Any demonstration with a single-step
+joint change above 0.2 rad is discarded. We do not store
+the planner’s own observations. Instead, we replay each
+demonstration’s actions through the training environment
+from the demonstration’s initial scene, and store the replay,
+truncated at its first successful step.
+Replays that never
+succeed are discarded. Every stored transition, images in-
+cluded, is therefore one that the online environment itself
+produces.
+Evaluation protocol.
+We evaluate the policy periodically
+on fresh episodes that are not used for training. The curves
+in the paper report the evaluation success rate over the
+course of training. The metric is the success rate: the frac-
+tion of evaluation episodes in which the success condition is
+reached before the episode ends. Each method is run with
+3 seeds per task. For pretrained-encoder methods, seed k
+of the online run starts from seed k of the offline pretrain-
+ing run. Curves show the mean success rate over seeds,
+smoothed with a centered moving average over 3 evalua-
+tions, or a shorter window for tasks with budgets under 300k
+steps. Shaded regions show the standard error over seeds.
+D.2. Model Structure Details
+Image encoder.
+All methods except DINOv2 use the
+same ViT image encoder Eθ, which maps the camera im-
+ages to a 128-D latent h. The images from all cameras are
+stacked along the channel axis and passed through a single
+ViT. A small convolutional stem turns the 84×84 input into
+9 × 9 = 81 tokens, which then go through the transformer
+blocks. The output tokens are flattened and projected to h
+14
+
+
+Table 3. The fifteen RLBench tasks and their online interaction budgets. In addition to what is listed, every task is placed at a random
+position and rotation in the workspace at each reset.
+Task
+Goal and scene
+Online steps
+take money out safe
+Take the stack of money from the bottom shelf of a safe and place it on the table. The
+placement target is randomized.
+50k
+push buttons
+Push the red button. Three buttons of different colors are present.
+100k
+reach and drag
+Grasp a stick and use it to drag a cube onto the red target.
+300k
+reach target
+Touch the red sphere with the gripper. Two distractor spheres in other colors are present,
+and the positions of all three are randomized.
+50k
+close laptop lid
+Close the lid of an open laptop.
+100k
+toilet seat down
+Lower the raised toilet seat.
+50k
+take lid off saucepan
+Lift the lid off a saucepan by its handle.
+100k
+open drawer
+Pull open the bottom drawer of a chest of drawers.
+150k
+open door
+Grasp the handle and push a door open.
+300k
+insert USB in computer
+Pick up a USB stick and insert it into the computer’s port.
+300k
+pick up cup
+Pick up the red cup. A second cup in a random other color is present, and the cup
+positions are randomized.
+200k
+toilet seat up
+Lift the toilet seat to an upright position.
+250k
+basketball in hoop
+Pick up a ball and drop it through a basketball hoop.
+250k
+put money in safe
+Pick up the stack of money and place it on the bottom shelf of a safe. The position and
+orientation of the money are randomized.
+300k
+meat on grill
+Pick up the chicken and place it on the grill. A steak is also present.
+200k
+Square
+Can
+Lift
+Robomimic
+Figure 12. Full visualization of the robomimic tasks we tested.
+by a linear layer, a LayerNorm and a tanh. We use two sizes,
+listed in Supp. Table 4.
+Table 4. Image encoder sizes.
+ViT-2M
+ViT-20M
+Token width
+128
+384
+Blocks
+1
+8
+Attention heads
+4
+6
+Parameters
+1.7M
+19.7M
+Heads.
+Every head (critic, policy or value function) takes
+h together with an embedding of the proprioceptive state
+from a small state encoder. Policy and value heads each
+have their own state encoder, while all Q-networks in the
+critic ensemble share a single one. All heads of an agent
+share the image encoder Eθ. The critic is an ensemble of
+Q-networks, each an MLP over the image latent, the shared
+state embedding and the action. Following Section 4.3, we
+treat the critic’s shared state encoder as part of fϕ, the first
+critic layer that fuses the image latent, proprioception and
+action.
+Pretraining.
+Our pretraining agent consists of the im-
+age encoder, the critic ensemble, an actor and an auxiliary
+imitation-trained policy. The critic and actor losses train the
+encoder; the imitation-trained policy reads a stop-gradient
+copy of h and does not.
+Downstream RL.
+• EXPO: the online agent has the image encoder, a diffu-
+sion base policy, an edit policy and the critic ensemble.
+Only the critic loss trains the encoder.
+From our pre-
+trained model we load the image encoder Eθ and, for
+each Q-network, its first layer fϕ (including the critic’s
+shared state encoder). All other parameters, including the
+remaining critic layers and both policies, are freshly ini-
+tialized. The pretrained actor and imitation-trained policy
+are discarded.
+• PPO: a policy head and a value head share the image
+encoder.
+From any pretrained model, PPO loads only
+the image encoder; its state encoders and both heads are
+freshly initialized.
+The baselines plug a differently initialized image encoder
+into the same downstream agents. The IL and TCN mod-
+els are pretrained on the same demonstrations, and only
+their image encoder is loaded. DINOv2 is a pretrained ViT-
+15
+
+
+Take Money Out Safe
+Push Buttons
+Reach And Drag
+Reach Target
+Close Laptop Lid
+Toilet Seat Down
+Take Lid Off Saucepan
+Open Drawer
+Open Door
+Insert USB In Computer
+Pick Up Cup
+Toilet Seat Up
+Basketball In Hoop
+Put Money In Safe
+Meat On Grill
+Figure 13. Full visualization of the RLBench tasks we tested.
+S/14 that encodes each camera separately; its outputs pass
+through a freshly initialized projection. The Random init
+baseline initializes every parameter randomly.
+D.3. Optimization Hyperparameters
+All learners share one optimizer setup (Supp. Table 5):
+AdamW with separate parameter groups for the encoder and
+the heads. The encoder uses a learning rate of 1×10−4 with
+linear warmup (longer for pretrained encoders, to avoid
+overwriting pretrained features early) and cosine decay to
+zero.
+The heads use 3 × 10−4, held constant after the
+same warmup. Unless a method’s table states otherwise,
+no method tunes its own learning rate, schedule, or weight
+decay. For our offline pretraining (Supp. Table 6), the critic
+adds the action-contrastive loss LAC (Equation (6)) to the
+TD loss with weight α (0.1 on robomimic, 0.5 on RL-
+Bench), where the logsumexp is estimated from 10 uniform
+actions and 10 actions each from π(·|s) and π(·|s′). We
+run 300k updates with batch size 64 and 5 critic steps per
+update, using an ensemble of 10 Q-heads with the mini-
+mum over 2 heads in the TD target. Online fine-tuning with
+EXPO (Supp. Table 7) uses the same values for every en-
+coder initialization. The critic is updated at an update-to-
+data ratio of 20 on batches split evenly between demonstra-
+tions and online data. Both acting and target computation
+use 8 base-policy samples from a 10-step diffusion policy
+and 8 edits with scale 0.1, and the encoder is trained by
+the critic loss only. PPO (Supp. Table 8) first warm-starts
+the policy with 50k steps of imitation learning. This warm
+start also trains the encoder for every initialization (includ-
+ing Random init), though for far fewer steps than encoder
+pretraining (300k offline updates for VRP). PPO then runs
+300, 200, and 150 updates on square, can, and lift, respec-
+tively. Each update collects 64 episodes and trains for 10
+epochs with a fixed policy standard deviation of 0.1 and no
+entropy bonus. PPO uses its own actor and critic learning
+rates, and unlike in EXPO, its encoder is trained by both the
+policy and value losses.
+D.4. Baseline Implementation Details
+All baselines use the same downstream agents as VRP. The
+implementation details for the different objectives are as
+follows:
+16
+
+
+Table 5. Optimizer shared by all learners.
+Optimizer
+AdamW
+Encoder learning rate
+1 × 10−4, linear warmup, cosine
+decay to 0
+Encoder warmup
+15k steps (pretrained), 5k steps (from
+scratch)
+Encoder weight decay
+0.01
+Head learning rate
+3 × 10−4, same warmup, then
+constant
+Head weight decay
+1 × 10−4
+Temperature
+Adam, lr 3 × 10−4, initial value 0.1
+Table 6. Hyperparameters of our offline pretraining.
+Offline updates
+300k
+Critic steps per update
+5
+Batch size
+64
+Q ensemble size / heads in
+target min
+10 / 2
+Discount γ
+0.99
+Target update rate τ
+0.005
+Actor target entropy
+−|A|/2
+LAC weight α
+0.1 (robomimic), 0.5 (RLBench)
+Logsumexp samples per
+state
+10 uniform, 10 from π(·|s), 10
+from π(·|s′)
+Logsumexp temperature
+1
+Table 7. Hyperparameters of online EXPO (all initializations).
+Update-to-data ratio (critic)
+20
+Base-policy steps per
+update
+2
+Batch size
+64 (50% demos, 50% online)
+Diffusion steps
+10
+Base samples / edits
+(acting and target)
+8 / 8
+Edit scale
+0.1
+Q ensemble size / heads in
+target min
+10 / 2
+Discount γ
+0.99
+Target update rate τ
+0.005
+Edit-policy target entropy
+−|A|/2
+Encoder trained by
+critic loss only
+Random init.
+The ViT is randomly initialized and re-
+ceives no representation pretraining.
+It is trained from
+scratch, together with the rest of the agent, by the down-
+stream algorithm; for PPO, this includes the same 50k-step
+IL warm start that every initialization receives (Supp. Sec-
+tion D.3). This baseline measures what online RL achieves
+without any representation pretraining.
+Imitation-pretrained encoder.
+The encoder is pretrained
+by imitation learning with a diffusion policy. The diffusion
+Table 8. Hyperparameters of PPO (all initializations).
+IL warm start
+50k steps, batch size 256 (trains
+policy and encoder)
+PPO updates
+300 (Square), 200 (Can), 150
+(Lift)
+Episodes per update
+64
+Epochs per update
+10
+Minibatch size
+12,800 transitions
+Clip ratio
+0.1
+Discount γ / GAE λ
+0.99 / 0.95
+Value loss coefficient
+0.5
+Entropy coefficient
+0
+Max gradient norm
+1.0
+Policy standard deviation
+0.1 (fixed)
+Actor / critic learning rate
+3 × 10−4 / 1 × 10−3
+Encoder trained by
+policy and value losses
+policy, with the same architecture as EXPO’s base policy,
+is conditioned on the image latent h = Eθ(o) and the pro-
+prioceptive state q. It is trained with the standard DDPM
+objective of predicting the noise added to a demonstration
+action:
+LIL = E(o,q,a)∼D, k, ϵ∼N (0,I)
+hϵ −ϵω
+ √¯αk a +
+√
+1 −¯αk ϵ,
+k, Eθ(o), q
+2i
+where k is the diffusion step. The gradient of this loss
+trains both the denoiser ϵω and the encoder Eθ. The en-
+coder therefore learns features that predict the demonstrated
+actions, but it receives no reward or value signal.
+Time-contrastive encoder [45].
+Following R3M [34],
+we pretrain the encoder with a time-contrastive objective.
+R3M’s other terms require language annotations, which
+our demonstrations do not have, so we use only the time-
+contrastive term. The objective uses neither actions nor re-
+wards. From one demonstration, we sample three frames
+at times t0 < t1 < t2, so that frame t1 is closer in
+time to each endpoint than the endpoints are to each other.
+Similarity is the negative squared distance between latents,
+S(x, y) = −∥Eθ(x) −Eθ(y)∥2
+2.
+Each endpoint serves
+as an anchor in an InfoNCE loss. The positive is frame
+t1. The negatives are the other endpoint and frames yn,
+n = 1, . . . , N, from other demonstrations (we use N = 3):
+L2 = −log
+eS(ot2,ot1)
+eS(ot2,ot1) + eS(ot2,ot0) + P
+n eS(ot2,yn) ,
+and L0 is defined symmetrically with anchor ot0. The to-
+tal loss is LTCN = (L0 + L2)/2. It pulls temporally close
+frames of the same trajectory together and pushes apart tem-
+porally distant frames and frames from other trajectories.
+17
+
+
+The loss is applied directly to the latent h that the down-
+stream agent loads, so no separate projection head is trained
+and then discarded.
+DINOv2 encoder [36].
+We use the publicly released DI-
+NOv2 ViT-S/14, pretrained with self-supervised learning on
+a large curated set of natural images. It is not trained specif-
+ically on robot data. To show it the same pixels as every
+other encoder, we apply it to the 84 × 84 frames without
+resizing. This gives a 6 × 6 grid of patches per camera, and
+we interpolate the pretrained positional embeddings to that
+grid. Following the standard ImageNet preprocessing, the
+frames are normalized with the ImageNet mean and stan-
+dard deviation. One set of DINOv2 weights encodes each
+camera separately.
+For each camera we take DINOv2’s
+standard linear-probe feature: the CLS token concatenated
+with the mean of the patch tokens. These features are con-
+catenated across cameras and mapped to the 128-D latent h
+by a freshly initialized projection (a linear layer, a Layer-
+Norm and a tanh). During online RL, the DINOv2 weights
+are fine-tuned along with the rest of the agent.
+18

@@ -1,0 +1,2998 @@
+Event-WAM: Learning to Act with Event-Derived Futures
+Jongseong Bae*
+Hyunwoo Kim*
+Yeongin Lee*
+Eubin So
+Ha Young Kim†
+Yonsei University
+{js.bae,hw.kim,zeroin,ebso5062,hayoung.kim}@yonsei.ac.kr
+Abstract
+World Action Models (WAMs) leverage future visual mod-
+eling for robotic action learning, with recent studies ex-
+ploring alternative or complementary objectives beyond
+conventional RGB prediction. We introduce Event-WAM,
+which incorporates event-derived visual changes as auxil-
+iary future supervision alongside RGB. Event-WAM con-
+structs temporally structured event representations from
+RGB demonstrations and encodes them using a frozen
+pretrained RGB video VAE, without training an event-
+specific VAE. Joint RGB–Event latent flow matching pro-
+vides appearance- and change-oriented supervision with-
+out requiring event observations or explicit future gener-
+ation at inference. Across simulated benchmarks, Event-
+WAM maintains comparable performance under stan-
+dard conditions, while robustness gains under perturba-
+tions are benchmark-dependent, including improvements on
+LIBERO-Plus. Real-world evaluations further demonstrate
+improved manipulation success under both standard and
+unseen perturbation conditions. Further analyses show that
+policy improvements are not consistently accompanied by
+higher future prediction fidelity, suggesting the potential of
+change-oriented supervision for action learning.
+1. Introduction
+Recent advances in visual world modeling have established
+World Action Models (WAMs) as a promising approach
+to robotic manipulation.
+By jointly learning future vi-
+sual dynamics and robot actions, WAMs leverage predic-
+tive supervision to support action generation.
+Early ap-
+proaches [6, 42] rely on iterative future video generation
+at inference, whereas Fast-WAM [45] demonstrates that fu-
+ture modeling can benefit action learning without generat-
+ing future video. More recently, Simple-WAM [52] shows
+that a single forward pass over fully noised future tokens
+can effectively condition action generation. Together, these
+advances shift attention from whether future videos must be
+*Equal contribution.
+†Corresponding author.
+generated at inference to how training-time future modeling
+shapes action-relevant representations.
+Alongside this progress, an important question concerns
+which aspects of the future should be modeled to support
+action learning.
+Conventional RGB-based future model-
+ing provides rich supervision for both scene appearance and
+temporal evolution, but dense visual prediction does not ex-
+plicitly emphasize dynamic changes over persistent scene
+content [15, 38, 44]. Recent studies have explored alterna-
+tive or complementary future modeling objectives, includ-
+ing change-centric targets based on visual deltas, residuals,
+and temporal differences [15, 34, 38], as well as latent and
+multimodal future representations involving dynamics, ge-
+ometry, and semantics [3, 13, 44], reflecting ongoing efforts
+to identify effective supervision targets for action learning.
+In this context, we consider event-based representations
+as an alternative form of visual-change supervision for
+WAMs. Events [9] encode pixel-wise log-intensity changes
+through contrast thresholding, preserving polarity and tem-
+poral structure while suppressing unchanged content. While
+RGB frames provide dense appearance and static scene con-
+text, events emphasize sparse, temporally structured visual
+changes, complementing RGB appearance with change-
+oriented cues [16, 51]. These properties have encouraged
+the joint use of RGB and events across a wide range of vi-
+sion tasks [16, 20, 37, 51], yet whether RGB-derived event
+representations can provide effective future supervision for
+action learning, rather than serving as additional sensory in-
+puts, remains largely unexplored in WAMs.
+To this end, we introduce Event-WAM, which inte-
+grates event-derived visual-change supervision with RGB
+future modeling for world-action learning. We construct
+temporally binned, polarity-separated event representations
+from existing RGB demonstrations and encode them us-
+ing the same frozen pretrained RGB video VAE, map-
+ping both RGB and event representations into a common
+latent space without training an event-specific encoder.
+Within a shared video backbone, Event-WAM jointly mod-
+els RGB and event latents through parallel flow-matching
+objectives with independently sampled noise, combining
+appearance-oriented supervision with temporally organized
+arXiv:2611.33917v1  [cs.CV]  25 Nov 2026
+
+
+visual-change signals. Following Simple-WAM’s inference
+strategy, our approach incorporates both future modeling
+objectives into action learning without requiring event ob-
+servations or explicit future generation at inference.
+We evaluate Event-WAM on simulated manipulation
+benchmarks, including LIBERO [24], LIBERO-Plus [8],
+and RoboTwin 2.0 [4], as well as four real-world manipula-
+tion tasks using an SO-101 robotic arm [19]. Event-WAM
+maintains comparable performance under standard simu-
+lated conditions and improves robustness on LIBERO-Plus
+and RoboTwin 2.0-Plus, but not under RoboTwin C2R ran-
+domization. In real-world manipulation, it further improves
+success under both standard and unseen perturbation con-
+ditions. We investigate RGB and event-based future mod-
+eling through loss-weighting ablations, single-target objec-
+tives, and analyses of future prediction fidelity. The results
+show that improvements in action performance are not con-
+sistently accompanied by higher future prediction quality.
+Since event representations are derived from RGB obser-
+vations, these findings suggest that their benefit may arise
+from emphasizing action-relevant visual changes during fu-
+ture modeling rather than introducing additional sensory in-
+formation. This interpretation is consistent with the lim-
+ited gains observed in standard simulated settings and the
+more pronounced improvements on LIBERO-Plus and in
+real-world manipulation.
+Our main contributions are summarized as follows:
+• We investigate event-derived visual changes as com-
+plementary generative future targets alongside RGB in
+WAMs, examining their effects on robotic action learn-
+ing and policy generalization.
+• We introduce Event-WAM, which jointly models RGB
+and event-derived futures through flow matching within a
+shared pretrained backbone, combining appearance- and
+change-oriented supervision for action learning.
+• We evaluate Event-WAM across simulated and real-world
+settings, demonstrating improved robustness under per-
+turbations and higher success on physical robot tasks,
+with further analyses of supervision targets and of how
+prediction fidelity relates to action performance.
+2. Related Work
+2.1. World Action Models
+WAMs couple future-state modeling with robot action gen-
+eration, often leveraging pretrained video diffusion or flow-
+matching backbones [6, 22, 42, 45].
+Fast-WAM [45]
+demonstrates that training-time future modeling can benefit
+action learning without requiring future video generation at
+inference. More recently, ForeWAM [12] utilizes key–value
+representations of noise-initialized future slots for efficient
+action conditioning, while Simple-WAM [52] shows that a
+single forward pass over fully noised future tokens retains
+much of the generalization benefit of explicit future mod-
+eling. Faster-WAM [50] and BridgeWAM [7] further im-
+prove inference efficiency through sparse video–action in-
+teractions and compact latent bridge queries, respectively.
+OpenWAM-α [32] explores scalable world–action pretrain-
+ing using egocentric and robot data.
+Recent studies explore alternative and complementary
+future modeling objectives to better capture visual dynam-
+ics.
+Some approaches predict structured or compact fu-
+ture representations [3, 13], while others emphasize visual
+changes through frame differences and feature deltas [17,
+34, 38]. EA-WM [41] uses VAE-encoded absolute RGB
+frame differences to supervise intermediate action–video
+fusion representations, whereas DC-WAM [15] emphasizes
+interaction-induced dynamics through temporal-difference
+supervision and dynamic attention routing. Geometric and
+multimodal approaches further expand future supervision:
+4D-WAM [39] aligns representations with 3D trajectory-
+field features, PrismWAM [36] separates RGB-based se-
+mantic planning from depth-based physical rollout, and
+DreamWAM [44] jointly models RGB and optical flow
+with auxiliary geometric and semantic objectives.
+MT-
+WAM [40] additionally uses future motion trajectories and
+visual features to shape one-pass predictive representations
+for action generation.
+In contrast, Event-WAM incorpo-
+rates event-derived representations as complementary gen-
+erative future targets jointly modeled with RGB through
+flow matching, using shared representations.
+2.2. Event-Based Vision and Robot Learning
+Event cameras [9] capture asynchronous pixel-wise log-
+intensity changes, retaining polarity and fine-grained tem-
+poral information.
+Unlike RGB frames, which provide
+dense scene appearance and spatial context, events em-
+phasize brightness transitions while suppressing unchanged
+content. These complementary characteristics have moti-
+vated RGB–Event fusion across various visual perception
+tasks [16, 20, 37, 51].
+Given the limited availability of
+large-scale event-camera datasets, event simulation meth-
+ods [11, 27, 53] enable the synthesis of event streams from
+conventional RGB videos without event cameras, facilitat-
+ing broader research in event-based vision.
+Beyond perception, event representations have also been
+explored for future motion modeling and robotic policy
+learning. E-Motion [35] investigates future motion model-
+ing from event sequences. In robotic learning, SEBVS [29]
+explores simulated event observations for navigation and
+manipulation, while E-VLA [46] and Event-VLA [25] in-
+corporate event observations into vision-language-action
+models. ECHO [31] further combines wrist-mounted event
+observations with event-foresight queries in a latent world-
+action model. Whereas these robotic approaches require
+event observations at inference, Event-WAM uses RGB-
+
+
+Future
+RGBs
+cross-attn
+concat
+K/V
+Future 
+Events
+VAE
+“put the black bowl 
+in the bottom drawer
+of the cabinet 
+and close it”
+Proprio
+𝑧0
+Current
+RGB
+Action
+Chunk
+Action Encoder
+Action DiT
+𝑢1
+𝑢𝐻
+VAE
+noise
+Inference
+Training-only
+split
+𝑣1
+𝐸
+𝑣1
+𝑅
+𝑧1
+𝑧2
+𝑒1
+𝑒2
+Text Enc.
+noise
+𝑣2
+𝐸
+𝑣2
+𝑅
+split
+Video DiT
+noise
+𝑎1
+𝑎𝐻
+x 1
+State Enc.
+Figure 1. Overview of Event-WAM. A shared pretrained RGB video VAE encodes RGB and event sequences into latents, whose future
+components are jointly modeled via flow matching. At inference, fully noised future tokens undergo a single video-model pass, and the
+resulting KV features condition iterative action denoising without future generation. Dotted arrows indicate training-only pathways.
+derived events solely as training-time future targets along-
+side RGB supervision, without additional event sensing.
+3. Method
+Event-WAM integrates event-derived visual changes into
+RGB-based world-action learning as complementary fu-
+ture supervision. Building on the RGB-only formulation
+of Simple-WAM [52], our approach jointly models fu-
+ture RGB and event latents through shared-backbone flow
+matching, while retaining single-pass future-token condi-
+tioning followed by iterative action denoising at inference.
+Figure 1 illustrates the overall architecture. We first review
+the preliminaries of WAMs and event cameras (Sec. 3.1),
+followed by event-derived future representation and joint
+RGB–Event modeling within Event-WAM (Sec. 3.2).
+3.1. Preliminaries
+World action models.
+World Action Models (WAMs)
+couple future visual modeling with robot action genera-
+tion through a video model and an action model [45, 52].
+Given an RGB observation I0, a proprioceptive state q, and
+a language instruction ℓ, a WAM learns to predict an action
+chunk a by leveraging future visual representations.
+In a typical RGB-based WAM formulation, an RGB se-
+quence I containing the observation and future frames is
+encoded using a frozen causal video VAE E [30], yielding
+the observation latent z0 and future latents zF . In the flow-
+matching formulation [23, 26], the future latents are inter-
+polated with Gaussian noise as xσ = (1−σ)zF +σϵ, where
+ϵ ∼N(0, I). The video model processes the resulting la-
+tent sequence and produces conditioning features:
+Yσ = [z0; xσ],
+hθ = KVθ(Yσ, σ; ℓ, q),
+(1)
+where hθ denotes the attention keys and values extracted
+from the video model. The video model vθ predicts the
+future-latent velocity, while the action model uψ predicts
+the action velocity conditioned on hθ, ℓ, and q. Their train-
+ing objectives are
+LRGB = Eσ,ϵ
+h
+ω(σ) ∥vθ(Yσ, σ; ℓ, q) −(ϵ −zF )∥2i
+,
+Lact = Eσ,ϵ,τ,ϵa
+h
+ωa(τ) ∥uψ(aτ, τ; hθ, ℓ, q) −(ϵa −a)∥2i
+,
+(2)
+where aτ = (1 −τ)a + τϵa, ϵa ∼N(0, I), and ω and ωa
+denote timestep weights. The RGB-based WAM is jointly
+optimized with LWAM = λRGBLRGB +Lact. We adopt the
+mixed noise training strategy of Simple-WAM [52], setting
+σ = 1 with probability p1 and otherwise sampling from
+the noise schedule to align training with single-pass future-
+token conditioning at test time.
+At inference, early WAMs iteratively denoise future la-
+tents xσ, whereas Fast-WAM [45] omits future tokens en-
+tirely. We follow Simple-WAM [52], which retains future
+tokens at σ = 1 and computes their representations in a
+single video-model pass:
+hinf
+θ
+= KVθ([z0; ϵ], 1; ℓ, q).
+(3)
+The
+resulting
+KV
+cache
+remains
+fixed
+while
+uψ(aτ, τ; hinf
+θ , ℓ, q) iteratively denoises the action chunk,
+without explicitly generating future visual latents.
+Event cameras.
+Event cameras asynchronously capture
+changes in log intensity as a stream of events S
+=
+{(xk, yk, tk, pk)}N
+k=1, where (xk, yk) denotes the pixel lo-
+cation, tk the timestamp, and pk ∈{+1, −1} the polar-
+ity [9]. An event is triggered when the change in log in-
+
+
+tensity since the last event at that pixel reaches a contrast
+threshold, with positive (ON, +1) and negative (OFF, −1)
+polarities indicating brightness increases and decreases, re-
+spectively. Unlike conventional RGB frames, event streams
+emphasize temporal brightness changes, while regions with
+little intensity change produce few or no events. In this
+work, we synthesize event streams from RGB demonstra-
+tion videos using the video-to-event simulator v2e [11],
+without requiring additional event-camera observations.
+3.2. Event-WAM
+Event-derived future representation.
+Given the simu-
+lated event stream S, we partition it into B consecutive tem-
+poral bins {Tb}B
+b=1 aligned with the RGB prediction hori-
+zon. For each bin b, we accumulate the number of events at
+each pixel separately for the two polarities:
+np
+b(x, y) =
+{k : (xk, yk) = (x, y), tk ∈Tb, pk = p}
+,
+(4)
+where p ∈{+1, −1} denotes the event polarity.
+The
+polarity-separated event counts capture the spatial distri-
+bution and polarity of brightness changes within each bin,
+while retaining coarse temporal structure across bins.
+To obtain event-derived future latents without training
+a separate event-specific VAE, we convert the polarity-
+separated counts into three-channel pseudo-RGB frames
+compatible with the frozen RGB video encoder E.
+We
+first apply a logarithmic transform to compress the dynamic
+range of event counts:
+Pb = log(1 + n+
+b ),
+Nb = log(1 + n−
+b ).
+(5)
+Each event frame is then constructed as
+Eb = clip[−1,1]
+ 1
+γE
+[2Pb, 2Nb, Pb + Nb] −1
+
+,
+(6)
+where γE is a normalization scale estimated from the train-
+ing data. The first two channels encode ON and OFF log
+counts, respectively, while the third represents their sum.
+To align the event representations with zF , we prepend
+an event-free reference frame, represented by −1 in each
+channel under Eq. (6), and arrange the event frames to
+match the temporal layout of the RGB VAE inputs:
+E = [E0; E1; . . . ; EB],
+E0 = −1.
+(7)
+The event sequence is encoded using the same frozen VAE:
+[e0; eF ] = E(E),
+(8)
+where e0 denotes the reference latent, which is discarded.
+The retained future event latents eF match the temporal lay-
+out and dimensionality of the RGB future latents zF , en-
+abling their joint use as future modeling targets.
+Joint RGB–Event modeling.
+Event-WAM jointly mod-
+els future RGB and event latents through a shared video
+model. We concatenate the RGB future latents zF and event
+future latents eF along the channel dimension, while retain-
+ing RGB-only observation conditioning:
+fF = zF ⊕eF ,
+f0 = z0 ⊕0,
+(9)
+where ⊕denotes channel-wise concatenation. Accordingly,
+we expand the input and output projections of the pretrained
+video model from C to 2C channels. We initialize the RGB
+components with their pretrained weights, zero-initialize
+the additional event input weights, and randomly initialize
+the event output weights.
+For joint flow matching, we independently sample Gaus-
+sian noise for the RGB and event latents while sharing the
+same noise level σ:
+xR
+σ = (1 −σ)zF + σϵR,
+xE
+σ = (1 −σ)eF + σϵE,
+(10)
+where ϵR and ϵE are independently sampled from standard
+Gaussian distributions. The joint noisy latents are concate-
+nated and processed together with the observation latent to
+obtain the video conditioning features:
+xJ
+σ = xR
+σ ⊕xE
+σ ,
+YJ
+σ = [f0; xJ
+σ],
+hJ
+θ = KVθ(YJ
+σ, σ; ℓ, q).
+(11)
+The video model predicts velocities for both RGB and event
+latents from the joint representation.
+The RGB flow-matching loss LRGB follows Eq. (2), us-
+ing the RGB output vR
+θ (YJ
+σ, σ; ℓ, q) and taking the expec-
+tation over both RGB and event noise.
+The event flow-
+matching loss is defined as
+LEvent = Eσ,ϵR,ϵE
+h
+ω(σ)
+vE
+θ (YJ
+σ, σ; ℓ, q) −(ϵE −eF )
+2i
+,
+(12)
+where vE
+θ denotes the event channels of the predicted veloc-
+ity. The squared errors are averaged over channels, spatial
+dimensions, and valid future latent positions. Both RGB
+and event losses are applied under the mixed noise training
+strategy described in Sec. 3.1, including at σ = 1.
+The action model is conditioned on the video features
+hJ
+θ , together with the language instruction ℓand propriocep-
+tive state q, and is trained using the action flow-matching
+objective in Eq. (2). The overall training objective is
+LEvent-WAM = λRGBLRGB + λEventLEvent + Lact, (13)
+where λRGB and λEvent control the contributions of the two
+future modeling objectives. The joint video representation
+is optimized by both future modeling and action learning.
+
+
+Table 1.
+LIBERO and LIBERO-Plus comparison.
+Success
+rates (%). Emb. PT.: action-labeled embodied pretraining; Extra
+Vid. PT.: action-free robot/egocentric video pretraining beyond
+the pretrained backbone. Original and Corrected denote LIBERO-
+Plus instruction protocols. Corrected reference scores follow La-
+JEPA [5]. †: 10,029 variants; ⋆: unverified instruction handling.
+Method
+Emb.
+PT.
+Extra
+Vid. PT.
+LIBERO
+Avg.
+LIBERO-Plus Avg.
+Original Corrected
+VLA-based
+π0.5 [14]
+✓
+×
+96.9
+84.4
+85.7†
+LingBot-VA [21]
+✓
+×
+98.5
+69.5
+–
+WAM-based
+Fast-WAM [45]
+×
+×
+97.6
+51.5
+70.8
+DC-WAM [15]
+×
+×
+98.1
+60.9
+–
+DreamWAM [44]
+×
+×
+98.9
+74.6
+–
+PrismWAM [36]
+×
+×
+99.4
+79.4
+–
+SA-WAM⋆[10]
+×
+×
+98.4
+86.6
+–
+ProWAM⋆[47]
+×
+✓
+98.8
+85.8
+–
+Simple-WAM [52]
+×
+×
+–
+79.5
+–
+ImageWAM [48]
+×
+×
+98.4
+79.7
+80.4
+Cosmos Policy [18]
+×
+×
+98.5
+80.8†
+84.9†
+NowWAM [33]
+×
+×
+98.4
+86.2
+86.2
+La-JEPA S [5]
+×
+×
+97.9
+80.0
+86.3
+La-JEPA L [5]
+×
+×
+98.1
+84.1
+88.0
+Our implementation
+Simple-WAM
+×
+×
+98.9
+78.9
+84.0
+Event-WAM
+×
+×
+98.8
+81.0
+85.9
+At inference, we follow the single-pass conditioning
+strategy in Eq. (3), initializing both future RGB and event
+latents with Gaussian noise:
+hJ,inf
+θ
+= KVθ ([f0; ϵR ⊕ϵE], 1; ℓ, q) .
+(14)
+The KV cache remains fixed throughout iterative action de-
+noising. Thus, Event-WAM requires neither event observa-
+tions nor future RGB or event generation at inference.
+4. Experiments
+4.1. Benchmarks and Evaluation Protocols.
+We evaluate Event-WAM on LIBERO, LIBERO-Plus [8,
+24], RoboTwin 2.0 [4], RoboTwin 2.0-Plus [49], and four
+real-world SO-101 manipulation tasks [19]. LIBERO com-
+prises 40 tasks across four suites (Spatial, Object, Goal,
+and LIBERO-10), with 50 rollouts per task. For LIBERO-
+Plus, we report original and corrected-instruction results
+following La-JEPA [5], removing perturbation metadata
+from 8,493 non-language variants while preserving 1,537
+language variants.
+RoboTwin 2.0 follows the clean-to-
+randomized (C2R) protocol, while RoboTwin 2.0-Plus eval-
+uates seven perturbations across 50 tasks with 10 paired
+rollouts per task.
+Table 2. RoboTwin 2.0 clean-to-randomized results. Success
+rates (%). Emb. PT. and Extra Vid. PT. follow Table 1. Rand.: ran-
+domized environments; Avg.: mean of Clean and Rand. †: depth
+observations at inference. Published results may differ in training
+and evaluation protocols and serve as reference comparisons.
+Method
+Emb.
+PT.
+Extra
+Vid. PT.
+Clean
+Rand.
+Avg.
+VLA-based
+π0.5 [14]
+✓
+×
+70.7
+46.0
+58.4
+Qwen-RobotManip [43]
+✓
+×
+84.7
+69.4
+77.1
+WAM-based
+Fast-WAM [45]
+×
+×
+77.8
+1.9
+39.9
+ImageWAM [48]
+×
+×
+85.0
+37.6
+61.3
+4D-WAM [39]
+✓
+×
+81.5
+41.8
+61.7
+OpenWAM-α [32]
+✓
+✓
+89.4
+48.7
+69.0
+PrismWAM† [36]
+×
+×
+88.0
+53.2
+70.6
+La-JEPA S [5]
+×
+×
+85.5
+33.9
+59.7
+NAVA-WAM [1]
+×
+✓
+88.5
+73.6
+81.1
+ProWAM [47]
+×
+✓
+85.8
+75.7
+80.8
+Our implementation
+Simple-WAM
+×
+×
+80.2
+2.7
+41.5
+Event-WAM
+×
+×
+80.6
+1.9
+41.3
+Table 3. Zero-shot robustness on RoboTwin 2.0-Plus. Success
+rates (%) over 50 tasks and 10 paired rollouts per task under seven
+perturbations (7,000 rollouts across both methods). Cam.: camera;
+Rob.: robot initial states; Bg.: background; Lay.: object layouts;
+Avg.: trial-weighted mean.
+Method
+RoboTwin 2.0-Plus
+Cam. Rob. Lang. Light Bg. Noise Lay. Avg.
+Simple-WAM 18.2
+58.8
+81.2
+63.0
+4.2
+53.7 25.8 43.6
+Event-WAM
+19.6
+62.0
+81.8
+62.8
+3.8
+60.5 32.2 46.1
+For real-world evaluation, we use four tasks: Pen to cup,
+Gather dolls, Open drawer, and Stack cubes (Fig. 2). We
+collect 100 teleoperated demonstrations per task using LeR-
+obot [2] and train a single multitask policy for 30k steps
+(global batch size 128). The policy uses 640×480 front and
+wrist RGB observations at 25 fps and a 6-dimensional joint
+state. We evaluate 50 trials per task under standard con-
+ditions and 10 per task under each of four unseen perturba-
+tions (camera, background, sensor noise, and object layout),
+without further training. Success requires stable stacking or
+pen placement after release, fully opening the drawer, or
+placing all three dolls in the basket.
+4.2. LIBERO and LIBERO-Plus
+Table 1 compares Event-WAM with representative VLA
+and WAM methods under original and corrected LIBERO-
+Plus instructions.
+Under the corrected protocol, Event-
+WAM achieves 85.9% success, improving upon our RGB-
+
+
+Pen to cup
+Gather dolls
+Open drawer
+Stack cubes
+Standard
+Camera
+Background
+Noise
+Layout
+Perturbations
+Figure 2. Real-world manipulation tasks and perturbations. Representative initial (top) and final (bottom) frames illustrating four
+manipulation tasks under standard conditions and four visual perturbation settings.
+only Simple-WAM baseline (84.0%) by 1.9 percentage
+points (pp). A consistent gain is observed under the orig-
+inal protocol (81.0% vs. 78.9%, +2.1 pp), while maintain-
+ing comparable performance on standard LIBERO (98.8%
+vs.
+98.9%).
+Event-WAM also achieves competitive ro-
+bustness among recent approaches without additional em-
+bodied pretraining.
+Under corrected instructions, it ex-
+ceeds the reported results of Fast-WAM (70.8%), Image-
+WAM (80.4%), and Cosmos Policy (84.9%), while remain-
+ing close to NowWAM (86.2%) and La-JEPA S (86.3%).
+La-JEPA L achieves higher robustness (88.0%). Since pub-
+lished methods differ in training and evaluation settings,
+these results serve as reference comparisons rather than
+matched rankings.
+Overall, Event-WAM improves zero-
+shot generalization over our RGB-only baseline while pre-
+serving strong in-distribution performance.
+4.3. RoboTwin 2.0 and RoboTwin 2.0-Plus
+We further evaluate Event-WAM on RoboTwin 2.0 under
+the clean-to-randomized (C2R) protocol and on RoboTwin
+2.0-Plus across seven perturbation types.
+As shown
+in Table 2, Event-WAM maintains comparable clean-
+environment performance to our RGB-only baseline (80.6%
+vs.
+80.2%), while showing a slight decrease under ran-
+domization (1.9% vs. 2.7%). In contrast, Table 3 shows
+that Event-WAM improves average success from 43.6%
+to 46.1% (+2.5 pp), outperforming the baseline in five
+of seven perturbation categories, particularly under sensor
+noise (+6.8 pp) and object-layout changes (+6.4 pp). These
+results suggest that the robustness benefits of event-derived
+supervision depend on the evaluation setting and perturba-
+tion type. Published methods differ in pretraining and eval-
+uation protocols, so their results serve as reference compar-
+isons rather than matched rankings.
+4.4. Real-World Manipulation
+We evaluate Event-WAM on physical robot manipulation
+tasks to assess whether its benefits extend beyond simu-
+lation. Event-WAM and the RGB-only baseline share the
+same training data, budget, and RGB and proprioceptive in-
+puts; neither requires an event camera at deployment.
+Pen to cup
+Gather dolls Open drawer Stack cubes
+Avg.
+0
+50
+100
+Success rate (%)
+72.0
+60.0
+48.0
+82.0
+65.5
+82.0
+72.0
+74.0
+88.0
+79.0
+Simple-WAM
+Event-WAM
+Figure 3. Real-world performance. 50 trials per task.
+Camera
+Background
+Noise
+Layout
+Avg.
+0
+50
+100
+Success rate (%)
+35.0
+37.5
+22.5
+12.5
+26.9
+42.5
+55.0
+42.5
+40.0
+45.0
+Simple-WAM
+Event-WAM
+Figure 4. Real-world robustness. 40 trials per condition.
+As shown in Fig. 3, Event-WAM improves average suc-
+cess from 65.5% to 79.0% and outperforms Simple-WAM
+on all four tasks, with the largest gain on Open drawer
+(+26.0 pp). Under zero-shot perturbations (Fig. 4), Event-
+WAM increases average success from 26.9% to 45.0%, ex-
+ceeding Simple-WAM across all four conditions, particu-
+larly under object-layout changes (+27.5 pp). These real-
+world results demonstrate the potential of event-derived fu-
+ture supervision to benefit RGB-based action learning under
+both standard and visually perturbed conditions.
+4.5. Ablation Study
+Event reconstruction with a pretrained RGB VAE.
+Our
+encoding achieves 77.6% event activity F1 and reduces
+active-region reconstruction error by 52% over an all-zero
+baseline (Table 4), suggesting that a frozen RGB video VAE
+can represent event targets (Fig. 5).
+
+
+Table 4. Event reconstruction using a frozen RGB VAE. Results
+on 32 policy rollouts (99 windows). MAE is measured in raw event
+counts; Active MAE considers GT-active regions.
+Method
+F1 ↑
+Count MAE ↓
+Active MAE ↓
+All-zero
+0.0
+0.442
+4.245
+Wan VAE
+77.6
+0.254
+2.030
+GT RGB
+GT Event
+Recon. Event
+Error
+0
+4
+16
+64
+ON
+OFF
+Count scale 0–32 (log)
+Abs. count error (log)
+Figure 5.
+Event reconstruction with a frozen RGB VAE.
+Ground-truth and reconstructed event maps with errors.
+Table 5.
+Joint RGB–Event loss weighting on corrected
+LIBERO-Plus. Success rates (%). Cam.: camera; Rob.: robot
+initial states; Lang.: language; Light: lighting; Bg.: background;
+Noise: sensor noise; Lay.: object layouts; Avg.: weighted mean.
+λRGB λEvent LIBERO
+Avg.
+LIBERO-Plus
+Cam. Rob. Lang. Light Bg. Noise Lay. Avg.
+3
+0
+98.9
+64.1
+86.5
+96.2
+98.4 80.7 82.5 83.4 84.0
+3
+1
+99.0
+67.9
+86.1
+94.7
+97.5 79.6 86.4 83.8 84.8
+1
+3
+98.8
+69.7
+82.5
+91.3
+97.1 82.2 88.7 83.8 84.6
+1
+1
+98.7
+68.7
+82.3
+96.7
+95.7 76.3 89.6 84.5 84.7
+0
+3
+98.9
+69.2
+82.8
+94.5
+95.7 86.3 91.5 83.9 85.8
+3
+3
+98.8
+70.9
+86.5
+94.5
+95.4 81.2 88.9 85.6 85.9
+Joint RGB–Event loss weighting.
+We examine RGB and
+Event flow-matching weights while keeping the action loss
+fixed. As reported in Table 5, all event-supervised vari-
+ants numerically improve corrected LIBERO-Plus success
+over RGB-only (84.6–85.9% vs.
+84.0%), while main-
+taining comparable LIBERO performance (98.7–99.0%).
+Joint (3, 3) achieves the highest overall success (85.9%)
+and leads under camera and layout perturbations, whereas
+Event-only supervision (0, 3) nearly matches its average
+(85.8%) and performs best under background and sensor
+noise. These results suggest that event-derived future mod-
+eling can provide useful supervision for action learning
+even without an RGB future-prediction loss, with distinct
+robustness patterns across loss weightings.
+Visual-Change targets: RGB-Diff vs.
+Event.
+Within
+the same WAM framework, we compare event-based fu-
+ture supervision with RGB-difference targets under oth-
+erwise matched settings.
+As shown in Table 6, Event-
+WAM slightly outperforms RGB-Diff on LIBERO (98.8%
+vs. 98.4%) and corrected LIBERO-Plus (85.9% vs. 85.2%).
+Table 6. Comparison of visual-change targets. Success rates
+(%). Cam.: camera; Rob.: robot initial states; Bg.: background;
+Lay.: object layouts. Avg.: trial-count-weighted mean.
+LIBERO-Plus
+Method
+LIBERO Cam. Rob. Lang. Light Bg. Noise Lay. Avg.
+RGB-Diff
+98.4
+70.9 86.3 94.0
+95.9 78.5 87.0 84.9 85.2
+Event-WAM
+98.8
+70.9 86.5 94.5
+95.4 81.2 88.9 85.6 85.9
+Table 7. Inference latency comparison. Latency (ms) on a single
+RTX A4000 GPU with BF16, batch size 1, and 10 action denoising
+steps. Measured over 80 runs per model.
+Method
+Mean (ms) ↓
+P95 (ms) ↓
+Simple-WAM
+531.24
+534.38
+Event-WAM
+534.11
+539.00
+Event supervision yields larger gains under background
+(+2.7 pp) and sensor noise (+1.9 pp), with a smaller im-
+provement under object layout (+0.7 pp), while RGB-Diff
+performs slightly better under lighting (+0.5 pp). These dif-
+ferences suggest distinct robustness characteristics without
+establishing a specific causal mechanism.
+Inference efficiency.
+Event-WAM incurs only 2.87 ms
+(0.54%) additional mean inference latency compared with
+RGB-only Simple-WAM (Table 7). Measurements include
+input preprocessing and action chunk generation, excluding
+simulator execution, communication, and model loading.
+4.6. Analysis
+Future prediction quality.
+We evaluate future prediction
+quality on 99 windows from 32 recorded policy trajecto-
+ries, using three shared noise realizations per window and
+both head and wrist views. We examine the nearest (H1,
+0.2 s) and farthest (H8, 1.6 s) future steps with NFE=1 and
+NFE=10, where NFE denotes video flow-velocity evalua-
+tions.
+Event targets are derived from the corresponding
+RGB streams. As summarized in Table 8, single-target and
+Joint models achieve comparable prediction quality, with
+all paired 95% confidence intervals including zero. Predic-
+tion quality declines substantially from H1 to H8, while in-
+creasing NFE to 10 provides no consistent improvement.
+Figure 6 provides qualitative comparisons at both horizons.
+Overall, the policy-level benefits of joint supervision are not
+consistently accompanied by improved future prediction fi-
+delity.
+For single-pass WAMs that condition actions on
+future-token features rather than reconstructed frames, this
+suggests that prediction fidelity alone may not fully capture
+the value of future supervision for action learning.
+Robustness to image corruption.
+We further examine
+the robustness of future-token features on 60 observations
+
+
+(a) RGB Prediction
+(b) Event Prediction
+GT
+RGB-only
+Joint
+GT
+Event-only
+Joint
+H1
+0.2s
+H8
+1.6s
+Figure 6. Qualitative future prediction comparison on LIBERO. (a) RGB predictions from RGB-only and Joint models. (b) Event
+predictions from Event-only and Joint models. H1 and H8 denote the nearest (0.2 s) and farthest (1.6 s) steps, respectively. Predictions use
+NFE=1. Head and wrist views are concatenated side by side. Event visualizations distinguish ON (green) and OFF (red) polarities.
+Table 8. Future prediction quality on LIBERO. H1 and H8 cor-
+respond to 0.2 s and 1.6 s futures. NFE denotes the number of
+video flow-velocity evaluations. Only refers to RGB-only for RGB
+prediction and Event-only for event prediction.
+Target
+Metric
+NFE
+H1 (0.2 s)
+H8 (1.6 s)
+Only
+Joint
+Only
+Joint
+RGB
+PSNR ↑(dB)
+1
+27.02
+26.88
+21.26
+21.26
+10
+26.91
+26.86
+21.01
+21.08
+SSIM ↑
+1
+0.867
+0.864
+0.780
+0.781
+10
+0.865
+0.864
+0.776
+0.778
+Event
+Activity F1 ↑(%)
+1
+78.1
+77.9
+64.0
+63.9
+10
+78.0
+77.8
+63.7
+63.4
+from 30 tasks, applying five types of image noise to the
+head camera while keeping all other inputs fixed. Devia-
+tions are measured against each model’s clean forward pass.
+As shown in Fig. 7(a), Event-WAM reduces the relative
+RMS of future keys and values by 30.8% and 23.0% com-
+pared with Simple-WAM, and their cosine error by 41.9%
+and 30.1%, with lower values in all 30 tasks. Correspond-
+ingly, over the first 10 executed actions, the noise-induced
+action change through future KV decreases by 22.3% (cor-
+rected p < 0.001; Fig. 7(b)). On six sensor-noise cases,
+Event-WAM achieves 83% success, compared with 33% for
+Simple-WAM. Replacing the future KV with clean values
+raises Simple-WAM to 92%, whereas replacing only the
+current KV yields 58% (Fig. 7(c)). These results indicate
+that event supervision makes future-token features more ro-
+bust to image corruption, in line with the 6.4 pp gain under
+sensor noise in Table 5.
+5. Conclusion
+We presented Event-WAM, which incorporates event-
+derived visual changes as complementary future supervi-
+sion alongside RGB for robotic action learning. By jointly
+modeling RGB and event-derived futures, Event-WAM pro-
+vides appearance- and change-oriented supervision without
+requiring event observations or explicit future generation at
+K
+V
+K
+V
+RMS
+Noisy
+Clean
+future KV
+0
+50
+100
+69.2
+77.0
+58.1
+69.9
+77.7
+33
+83
+92 92
+Rel. RMS
+Cos. error
+(a) Future KV deviation ↓
+(b) Action ↓
+(c) Success (%) ↑
+Simple-WAM
+Event-WAM
+Figure 7. Robustness to image corruption. (a) Relative RMS,
+∥˜
+X −X∥F /∥X∥F , and cosine error, 1 −cos( ˜
+X, X), of future
+keys (K) and values (V), where X and ˜
+X denote each model’s
+clean and corrupted features. (b) RMS of noise-induced action
+changes through future KV over the first 10 executed actions. (a,b)
+are normalized to Simple-WAM = 100. (c) Success rates (%)
+over 12 common states (six sensor-noise cases, two seeds), without
+(Noisy) and with clean future KV. ↓/↑: lower/higher is better.
+inference. Across simulated and real-world manipulation
+benchmarks, Event-WAM maintains comparable perfor-
+mance under standard simulated conditions while demon-
+strating environment-dependent robustness gains and sub-
+stantial improvements in real-world manipulation. Further
+analyses show that event-only supervision approaches joint
+supervision performance and that policy improvements are
+not consistently accompanied by higher future prediction
+fidelity. These findings suggest that event-derived super-
+vision may benefit action learning not by introducing new
+sensory information or improving prediction accuracy, but
+by explicitly emphasizing action-relevant visual changes,
+providing a useful inductive bias for robotic manipulation.
+Limitations.
+Our event representations are synthesized
+from RGB rather than captured by event cameras. More-
+over, temporal binning preserves coarse temporal struc-
+ture but discards fine-grained event ordering within each
+bin, while the frozen RGB video VAE is not designed for
+event dynamics.
+Future work could explore real event-
+camera data and event-aware representations that exploit
+fine-grained temporal information for action learning.
+
+
+References
+[1] Zhaochong An, Fei Zhang, Menglin Jia, Duncan Frost, Zi-
+jian Zhou, Yikai Wang, Xudong Wang, Aditya Patel, Be-
+linda Zeng, Tao Xiang, et al.
+Native action-prior learn-
+ing from videos for world action models.
+arXiv preprint
+arXiv:2610.03391, 2026. 5
+[2] Remi Cadene, Simon Alibert, Francesco Capuano, Michel
+Aractingi, Adil Zouitine, Pepijn Kooijmans, Jade Choghari,
+Martino Russi, Caroline Pascal, Steven Palma, et al. Lerobot:
+An open-source library for end-to-end robot learning. In In-
+ternational Conference on Learning Representations, pages
+122398–122417, 2026. 5
+[3] Jialei Chen, Kai Wang, Kang Chen, Shuaihang Chen, Feng
+Gao, Wenhao Tang, Zhiyuan Li, Weilin Liu, Zhuyu Yao,
+Boxun Li, Yuanbo Xu, and Chao Yu. Lawam: Latent world
+action models for efficient dynamics-aware robot policies,
+2026. 1, 2
+[4] Tianxing Chen, Zanxin Chen, Baijun Chen, Zijian Cai, Yibin
+Liu, Zixuan Li, Qiwei Liang, Xianliang Lin, Yiheng Ge,
+Zhenyu Gu, Weiliang Deng, Yubin Guo, Tian Nian, Xuan-
+bing Xie, Qiangyu Chen, Kailun Su, Tianling Xu, Guodong
+Liu, Mengkang Hu, Huan ang Gao, Kaixuan Wang, Zhix-
+uan Liang, Yusen Qin, Xiaokang Yang, Ping Luo, and Yao
+Mu. Robotwin 2.0: A scalable data generator and bench-
+mark with strong domain randomization for robust biman-
+ual robotic manipulation. arXiv preprint arXiv:2506.18088,
+2025. 2, 5, 1
+[5] Mateo Cl´emente, George Z Xue, Amin Abyaneh, Liheng
+Ma, Rui Heng Yang, Tongtong Cao, Zhanguang Zhang, and
+Yingxue Zhang. La-jepa: Compact robot policies with latent
+world modeling. arXiv preprint arXiv:2611.08156, 2026. 5
+[6] Yilun Du, Sherry Yang, Bo Dai, Hanjun Dai, Ofir Nachum,
+Josh Tenenbaum, Dale Schuurmans, and Pieter Abbeel.
+Learning universal policies via text-guided video genera-
+tion.
+Advances in neural information processing systems,
+36:9156–9172, 2023. 1, 2
+[7] Jiaxin Fang,
+Ruitong Liu,
+Zeyu Lai,
+Xingyu Wang,
+Mingyuan Jia, Pingyue Sheng, Weikang Wan, Mengdi Xu,
+and Yuxiang Gao.
+Bridgewam: Bridging video and ac-
+tion experts via latent bridge queries.
+arXiv preprint
+arXiv:2610.14746, 2026. 2
+[8] Senyu Fei, Siyin Wang, Junhao Shi, Zihao Dai, Jikun Cai,
+Pengfang Qian, Li Ji, Xinzhe He, Shiduo Zhang, Zhaoye Fei,
+et al. Libero-plus: In-depth robustness analysis of vision-
+language-action models. arXiv preprint arXiv:2510.13626,
+2025. 2, 5
+[9] Guillermo Gallego, Tobi Delbruck, Garrick Orchard, Chiara
+Bartolozzi, Brian Taba, Andrea Censi, Stefan Leutenegger,
+Andrew J. Davison, Jorg Conradt, Kostas Daniilidis, and
+Davide Scaramuzza. Event-based vision: A survey. IEEE
+Transactions on Pattern Analysis and Machine Intelligence,
+44(1):154–180, 2022. 1, 2, 3
+[10] Javier Alejandro Lopetegui Gonzalez, Paul Pacaud, and
+Cordelia Schmid. Spatially aware world action model via
+geometric latent diffusion. arXiv preprint arXiv:2609.02531,
+2026. 5
+[11] Yuhuang Hu, Shih-Chii Liu, and Tobi Delbruck. v2e: From
+video frames to realistic dvs events.
+In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition Workshops, pages 1312–1321, 2021. 2, 4, 1
+[12] Jiakai Huang, Zhongbo Wu, Siyu Xu, Zheng Zhang, Zihan
+Wang, Shan You, Chang Xu, and Tao Huang. Foresight with-
+out seeing: Latent futures for world action models. arXiv
+preprint arXiv:2608.11605, 2026. 2
+[13] Adam Hung, Bardienus P Duisterhof, Deva Ramanan, and
+Jeffrey Ichnowski.
+Modality-autoregressive world-action
+models. arXiv preprint arXiv:2609.17524, 2026. 1, 2
+[14] Physical Intelligence, Kevin Black, Noah Brown, James
+Darpinian, Karan Dhabalia, Danny Driess, Adnan Esmail,
+Michael Equi, Chelsea Finn, Niccolo Fusai, et al. π0.5: a
+vision-language-action model with open-world generaliza-
+tion. arXiv preprint arXiv:2504.16054, 2025. 5
+[15] Haoyuan Ji, Lingxiang Fan, Shang Su, Yinqiao Lu, Mengkai
+Shi, Jun Gao, and Shuo Feng. Dc-wam: Dynamic-centric
+visual supervision and reasoning for world-action models.
+arXiv preprint arXiv:2607.25918, 2026. 1, 2, 5
+[16] Jianping Jiang, Xinyu Zhou, Bingxuan Wang, Xiaoming
+Deng, Chao Xu, and Boxin Shi.
+Complementing event
+streams and rgb frames for hand mesh reconstruction.
+In
+Proceedings of the IEEE/CVF Conference on Computer Vi-
+sion and Pattern Recognition (CVPR), pages 24944–24954,
+2024. 1, 2
+[17] Tianyun Jiang, Wenrui Bao, Bingxin Xu, Yu Tian, and
+Yuzhang Shang. Deltawam: Change-centric visual foresight
+via delta tokens for an efficient world-action model. arXiv
+preprint arXiv:2609.33177, 2026. 2
+[18] Moo Jin Kim, Yihuai Gao, Tsung-Yi Lin, Yen-Chen Lin,
+Yunhao Ge, Grace Lam, Percy Liang, Shuran Song, Ming-
+Yu Liu, Chelsea Finn, and Jinwei Gu. Cosmos Policy: Fine-
+tuning video models for visuomotor control and planning,
+2026. 5
+[19] Rob Knight, Pepijn Kooijmans, Remi Cadene, Simon Alib-
+ert, Michel Aractingi, Dana Aubakirova, Adil Zouitine, et al.
+Standard open so-100 & so-101 arms. https://github.
+com/TheRobotStudio/SO-ARM100, 2024. 2, 5, 8
+[20] Jiyun Kong, Jun-Hyuk Kim, and Jong-Seok Lee. DESSERT:
+Diffusion-based event-driven single-frame synthesis via
+residual training. arXiv preprint arXiv:2512.17323, 2025.
+1, 2
+[21] Lin Li, Qihang Zhang, Yiming Luo, Shuai Yang, Ruilin
+Wang, Fei Han, Mingrui Yu, Zelin Gao, Nan Xue, Xing
+Zhu, et al. Causal world modeling for robot control. arXiv
+preprint arXiv:2601.21998, 2026. 5
+[22] Shuang Li,
+Yihuai Gao,
+Dorsa Sadigh,
+and Shuran
+Song.
+Unified video action model.
+arXiv preprint
+arXiv:2503.00200, 2025. 2
+[23] Yaron Lipman, Ricky TQ Chen, Heli Ben-Hamu, Maximil-
+ian Nickel, and Matt Le. Flow matching for generative mod-
+eling. arXiv preprint arXiv:2210.02747, 2022. 3
+[24] Bo Liu, Yifeng Zhu, Chongkai Gao, Yihao Feng, Qiang Liu,
+Yuke Zhu, and Peter Stone. Libero: Benchmarking knowl-
+edge transfer for lifelong robot learning. In Advances in Neu-
+ral Information Processing Systems, 2023. 2, 5, 1
+
+
+[25] Jiaxin Liu, Xun Xu, Zhenhao Zhang, Hanqing Wang, Ruiqi
+Chen, Shi Chang, Weiyu Guo, and Laurent Kneip. Event-vla:
+Action-conditioned event fusion for robust vision-language-
+action model. arXiv preprint arXiv:2606.29384, 2026. 2
+[26] Xingchao Liu, Chengyue Gong, and Qiang Liu.
+Flow
+straight and fast: Learning to generate and transfer data with
+rectified flow. arXiv preprint arXiv:2209.03003, 2022. 3
+[27] Henri Rebecq, Daniel Gehrig, and Davide Scaramuzza.
+ESIM: an open event camera simulator. In Proceedings of
+the Conference on Robot Learning, pages 969–982, 2018. 2
+[28] Zachary Teed and Jia Deng. Raft: Recurrent all-pairs field
+transforms for optical flow. In European conference on com-
+puter vision, pages 402–419. Springer, 2020. 4
+[29] Krishna Vinod, Prithvi Jai Ramesh, Bharatesh Chakravarthi,
+et al.
+Sebvs:
+Synthetic event-based visual servoing
+for robot navigation and manipulation.
+arXiv preprint
+arXiv:2508.17643, 2025. 2
+[30] Wan Team, Ang Wang, Baole Ai, Bin Wen, Chaojie Mao,
+Chen-Wei Xie, Di Chen, Feiwu Yu, Haiming Zhao, Jianx-
+iao Yang, Jianyuan Zeng, Jiayu Wang, Jingfeng Zhang, Jin-
+gren Zhou, Jinkai Wang, Jixuan Chen, Kai Zhu, Kang Zhao,
+Keyu Yan, Lianghua Huang, Mengyang Feng, Ningyi Zhang,
+Pandeng Li, Pingyu Wu, Ruihang Chu, Ruili Feng, Shi-
+wei Zhang, Siyang Sun, Tao Fang, Tianxing Wang, Tianyi
+Gui, Tingyu Weng, Tong Shen, Wei Lin, Wei Wang, Wen-
+meng Zhou, Wente Wang, Wenting Shen, Wenyuan Yu, Xi-
+anzhong Shi, Xiaoming Huang, Xin Xu, Yan Kou, Yangyu
+Lv, Yifei Li, Yijing Liu, Yiming Wang, Yingya Zhang, Yi-
+tong Huang, Yong Li, You Wu, Yu Liu, Yulin Pan, Yun
+Zheng, Yuntao Hong, Yupeng Shi, Yutong Feng, Zeyinzi
+Jiang, Zhen Han, Zhi-Fan Wu, and Ziyu Liu. Wan: Open
+and advanced large-scale video generative models.
+arXiv
+preprint arXiv:2503.20314, 2025. 3, 1
+[31] Xinyue Wang, Yicheng Jiang, Zesen Gan, Junhao He, Jiaxu
+Wang, Junhao Li, Jingtao Zhang, Tianlun He, Jianan Wang,
+Isabel Guan, et al.
+Echo: Event-augmented context with
+hindsight and outlook for wrist-only manipulation.
+arXiv
+preprint arXiv:2609.34893, 2026. 2
+[32] Yuran Wang, Siqiao Huang, Mingleyang Li, Chenhao Zhang,
+Jiaqi Liang, Weiyang Jin, Yue Chen, Xuemin Chi, Dong-
+hao Zhou, Qize Yu, et al.
+Openwam: An open, modular
+exploration towards systematic world-action model pretrain-
+ing. arXiv preprint arXiv:2609.07398, 2026. 2, 5
+[33] Zanyi Wang, Yuheng Lei, Dengyang Jiang, Ping Luo,
+Mengdi Wang, Zhixuan Liang, and Shilong Liu. Beyond fu-
+ture prediction: Denoising as generative adaptation for robot
+control. arXiv preprint arXiv:2609.28339, 2026. 5
+[34] Ke Wu, Hanwen Huang, Bo Gu, Kaizhao Zhang, Xiangting
+Meng, Yupeng Zheng, Zijun Xu, Jieru Zhao, and Wenchao
+Ding. delta wam: Distilling action tangent fields into world
+action models. arXiv preprint arXiv:2610.09734, 2026. 1, 2
+[35] Song Wu, Zhiyu Zhu, Junhui Hou, Guangming Shi, and Jin-
+jian Wu. E-motion: Future motion simulation via event se-
+quence diffusion. In Advances in Neural Information Pro-
+cessing Systems, 2024. 2
+[36] Tianyu Xin, Wanqi Zhong, Bowen Hu, Zhangchi Guo, Li-
+jie Wang, Yiming Wang, Haoran Liao, Heyang Yu, Xi-
+aoyu Tian, Zhiding Yu, et al.
+Prismwam:
+Decoupling
+state representations in world action models. arXiv preprint
+arXiv:2610.26564, 2026. 2, 5
+[37] Haoran Xu, Peixi Peng, Guang Tan, Yuan Li, Xinhai Xu, and
+Yonghong Tian. DMR: Decomposed multi-modality repre-
+sentations for frames and events fusion in visual reinforce-
+ment learning. In Proceedings of the IEEE/CVF Conference
+on Computer Vision and Pattern Recognition (CVPR), pages
+26508–26518, 2024. 1, 2
+[38] Han Yan, Zishang Xiang, Haokai Jiang, Zeyu Zhang, Qilin
+Wang, Weiyu Guo, Yandong Guo, Boxin Shi, and Hao Tang.
+Deltawam: Delta world action models for bimanual manipu-
+lation. arXiv preprint arXiv:2609.28811, 2026. 1, 2
+[39] Lishan Yang, Wenxuan Song, Xi Wang, Pingyue Sheng,
+Zheng Fang, Ziyang Zhou, Junjie He, Haodong Yan, Jiayi
+Chen, Nan Sun, et al.
+4d-wam: Infusing spatiotemporal
+awareness into world action models through trajectory fields.
+arXiv preprint arXiv:2608.08023, 2026. 2, 5
+[40] Yiguang Yang, Jiankun Peng, Xiaoming Wang, Yiran Zhang,
+and Zhibo Fang. Mt-wam: Reorienting the one-pass predic-
+tive representation toward action generation. arXiv preprint
+arXiv:2609.21474, 2026. 2
+[41] Zhaoyang Yang, Yurun Jin, Lizhe Qi, Cong Huang, and Kai
+Chen. Ea-wm: Event-aware generative world model with
+structured kinematic-to-visual action fields. arXiv preprint
+arXiv:2605.06192, 2026. 2
+[42] Seonghyeon Ye, Yunhao Ge, Kaiyuan Zheng, Shenyuan
+Gao,
+Sihyun
+Yu,
+George
+Kurian,
+Suneel
+Indupuru,
+You Liang Tan, Chuning Zhu, Jiannan Xiang, Ayaan Malik,
+Kyungmin Lee, William Liang, Nadun Ranawaka, Jiasheng
+Gu, Yinzhen Xu, Guanzhi Wang, Fengyuan Hu, Avnish
+Narayan, Johan Bjorck, Jing Wang, Gwanghyun Kim, Dan-
+tong Niu, Ruijie Zheng, Yuqi Xie, Jimmy Wu, Qi Wang,
+Ryan Julian, Danfei Xu, Yilun Du, Yevgen Chebotar, Scott
+Reed, Jan Kautz, Yuke Zhu, Linxi Jim Fan, and Joel Jang.
+World action models are zero-shot policies, 2026. 1, 2
+[43] Haoqi Yuan, Zhixuan Liang, Anzhe Chen, Ye Wang,
+Haoyang Li, Pei Lin, Yiyang Huang, Zixing Lei, Tong
+Zhang, Jiazhao Zhang, et al.
+Qwen-robotmanip technical
+report: Alignment unlocks scale for robotic manipulation
+foundation models. arXiv preprint arXiv:2606.17846, 2026.
+5
+[44] Shanglin Yuan, Weiheng Zhao, Xin Shi, Haoyi Jiang, Xianda
+Guo, Liu Liu, Wenyu Liu, Wei Sui, and Xinggang Wang.
+Dreamwam: Beyond rgb future prediction for world action
+models. arXiv preprint arXiv:2608.04996, 2026. 1, 2, 5, 4
+[45] Tianyuan Yuan, Zibin Dong, Yicheng Liu, and Hang Zhao.
+Fast-wam: Do world action models need test-time future
+imagination?
+arXiv preprint arXiv:2603.16666, 2026. 1,
+2, 3, 5, 4
+[46] Jiajun Zhai, Hao Shi, Shangwei Guo, Kailun Yang, and Kai-
+wei Wang. E-vla: Event-augmented vision-language-action
+model for dark and blurred scenes. In European Conference
+on Computer Vision, pages 274–292. Springer, 2026. 2
+[47] Fei Zhang, Zhaochong An, Duncan Frost, Yikai Wang,
+Pengfei Liu, Ya Zhang, Michal Drozdzal, and Amir Bar.
+World action modeling with progressive visual planning.
+arXiv preprint arXiv:2610.02508, 2026. 5
+
+
+[48] Yuyang Zhang, Wenyao Zhang, Zekun Qi, He Zhang, Haitao
+Lin, Jingbo Zhang, Yao Mu, Xiaokang Yang, Wenjun Zeng,
+and Xin Jin.
+Imagewam: Do world action models really
+need video generation, or just image editing? arXiv preprint
+arXiv:2606.19531, 2026. 5
+[49] Zhanguang Zhang, Zhiyuan Li, Behnam Rahmati, et al. Do
+world action models generalize better than vlas? a robustness
+study. arXiv preprint arXiv:2603.22078, 2026. 5
+[50] Weiheng Zhao, Haoyi Jiang, Xin Shi, Liu Liu, Fan Huang,
+Zhizhong Su, Wei Sui, and Xinggang Wang. Faster-wam:
+Efficient inference-time future conditioning for robust world
+action models, 2026. 2, 4
+[51] Hanyu Zhou, Yi Chang, and Zhiwei Shi. Bring event into
+rgb and lidar: Hierarchical visual-motion fusion for scene
+flow. In Proceedings of the IEEE/CVF Conference on Com-
+puter Vision and Pattern Recognition (CVPR), pages 26477–
+26486, 2024. 1, 2
+[52] Renping Zhou, Zanlin Ni, Zihao Fan, Guohao Fu, Zeyu Liu,
+Hao Shi, Jie Zhang, Chi Bene Chen, Yang Yue, Xueyang
+Fu, et al. What makes world action models generalize? an
+empirical study of test-time future modeling. arXiv preprint
+arXiv:2609.34981, 2026. 1, 2, 3, 5
+[53] Alex Zihao Zhu, Ziyun Wang, Kaung Khant, and Kostas
+Daniilidis. Eventgan: Leveraging large scale image datasets
+for event cameras. arXiv preprint arXiv:1912.01584, 2019.
+2
+
+
+Event-WAM: Learning to Act with Event-Derived Futures
+Supplementary Material
+A. Implementation Details
+We build Event-WAM upon Simple-WAM [52], initializ-
+ing the video model from Wan2.2-TI2V-5B [30] and fol-
+lowing the Simple-WAM action model, first-frame-causal
+video attention, and language and state conditioning. For
+LIBERO [24], each training window contains 33 RGB
+frames at 20 Hz, subsampled at a stride of 4 to obtain 9
+frames for encoding. LIBERO uses a head and a wrist cam-
+era, whereas RoboTwin 2.0 [4] uses one head and two wrist
+cameras. For LIBERO, both views are resized to 224 × 224
+and concatenated horizontally, and the action chunk spans
+32 control steps. Events synthesized using v2e [11] are ac-
+cumulated into 8 temporal bins of 0.2 s each, aligned with
+the RGB subsampling intervals (Sec. B). For event log-
+count normalization, we use γE = 3.4965 for LIBERO
+and 3.0910 for RoboTwin 2.0. Table S1 summarizes the
+training hyperparameters. Unless otherwise specified, all
+models use the same training data, optimization settings,
+and training budget. At inference, the action model pre-
+dicts a 32-step action chunk with 10 flow-matching steps.
+For RoboTwin 2.0, we use 2,500 clean demonstrations (50
+tasks, 50 per task) under the clean-to-randomized protocol
+and train for 21,125 steps using the same optimizer and loss
+weights, replanning every 24 control steps.
+Table S1. Training hyperparameters on LIBERO. Loss weights
+correspond to Event-WAM; variant-specific changes are described
+in the respective experiments.
+Setting
+Value
+Optimizer
+AdamW (β1=0.9, β2=0.95)
+Learning rate
+1 × 10−4, cosine, 5% warmup
+Weight decay
+0.01
+Training steps
+21,700
+Global batch size
+128
+Precision
+BF16
+λRGB / λEvent / λact
+3 / 3 / 1
+p1 / noise schedule shift
+0.5 / 5
+Hardware
+4× A100 80GB (∼29 h)
+B. Event Synthesis and Representation
+B.1. Event Simulation and Temporal Binning
+We synthesize events offline from the RGB demonstration
+videos using the v2e simulator. Each camera stream is re-
+sized, converted to grayscale, and simulated independently
+with ON and OFF contrast thresholds of 0.2 and a per-pixel
+threshold mismatch of σ = 0.03. We disable leak events,
+shot noise, and the photoreceptor low-pass filter, and pro-
+cess frames at their native rate without interpolation. These
+settings are shared across all datasets (Table S2).
+The generated events are accumulated into polarity-
+separated per-pixel counts (Eq. (4) of the main paper).
+Each temporal bin covers four consecutive RGB transitions,
+matching the stride-4 RGB subsampling, so the eight bins
+span the 32 transitions between the observation frame and
+the last future frame; the bin duration therefore follows the
+frame rate of each dataset. Transitions beyond the episode
+end contribute zero counts, and future latents lying entirely
+beyond it are excluded from both the RGB and event losses.
+Table S2. Event synthesis settings. Settings in the bottom block
+are shared by all datasets. γE is estimated per dataset.
+LIBERO
+RoboTwin 2.0
+Real Robot
+Episodes
+1,712
+2,500
+400
+RGB frame rate
+20 Hz
+50 Hz
+25 Hz
+Cameras
+2
+3
+2
+Event synthesis resolution
+224×224 Head: 256×320
+Wrist: 128×160
+224×224
+Bin duration
+0.2 s
+0.08 s
+0.16 s
+γE
+3.4965
+3.0910
+3.2189
+Transitions per bin / bins
+4 / 8
+Contrast threshold (ON/OFF)
+0.2 / 0.2
+Threshold mismatch σ
+0.03
+Leak / shot noise / low-pass
+disabled
+Frame interpolation
+none
+B.2. Pseudo-RGB Encoding
+The polarity-separated counts are log-transformed and
+mapped to three-channel pseudo-RGB frames following
+Eq. (6) of the manuscript, and the result is clipped to the
+VAE input range [−1, 1]. For each dataset, the normaliza-
+tion scale γE is the 99.9th percentile of log(1 + n) over
+all nonzero counts, pooled across both polarities, all eight
+bins, and all camera views of randomly sampled training
+windows, limiting saturation of active event values.
+An
+event-free pixel maps to −1 in all channels, so the reference
+frame E0 (Eq. (7)) is the representation of a scene with no
+brightness change. The pseudo-RGB event frames are con-
+catenated across camera views in the same spatial layout as
+the RGB frames and encoded by the frozen Wan2.2 VAE
+into event latents that are spatially and temporally aligned
+with the RGB future latents. Figure S1 shows representative
+event sequences from each dataset.
+
+
+LIBERO
+RoboTwin 2.0
+Real Robot
+RGB t
+t→t+4
+t+8→t+12
+t+16→t+20
+t+28→t+32
+RGB t+32
+Events
+Figure S1. Synthesized events across datasets. For each dataset, we show the observation frame, four of the eight event bins, and the last
+future frame of a training window (one camera view). ON and OFF events are shown in green and red, respectively. Events concentrate on
+the moving robot and manipulated objects, while the static background produces few events.
+C. Extended Quantitative Results
+C.1. Per-Suite Results on LIBERO
+Table S3 reports per-suite success rates on LIBERO. Event-
+WAM achieves comparable overall performance to Simple-
+WAM (98.8% vs. 98.9%), with modest suite-dependent dif-
+ferences. Event-WAM improves Spatial success by 1.2 per-
+centage points (pp), while showing a 1.4 pp decrease on
+LIBERO-10. Object performance is identical, and Goal per-
+formance differs by only 0.4 pp.
+Table S3. LIBERO per-suite performance. Success rates (%).
+Method
+Spatial
+Object
+Goal
+LIBERO-10
+Overall
+Simple-WAM
+98.2
+100.0
+98.8
+98.6
+98.9
+Event-WAM
+99.4
+100.0
+98.4
+97.2
+98.8
+C.2. Per-Task Results on RoboTwin 2.0
+Table S4 reports per-task success rates under clean and
+randomized conditions.
+Under clean conditions, Event-
+WAM performs comparably to Simple-WAM (80.60% vs.
+80.24%), with varying results across tasks. Under random-
+ization, both models degrade sharply, with success rates of
+at most 3% on 43 of the 50 tasks (1.94% vs. 2.72% overall).
+Notably, the overall difference is entirely attributable to
+click alarmclock (20% vs. 59%), while differences
+across the remaining 49 tasks cancel out in aggregate. Fur-
+ther analysis reveals a larger gap in right-arm episodes (5/55
+vs. 33/55) than in left-arm episodes (15/45 vs. 26/45), war-
+ranting further investigation into the underlying causes. De-
+spite lower overall success, Event-WAM achieves at least
+one success on more randomized tasks (25/50 vs. 17/50).
+However, the 11 tasks uniquely solved by Event-WAM have
+only one or two successes each, indicating broader observed
+task coverage rather than reliable execution.
+C.3. Additional Ablation Studies
+Capacity-matched control.
+Event-WAM expands the
+video model’s input and output projections from C to 2C
+channels to jointly model RGB and event latents. To ex-
+amine the effect of increased model capacity, we evalu-
+ate a capacity-matched Simple-WAM variant that retains
+the expanded RGB–auxiliary projections with zero-valued
+auxiliary targets, while disabling auxiliary future supervi-
+sion. As shown in Table S5, the capacity-matched vari-
+ant achieves comparable performance to Simple-WAM on
+LIBERO (98.7% vs. 98.9%) and identical overall success on
+LIBERO-Plus (84.0%). In contrast, Event-WAM achieves
+85.9% on LIBERO-Plus, with a particularly large improve-
+ment under sensor noise (88.9% vs. 81.4%). These results
+suggest that the observed gains cannot be explained solely
+by the expanded model capacity.
+Comparison of visual-change targets.
+We further com-
+pare event-derived supervision with RGB differences and
+
+
+Table S4. RoboTwin 2.0 clean-to-randomized performance. Success rates (%) across 50 tasks, with 100 trials per task per condition.
+Clean
+Randomized
+Task
+Simple-WAM
+Event-WAM
+Simple-WAM
+Event-WAM
+adjust bottle
+98
+100
+0
+2
+beat block hammer
+92
+90
+0
+2
+blocks ranking rgb
+96
+98
+1
+1
+blocks ranking size
+43
+48
+0
+0
+click alarmclock
+98
+100
+59
+20
+click bell
+98
+100
+10
+7
+dump bin bigbin
+93
+94
+1
+0
+grab roller
+100
+100
+3
+2
+handover block
+82
+83
+0
+0
+handover mic
+98
+98
+0
+0
+hanging mug
+35
+39
+0
+0
+lift pot
+93
+98
+0
+0
+move can pot
+90
+85
+0
+2
+move pillbottle pad
+91
+89
+0
+0
+move playingcard away
+95
+96
+0
+1
+move stapler pad
+18
+17
+0
+0
+open laptop
+91
+89
+1
+0
+open microwave
+38
+31
+0
+1
+pick diverse bottles
+60
+67
+1
+0
+pick dual bottles
+77
+73
+8
+5
+place a2b left
+79
+77
+1
+1
+place a2b right
+77
+77
+0
+0
+place bread basket
+92
+91
+2
+4
+place bread skillet
+88
+86
+0
+0
+place burger fries
+97
+97
+2
+2
+place can basket
+69
+76
+0
+0
+place cans plasticbox
+96
+95
+0
+1
+place container plate
+96
+97
+1
+2
+place dual shoes
+63
+66
+0
+0
+place empty cup
+99
+98
+0
+0
+place fan
+52
+58
+0
+0
+place mouse pad
+63
+56
+0
+0
+place object basket
+80
+83
+0
+0
+place object scale
+85
+84
+0
+0
+place object stand
+98
+97
+0
+1
+place phone stand
+93
+94
+0
+0
+place shoe
+71
+73
+0
+1
+press stapler
+79
+86
+3
+3
+put bottles dustbin
+70
+69
+0
+2
+put object cabinet
+52
+53
+0
+0
+rotate qrcode
+81
+71
+0
+0
+scan object
+76
+75
+0
+0
+shake bottle horizontally
+100
+100
+18
+12
+shake bottle
+100
+100
+21
+14
+stack blocks three
+90
+92
+0
+0
+stack blocks two
+98
+98
+0
+1
+stack bowls three
+66
+82
+0
+2
+stack bowls two
+94
+95
+1
+3
+stamp seal
+66
+60
+0
+0
+turn switch
+56
+49
+3
+5
+Overall (%)
+80.24
+80.60
+2.72
+1.94
+
+
+Table S5. Capacity-matched comparison. Success rates (%)
+on LIBERO and corrected LIBERO-Plus. †: capacity-matched
+Simple-WAM with expanded projections and no auxiliary future
+supervision. Cam.: camera; Rob.: robot initial states; Lang.: lan-
+guage; Light: lighting; Bg.: background; Noise: sensor noise;
+Lay.: object layouts; Avg.: trial-weighted mean.
+LIBERO
+LIBERO-Plus
+Method
+Avg.
+Cam. Rob. Lang. Light Bg. Noise Lay. Avg.
+Simple-WAM
+98.9
+64.1 86.5 96.2
+98.4 80.7 82.5 83.4 84.0
+Simple-WAM†
+98.7
+67.1 86.3 95.4
+98.0 79.5 81.4 83.3 84.0
+Event-WAM
+98.8
+70.9 86.5 94.5
+95.4 81.2 88.9 85.6 85.9
+Table S6. Comparison of visual-change targets. Success rates
+(%) on LIBERO and corrected LIBERO-Plus.
+Cam.: camera;
+Rob.: robot initial states; Lang.: language; Light: lighting; Bg.:
+background; Noise: sensor noise; Lay.: object layouts; Avg.: trial-
+weighted mean.
+LIBERO
+LIBERO-Plus
+Method
+Avg.
+Cam. Rob. Lang. Light Bg. Noise Lay. Avg.
+RGB-Diff
+98.4
+70.9 86.3 94.0
+95.9 78.5 87.0 84.9 85.2
+Optical Flow
+98.5
+74.5 81.9 94.2
+95.4 76.0 90.3 85.7 85.4
+Event-WAM
+98.8
+70.9 86.5 94.5
+95.4 81.2 88.9 85.6 85.9
+Table S7. Event supervision across WAM architectures. Suc-
+cess rates (%) on LIBERO and corrected LIBERO-Plus. Cam.:
+camera; Rob.: robot initial states; Lang.: language; Light: light-
+ing; Bg.: background; Noise: sensor noise; Lay.: object layouts;
+Avg.: trial-weighted mean.
+LIBERO
+LIBERO-Plus
+Method
+Avg.
+Cam. Rob. Lang. Light Bg. Noise Lay. Avg.
+Fast-WAM
+97.1
+51.5 73.2 71.6
+93.3 72.2 82.8 78.6 74.0
++ Event
+97.7
+56.1 77.9 80.2
+92.1 73.0 81.6 79.3 76.7
+Faster-WAM
+98.9
+61.5 79.6 91.0
+94.7 65.6 76.8 82.8 78.7
++ Event
+98.9
+58.7 81.5 94.7
+96.2 71.8 81.8 84.2 81.0
+Simple-WAM
+98.9
+64.1 86.5 96.2
+98.4 80.7 82.5 83.4 84.0
++ Event
+98.8
+70.9 86.5 94.5
+95.4 81.2 88.9 85.6 85.9
+optical flow under the same WAM framework. Following
+DreamWAM [44], we generate optical-flow targets using
+a pretrained RAFT [28] model and encode them with the
+frozen RGB video VAE. As shown in Table S6, Event-
+WAM achieves the highest overall success on LIBERO-
+Plus (85.9%), compared with RGB-Diff (85.2%) and Op-
+tical Flow (85.4%).
+While Optical Flow performs bet-
+ter under camera and sensor-noise perturbations, Event-
+WAM shows stronger robustness under robot initial-state
+and background changes, indicating distinct robustness pat-
+terns across visual-change targets.
+Generalization across WAM architectures.
+We further
+examine the applicability of event-derived future supervi-
+sion across Fast-WAM [45], Faster-WAM [50], and Simple-
+WAM. For all three architectures, we use the same event
+representation and joint RGB–event supervision objective.
+We preserve each backbone’s original architecture and con-
+ditioning scheme, expanding only the video input and out-
+put projections to accommodate event latents. As shown
+in Table S7, incorporating event supervision improves cor-
+rected LIBERO-Plus success from 74.0% to 76.7% on
+Fast-WAM, 78.7% to 81.0% on Faster-WAM, and 84.0%
+to 85.9% on Simple-WAM. Notably, Fast-WAM also im-
+proves on standard LIBERO (97.1% to 97.7%), while the
+other architectures maintain comparable performance. Al-
+though improvements vary across perturbation types, the
+consistent overall gains suggest that event-derived future su-
+pervision can benefit different WAM architectures.
+D. Alternative Event-WAM Formulation
+D.1. Residual-Aware Formulation
+Motivated by the change-oriented nature of events, we ex-
+plore residual-aware event supervision as an alternative
+to joint RGB–event modeling.
+This variant supervises
+predicted RGB latent transitions using event-derived tar-
+gets while preserving the RGB-only generative pathway
+(Fig. S2). From the predicted RGB velocity, we estimate
+the clean future latents ˆzR
+F = zR
+σ −σvR
+θ and subtract a static
+reference zR
+st, obtained by encoding the observation frame
+repeated across the window with the same VAE.
+Unlike joint modeling, which encodes event sequences
+into VAE latents, this formulation directly supervises coarse
+polarity-separated event counts at the RGB latent spatial
+resolution. The counts are organized into a configurable
+number of temporal bins per future latent group, allowing
+temporal granularity to vary without modifying the RGB
+generative pathway (Table S9). A lightweight head gϕ (per-
+token LayerNorm and a two-layer MLP over 2 × 2 latent
+patches; 58k parameters with four bins and 66k with eight)
+maps the predicted transition ˆr = ˆzR
+F −zR
+st to the event log-
+count targets. Event-loss gradients propagate through the
+predicted RGB transition into the video model.
+The training objective is
+Lres = Lact + λRGBLRGB + λcountLcount,
+(S1)
+where Lcount is an MSE with doubled weight at event-
+active locations (where ground-truth event counts are
+nonzero) and λRGB = 3. The auxiliary head and static ref-
+erence are discarded at inference, leaving the Simple-WAM
+inference procedure unchanged.
+D.2. Experimental Results
+Tables S8 and S9 report the effects of event loss weight and
+temporal resolution on LIBERO and corrected LIBERO-
+
+
+Motion residual
+Current RGB x 9
+Auxiliary Event Head
+Ƹ𝑐
+𝑐
+ℒ𝑐𝑜𝑢𝑛𝑡
+Current RGB
+Future RGBs
+VAE
+Video DiT x 1
+𝑎𝑡
+ො𝑎
+K/V
+VAE
+𝑧0
+Act.
+DiT
+Current RGB
+Future RGBs
+VAE
+Video DiT x 1
+𝑎𝑡
+ො𝑎
+K/V
+VAE
+𝑧0
+Act.
+DiT
+VAE
+Inference
+Training-only
+MLP
+Ƹ𝑧𝐹
+𝑅
+𝑧𝑠𝑡
+𝑅
+𝑣1
+𝑅
+𝑣2
+𝑅
+𝑣1
+𝑅
+𝑣2
+𝑅
+Figure S2. Simple-WAM (left) vs. residual-aware event supervision (right). The auxiliary head gϕ predicts event log-counts ˆc from the
+motion residual ˆr = ˆzR
+F −zR
+st, and its loss Lcount is backpropagated into the video DiT. Dotted paths are training-only, so inference is
+identical for both models.
+Table S8.
+Event loss weight for residual-aware supervi-
+sion. Success rates (%) on LIBERO and corrected LIBERO-Plus.
+Residual variants use 4 temporal bins (0.2 s each) per future latent
+group. Cam.: camera; Rob.: robot initial states; Lang.: language;
+Light: lighting; Bg.: background; Noise: sensor noise; Lay.: ob-
+ject layouts; Avg.: trial-weighted mean. Bold: best per column.
+LIBERO
+LIBERO-Plus
+Model
+Avg.
+Cam. Rob. Lang. Light Bg. Noise Lay. Avg.
+RGB-only
+98.9
+64.1
+86.5
+96.2
+98.4 80.7 82.5
+83.4 84.0
+λcount = 0.01
+98.6
+61.8
+87.4
+96.0
+98.4 80.1 82.9
+84.0 83.9
+λcount = 0.03
+98.7
+63.9
+87.2
+98.1
+98.5 80.9 81.8
+84.1 84.4
+λcount = 0.1
+98.7
+65.5
+88.8
+95.1
+94.5 78.1 81.9
+84.3 83.8
+λcount = 0.3
+98.6
+65.2
+86.8
+94.9
+95.8 80.0 85.8
+83.8 84.3
+λcount = 1
+98.3
+65.2
+86.0
+94.1
+96.1 77.0 84.5
+82.6 83.3
+Plus, against an RGB-only model trained under the same
+settings. All variants maintain near-saturated LIBERO per-
+formance, with only modest changes on corrected LIBERO-
+Plus. Table S10 additionally reports RGB and event predic-
+tion quality across event loss weights.
+Event loss weight.
+With four bins, λcount
+=
+0.03
+achieves the highest corrected LIBERO-Plus success in
+Table S8 (84.4% vs. 84.0% for RGB-only), followed by
+λcount = 0.3 (84.3%) and λcount = 0.01 (83.9%), with
+all weights within 0.7 pp of RGB-only. The effects vary
+across perturbations, with sensor-noise success improving
+by 3.3 pp at λcount = 0.3, while lighting and language suc-
+cess fall below those of RGB-only at the same weight.
+Table S9.
+Temporal resolution of the residual event target.
+Success rates (%) on LIBERO and corrected LIBERO-Plus with
+λcount = 0.03; bins per 0.8 s latent group, bin lengths in paren-
+theses. Cam.: camera; Rob.: robot initial states; Lang.: language;
+Light: lighting; Bg.: background; Noise: sensor noise; Lay.: ob-
+ject layouts; Avg.: trial-weighted mean. Bold: best per column.
+LIBERO
+LIBERO-Plus
+Event target
+Avg.
+Cam. Rob. Lang. Light Bg. Noise Lay. Avg.
+RGB-only
+98.9
+64.1
+86.5
+96.2
+98.4 80.7 82.5
+83.4 84.0
+1 bin (0.8 s)
+99.0
+62.8
+87.4
+97.0
+97.7 76.7 82.9
+83.9 83.7
+2 bins (0.4 s)
+99.0
+65.2
+87.6
+96.9
+95.3 79.9 82.2
+83.9 84.1
+4 bins (0.2 s)
+98.7
+63.9
+87.2
+98.1
+98.5 80.9 81.8
+84.1 84.4
+8 bins (0.1 s)
+99.0
+66.0
+87.8
+95.1
+97.2 77.8 81.8
+84.0 83.9
+Temporal resolution.
+At λcount
+=
+0.03, corrected
+LIBERO-Plus success (Table S9) gradually increases from
+83.7% with one bin to 84.1% with two bins and 84.4% with
+four bins (0.2 s each, matching our joint representation), be-
+fore decreasing to 83.9% with eight bins. These results sug-
+gest modest benefits from finer temporal granularity up to
+four bins, without further improvement at higher resolution.
+Prediction quality trade-off.
+We further evaluate RGB
+and event prediction quality across event loss weights on
+32 recorded successful policy trajectories.
+As shown in
+Table S10, increasing λcount from 0.01 to 1.0 improves
+event activity F1 from 77.94% to 86.56% and reduces event
+log-count MAE from 0.7332 to 0.4742, while RGB PSNR
+decreases from 21.844 to 20.911 dB. At λcount = 0.03,
+RGB PSNR remains comparable to RGB-only (21.808 vs.
+
+
+Table S10. Prediction quality of residual-aware supervision.
+RGB and event prediction metrics on 32 recorded successful pol-
+icy trajectories using single-prefill prediction.
+Higher PSNR,
+SSIM, and event activity F1 and lower event log-count MAE indi-
+cate better quality.
+RGB
+Event
+Method
+PSNR ↑
+SSIM ↑
+F1 ↑
+Log MAE ↓
+RGB-only
+21.805
+0.8302
+–
+–
+λcount = 0.01
+21.844
+0.8290
+77.94
+0.7332
+λcount = 0.03
+21.808
+0.8266
+81.14
+0.6403
+λcount = 1.0
+20.911
+0.7896
+86.56
+0.4742
+21.805 dB), with an event activity F1 of 81.14%. These re-
+sults indicate a trade-off between RGB and event prediction
+quality as λcount increases.
+Overall, residual-aware supervision demonstrates the
+feasibility of incorporating event-derived targets into RGB
+future modeling without modifying the inference pathway.
+However, its policy gains remain modest and configuration-
+dependent. On corrected LIBERO-Plus, the best residual
+variant achieves 84.4%, compared with 84.0% for RGB-
+only and 85.9% for joint RGB–event modeling (Tables S8
+and S6). Additionally, the prediction-quality analysis re-
+veals a trade-off between RGB and event prediction as the
+auxiliary loss weight increases, although its implications for
+policy performance remain unclear. These results favor the
+joint formulation in our setting, while highlighting the fea-
+sibility and limitations of residual-aware supervision.
+E. Additional Analysis
+E.1. Future Prediction Quality under Perturbations
+We extend the future-prediction evaluation in Sec. 4.6 of the
+main paper to five LIBERO-Plus perturbation categories.
+We evaluate the same RGB-only, Event-only, and Joint
+models on 99 windows from 32 recorded policy trajecto-
+ries, using three shared noise realizations per window and
+the same metric aggregation. Future targets are rendered
+under the corresponding perturbations, except for sensor
+noise, which uses clean futures. We exclude robot initial-
+state and object-layout perturbations, as the altered trajec-
+tories no longer match the recorded futures.
+Table S11 reports prediction quality at NFE=1, with
+qualitative comparisons in Fig. S3.
+Across all condi-
+tions, prediction quality decreases from H1 to H8. Com-
+pared with clean evaluation, visual perturbations reduce H8
+RGB PSNR from approximately 21.3 dB to 18.7–20.0 dB,
+whereas language perturbations have little effect. Sensor
+noise causes a larger PSNR reduction at H1 (approximately
+3.9 dB) than at H8 (1.5–1.6 dB). Overall, Joint and single-
+target models exhibit comparable prediction quality across
+perturbations. At H8, Joint achieves modest improvements
+Table S11. Future prediction quality under LIBERO-Plus per-
+turbations. H1 and H8 correspond to 0.2 s and 1.6 s futures. Re-
+sults use one video flow-velocity evaluation (NFE=1).
+“Only”
+refers to RGB-only for RGB prediction and Event-only for event
+prediction.
+H1 (0.2 s)
+H8 (1.6 s)
+Target
+Metric
+Condition
+Only
+Joint
+Only
+Joint
+RGB
+PSNR ↑
+(dB)
+Clean
+27.02
+26.88
+21.26
+21.26
+Sensor noise
+23.09
+23.00
+19.80
+19.65
+Camera
+23.62
+23.69
+18.66
+18.69
+Background
+24.52
+24.49
+18.78
+19.14
+Lighting
+27.44
+27.76
+19.57
+19.96
+Language
+26.69
+26.69
+21.08
+21.14
+SSIM ↑
+Clean
+0.867
+0.864
+0.780
+0.781
+Sensor noise
+0.788
+0.786
+0.731
+0.727
+Camera
+0.816
+0.819
+0.703
+0.704
+Background
+0.782
+0.779
+0.680
+0.687
+Lighting
+0.882
+0.880
+0.768
+0.777
+Language
+0.862
+0.861
+0.778
+0.778
+Event
+Activity
+F1 ↑(%)
+Clean
+78.1
+77.9
+64.0
+63.9
+Sensor noise
+75.0
+74.7
+61.5
+61.8
+Camera
+73.9
+74.2
+52.0
+53.0
+Background
+67.3
+68.2
+52.1
+54.4
+Lighting
+77.1
+77.2
+61.6
+62.0
+Language
+77.7
+77.7
+62.6
+63.5
+in RGB PSNR and SSIM under background and lighting
+changes, along with higher event activity F1 under all five
+perturbations.
+Under sensor noise, Joint yields slightly
+lower PSNR and SSIM than RGB-only at both horizons.
+Notably, prediction quality and policy success do not
+consistently follow the same trends. Under sensor noise,
+Joint achieves higher success despite slightly lower recon-
+struction quality, whereas the opposite pattern is observed
+under lighting. These observations suggest that aggregate
+prediction fidelity alone may be insufficient to characterize
+policy robustness. However, since these metrics are eval-
+uated on different samples, they do not establish a direct
+relationship between prediction quality and policy success.
+E.2. Robustness of Future KV under Perturbations
+We further extend the future-KV analysis in Fig. 7 of the
+main paper to additional LIBERO-Plus perturbations. For
+each model, we compare future KV from perturbed and
+clean forward passes while keeping other inputs fixed. The
+clean pass uses the unperturbed view or, for language, the
+canonical instruction. For object-layout variants involving
+added distractors, we remove their visual appearance while
+preserving the underlying physical state. We exclude robot
+initial-state and physical layout changes, as these alter the
+actions required by the task. During action prediction, we
+replace only the future KV with its clean counterpart. For
+language perturbations, we separately evaluate the effect of
+
+
+Sensor noise
+(a) RGB Prediction
+(b) Event Prediction
+GT
+RGB-only
+Joint
+GT
+Event-only
+Joint
+H1
+0.2s
+H8
+1.6s
+Camera
+(a) RGB Prediction
+(b) Event Prediction
+GT
+RGB-only
+Joint
+GT
+Event-only
+Joint
+H1
+0.2s
+H8
+1.6s
+Background
+(a) RGB Prediction
+(b) Event Prediction
+GT
+RGB-only
+Joint
+GT
+Event-only
+Joint
+H1
+0.2s
+H8
+1.6s
+Lighting
+(a) RGB Prediction
+(b) Event Prediction
+GT
+RGB-only
+Joint
+GT
+Event-only
+Joint
+H1
+0.2s
+H8
+1.6s
+Language
+(a) RGB Prediction
+(b) Event Prediction
+GT
+RGB-only
+Joint
+GT
+Event-only
+Joint
+H1
+0.2s
+H8
+1.6s
+Figure S3. Future predictions under LIBERO-Plus perturbations. (a) RGB: RGB-only vs. Joint. (b) Event: Event-only vs. Joint.
+H1/H8: 0.2/1.6 s; NFE=1. Head and wrist views are juxtaposed. ON/OFF events are green/red.
+
+
+K
+V
+K
+V
+RMS
+Pert.
+Clean
+future KV
+0
+50
+100
+Rel. RMS
+Cos. error
+64.1
+99.0
+72.8
+88.7
+53.1
+79.7
+79.8
+70.9
+98.7
+K
+V
+K
+V
+RMS
+Noisy
+Clean
+future KV
+0
+50
+100
+Rel. RMS
+Cos. error
+82.5
+99.1
+69.4
+86.3
+48.9
+75.7
+77.5
+88.9
+98.6
+K
+V
+K
+V
+RMS
+Pert.
+Clean
+future KV
+0
+50
+100
+Rel. RMS
+Cos. error
+96.2
+99.3
+75.9
+90.5
+60.1
+87.4
+78.2
+94.5
+97.0
+K
+V
+K
+V
+RMS
+Pert.
+Clean
+future KV
+0
+50
+100
+150
+Rel. RMS
+Cos. error
+98.4
+99.9
+80.7
+101.9
+65.0
+102.6
+137.0
+95.4
+98.8
+K
+V
+K
+V
+RMS
+Pert.
+Clean
+future KV
+0
+50
+100
+Rel. RMS
+Cos. error
+80.7
+99.3
+75.2
+91.6
+58.9
+86.3
+88.1
+81.2
+95.4
+K
+V
+K
+V
+RMS
+Pert.
+Clean
+future KV
+0
+50
+100
+Rel. RMS
+Cos. error
+97.7
+97.8
+62.1
+77.2
+39.6
+62.4
+89.1
+97.6
+98.6
+Camera (n = 1,599)
+Sensor noise (n = 1,601)
+Language (n = 1,537)
+Lighting (n = 1,142)
+Background (n = 1,076)
+Layout (added objects) (n = 829)
+(a) Future KV deviation ↓
+(b) Action ↓
+(c) Success (%) ↑
+(a) Future KV deviation ↓
+(b) Action ↓
+(c) Success (%) ↑
+(a) Future KV deviation ↓
+(b) Action ↓
+(c) Success (%) ↑
+(a) Future KV deviation ↓
+(b) Action ↓
+(c) Success (%) ↑
+(a) Future KV deviation ↓
+(b) Action ↓
+(c) Success (%) ↑
+(a) Future KV deviation ↓
+(b) Action ↓
+(c) Success (%) ↑
+Simple-WAM
+Event-WAM
+Figure S4. Robustness of future KV under LIBERO-Plus perturbations. (a) Relative RMS, ∥˜
+X −X∥F /∥X∥F , and cosine error,
+1 −cos( ˜
+X, X), of future keys (K) and values (V), where X and ˜
+X denote each model’s clean and perturbed features. (b) RMS of
+perturbation-induced action changes through future KV over the first 10 executed actions. (a,b) are normalized to Simple-WAM = 100
+within each perturbation group. (c) Success rates (%) without (Noisy or Pert.) and with clean future KV. Lighting uses an extended vertical
+scale. n: number of variants. ↓/↑: lower/higher is better.
+providing the canonical instruction only to the action model.
+Under camera and sensor noise, Event-WAM achieves
+higher success than Simple-WAM (70.9% vs. 64.1%
+and 88.9% vs. 82.5%, respectively;
+Fig. S4(c)).
+In
+both conditions, Event-WAM also exhibits smaller future-
+KV deviations and perturbation-induced action changes
+(Fig. S4(a,b)).
+Replacing future KV with clean features
+raises both models’ success rates to approximately 99%,
+suggesting that future-KV corruption contributes substan-
+tially to failures under these perturbations. Under lighting,
+however, Event-WAM exhibits larger future-V deviations
+and a 37.0% greater action change, accompanied by lower
+success. Taken together, these results suggest an association
+between future-KV stability and Event-WAM’s gains under
+camera and sensor noise and its degradation under lighting.
+F. Real-World Experimental Details
+F.1. Experimental Setup
+We use an SO-101 arm [19] with five revolute joints and
+a gripper, observed by a front RGB camera and a wrist-
+mounted RGB camera. The front camera is fixed across the
+table from the robot and views the workspace from above
+at an oblique angle. Both cameras record 480 × 640 RGB
+images at 25 Hz. Each view is resized to 224 × 224, and the
+two views are concatenated horizontally into a 224 × 448
+frame, as in simulation (Sec. A). States and actions are six-
+dimensional (five arm joints and the gripper), and actions
+are absolute joint-position targets. All experiments are con-
+ducted on a tabletop in an indoor laboratory (Fig. S5).
+Table S12 summarizes the language instruction, success
+criterion, and time limit for each task. Pen to cup requires
+
+
+Table S12. Real-world tasks. Training and evaluation use the same instructions. Avg. len. is the average demonstration length.
+Task
+Instruction
+Success criterion
+Demos
+Avg. len.
+Limit
+Pen to cup
+“Pick up the pen and place it in the cup.”
+The pen rests stably in the cup after release.
+100
+13.1 s
+30 s
+Gather dolls
+“Pick up all three dolls and place them in the
+basket.”
+All three dolls are in the basket.
+100
+31.6 s
+50 s
+Open drawer
+“Open the drawer.”
+The drawer is fully open.
+100
+8.8 s
+30 s
+Stack cubes
+“Pick up the red cube and stack it on the blue
+cube.”
+The red cube rests stably on the blue cube
+after release.
+100
+11.6 s
+30 s
+Figure S5. Real-world setup. The SO-101 follower arm with the
+front and wrist RGB cameras on the tabletop workspace.
+grasping a narrow pen near its center of mass so that it stays
+balanced when placed into a cup. Gather dolls requires
+placing three differently colored dolls in a basket in any or-
+der. Open drawer requires inserting the gripper into a loop
+handle before pulling the drawer fully open. Stack cubes re-
+quires grasping a red cube nearly as wide as the maximum
+gripper opening and placing it stably on a blue cube.
+We collect 400 successful demonstrations (100 per task)
+from four operators using leader–follower teleoperation
+with LeRobot. Before each demonstration, task objects are
+placed at randomized positions and orientations within the
+reachable workspace. Event targets are synthesized offline
+from both camera streams using the settings in Table S2,
+with 0.16 s bins and γE = 3.2189.
+We train a single language-conditioned policy across all
+four tasks for 30k steps, using a global batch size of 128 on
+four RTX PRO 6000 GPUs. All other hyperparameters fol-
+low Table S1, including λRGB = λEvent = 3 and p1 = 0.5.
+The Simple-WAM baseline uses the same demonstrations,
+training schedule, and policy inputs. Each training win-
+dow contains 33 frames spanning 1.28 s, with a correspond-
+ing 32-step action chunk and eight 0.16 s event bins. At
+inference, both methods run on a single RTX 3090 GPU,
+Table S13. Real-world results. Success rate (%) with successful
+trials in parentheses. Trials are per method. Each perturbation uses
+10 trials per task. ∆: Event-WAM minus Simple-WAM, in points.
+Condition
+Trials
+Simple-WAM
+Event-WAM
+∆
+Standard
+Pen to cup
+50
+72.0 (36)
+82.0 (41)
++10.0
+Gather dolls
+50
+60.0 (30)
+72.0 (36)
++12.0
+Open drawer
+50
+48.0 (24)
+74.0 (37)
++26.0
+Stack cubes
+50
+82.0 (41)
+88.0 (44)
++6.0
+Overall
+200
+65.5 (131)
+79.0 (158)
++13.5
+Perturbed
+Camera
+40
+35.0 (14)
+42.5 (17)
++7.5
+Background
+40
+37.5 (15)
+55.0 (22)
++17.5
+Sensor noise
+40
+22.5 (9)
+42.5 (17)
++20.0
+Object layout
+40
+12.5 (5)
+40.0 (16)
++27.5
+Overall
+160
+26.9 (43)
+45.0 (72)
++18.1
+predicting 32-step action chunks with 10 action-denoising
+steps. Actions are executed at a nominal control frequency
+of 25 Hz, and a new chunk is requested every eight control
+steps (0.32 s), when 24 of the 32 predicted actions remain.
+As in simulation, the policy uses only RGB observations,
+proprioception, and the language instruction, without event
+inputs or decoded future representations.
+F.2. Evaluation
+Each method is evaluated for 50 trials per task under stan-
+dard conditions (200 trials) and 10 trials per task under each
+of four perturbations (40 trials per perturbation, 160 in to-
+tal). Initial object placements are predefined, marked on the
+table with transparent tape, and shared by both methods,
+which are evaluated alternately. A trial ends when the suc-
+cess criterion in Table S12 is met or the time limit expires.
+Evaluation is not blinded; to limit subjective judgment, two
+observers jointly assess each trial using only the binary cri-
+teria in Table S12. Neither method is fine-tuned or given
+additional data for perturbations.
+The four perturbations are applied one at a time, and
+none appears in the demonstrations.
+Camera: the front
+camera is shifted a few centimeters to the left, tilted down-
+ward, and rotated toward the left; the wrist camera is un-
+changed. Background: the gray tabletop is covered with
+a white tablecloth. Sensor noise: Gaussian noise is added
+
+
+in software to every front-camera frame, leaving the wrist
+camera and the physical scene unchanged. Object layout:
+task-irrelevant distractor objects are added while the task
+objects keep their predefined placements. Figure 2 of the
+main paper shows initial and final frames for one represen-
+tative task under each perturbation.
+As shown in Table S13, Event-WAM outperforms
+Simple-WAM on all four tasks under standard conditions
+(79.0% vs. 65.5%), with the largest gain on Open drawer
+(+26.0 pp), which requires precise handle insertion. Un-
+der perturbations, Event-WAM also leads overall (45.0% vs.
+26.9%), with the largest gain under object layout (+27.5 pp)
+and the smallest under camera shift (+7.5 pp).
+Both
+overall differences are statistically significant (two-sided
+Fisher’s exact test, p < 0.01); per-task (50 trials) and per-
+perturbation (40 trials) differences should be read as trends.
+F.3. Qualitative Results
+Figure S6 illustrates successful Event-WAM rollouts across
+all 16 real-world perturbation–task combinations. Figure S7
+(top) compares the two policies on the same task under the
+same perturbation. Under the object-layout perturbation,
+both policies reach the drawer, but only Event-WAM pulls
+it open. Under the background perturbation, only Event-
+WAM grasps the pen and places it in the cup.
+Figure S7 (bottom) shows two Event-WAM failures un-
+der the camera perturbation. In Open drawer, the gripper
+reaches the drawer but pushes the box instead of hooking
+the handle. In Stack cubes, the gripper repeatedly pushes
+the red cube instead of grasping it. Both cases illustrate
+failures in precise manipulation despite approaching the tar-
+get object, consistent with the relatively small improvement
+under the camera perturbation (Table S13).
+
+
+Pen to cup
+Camera
+Gather dolls
+Open drawer
+Stack cubes
+Background
+Pen to cup
+Sensor noise
+Gather dolls
+Open drawer
+Stack cubes
+Object layout
+Figure S6.
+Successful Event-WAM rollouts across real-world perturbations.
+One successful trial is shown for each of the 16
+perturbation–task combinations, with initial, intermediate, and final front-camera frames.
+
+
+Simple-WAM
+failure
+Event-WAM
+success
+Simple-WAM
+failure
+Event-WAM
+success
+Event-WAM
+failure
+Event-WAM
+failure
+Simple-WAM vs. Event-WAM  |  Object layout  |  Open drawer
+Simple-WAM vs. Event-WAM  |  Background  |  Pen to cup
+Event-WAM failure  |  Camera  |  Open drawer
+Event-WAM failure  |  Camera  |  Stack cubes
+Figure S7. Real-world policy comparisons and failure cases. Top: Simple-WAM vs. Event-WAM on the same task and perturbation.
+Bottom: Event-WAM failures under the camera perturbation. Front-camera frames are sampled across each episode.

@@ -1,0 +1,2169 @@
+Relation Before Action: Explicit Relation Modeling for Latent Action
+Pretraining
+Boning Zhang1,2
+Junyu Gao1,2
+Changsheng Xu1,2,3*
+1State Key Laboratory of Multimodal Artificial Intelligence Systems (MAIS),
+Institute of Automation, Chinese Academy of Sciences (CASIA)
+2School of Artificial Intelligence, University of Chinese Academy of Sciences (UCAS)
+3Peng Cheng Laboratory, Shenzhen, China
+zhangboning2025@ia.ac.cn
+junyu.gao@nlpr.ia.ac.cn
+csxu@nlpr.ia.ac.cn
+*Corresponding author.
+$$Z_t$$
+$$Z_{t+\tau}$$
+(a) Prior: State → Action
+latent action $$U$$
+\(\hat{Z}_{t+\tau}\)
+Predicted State
+Implicit transition structure
+(b) RELACT: Relation → Action
+(c) Downstream Adaptation & Performance
+$$Z_t$$
+$$Z_{t+\tau}$$
+Explicit Relation Modeling
+1.Manipulation
+RELACT
+Wild-LAWM
+RELACT
+UniVLA
+X-VLA
+RELACT
+DROID:\(\boldsymbol{\Delta}\mathbf{xyz}\)
+0.10
+0.08
+CALVIN:5-task
+0.1
+0.05
+0
+60
+30
+58.1
+55.7
+0
+90
+45
+0
+66
+82
+2.Navigation
+35
+25
+0
+48
+NWM
+UniVLA
+UniVLA
+RELACT
+...
+Real-world:OSR
+Real-world:SR
+Direct inverse model
+...
+...
+Structured relation $$R$$
+$$R_t$$
+$$R_{t+\tau}$$
+$$q_{\phi}(U\mid z_t,R)$$
+Action posterior
+$$U$$
+...
+latent action
+\(\hat{Z}_{t+\tau}\)
+...
+Predicted State
+50
+...
+RECON:ATE
+0.90
+1.13
+1.50
+0.75
+0
+R2R-CE:OSR
+60
+30
+49.9
+0
+45.1
+RELACT
+RELACT
+Figure 1. Relation before action. Conventional latent-action methods infer actions directly from paired observations, leaving the under-
+lying transition relation implicit. In contrast, RELACT explicitly constructs a structured relation representation R before abstracting it into
+a compact, state-conditioned latent action U. Extensive experiments across navigation and manipulation demonstrate consistent improve-
+ments in predictive planning and policy adaptation, highlighting the generality and transferability of relation-first action representations.
+Abstract
+Learning latent actions from unlabeled video sequences of-
+fers a promising way to acquire reusable action represen-
+tations without relying on embodiment-specific control an-
+notations. However, existing latent-action pretraining ap-
+proaches commonly couple the modeling of visual transi-
+tions with action inference, directly mapping paired obser-
+vations or derived transition cues into latent action codes.
+This formulation leaves two distinct tasks entangled: char-
+acterizing the relational structure of an observed transition
+and abstracting it into a compact action representation. We
+propose RELACT, a relation-first framework that explicitly
+separates transition relation modeling from predictive ac-
+tion abstraction. RELACT first constructs a structured re-
+lation representation R that captures how visual elements
+and their interactions evolve across observations. It then
+infers a compact, state-conditioned stochastic latent ac-
+tion U, whose predictive effects are learned through action-
+conditioned latent dynamics. The resulting action represen-
+1
+arXiv:2611.32226v1  [cs.CV]  24 Nov 2026
+
+
+tation can be grounded in native control spaces for model-
+based planning or used to supervise downstream embodied
+policies. Extensive experiments across in-domain and out-
+of-domain image-goal navigation, goal-conditioned manip-
+ulation, and downstream policy adaptation demonstrate
+improved predictive action representations and consistent
+gains in planning and control, supporting the effectiveness
+and generality of relation-first latent action pretraining.
+1. Introduction
+World action models (WAMs) learn predictive dynamics for
+embodied agents, but their reliance on native action spaces
+often limits transfer across embodiments and control inter-
+faces. To overcome this limitation, recent works explore la-
+tent action pretraining, which learns action representations
+from largely unlabeled visual experience and subsequently
+grounds them in native control spaces with limited action
+supervision [7, 8, 10, 12, 13, 41]. A common formulation
+directly infers latent actions from paired visual observations
+or their feature differences, and uses the inferred actions to
+predict future states.
+However, these formulations leave an important distinc-
+tion implicit: what changes in a scene is not necessarily
+what a latent action needs to encode. Paired visual rep-
+resentations can implicitly encode temporal relationships,
+but existing approaches typically compress such informa-
+tion directly into latent action codes without explicitly orga-
+nizing the relational structure of the transition. This couples
+two conceptually distinct tasks: identifying how scene ele-
+ments and their interactions change, and determining which
+aspects of those changes are relevant to action-conditioned
+dynamics. As a result, the action encoder must simultane-
+ously discover transition structure and abstract its predic-
+tive effects. Under limited representation capacity, this en-
+tanglement may encourage latent actions to retain inciden-
+tal future-state information rather than selectively capturing
+transition-relevant effects. Although bottlenecks, regular-
+ization, and auxiliary objectives can mitigate this issue, they
+do not explicitly separate transition representation from ac-
+tion abstraction.
+This distinction motivates us to rethink how transition
+information should be represented before action inference.
+Prior research on relational inductive biases suggests that
+explicitly modeling interactions among scene elements can
+facilitate structured dynamics learning [5, 21]. This per-
+spective suggests that the organization of transition evi-
+dence itself can serve as a useful inductive bias for latent-
+action learning.
+Complementarily, the information bot-
+tleneck perspective motivates learning compact represen-
+tations that preserve predictive information [1]. Inspired
+by these complementary perspectives, we propose a simple
+principle: model the relation before the action.
+We introduce RELACT, a relation-first latent-action pre-
+training framework that explicitly separates these two roles.
+We define a transition relation as the change in directed
+pairwise interactions among softly corresponding latent
+scene elements across observations. Specifically, a frozen
+paired-view visual encoder provides jointly contextualized
+features, from which shared scene queries extract compa-
+rable latent elements at the two time steps.
+Changes in
+their directed interactions are aggregated into a structured
+relation representation R, without requiring explicit ob-
+ject identities or ground-truth tracking. A state-conditioned
+stochastic posterior then infers a compact latent action U
+from (Zt, R), where the current state provides context for
+interpreting the observed relational change. The resulting
+action conditions a latent dynamics model to predict future
+visual representations.
+This relation-first factorization offers two complemen-
+tary advantages. First, explicitly representing changes in
+inter-element interactions introduces structural bias into ac-
+tion inference, rather than leaving the discovery of transi-
+tion structure entirely to a direct inverse model. Second,
+separating relation modeling from action abstraction allows
+the two representations to serve different purposes: R orga-
+nizes evidence of the observed transition, whereas U com-
+presses that evidence into a state-conditioned representation
+of its predictive effects. Importantly, the forward dynam-
+ics model receives only the visual history and U, not the
+explicit relation or future observation. Combined with pre-
+dictive supervision, action-specific objectives, and capacity
+regularization, this design encourages the learned action to
+retain transition-relevant information without requiring it to
+reconstruct every detail of the observed relation.
+After pretraining, the learned action representation can
+be reused through lightweight, embodiment-specific in-
+terfaces while keeping the pretrained representation and
+dynamics fixed.
+For model-based planning, a state-
+conditioned grounding interface maps native controls into
+the latent action space, enabling candidate actions to be
+evaluated through predictive rollouts.
+For downstream
+policy adaptation, a frozen RELACT teacher provides la-
+tent transition targets that supervise a lightweight residual
+adapter, without requiring future observations at inference
+time. These two forms of reuse allow the same relation-first
+learning principle to support both predictive planning and
+policy refinement.
+We evaluate RELACT across navigation and manipu-
+lation, covering in-domain planning, out-of-domain trans-
+fer, downstream policy adaptation, and real-world robotic
+deployment.
+Across these settings, RELACT produces
+predictive and transition-specific latent action representa-
+tions that improve planning and control.
+In particular,
+controlled comparisons with alternative transition represen-
+tations demonstrate the contribution of explicit relational
+2
+
+
+modeling beyond access to pretrained paired-view features.
+Our contributions are threefold:
+• We identify the coupling between transition description
+and action abstraction in latent-action pretraining, and in-
+troduce a relation-first formulation that explicitly sepa-
+rates these two roles.
+• We propose RELACT, which models correspondence-
+aware changes in directed interactions among latent scene
+elements before abstracting them into compact, state-
+conditioned stochastic actions for predictive dynamics.
+• We demonstrate the effectiveness of RELACT across
+navigation and manipulation, including planning, do-
+main transfer, and downstream policy adaptation. Con-
+trolled ablations establish the practical benefit of explicit
+relation modeling over alternative transition representa-
+tions.
+2. Related Work
+Latent-action learning and world models. Latent-action
+learning infers action-like representations from visual ex-
+perience for future prediction, policy pretraining, and con-
+trol [7, 12].
+LAPA [41] learns discrete latent actions
+from videos, while UniVLA [8] and villa-X [10] extend
+latent-action pretraining toward task-aware manipulation.
+LAWM [37], Wild-LAWM [13], SCAR [24], and LAC-
+WM [17] explore predictive latent-action dynamics, while
+Motus [6] and CycleMimic [9] investigate motion-based
+representations and action consistency, respectively. These
+approaches can capture transition information, but gener-
+ally do not explicitly organize changes in inter-element re-
+lations before action inference. Closely related, FLAM [40]
+factorizes scene dynamics into action-bearing factors with
+separate latent actions, whereas RELACT models changes
+in directed inter-element relations before abstracting them
+into a compact, state-conditioned latent action.
+Relational dynamics and action grounding. Relational
+inductive biases provide a foundation for modeling inter-
+actions among scene elements [5], while structured world
+models exploit such interactions for learning predictive dy-
+namics [21].
+These works motivate structured transition
+representations, but do not directly address their role as
+an intermediate stage in latent-action inference.
+Mean-
+while, latent-action methods such as LAPA [41], Wild-
+LAWM [13], and LAC-WM [17] connect learned action
+spaces to native controls for downstream use. RELACT
+connects these directions by explicitly modeling changes
+in directed pairwise interactions before learning a com-
+pact predictive action representation. After domain-specific
+pretraining, the learned representation is reused through
+lightweight interfaces for native-action planning or down-
+stream policy adaptation.
+3. Method
+3.1. Overview
+Let It and It+τ denote two visual observations separated
+by a temporal horizon τ. Our goal is to learn a compact
+latent action Ut:t+τ that explains the observed transition and
+supports predictive dynamics and downstream control.
+An observed transition and the action underlying it are
+distinct. The former describes how observations change,
+whereas the latter characterizes the dynamical effect of that
+change under the current state. Existing latent-action meth-
+ods often infer actions directly from paired observations,
+leaving the representation of the transition implicit within a
+single inverse model. We instead introduce an explicit in-
+termediate relation and formulate latent-action learning as a
+relation-first predictive abstraction:
+Zt = E(It),
+Zt+τ = E(It+τ),
+Vt,t+τ = ΨΩ(It, It+τ),
+Rt,t+τ = Rη(Vt,t+τ),
+Ut:t+τ ∼qϕ(U | Zt, Rt,t+τ),
+bZt+τ = Fθ(Ht, Ut:t+τ).
+(1)
+Here, E encodes visual states, ΨΩis a frozen paired-
+view encoder, and Rη organizes its jointly contextualized
+evidence into a structured transition relation R. A state-
+conditioned posterior qϕ then abstracts the relation into a la-
+tent action U, whose consequence is predicted by Fθ given
+the visual history Ht. The overall framework is illustrated
+in Fig. 2.
+The two representations serve different purposes. The
+relation represents evidence of the observed transition,
+whereas the latent action provides a compact representation
+of its predictive effect. This separation allows transition
+information to be represented before determining which
+aspects are relevant to action-level dynamics.
+Sec. 3.2
+models the observed transition by extracting comparable
+scene elements from the paired observations and aggregat-
+ing changes in their directed relations. Sec. 3.3 abstracts
+that relation into the latent action U and gives the predictive
+objective used to learn it. Sec. 3.4 reuses the learned ac-
+tion space for model-based planning and downstream policy
+adaptation.
+3.2. Transition Relation Modeling
+We instantiate the relation-modeling stage of our relation-
+first formulation through a structured pipeline that com-
+bines shared scene queries, directed inter-element interac-
+tions, and aggregation of their changes across observations.
+As illustrated in Fig. 2(a), shared queries first extract com-
+parable latent scene elements from paired-view features, af-
+ter which changes in their directed pairwise relations are
+aggregated into a structured transition representation R.
+3
+
+
+ paired-view model 
+Shared Queries
+ 
+Slot 
+Readout
+Slot 
+Readout
+...
+...
+Relation
+Aggregation
+(a) Relation Modeling
+ frozen visual 
+encoder E
+...
+Action Posterior
+Latent Dynamics 
+(b)  Action Abstraction
+sample
+Prediction Ranking
+KL
+...
+...
+...
+...
+...
+...
+Training Objective
+.
+. Rollout.
+Structured Relation
+...
+...
+:
+Slot element at time 
+Edge relation matrix
+/
+Latent action token
+Relation token
+History token
+Figure 2. RELACT: Relation Before Action. (a) Transition relation modeling: A frozen paired-view encoder provides contextualized
+tokens for the observation pair. Shared queries read out comparable latent scene elements from both observations, and changes in their
+directed relations are aggregated into a structured relation representation R. (b) Predictive action abstraction: A state-conditioned posterior
+infers a compact latent action U from the current visual state Zt and the relation R. This action conditions the dynamics to predict future
+visual representations. Predictive and action-specific objectives jointly supervise the relation-to-action pathway and latent dynamics during
+pretraining.
+Shared scene queries and slot readout. Given an observa-
+tion pair (It, It+τ), a frozen paired-view encoder produces
+jointly contextualized tokens
+(X, Y ) = ΨΩ(It, It+τ),
+X, Y ∈RN×d.
+Starting from spatially anchored scene queries, we condi-
+tion the queries on the source-view features and reuse the re-
+sulting query set for both observations, establishing a shared
+basis for relational comparison:
+St = Readout( eQt, X),
+St+τ = Readout( eQt, Y ),
+(2)
+where St, St+τ ∈RKs×ds denote Ks slot-like scene ele-
+ments. The spatial anchors keep these queries from reading
+the same image region. The correspondence is soft and does
+not assume object identities or explicit tracking.
+Directed relational change and aggregation. Each or-
+dered pair of elements carries an edge that combines their
+feature difference, their image-plane offset, and an asym-
+metric bilinear interaction:
+eν
+ij = Wd(sν
+j −sν
+i ) + Wp(pν
+j −pν
+i )
++ κWb
+
+(Wq¯sν
+i ) ⊙(Wk¯sν
+j )
+
+,
+(3)
+where ¯sν
+i = LN(sν
+i ), ⊙is element-wise multiplication, and
+every map is learned. The node set also contains one node
+fixed at the image center. When the scene elements undergo
+a common image-plane displacement, offsets among the el-
+ements can stay nearly unchanged, while offsets to this fixed
+node record that shared motion. The transition is the change
+of these edges,
+∆eij = et+τ
+ij
+−et
+ij,
+Rt,t+τ = Aη({∆eij}i̸=j) ,
+(4)
+with Rt,t+τ ∈RKR×dR. The aggregator uses source-frame
+spatial offsets to weight incoming and outgoing relational
+changes, preserving their directional roles in the resulting
+relation tokens. Appendix H specifies the query condition-
+ing, widths, and aggregation weights.
+3.3. Predictive Action Abstraction
+The structured relation R characterizes how scene elements
+and their directed interactions change across observations.
+However, a latent action need not preserve every detail of
+this relational transition. We therefore abstract R into a
+compact, state-conditioned action U, encouraging it to re-
+tain the information most relevant to predictive dynamics.
+4
+
+
+This abstraction is learned jointly with the latent dynamics
+model through the objectives below.
+State-conditioned action abstraction. The same relational
+change can have different predictive implications under dif-
+ferent originating states. We therefore infer a latent action
+from both the current visual state and the structured relation.
+Cross-attention integrates relation tokens with state features
+to parameterize a diagonal-Gaussian posterior:
+qϕ(U | Zt, R) = N
+ µϕ, diag σ2
+ϕ
+
+,
+(5)
+where the mean and variance depend on the current state
+and relation. The sampled action then conditions a history-
+aware latent dynamics model through a residual prediction:
+bZt+τ = Fθ(Ht, U) = Zt + ∆θ(Ht, U).
+(6)
+Here, Ht contains up to h preceding visual states. Crucially,
+the dynamics model receives neither the explicit relation nor
+the future target; transition evidence can affect its prediction
+only through the compact action variable. This implements
+predictive action abstraction without requiring the action to
+reconstruct every detail of the relation (Appendix A).
+Predictive and action-specific objectives. We train the re-
+lation encoder, action posterior, and latent dynamics jointly
+with complementary predictive and action-specific objec-
+tives.
+First, future-feature prediction combines token-
+averaged cosine distance and feature MSE against a stop-
+gradient target, encouraging the action channel to retain in-
+formation needed to explain the observed transition. Sec-
+ond, because accurate prediction alone may permit the dy-
+namics to ignore its action input, we compare matched and
+mismatched latent actions under the same visual history.
+Writing di(U) for the cosine prediction error on transition i
+when conditioned on action U, the action-ranking loss is
+Lrank = Ei,j̸=i
+
+m + di(Ui) −di(Uj)
+
++.
+(7)
+This encourages an action inferred from a transition to ex-
+plain that transition better than an action drawn from an-
+other example. Finally, a KL penalty to a unit Gaussian
+constrains the posterior’s information capacity, while short
+detached rollouts promote multi-step consistency.
+Together, these terms form the pretraining objective
+Lpre = Lpred + γLrank + βLKL + λrollLroll.
+(8)
+The prediction and capacity terms promote a compact pre-
+dictive abstraction; action ranking and rollout further en-
+courage transition-specific action usage and temporal con-
+sistency.
+3.4. Reusing the Learned Action Space
+After pretraining, the learned action representation can be
+reused through lightweight, embodiment-specific interfaces
+$$I_t$$
+$$I_{t+\tau}$$
+Training-only 
+...
+RELACT
+Teacher
+\(q_{\phi}\left(U\mid Z_t,R_{t,t+\tau}\right)\)
+（a）Native-Action Grounding
+\(U_t^{*} = \mu_{\phi}(Z_t, R_{t,t+\tau})\)
+（b）Transition-aware Policy Adaptation
+Target distribution
+Target latent action
+Native action aₜ
+State Zₜ
+Action 
+interface
+\(p_e\)
+\[ p_e(U\mid Z_t,a_t) \]
+\(\mathcal{L}_{\mathrm{ground}} = D_{\mathrm{KL}}(q_{\phi} \Vert p_e)\)
+$$I_t$$
+Policy
+Pretrained
+Base logits
+\(\ell_t\)
+Adapter
+（trainable)
+\(\hat{U}_t\)
+Latent
+Alignment
+\(\mathcal{L}_{\mathrm{adapt}} \)
+Head
+\(\ell'_t\)
++
+residual connection
+\(\alpha \tanh(\cdot)\)
+Figure 3.
+Reusing the learned action space.
+After pretrain-
+ing, the learned latent action space is reused in two complemen-
+tary ways. (a) Native controls are grounded into the latent action
+space for predictive planning with frozen latent dynamics. (b) A
+frozen RELACT teacher supervises a lightweight adapter that re-
+fines an existing policy through latent transition targets. Training-
+only teacher paths are removed at inference.
+while keeping the pretrained relation-to-action model fixed.
+We consider two complementary forms of reuse, illustrated
+in Fig. 3.
+Native-action grounding for planning. Given labeled
+transitions (It, ae
+t, It+τ) from embodiment e, the frozen
+relation-to-action posterior serves as a teacher for a state-
+conditioned Gaussian interface pe(U | Zt, ae
+t). We align
+native controls with their observed latent effects by mini-
+mizing
+Lground = DKL(qϕ(U | Zt, Rt,t+τ) ∥pe(U | Zt, ae
+t)) .
+(9)
+This interface maps an embodiment’s control into the
+learned action space without modifying the pretrained pos-
+terior or dynamics.
+At planning time, candidate native-
+action sequences are mapped into latent actions and eval-
+uated through rollouts of the frozen Fθ. Their predicted
+goal costs determine which native controls to execute. The
+grounding interface uses Zt, whereas the dynamics model
+may additionally use temporal context Ht. Further planning
+details are provided in Appendix B.1.
+Transition-aware policy adaptation. The action space can
+also provide supervision to an existing embodied policy
+without online world-model rollout. Given a frozen pol-
+icy representation ht, a lightweight adapter predicts bUt =
+Aψ(ht) and refines the original action logits through a
+bounded residual:
+ℓ′
+t = ℓt + αres tanh(Gψ(bUt)).
+(10)
+5
+
+
+During training, expert observation pairs provide teacher
+targets U ⋆
+t
+= µϕ(Zt, Rt,t+τ), while the adapter predicts
+them from the policy features available at inference. Train-
+ing combines the original task objective, latent-action align-
+ment, and conservative residual regularization; the residual
+output layer is zero-initialized to preserve the base policy
+initially. At inference, the adapter requires neither future
+observations nor the frozen teacher. Further details are pro-
+vided in Appendix B.2.
+Both interfaces reuse U as a predictive connection
+between observed transitions and embodied control, ei-
+ther through model-based evaluation of native controls or
+through lightweight policy refinement.
+4. Experiments
+4.1. Experimental Setup
+Tasks and datasets. We evaluate RELACT along two
+forms of action-space reuse introduced in Sec. 3.4.
+For
+model-based planning, we consider image-goal navigation
+and goal-conditioned manipulation.
+Navigation pretrain-
+ing uses RECON [31], HuRoN [15], TartanDrive [38], and
+SCAND [18]; Go Stanford [14] is excluded from world-
+model training and used only with a scalar waypoint-scale
+calibration fit on its training split.
+For out-of-domain
+transfer, the world model is pretrained on HM3D [28],
+VLNVerse [23], and HSSD [19], and transferred to RE-
+CON without updating the pretrained world-model weights.
+For goal-conditioned manipulation planning, we follow the
+DROID [20] protocol of Wild-LAWM [13].
+For policy-based reuse, we instantiate the transition-
+aware adapter of Sec. 3.4 on a pretrained UniVLA [8] policy
+and evaluate it on R2R-CE [2, 22, 30] and CALVIN [25].
+Finally, we evaluate the resulting navigation and manipula-
+tion systems on physical robots. Dataset splits, action in-
+terfaces, metric definitions, and the planning protocol are in
+Appendix C.
+Baselines and metrics. Image-goal navigation is compared
+with GNM [32], NoMaD [33], NWM [4], and CoME [34],
+and is scored by ATE and RPE. Out-of-domain RECON
+transfer uses the same two errors against Wild-LAWM [13].
+DROID planning is compared with V-JEPA 2-AC [3], V-
+JEPA 2 + WM [36], and the Sparse, Discrete, and Noisy
+variants of Wild-LAWM [13], and is scored by ∆xyz.
+Policy adaptation compares the frozen UniVLA policy, a
+capacity-matched residual adapter, and the same adapter
+with RELACT supervision. R2R-CE reports oracle success.
+CALVIN reports 5-task chain success and average com-
+pleted length. Real-robot trials report task success. Defi-
+nitions of these metrics are in Appendix C.
+Implementation. E is a frozen V-JEPA 2.1 ViT-B/16 [3,
+11, 26] on 384 × 384 frames, and Ωis frozen VGGT-
+Ω[39] on 512 × 512 inputs. R follows Sec. 3.2: shared
+queries read out comparable scene elements, and changes
+in their directed relations are aggregated into the transition
+relation. U is a 128-dimensional Gaussian, and Fθ condi-
+tions on h = 4 history frames with detached closed-loop
+rollouts of Lroll = 4. Training uses AdamW with learn-
+ing rate 3 × 10−4, weight decay 0.01, and global batch
+8. In-domain navigation runs for 40,000 updates on RE-
+CON, HuRoN, TartanDrive, and SCAND, with each source
+capped at 25,000 clips, and one checkpoint is shared across
+the five navigation domains.
+The indoor transfer model
+runs for 32,000 updates on HM3D, VLNVerse, and HSSD.
+DROID is trained separately at 4 fps on Cartesian transla-
+tions and is not initialized from either navigation check-
+point.
+Loss weights, the comparison against the Wild-
+LAWM budget, and step-time measurements are in Ap-
+pendix D.
+4.2. Model-Based Planning and Transfer
+In-domain image-goal navigation. We first evaluate
+whether the learned latent action space supports predictive
+planning across navigation domains. Table 1 reports one
+shared navigation checkpoint on RECON, HuRoN, Tartan-
+Drive, SCAND, and Go Stanford. RELACT obtains the
+lowest ATE on all five reported domains for which protocol-
+matched comparisons are available or can be recomputed.
+On RECON, it improves ATE from 0.96 for CoME to 0.90
+while remaining competitive in RPE. The same checkpoint
+also achieves 1.95/0.61 on HuRoN, 1.34/0.39 on Tartan-
+Drive, 0.90/0.24 on SCAND, and 2.00/0.52 on Go Stan-
+ford, indicating that the learned action representation sup-
+ports planning across substantially different visual environ-
+ments.
+Out-of-domain transfer. We next test whether relation-first
+pretraining transfers when the world model never observes
+the target navigation datasets during pretraining.
+Here,
+RELACT is pretrained only on HM3D, VLNVerse, and
+HSSD; the resulting world model is frozen and only a
+lightweight RECON interface is fit on the target training
+split. As shown in Table 2, RELACT achieves 1.05 ATE
+and 0.34 RPE, compared with 1.40/0.40 for the strongest
+reported Wild-LAWM variant. Appendix D gives the pre-
+training budgets: RELACT uses fewer clip-updates than
+Wild-LAWM and still reaches this lower error.
+Goal-conditioned manipulation planning. The same
+relation-first recipe transfers directly to goal-conditioned
+manipulation. On DROID, under the Wild-LAWM plan-
+ning protocol (Appendix C), RELACT rolls out in latent
+space toward the visual goal and never decodes predicted
+states to RGB. The resulting error is ∆xyz = 0.08 m, below
+V-JEPA 2-AC and every reported Wild-LAWM variant. To-
+gether with the navigation results, this shows that relation-
+to-action modeling remains effective beyond wheeled loco-
+motion.
+6
+
+
+Table 1. Image-goal navigation across five domains. Lower ATE and RPE indicate better performance. RELACT uses one shared
+navigation checkpoint across all five domains. RECON, TartanDrive, and SCAND use the official evaluation splits. HuRoN is evaluated on
+our split because the high-resolution trajectories used by prior work are not publicly available. Go Stanford is excluded from world-model
+training; only a scalar waypoint-scale calibration is fit on its training split.
+RECON
+HuRoN
+TartanDrive
+SCAND
+Go Stanford
+Method
+ATE↓
+RPE↓
+ATE↓
+RPE↓
+ATE↓
+RPE↓
+ATE↓
+RPE↓
+ATE↓
+RPE↓
+GNM [32]
+1.87
+0.73
+3.07
+1.03
+2.21
+0.72
+2.12
+0.61
+–
+–
+NoMaD [33]
+1.95
+0.53
+2.73
+0.72
+4.51
+0.95
+2.24
+0.49
+–
+–
+NWM [4]
+1.13
+0.35
+5.56
+1.19
+5.85
+1.22
+1.28
+0.33
+2.29
+0.61
+CoME [34]
+0.96
+0.28
+–
+–
+–
+–
+–
+–
+–
+–
+RELACT
+0.90
+0.31
+1.95
+0.61
+1.34
+0.39
+0.90
+0.24
+2.00
+0.52
+Table 2.
+Out-of-domain navigation and manipulation plan-
+ning. Top: RECON navigation with a world model pretrained
+on separate indoor environments and frozen during target-domain
+adaptation. Bottom: goal-conditioned manipulation planning on
+DROID under the Wild-LAWM evaluation protocol. Navigation
+and manipulation use separately pretrained models. Lower is bet-
+ter for all metrics.
+Domain
+Method
+ATE↓
+RPE↓
+∆xyz↓
+RECON
+OOD
+Wild-LAWM (Sparse) [13]
+1.43
+0.42
+–
+Wild-LAWM (Discrete) [13]
+1.48
+0.42
+–
+Wild-LAWM (Noisy) [13]
+1.40
+0.40
+–
+RELACT
+1.05
+0.34
+–
+DROID
+V-JEPA 2-AC [3]
+–
+–
+0.15
+V-JEPA 2 + WM [36]
+–
+–
+0.05
+Wild-LAWM (Sparse) [13]
+–
+–
+0.13
+Wild-LAWM (Discrete) [13]
+–
+–
+0.14
+Wild-LAWM (Noisy) [13]
+–
+–
+0.10
+RELACT
+–
+–
+0.08
+4.3. Transition-Aware Policy Adaptation
+We next evaluate the second reuse mechanism in Sec. 3.4:
+instead of performing online rollout through Fθ, the pre-
+trained latent action space supervises a lightweight adapter
+attached to an existing embodied policy. Our main compari-
+son keeps the downstream policy, adapter capacity, training
+data, and optimization fixed, and varies only whether the
+adapter receives transition supervision from RELACT. The
+adaptation setup and reported metrics are in Appendix C.
+Vision-and-language
+navigation.
+We
+instantiate
+the
+adapter on UniVLA and evaluate on R2R-CE. The base
+UniVLA policy directly predicts native navigation actions.
+The residual baseline adds the same adapter and residual
+branch used by our method but trains them only with the
+downstream action objective. RELACT additionally super-
+vises the adapter with the frozen latent action U ⋆
+t inferred
+from expert transitions. This comparison isolates whether
+the learned transition representation provides useful super-
+vision beyond the additional adapter capacity. Table 3 re-
+Table 3.
+Transition-aware policy adaptation on R2R-CE.
+Higher is better. All adapted variants use the same UniVLA back-
+bone and residual adapter. Only RELACT uses latent transition
+supervision.
+Method
+Oracle success↑
+UniVLA
+45.1
+UniVLA + residual adapter
+47.5
+UniVLA + RELACT supervision
+49.9
+Table 4. Transition-aware policy adaptation on CALVIN. 5-
+task success is the fraction of sequences that complete five tasks
+in a row. Average length is the mean number of completed tasks,
+with a maximum of 5. Higher is better for both.
+Method
+5-task↑
+Avg. len↑
+UniVLA
+55.7
+3.736
+UniVLA + residual adapter
+55.5
+3.702
+UniVLA + RELACT supervision
+58.1
+3.812
+ports oracle success. The residual adapter alone raises Uni-
+VLA from 45.1 to 47.5, and latent transition supervision
+further raises it to 49.9.
+Language-conditioned manipulation. We apply the same
+adaptation mechanism to CALVIN without changing the
+relation-to-action pretraining objective. As in R2R-CE, the
+base policy remains frozen and only the lightweight adapter
+and residual branch are optimized. The experiment tests
+whether transition-space supervision remains useful when
+the downstream task changes from navigation to articulated
+manipulation. Table 4 shows that the residual adapter alone
+does not improve the frozen policy: 5-task success moves
+from 55.7 to 55.5 and average length from 3.736 to 3.702.
+Latent transition supervision raises both to 58.1 and 3.812.
+4.4. Real-World Evaluation
+We deploy pretrained policies on physical robots without
+updating the pretrained RELACT representation. Naviga-
+tion uses UniVLA on a Unitree Go2, and manipulation uses
+X-VLA [42] on a six-axis Piper arm. Representative trials
+7
+
+
+Table 5. Real-world policy adaptation. We compare the original
+policies with their RELACT-adapted counterparts on two physical
+platforms. Navigation reports oracle goal-reaching success on a
+Unitree Go2 over 100 trials; manipulation reports task completion
+on a Piper arm over 50 trials across five tasks. Both metrics are
+reported as percentages (↑).
+Navigation↑
+Manipulation↑
+UniVLA
+X-VLA
+Base
+35%
+66%
++ RELACT
+48%
+82%
+(a) Real-World Navigation
+(b) Real-World Manipulation
+Robot platform
+Start
+Goal
+Egocentric observations (selected frames)
+Robot platform
+Initial state
+Final state
+Manipulation execution (selected frames)
+Figure 4. Real-world navigation and manipulation. (a) A Uni-
+tree Go2 performs image-goal navigation using onboard RGB ob-
+servations. The upper image visualizes a representative navigation
+trajectory, while the lower row shows the robot platform and se-
+lected egocentric observations. (b) A Piper robotic arm executes
+a tabletop pick-and-place task. The upper row shows the plat-
+form and task states before and after execution, and the lower row
+presents selected frames of the manipulation sequence.
+are shown in Fig. 4, and the results are reported in Table 5.
+Deployment conditions are in Appendix E.
+Real-robot navigation. The Unitree Go2 follows image
+goals from onboard RGB. We evaluate both policies over
+100 trials in eight scenes, five indoor and three outdoor. Ta-
+ble 5 reports oracle success rates of 35% for UniVLA and
+48% for UniVLA + RELACT. At test time the robot ex-
+ecutes the frozen UniVLA policy and the trained adapter,
+with no future observations.
+Real-robot manipulation. The Piper arm runs X-VLA [42]
+on five tasks, ten trials each. Table 5 reports task success
+rates of 66% for X-VLA and 82% for X-VLA + RELACT
+over these 50 trials. Only the policy and adapter run at de-
+ployment. The adapted policies improve by 13 points on
+navigation and 16 points on manipulation.
+4.5. Ablation and Analysis
+We evaluate the effectiveness of the proposed relation-
+modeling pipeline by comparing it with alternative transi-
+tion representations, while keeping the latent-action poste-
+rior, dynamics model, training objectives, data, and opti-
+mization protocol fixed. The most direct baseline infers U
+from the same frozen VGGT-Ωpaired-view representations,
+Table 6. Effect of explicit transition-relation modeling. We
+compare RELACT against alternative transition representations
+while keeping the latent-action posterior, dynamics model, train-
+ing objectives, data, and optimization protocol fixed. The paired-
+view baseline uses the same frozen visual prior but infers U di-
+rectly without an explicit relation stage. PG and NAS measure
+predictive gain and action specificity; ATE and RPE measure nav-
+igation planning error.
+Variant
+PG↑
+NAS ↑
+ATE↓
+RPE↓
+VGGT-Ωpair, no relation-first
+0.54
+0.32
+1.30
+0.32
+Optical flow
+0.56
+0.35
+1.32
+0.32
+Independent feature difference
+0.53
+0.30
+1.50
+0.35
+RELACT
+0.58
+0.38
+0.90
+0.31
+Table 7. Transition content versus scene content. Motion R2
+is a ridge readout of (∆x, ∆y, ∆θ). Scene accuracy classifies the
+source trajectory.
+Representation
+Motion R2 ↑
+Scene acc.↓
+Paired Ωfeatures
+−0.04
+17.7
+Independent ∆Z
+−0.50
+1.9
+RELACT R
+0.20
+1.7
+without the explicit relation-modeling stage. We addition-
+ally compare against optical flow [35] and differences be-
+tween independently encoded visual features. As shown in
+Table 6, RELACT improves PG from 0.54 to 0.58, NAS
+from 0.32 to 0.38, and RECON ATE from 1.30 to 0.90
+over the matched paired-view baseline. In contrast, inde-
+pendent feature differencing yields 0.53 PG, 0.30 NAS, and
+1.50 ATE, supporting the benefit of the proposed relation-
+modeling pipeline over direct feature differencing.
+The
+optical-flow baseline also falls short of RELACT in pre-
+dictive specificity and planning. These results indicate that
+the improvement cannot be attributed solely to access to the
+paired-view prior or visual change features.
+Further analyses in Appendix F examine the learned re-
+lation representations. Linear probes in Table 7 show im-
+proved predictability of physical transition effects (R2 =
+0.20) and reduced source-trajectory predictability (1.7% vs.
+17.7%) relative to raw paired features. Appendix G further
+analyzes the training objectives: removing action ranking
+reduces NAS from 0.38 to 0.25, while removing KL wors-
+ens planning ATE from 0.90 to 1.06 despite improving one-
+step prediction. These results provide complementary evi-
+dence for the roles of relation modeling, action specificity,
+and latent regularization.
+5. Conclusion
+Latent-action pretraining typically infers actions directly
+from paired visual states, implicitly entangling transition
+representation and action inference. We argue that action
+8
+
+
+should instead be inferred only after explicitly character-
+izing what changed between observations. Based on this
+principle, RELACT formulates latent-action pretraining as
+a relation-first problem, yielding a compact action repre-
+sentation that can support predictive dynamics and down-
+stream control. Experiments across navigation and manip-
+ulation, including both in-domain and cross-domain set-
+tings, demonstrate the effectiveness and transferability of
+the learned representation. Overall, our results suggest that
+modeling the relation before the action provides a simple
+and general foundation for latent-action pretraining.
+LLM Usage Statement
+The authors are responsible for the research idea, model
+design, and all reported results.
+Grok 4.7 assisted with
+code implementation and experiment execution; the authors
+specified the procedures and verified the outputs. GPT-6 re-
+vised author-written prose, suggested a smaller part of the
+related work, and gave textual comments on the teaser and
+method figures, which the authors designed and drew. Its
+image generation was used only for a few simple icons.
+Real-scene figures, including the real-robot examples, were
+not produced by a generative model.
+References
+[1] Alexander A. Alemi, Ian Fischer, Joshua V. Dillon, and
+Kevin P. Murphy. Deep variational information bottleneck.
+ArXiv, abs/1612.00410, 2017. 2
+[2] Peter Anderson, Qi Wu, Damien Teney, Jake Bruce, Mark
+Johnson, Niko S¨underhauf, Ian Reid, Stephen Gould, and
+Anton Van Den Hengel.
+Vision-and-language navigation:
+Interpreting visually-grounded navigation instructions in real
+environments. In 2018 IEEE/CVF conference on computer
+vision and pattern recognition, pages 3674–3683. IEEE,
+2018. 6
+[3] Mido Assran, Adrien Bardes, David Fan, Quentin Garrido,
+Russell Howes, Matthew Muckley, Ammar Rizvi, Claire
+Roberts, Koustuv Sinha, Artem Zholus, et al.
+V-JEPA 2:
+Self-supervised video models enable understanding, predic-
+tion and planning. arXiv preprint arXiv:2506.09985, 2025.
+6, 7
+[4] Amir Bar, Gaoyue Zhou, Danny Tran, Trevor Darrell, and
+Yann LeCun. Navigation world models. In 2025 IEEE/CVF
+Conference on Computer Vision and Pattern Recognition
+(CVPR), pages 15791–15801. IEEE, 2025. 6, 7, 15, 16
+[5] Peter W. Battaglia, Jessica B. Hamrick, Victor Bapst, Al-
+varo Sanchez-Gonzalez, Vin´ıcius Flores Zambaldi, Mateusz
+Malinowski, Andrea Tacchetti, David Raposo, Adam San-
+toro, Ryan Faulkner, C¸ aglar G¨ulc¸ehre, H. Francis Song, An-
+drew J. Ballard, Justin Gilmer, George Edward Dahl, Ashish
+Vaswani, Kelsey R. Allen, Charlie Nash, Victoria Langston,
+Chris Dyer, Nicolas Manfred Otto Heess, Daan Wierstra,
+Pushmeet Kohli, Matthew M. Botvinick, Oriol Vinyals, Yu-
+jia Li, and Razvan Pascanu. Relational inductive biases, deep
+learning, and graph networks. ArXiv, abs/1806.01261, 2018.
+2, 3
+[6] Hongzhe Bi, Hengkai Tan, Shenghao Xie, Zeyuan Wang,
+Shuhe Huang, Haitian Liu, Ruowen Zhao, Yao Feng, Chen-
+dong Xiang, Yinze Rong, et al. Motus: A unified latent ac-
+tion world model. In Proceedings of the IEEE/CVF Con-
+ference on Computer Vision and Pattern Recognition, pages
+35101–35113, 2026. 3
+[7] Jake Bruce, Michael D Dennis, Ashley Edwards, Jack
+Parker-Holder, Yuge Shi, Edward Hughes, Matthew Lai,
+Aditi Mavalankar, Richie Steigerwald, Chris Apps, et al. Ge-
+nie: Generative interactive environments. In Forty-first inter-
+national conference on machine learning, 2024. 2, 3
+[8] Qingwen Bu, Yanting Yang, Jisong Cai, Shenyuan Gao,
+Guanghui Ren, Maoqing Yao, Ping Luo, and Hongyang Li.
+UniVLA: Learning to act anywhere with task-centric latent
+actions. arXiv preprint arXiv:2505.06111, 2025. 2, 3, 6
+[9] Guang-Yan Chen, Qi Shao, Te Cui, Zi-Chen Zhou, Wei-Xin
+Mao, Luo-Jie Yang, Mei-Ling Wang, Yi Yang, Hua Chen,
+and Yu-Feng Yue. Learning a unified latent action space from
+videos with action-centric cycle consistency. In Computer
+Vision and Pattern Recognition, 2026. 3
+[10] Xiaoyu Chen, Hangxing Wei, Pushi Zhang, Chuheng Zhang,
+Kaixin Wang, Yanjiang Guo, Rushuai Yang, Yucen Wang,
+Xinquan Xiao, Li Zhao, et al. villa-X: Enhancing latent ac-
+tion modeling in vision-language-action models. In Inter-
+national Conference on Learning Representations, 2026. 2,
+3
+[11] Alexey Dosovitskiy, Lucas Beyer, Alexander Kolesnikov,
+Dirk Weissenborn, Xiaohua Zhai, Thomas Unterthiner,
+Mostafa Dehghani, Matthias Minderer, Georg Heigold, Syl-
+vain Gelly, Jakob Uszkoreit, and Neil Houlsby. An image is
+worth 16x16 words: Transformers for image recognition at
+scale. arXiv preprint arXiv:2010.11929, 2020. 6
+[12] Ashley Edwards, Himanshu Sahni, Yannick Schroecker, and
+Charles Isbell. Imitating latent policies from observation. In
+International conference on machine learning, pages 1755–
+1763. PMLR, 2019. 2, 3
+[13] Quentin Garrido, Tushar Nagarajan, Basile Terver, Nicolas
+Ballas, Yann LeCun, and Michael Rabbat. Learning latent
+action world models in the wild. In Forty-third International
+Conference on Machine Learning, 2026. 2, 3, 6, 7, 15, 16
+[14] Noriaki Hirose, Amir Sadeghian, Marynel V´azquez, Patrick
+Goebel, and Silvio Savarese.
+GONet: A semi-supervised
+deep learning approach for traversability estimation. In 2018
+IEEE/RSJ international conference on intelligent robots and
+systems (IROS), pages 3044–3051. IEEE, 2018. 6
+[15] Noriaki Hirose, Dhruv Shah, Ajay Sridhar, and Sergey
+Levine. SACSoN: Scalable autonomous control for social
+navigation. IEEE Robotics and Automation Letters, 9(1):49–
+56, 2024. 6
+[16] Edward J Hu, Yelong Shen, Phillip Wallis, Zeyuan Allen-
+Zhu, Yuanzhi Li, Shean Wang, Lu Wang, and Weizhu Chen.
+LoRA: Low-rank adaptation of large language models. arXiv
+preprint arXiv:2106.09685, 2021. 16
+[17] Huang Huang, Sriram Yenamandra, Arjun Majumdar, Elie
+Aljalbout, Tushar Nagarajan, Tsung-Yen Yang, Akshara
+9
+
+
+Rai, Michael Rabbat, Li Fei-Fei, Jiajun Wu, et al. Cross-
+embodiment robot foundation world models with latent ac-
+tions. arXiv preprint arXiv:2610.10846, 2026. 3
+[18] Haresh Karnan, Anirudh Nair, Xuesu Xiao, Garrett War-
+nell, S¨oren Pirk, Alexander Toshev, Justin Hart, Joydeep
+Biswas, and Peter Stone.
+Socially compliant navigation
+dataset (SCAND): A large-scale dataset of demonstrations
+for social navigation. IEEE Robotics and Automation Let-
+ters, 7(4):11807–11814, 2022. 6
+[19] Mukul Khanna, Yongsen Mao, Hanxiao Jiang, Sanjay
+Haresh, Brennan Shacklett, Dhruv Batra, Alexander Clegg,
+Eric Undersander, Angel X Chang, and Manolis Savva.
+Habitat synthetic scenes dataset (HSSD-200): An analysis
+of 3D scene scale and realism tradeoffs for ObjectGoal nav-
+igation.
+In 2024 IEEE/CVF Conference on Computer Vi-
+sion and Pattern Recognition (CVPR), pages 16384–16393.
+IEEE, 2024. 6
+[20] Alexander Khazatsky,
+Karl Pertsch,
+Suraj Nair,
+Ash-
+win Balakrishna, Sudeep Dasari, Siddharth Karamcheti,
+Soroush Nasiriany, Mohan Kumar Srirama, Lawrence Yun-
+liang Chen, Kirsty Ellis, et al.
+DROID: A large-scale
+in-the-wild robot manipulation dataset.
+arXiv preprint
+arXiv:2403.12945, 2024. 6
+[21] Thomas Kipf, Elise van der Pol, and Max Welling. Con-
+trastive learning of structured world models.
+ArXiv,
+abs/1911.12247, 2019. 2, 3
+[22] Jacob Krantz, Erik Wijmans, Arjun Majumdar, Dhruv Ba-
+tra, and Stefan Lee. Beyond the Nav-Graph: Vision-and-
+language navigation in continuous environments.
+In Eu-
+ropean Conference on Computer Vision, pages 104–120.
+Springer, 2020. 6
+[23] Sihao Lin, Zerui Li, Xunyi Zhao, Gengze Zhou, Liuyi Wang,
+Rong Wei, Rui Tang, Juncheng Li, Hanqing Wang, Jiang-
+miao Pang, et al.
+VLNVerse: A benchmark for vision-
+language navigation with versatile, embodied, realistic sim-
+ulation and evaluation.
+arXiv preprint arXiv:2512.19021,
+2025. 6
+[24] Hongjia Liu, Fan Feng, Minghao Fu, Xinyue Wang,
+Haofei Lu, and Biwei Huang.
+SCAR: Self-supervised
+continuous action representation learning.
+arXiv preprint
+arXiv:2605.16412, 2026. 3
+[25] Oier Mees, Lukas Hermann, Erick Rosete-Beas, and Wol-
+fram Burgard.
+CALVIN: A benchmark for language-
+conditioned policy learning for long-horizon robot manip-
+ulation tasks. IEEE Robotics and Automation Letters, 7(3):
+7327–7334, 2022. 6
+[26] Lorenzo Mur-Labadia, Matthew Muckley, Amir Bar, Mido
+Assran, Koustuv Sinha, Mike Rabbat, Yann LeCun, and
+Nicolas Ballas. V-JEPA 2.1: Unlocking dense features in
+video self-supervised learning. In European Conference on
+Computer Vision, pages 671–689. Springer, 2026. 6
+[27] William Peebles and Saining Xie. Scalable diffusion models
+with transformers. In 2023 IEEE/CVF International Confer-
+ence on Computer Vision (ICCV), pages 4172–4182. IEEE,
+2023. 16
+[28] Santhosh K Ramakrishnan, Aaron Gokaslan, Erik Wijmans,
+Oleksandr Maksymets, Alex Clegg, John Turner, Eric Un-
+dersander, Wojciech Galuba, Andrew Westbury, Angel X
+Chang, et al.
+Habitat-matterport 3D dataset (HM3D):
+1000 large-scale 3D environments for embodied AI. arXiv
+preprint arXiv:2109.08238, 2021. 6
+[29] Robin Rombach, Andreas Blattmann, Dominik Lorenz,
+Patrick Esser, and Bj¨orn Ommer.
+High-resolution im-
+age synthesis with latent diffusion models. arXiv preprint
+arXiv:2112.10752, 2022. 16
+[30] Manolis Savva, Abhishek Kadian, Oleksandr Maksymets,
+Yili Zhao, Erik Wijmans, Bhavana Jain, Julian Straub, Jia
+Liu, Vladlen Koltun, Jitendra Malik, et al. Habitat: A plat-
+form for embodied AI research. In 2019 IEEE/CVF Interna-
+tional Conference on Computer Vision (ICCV), pages 9338–
+9346. IEEE, 2019. 6
+[31] Dhruv Shah, Benjamin Eysenbach, Gregory Kahn, Nicholas
+Rhinehart, and Sergey Levine. Rapid exploration for open-
+world navigation with latent goal models.
+arXiv preprint
+arXiv:2104.05859, 2021. 6
+[32] Dhruv Shah, Ajay Sridhar, Arjun Bhorkar, Noriaki Hirose,
+and Sergey Levine. GNM: A general navigation model to
+drive any robot. In 2023 IEEE International Conference on
+Robotics and Automation (ICRA), pages 7226–7233. IEEE,
+2023. 6, 7
+[33] Ajay Sridhar, Dhruv Shah, Catherine Glossop, and Sergey
+Levine. NoMaD: Goal masked diffusion policies for nav-
+igation and exploration. In 2024 IEEE International Con-
+ference on Robotics and Automation (ICRA), pages 63–70.
+IEEE, 2024. 6, 7
+[34] Sebastian Stapf, Pablo Acuaviva, Aram Davtyan, and Paolo
+Favaro. Composition of memory experts for diffusion world
+models. In International Conference on Learning Represen-
+tations, 2026. 6, 7, 15
+[35] Zachary Teed and Jia Deng. RAFT: Recurrent all-pairs field
+transforms for optical flow. In European conference on com-
+puter vision, pages 402–419. Springer, 2020. 8
+[36] Basile Terver, Tsung-Yen Yang, Jean Ponce, Adrien Bardes,
+and Yann LeCun.
+What drives success in physical plan-
+ning with joint-embedding predictive world models? arXiv
+preprint arXiv:2512.24497, 2025. 6, 7
+[37] Bahey Tharwat, Yara Nasser, Ali Abouzeid, and Ian Reid.
+Latent action pretraining through world modeling.
+arXiv
+preprint arXiv:2509.18428, 2025. 3
+[38] Samuel Triest, Matthew Sivaprakasam, Sean J Wang, Wen-
+shan Wang, Aaron M Johnson, and Sebastian Scherer. Tar-
+tanDrive: A large-scale dataset for learning off-road dynam-
+ics models. In 2022 International Conference on Robotics
+and Automation (ICRA), pages 2546–2552. IEEE, 2022. 6
+[39] Jianyuan Wang, Minghao Chen, Shangzhan Zhang, Nikita
+Karaev, Johannes Sch¨onberger, Patrick Labatut, Piotr Bo-
+janowski, David Novotny, Andrea Vedaldi, and Christian
+Rupprecht.
+VGGT-Ω.
+arXiv preprint arXiv:2605.15195,
+2026. 6
+[40] Zi-Zhao Wang, Chang Shi, Jiaheng Hu, Kevin Rohling,
+Roberto Mart´ın-Mart´ın, Amy Zhang, and Peter Stone. Fac-
+tored latent action world models. ArXiv, abs/2602.16229,
+2026. 3
+[41] Seonghyeon Ye, Joel Jang, Byeongguk Jeon, Se June Joo,
+Jianwei Yang, Baolin Peng, Ajay Mandlekar, Reuben Tan,
+10
+
+
+Yu-Wei Chao, Bill Yuchen Lin, et al. Latent action pretrain-
+ing from videos. In International Conference on Learning
+Representations, 2025. 2, 3
+[42] Jinliang Zheng, Jianxiong Li, Zhihao Wang, Dongxiu Liu,
+Xirui Kang, Yuchun Feng, Yinan Zheng, Jiayin Zou, Yilun
+Chen, Jia Zeng, et al. X-VLA: Soft-prompted transformer
+as scalable cross-embodiment vision-language-action model.
+arXiv preprint arXiv:2510.10274, 2025. 7, 8, 16
+11
+
+
+A. Theoretical Foundation of Relation-First
+Predictive Abstraction
+We provide a formal connection between the relation-first
+factorization and its practical predictive learning objective.
+The analysis distinguishes information loss during relation
+construction from information loss during latent action ab-
+straction.
+A.1. A Predictive Abstraction Principle
+The latent action must retain sufficient information about
+the observed transition to predict its consequence, despite
+having a substantially more compact representation than the
+relation R. We formalize this requirement through predic-
+tive information preservation. Let H = Ht and Z+ =
+Zt+τ, with V denoting the paired-view evidence introduced
+in Sec. 3.1.
+Consider an ideal probabilistic predictor evaluated un-
+der conditional log-loss. Its minimum achievable prediction
+risk from (H, U) is H(Z+ | H, U). The richer evidence
+(H, V ) provides a reference predictor with optimal risk
+H(Z+ | H, V ). Their difference, H(Z+ | H, U)−H(Z+ |
+H, V ), therefore measures the predictive information lost
+when the paired-view evidence is replaced by the latent ac-
+tion. Minimizing this gap encourages U to retain the infor-
+mation needed to explain the future.
+Under the information flow V →R →U conditioned
+on H, this predictive gap decomposes as
+H(Z+ | H, U) −H(Z+ | H, V )
+= I(Z+; V | H, R)
+|
+{z
+}
+relation insufficiency
++ I(Z+; R | H, U)
+|
+{z
+}
+action insufficiency
+.
+(11)
+The decomposition reveals two potential sources of in-
+formation loss. The first term measures predictive evidence
+discarded when R is constructed from V ; the second mea-
+sures additional predictive information lost when R is com-
+pressed into U. Both must be small for the final action
+representation to preserve the predictive content available
+along the relation-first pathway.
+However, predictive sufficiency alone does not favor
+compact actions: an unconstrained U could retain unnec-
+essary relation-specific information. We therefore combine
+predictive preservation with an information-rate penalty,
+yielding the ideal abstraction objective
+JRELACT = I(Z+; V | H, R)
++ I(Z+; R | H, U)
++ βIBI(U; R | H).
+(12)
+The first two terms encourage predictive sufficiency
+across relation construction and action abstraction; the third
+limits how much information the latent action retains from
+the relation. Importantly, this objective characterizes the de-
+sired representation rather than specifying three separately
+optimized losses. The relation-first factorization provides
+the architectural inductive bias, while prediction and infor-
+mation regularization jointly supervise the entire pathway.
+The next subsection derives this objective from conditional
+log-loss and a posterior-to-prior KL penalty.
+A.2. Two-Stage Predictive Information Preserva-
+tion
+Let V be the paired-view visual evidence, R = Rη(V ) the
+learned transition relation, H the available visual history,
+and Z+ the future visual representation. The latent action
+is sampled according to qϕ(U | Zt, R), where Zt is deter-
+mined by H.
+The resulting information flow satisfies
+Z+ ←→(H, V ) −→R −→U,
+(13)
+with the final transitions interpreted conditionally on H.
+We assume that the required conditional information
+quantities and log-loss risks are finite.
+Proposition 1 (Relation–action predictive decomposition).
+The predictive information loss from V to U decomposes as
+I(Z+; V | H) −I(Z+; U | H)
+= I(Z+; V | H, R) + I(Z+; R | H, U).
+(14)
+Moreover, let pθ(Z+ | H, U) denote a probabilistic dy-
+namics model and p0(U) a fixed action prior. Define
+Lvar = E[−log pθ(Z+ | H, U)]
++ βIB EH,RDKL(qϕ(U | H, R)∥p0(U)).
+(15)
+Then
+Lvar = H(Z+ | H, V ) + JRELACT
++ Emodel + βIBEprior,
+(16)
+where
+Emodel = EH,UDKL
+ p(Z+ | H, U)∥pθ(Z+ | H, U)
+
+,
+(17)
+Eprior = EHDKL
+ qϕ(U | H)∥p0(U)
+
+,
+(18)
+and both terms are nonnegative.
+Proof. Since R is a function of V ,
+H(Z+ | H, R) −H(Z+ | H, V ) = I(Z+; V | H, R).
+(19)
+Because the sampling of U depends on (H, R) but not
+additionally on Z+, we have Z+ ⊥U | (H, R) and hence
+H(Z+ | H, U) −H(Z+ | H, R) = I(Z+; R | H, U).
+(20)
+12
+
+
+Adding the two identities gives
+H(Z+ | H, U) −H(Z+ | H, V )
+= I(Z+; V | H, R) + I(Z+; R | H, U).
+(21)
+Expressing the entropy difference in terms of mutual infor-
+mation proves Eq. (14).
+For the predictive loss, the conditional cross-entropy
+identity gives
+E[−log pθ(Z+ | H, U)]
+= H(Z+ | H, U) + Emodel.
+(22)
+For the latent-action KL penalty, introduce the aggre-
+gated posterior qϕ(U | H). Expanding the KL divergence
+yields
+EH,RDKL(qϕ(U | H, R)∥p0(U))
+= I(U; R | H) + Eprior.
+(23)
+Substituting these two decompositions into Lvar and us-
+ing the first part of the proposition establishes Eq. (16).
+A.3. Implications for RELACT
+Proposition 1 connects the two stages of RELACT to a uni-
+fied predictive objective.
+Relation construction. The term I(Z+; V | H, R) charac-
+terizes predictive information in the paired-view evidence
+that is not retained by R. This motivates constructing the
+relation from jointly contextualized observations rather than
+treating independently encoded state differences as the only
+available transition evidence. The paired-view construction
+is an inductive bias for retaining useful relational informa-
+tion.
+Action abstraction. The term I(Z+; R | H, U) character-
+izes additional predictive information lost when compress-
+ing the relation into U.
+The state-conditioned posterior
+and forward dynamics jointly learn this abstraction, while
+the latent-action information rate is constrained through KL
+regularization.
+Connection to optimization. For a fixed pretrained paired-
+view representation, H(Z+ | H, V ) is independent of the
+learnable relation projection, action posterior, and dynamics
+model. Equation (16) therefore gives a variational interpre-
+tation of their joint predictive optimization.
+In practice, RELACT uses feature-space cosine distance
+and MSE rather than exact conditional log-likelihood. Un-
+der a fixed-variance Gaussian predictive model, squared
+error is proportional to negative log-likelihood up to con-
+stants; the cosine term is an additional surrogate.
+The action-intervention ranking loss and detached roll-
+out loss further encourage transition-specific action usage
+and multi-step predictive consistency.
+Relation-first learning organizes transition evidence ex-
+plicitly and then abstracts it into a predictive latent ac-
+tion. The directed relational graph in Sec. 3.2 is one con-
+crete realization of this principle. Its shared scene queries,
+directed pairwise edges, asymmetric bilinear interactions,
+and fixed image-center reference node specify how that ev-
+idence is assembled into R.
+Table 6 compares the full
+pipeline with other transition representations. How much
+any single graph operator contributes is a finer architecture-
+level question, separate from this framework-level compar-
+ison.
+B. Implementation Details of Latent-Action
+Reuse
+We provide additional details on how the pretrained latent
+action space is connected to executable native controls and
+existing embodied policies. In both settings, the pretrained
+relation encoder and action posterior remain frozen.
+B.1. Native-Action Grounding and Planning
+Grounding native controls. For each embodiment e,
+we construct a dataset of labeled transitions De
+=
+{(It, ae
+t, It+τ)}, where ae
+t denotes the native control asso-
+ciated with the corresponding transition interval.
+The frozen relation-to-action posterior serves as a
+transition-conditioned teacher:
+qϕ(U | Zt, Rt,t+τ) = N(µq, diag σ2
+q).
+(24)
+We train a lightweight state-conditioned grounding
+model with a diagonal Gaussian output:
+pe(U | Zt, ae
+t) = N
+ µe(Zt, ae
+t), diag σ2
+e(Zt, ae
+t)
+
+. (25)
+The grounding objective is
+Lground = EDe [DKL (sg[qϕ(U | Zt, Rt,t+τ)]∥pe(U | Zt, ae
+t))] ,
+(26)
+where sg indicates that the teacher distribution is not up-
+dated. The reported grounding network applies two pre-
+norm self-attention blocks with eight heads to the 768-
+dimensional visual tokens, embeds the native control with
+a three-layer MLP of width 768, and reads out the 128-
+dimensional latent mean by cross-attention and a linear
+head. It is fit by squared error to the frozen teacher mean
+µq, using AdamW with learning rate 10−3, weight decay
+0.04, a global batch of 256, and 3,000 steps.
+The teacher observes the completed transition through
+Rt,t+τ, whereas the grounding model receives only the cur-
+rent state and the corresponding native control. It therefore
+learns to predict the latent transition effect associated with
+a candidate control without requiring future observations at
+inference.
+13
+
+
+We condition the grounding model on Zt to obtain a
+local state-dependent control-to-latent interface. The dy-
+namics model separately uses the visual history Ht to ac-
+count for temporal context during future-state prediction.
+This separation maintains a lightweight grounding interface
+while preserving history-conditioned dynamics.
+Model-based planning. At inference, planning is per-
+formed over candidate sequences in the native-action space.
+For each candidate sequence, the grounding model maps
+its native controls into latent actions. The frozen dynam-
+ics model then predicts the corresponding future represen-
+tations, using the predicted states and updated visual history
+throughout the planning horizon.
+The resulting trajectories are evaluated using the task-
+specific goal cost.
+The planner ranks candidate native-
+action sequences according to their predicted consequences,
+rather than directly decoding latent actions into native con-
+trols.
+For RECON evaluation, we follow the top-Ktop mean-
+action execution protocol with Ktop = 5: the last-step na-
+tive controls of the five highest-ranked candidate sequences
+are averaged to obtain the executed control, which is then
+repeated across the planning horizon.
+Thus, native-action grounding supports the complete
+planning pathway from executable control proposals,
+through latent prediction and candidate evaluation, back to
+executable native controls.
+B.2. Transition-Aware Policy Adaptation
+Adapter and transition supervision. Consider a pretrained
+policy π that produces an internal representation ht and
+original action logits ℓt. We freeze the base policy and in-
+troduce a lightweight adapter Aψ to predict bUt = Aψ(ht).
+During training, an expert transition provides the target
+latent action
+U ⋆
+t = µϕ (Zt, Rt,t+τ) ,
+(27)
+where the relation is constructed from the current and ex-
+pert future observations over the corresponding prediction
+horizon.
+The adapter is trained to infer this latent transition from
+the policy representation, without accessing the expert fu-
+ture observation.
+The predicted action is mapped into a bounded resid-
+ual correction of the original policy output, as defined in
+Eq. (10). The final layer of the residual branch is zero-
+initialized, ensuring that the adapted policy initially repro-
+duces the frozen base policy.
+Training objective. We jointly optimize the downstream
+task objective, latent-action alignment, and residual regu-
+larization:
+Ladapt = Ltask(ℓ′
+t, a⋆
+t )
++ λU∥bUt −U ⋆
+t ∥2
+2 + λregLreg.
+(28)
+Here, Ltask preserves the original downstream action-
+learning objective. The latent-alignment term supervises
+the adapter using the pretrained action representation of the
+expert transition, while Lreg constrains deviations from the
+frozen base policy. Each adapter uses two MLPs of hidden
+width 256 with one GELU: the first maps the frozen pol-
+icy feature (1024 dimensions on R2R, 512 on CALVIN)
+to a 128-dimensional latent action, and the second maps
+that latent action to the residual, with a zero-initialized last
+layer. We set λU = 0.1 on a training-set-standardized latent
+target, and define Lreg as the mean squared residual, with
+λreg = 0.01 on R2R and 0.1 on CALVIN. R2R also adds
+a KL of weight 0.5 between the adapted and frozen action
+distributions and clips the combined logit change at 0.25;
+CALVIN bounds the residual by 0.1 tanh(·). R2R trains the
+adapter with AdamW at learning rate 10−4, weight decay
+10−4, and the final action projection at 10−5, using batch
+size 128 for 8,000 steps. CALVIN trains only the adapter
+with AdamW at 3 × 10−4, the same weight decay, batch
+size 64, and 2,000 steps.
+The alignment supervision is applied over the same tem-
+poral horizon used to construct the teacher latent action, en-
+suring consistency between the predicted transition and its
+target.
+Inference. At deployment, the frozen relation-to-action
+teacher and expert future observations are removed. The
+adapter predicts bUt directly from ht and applies the resid-
+ual correction before the policy’s original action-selection
+procedure.
+Unlike model-based planning, policy adaptation does not
+require online latent dynamics rollouts. The pretrained ac-
+tion representation is reused as transition-aware supervision
+within the existing policy architecture.
+C. Evaluation Protocol
+Metrics.
+Navigation planning reports ATE and RPE.
+Lower values are better for both metrics. ATE is the root-
+mean-square Euclidean distance between predicted and ref-
+erence waypoint positions, without rigid alignment or scale
+correction. RPE is the root-mean-square translational er-
+ror between consecutive waypoints at a one-step interval.
+DROID reports the translational error
+∆xyz =
+
+t+H−1
+X
+i=t
+aplan
+i
+−
+t+H−1
+X
+i=t
+agt
+i
+
+1
+,
+(29)
+where aplan
+i
+and agt
+i are the planned and ground-truth trans-
+lational actions and H = 3. The reported number is the
+average over 64 episodes. Lower is better.
+On R2R-CE, oracle success is the fraction of episodes in
+which the agent comes within 3 m of the goal at any point.
+On CALVIN, 5-task chain success is the fraction of eval-
+uation sequences that complete five tasks in a row. Aver-
+14
+
+
+age length is the mean number of consecutively completed
+tasks and has a maximum of 5. Higher values indicate bet-
+ter performance for all three metrics. Real-robot evaluation
+reports task success over repeated trials.
+Splits and action interfaces.
+RECON, TartanDrive,
+SCAND, and Go Stanford use the official 100-trajectory
+evaluation splits. The high-resolution HuRoN release used
+by prior tables is not public, so HuRoN, including the
+GNM, NoMaD, and NWM numbers on that column, uses
+our own split. TartanDrive GNM, NoMaD, and NWM are
+recomputed on the same official 100 trajectories. Go Stan-
+ford is excluded from world-model training. Only a scalar
+waypoint-scale calibration is fit on its training split. Be-
+fore the shared navigation normalization, metric waypoint
+spacing is 0.25 m on RECON, 0.255 m on HuRoN, 0.38 m
+on SCAND, and 0.72 m on TartanDrive. Those waypoints
+are then normalized with one shared minimum and maxi-
+mum. The in-domain model uses one checkpoint for all five
+navigation domains. On DROID, the interface predicts 4 fps
+translational displacements in meters, and the reported error
+is the ∆xyz above.
+Image-goal
+navigation.
+Following
+NWM
+[4]
+and
+CoME [34], out-of-domain transfer evaluates on 100
+sampled RECON trajectories. Given a current observation
+and a goal image, the model plans an eight-step trajectory
+at four frames per second with 120 candidates and the mean
+of the top-5 last-step actions, matching the NWM search
+budget. In-domain navigation scores those candidates by
+the predicted waypoint trajectory together with the latent-
+action rollout, not by pixel LPIPS. Out-of-domain transfer
+uses the same search with a world model pretrained on
+HM3D, VLNVerse, and HSSD. The world-model weights
+are not updated on RECON, while a RECON controller and
+geometry readout are trained on the RECON training split.
+DROID planning.
+We follow the protocol of Wild-
+LAWM [13]. Each evaluation instance consists of a current
+observation and a goal observation separated by a planning
+horizon of H = 3 steps. Evaluation uses 64 episodes sam-
+pled from 16 held-out DROID validation videos, with clips
+of H + 1 = 4 frames sampled at 4 fps. Given an initial rep-
+resentation Zt and goal representation Zg, we search for an
+action sequence at:t+H−1. The planning cost is
+C(Zt, at:t+H−1, Zg) = ∥Zg −bZt+H∥2,
+(30)
+where the predicted states are obtained by recursively
+rolling out the latent dynamics using the action-to-U inter-
+face. CEM uses 300 candidate sequences, 10 elites, and
+15 optimization iterations. The reported error is the ∆xyz
+defined above.
+Policy adaptation.
+The policy experiments freeze a pre-
+trained UniVLA policy and train only the lightweight
+adapter and residual head in Sec. 3.4. The residual base-
+line uses that same capacity and the downstream action
+loss, without latent-transition supervision. RELACT adds
+supervision from the frozen posterior on expert transitions.
+At deployment the teacher path is removed, so the adapter
+reads only the current policy representation. R2R-CE re-
+ports the oracle success defined above, and CALVIN reports
+the chain success and average length defined above.
+D. Pretraining Data, Optimization, and Cost
+Each pretraining regime learns its own posterior and dy-
+namics model. The in-domain navigation model, the out-of-
+domain indoor model, and the DROID manipulation model
+are not initialized from one another, and their latent spaces
+are not shared. All three freeze the V-JEPA 2.1 encoder and
+VGGT-Ω. RGB clips contain 8 frames. The encoder input is
+384×384, and the paired-view prior uses 512×512 inputs.
+The relation follows Eq. (2)–(4). Source-anchored scene
+queries extract corresponding slots from the frozen paired-
+view tokens, and a learned encoder aggregates changes in
+their directed visual and image-center-relative configura-
+tions, including a fixed image-plane reference node. That
+node is a fixed image-center anchor, not a recovered cam-
+era pose, robot state, or physical motion scale. The slot
+extractor and relation encoder are trainable; the paired-
+view encoder remains frozen. The latent action is a 128-
+dimensional Gaussian conditioned on (Zt, R). The dynam-
+ics model conditions on a visual history of length h = 4
+and is also trained with detached closed-loop rollouts of
+Lroll = 4 steps.
+Optimization is shared across these runs. The prediction,
+ranking, KL, and rollout weights are λmse = 1, γ = 1, β =
+10−4, and λroll = 1, with ranking margin m = 0.1. The KL
+weight warms up for 200 steps and ramps for 400 steps. We
+use AdamW with learning rate 3×10−4, weight decay 0.01,
+and gradient clipping at 1.0. The in-domain navigation run
+uses a global batch of 8 for 40,000 updates. The out-of-
+domain indoor run uses the same batch for 32,000 updates.
+In-domain navigation.
+Training uses RECON, HuRoN,
+TartanDrive, and SCAND. Each source is capped at 25,000
+clips. Go Stanford is not included in this training mix.
+Out-of-domain transfer.
+Table 8 accounts for the indoor
+world model that is later transferred to RECON, and for
+the Wild-LAWM pretraining budget reported in that paper.
+The indoor mix contains 49,600 HM3D clips, 40,000 VL-
+NVerse clips, and 39,680 HSSD clips, 129,280 clips in to-
+tal. At 32,000 updates and batch 8, this is 2.56 × 105 clip-
+updates. Wild-LAWM trains on YT-Temporal-1B with 16-
+15
+
+
+Table 8. Out-of-domain world-model pretraining versus Wild-
+LAWM. Wild-LAWM numbers are taken from their paper.
+RELACT
+Wild-LAWM [13]
+Source
+HM3D, VLNVerse, HSSD
+YT-Temporal-1B
+Domain
+indoor RGB clips
+in-the-wild video
+Updates
+32,000
+30,000
+Batch
+8
+1,024
+Clip-updates
+2.56×105
+3.07×107
+frame clips at 4 fps, for 30,000 updates at batch 1,024, about
+3.07 × 107 clip-updates. RELACT uses fewer clip-updates
+and still obtains the lower RECON error.
+DROID.
+Manipulation planning uses a separate DROID
+pretraining run with the same objective. Native actions are
+Cartesian translations in meters at 4 fps. This run is not
+initialized from either navigation checkpoint.
+Pretraining budget.
+Table 9 places the in-domain navi-
+gation run next to the training setups reported for NWM
+and Wild-LAWM. Trainable parameters of RELACT are the
+scene-slot extractor, the relation encoder, qϕ, and Fθ. The
+frozen parameters are V-JEPA 2.1 and VGGT-Ω. Caching
+Ωtokens removes the paired-view forward from the step.
+With cached Ω, one step uses 6.1 GiB and 0.18 s of forward
+time. The 40,000-update run took 30.5 hours on two GPUs,
+2 × 30.5 GPU-hours. NWM trains a 1B-parameter CDiT-
+XL [27] with a frozen Stable Diffusion VAE [29]. Its ef-
+fective batch is 4,096, from a batch of 1,024 with four nav-
+igation goals, on eight machines of eight H100 GPUs. The
+paper does not report the number of updates. The authors
+later state that the known-environment training takes less
+than one day on these 64 H100 GPUs, so the budget is less
+than 1,536 GPU-hours. Wild-LAWM trains a ViT-L pre-
+dictor on frozen V-JEPA 2-L features for 30,000 updates at
+batch 1,024, reported as about 12 hours on 64 H100 GPUs,
+64 × 12 GPU-hours. The hardware, batch, and data differ,
+so the table records the published setups. CoME finetunes a
+DiT-B [27] and adapts a frozen NWM with LoRA [16], and
+does not report a separate pretraining budget.
+In the transition-representation comparison of Table 6,
+the variants have comparable trainable capacity: 44.1M for
+the paired-view baseline, 43.3M for optical flow, 43.5M for
+independent feature difference, and 44.8M for RELACT.
+E. Real-Robot Protocol
+Navigation deploys the UniVLA policy from Sec. 4.3, and
+manipulation deploys X-VLA [42]. The RELACT posterior
+supervises the adapter only during training. At test time the
+posterior is removed, and neither platform receives future
+observations.
+Table 9. Pretraining budget. NWM and Wild-LAWM model and
+batch entries are taken from their papers. Training is the number
+of GPUs times wall-clock hours. The products are 61, less than
+1,536, and 768 GPU-hours. The NWM bound is the authors’ later
+statement of less than one day on 64 H100 GPUs. The paper still
+does not report the number of updates. The reported memory us-
+age (6.1 GiB) and forward time (0.18 s per step) are measured with
+cached Ωfeatures.
+RELACT
+NWM [4]
+Wild-LAWM [13]
+Trainable
+44.8M
+1B
+ViT-L
+Frozen
+1.23B
+SD VAE
+V-JEPA 2-L
+Updates
+40,000
+–
+30,000
+Batch
+8
+4,096
+1,024
+Training
+2×30.5 h 64 GPUs × <24 h
+64×12 h
+Navigation.
+Navigation runs on a Unitree Go2 quadruped
+with an Intel RealSense D435i RGB-D camera. The camera
+is rigidly mounted, and its optical center is approximately
+0.42 m above the ground. High-level heading and forward
+commands from the policy are sent to the vendor locomo-
+tion controller, and no target-domain fine-tuning is used. A
+commanded 15◦turn or 0.25 m forward move is subject to
+hardware-level execution error. The evaluation uses eight
+scenes, five indoor and three outdoor, and a shared pool of
+100 image-goal tasks. UniVLA and UniVLA + RELACT
+each execute every task once under the same scene condi-
+tions. A trial counts as an oracle success when the executed
+trajectory passes through the goal location, whether or not
+the robot stops there. Rollout videos from the two methods
+are anonymized and shuffled before scoring, and the scorer
+does not know which method produced a video. For each
+task we record the goal image, the executed action trajec-
+tory, egocentric images, and a scene-level trajectory video.
+These recordings are withheld in the submitted version be-
+cause of the double-blind policy and will be released after
+acceptance.
+Manipulation.
+Manipulation uses X-VLA on a six-axis
+Piper arm. The policy is fine-tuned separately for each of
+the five tasks using 30 demonstrations. The tasks are plac-
+ing a cube into a storage box, stacking blocks, placing a
+small cylinder into a box, placing a cube on a coaster, and
+selecting the correct cube among several and placing it on
+a coaster. For each experiment we retain the primary-view
+and third-person image sequences and videos. Fig. 5 shows
+the success rates.
+F. Understanding the Learned Transition Re-
+lation
+Prediction gain and action specificity.
+Planning does
+not by itself show that U is a better latent action.
+Let
+16
+
+
+Figure 5. Per-task manipulation success rates on the Piper arm.
+For each task, the policy is fine-tuned using 30 demonstrations
+and evaluated over 10 trials. The total is over all 50 trials.
+0
+20
+40
+60
+80
+100
+Cube into box
+Stack blocks
+Cylinder into box
+Cube onto coaster
+Select the correct cube
+Total
+80
+60
+50
+80
+60
+66
+90
+80
+70
+90
+80
+82
+Success rate (%)
+X-VLA
++ RELACT
+dcos(A, B) = 1 −meani cos(ai, bi) be the token-averaged
+cosine distance, where cos is the cosine similarity of the cor-
+responding token vectors, and let dist denote this distance.
+Write dtrue for the prediction error of F under the matched
+posterior U, dshuffle when that U is replaced by one from
+another transition, and dpersist = dist(Zt, Zt+τ). Action
+specificity is
+NAS = (dshuffle −dtrue)/dpersist.
+(31)
+A larger value means the matched U is more necessary for
+predicting the future than a shuffled U. Prediction gain on
+the same distances is
+PG = (dpersist −dtrue)/dpersist.
+(32)
+Transition information versus scene information.
+The
+readouts below ask whether the explicit relation R behaves
+as a description of what changed. We freeze each repre-
+sentation and fit linear probes on 4,800 transitions from the
+in-domain navigation training mix, one transition per clip.
+Every representation is reduced by averaging over its token
+axis before the probe, then standardized with the training-
+split mean and standard deviation. Paired Ωfeatures aver-
+age the 1024 spatial tokens of each view and concatenate
+the two views.
+The relation is averaged over its nodes,
+so a structured relation R ∈R17×256 is read as a 256-
+dimensional vector rather than compared, unpooled, with
+the 1024×2048 token grid. Independent feature differences
+use the same mean pooling on the two visual states. Mo-
+tion readout is ridge regression with penalty 1. Scene clas-
+sification uses a linear classifier, the same standardization,
+and a split that holds out half the transitions of each trajec-
+tory. One probe reads out the physical effect (∆x, ∆y, ∆θ).
+Table 10. Cross-trajectory retrieval of similar effects. Neigh-
+bors are taken from trajectories other than the query.
+Representation
+Effect Recall@1↑
+Effect Recall@5↑
+Paired Ωfeatures
+22.1
+60.1
+Independent ∆Z
+14.8
+48.8
+RELACT R
+23.7
+60.9
+The other classifies the source trajectory.
+Table 7 com-
+pares paired VGGT-Ωfeatures, the difference of indepen-
+dently encoded visual features, and the relation R in Eq. (4).
+Paired features retain the source trajectory, at 17.7% accu-
+racy, but do not linearly predict the physical effect. The
+explicit relation reverses that pattern: motion R2 is 0.20,
+while trajectory accuracy falls to 1.7%. Independent fea-
+ture differences predict neither. The scene probe keeps 297
+trajectories that have at least four clips, and a uniform guess
+among them is correct on 1/297 of the test cases, about
+0.34%. The relation’s 1.7% accuracy is above this baseline
+and far below the paired features, so the drop measures re-
+duced linear identifiability of the source trajectory.
+Same-effect retrieval.
+We retrieve nearest neighbors
+from other trajectories. A neighbor counts as the same ef-
+fect when its normalized (∆x, ∆y, ∆θ) is closer than 90%
+of cross-trajectory pairs. Table 10 reports the fraction of
+queries for which at least one of the top-k neighbors meets
+that criterion. RELACT places similar motions nearer than
+either control.
+G. Latent-Objective Ablations
+Each matched-budget ablation follows the in-domain navi-
+gation recipe: training from scratch to 32,000 updates, fol-
+lowed by full-state continuation to 40,000 updates, as for
+the full method. The removed ingredient is the ranking loss,
+stochastic sampling of U, closed-loop rollout, or the KL
+term. The deterministic-U ablation uses the posterior mean
+while retaining the Gaussian head and KL penalty; the other
+three ablations each remove only the named loss or training
+rollout. PG and NAS use the same one-shot RECON pro-
+tocol as the relation ablation. The full RELACT result is
+PG 0.58, NAS 0.38, ATE 0.90, and RPE 0.31. Navigation
+uses the same official RECON evaluation set of 100 trajec-
+tories, three proposal seeds, and top-5 execution rule as the
+full method, with the latent-dependent downstream compo-
+nents retrained for each ablation and checkpoints selected
+on development data only. The standalone geometry ini-
+tialization, which depends only on frozen visual and raw Ω
+features, is shared across variants. All reported values use
+two decimal places. Each removal raises ATE and RPE in
+Table 11. Dropping the ranking loss leaves PG at 0.57 but
+cuts NAS from 0.38 to 0.25, with ATE 1.10. A determinis-
+17
+
+
+Table 11. Latent-Objective Ablations. Higher is better for PG
+and NAS. Lower ATE and RPE indicate better performance. Each
+row removes one ingredient from the same training and evaluation
+protocol as the full method.
+Variant
+PG↑
+NAS ↑
+ATE↓
+RPE↓
+No ranking loss
+0.57
+0.25
+1.10
+0.34
+Deterministic U
+0.56
+0.34
+1.03
+0.33
+No closed-loop rollout
+0.58
+0.37
+1.14
+0.35
+No KL
+0.60
+0.40
+1.06
+0.34
+RELACT
+0.58
+0.38
+0.90
+0.31
+tic U and training without closed-loop rollout barely change
+PG and NAS, while ATE rises to 1.03 and 1.14. Removing
+the KL term raises PG to 0.60 and NAS to 0.40, and ATE
+is still 1.06.
+H. Structured Relation Modeling
+This appendix specifies the relation encoder used in
+Sec. 3.2.
+Shared queries, directed edges, bilinear inter-
+actions, and the image-center reference node are design
+choices for organizing relational transition evidence, rather
+than the definition of the relation-first principle. The paired-
+view tokens, slot extractor, and graph aggregator below are
+the implemented configuration.
+H.1. Source-Conditioned Slot Extraction
+ΨΩproduces X, Y ∈R1024×2048, a 32 × 32 grid. There
+are Ks = 16 scene slots, each of dimension ds = 256.
+Patch coordinates c ∈R1024×2 are cell centers in [−1, 1],
+in row-major order.
+The 4 × 4 anchors use coordinates
+{−0.75, −0.25, 0.25, 0.75} on each axis, also row-major.
+The spatial bias is
+Bij = −∥cj −ai∥2
+2
+2σ2
+,
+σ = 0.5,
+(33)
+and the same B is used for the initial readout and for both
+final readouts. Attention has four heads, so dh = 64. Con-
+tent logits are scaled by a gain g = 8; the bias B is added
+afterwards and is not multiplied by g. For one head,
+Γ = softmax
+ 
+g
+eQWQ(XWK)⊤
+√dh
++ B
+!
+,
+S = WO
+ Γ(XWV )
+
+,
+(34)
+with the softmax over patches. Head outputs are concate-
+nated before WO. The initial readout and both final read-
+outs share WQ, WK, WV , and WO. The query projection
+has no bias. Positions pν use the attention averaged over
+heads. Query conditioning uses αq = 1. LN is applied
+on the 256-dimensional feature, and MeanKs subtracts the
+mean across the 16 slots. The two final readouts then share
+eQt and B, one on X and one on Y .
+H.2. Directed Edge Encoding and Graph Aggrega-
+tion
+For each ordered pair of nodes (i, j), the edge at observation
+ν is Eq. (3). The maps in that equation are bias-free. Wd,
+Wq, and Wk send 256 dimensions to 128. Wp sends the 2-
+dimensional image-plane offset to 128. Wb maps the 128-
+dimensional product to 128. The bilinear scale is κ = 0.3.
+Features entering Wq and Wk are layer-normalized over the
+feature dimension. The image-plane reference node has in-
+dex 0, a learned 256-dimensional feature shared by both
+observations, and a fixed position (0, 0) in the same cen-
+tered image coordinates. It is not a camera pose or a robot
+state. Together with the 16 slots this gives 17 nodes. Self-
+loops are removed, leaving 17 × 16 = 272 directed edges.
+Each edge change is layer-normalized, concatenated with
+the source-frame offset pt
+j −pt
+i, and scored by a two-layer
+map with hidden width 64 and a GELU. Outgoing weights
+are a softmax over destinations, and incoming weights are
+a softmax over sources. The two weighted sums of ∆e,
+each in R128, are concatenated and projected by a bias-free
+map to one 256-dimensional relation token. There is no
+residual branch and no dropout on this token. The result is
+Rt,t+τ ∈R17×256.
+H.3. Implementation Diagnostics
+The checks below are initialization measurements on frozen
+paired-view tokens. They are not the navigation benchmark,
+and they explain the adopted structure.
+On identical views, X = Y , the shared query makes the
+slot features, image-plane positions, edge changes, and re-
+lation tokens agree exactly: the maximum absolute change
+is 0. An asymmetric readout does not have this property,
+which is why both observations use one query and one bias.
+Without the spatial prior, source-view attention maps
+coincide, with cosine 1.00, and every patch remains ac-
+tive. With σ = 0.5 and content gain 8, the mean source-
+view attention cosine falls to 0.42, and the effective support
+exp(H) is 553 of 1024 patches. The prior separates the
+slots at initialization. Changing Y while holding X fixed
+still moves the future readout, so the content term is not ig-
+nored.
+At κ = 0.3, the root-mean-square of the scaled bilinear
+edge change is 0.78 times the root-mean-square of the lin-
+ear edge change. The bilinear term is therefore comparable
+to the linear term without dominating ∆e. Setting κ = 0
+removes its gradient.
+18

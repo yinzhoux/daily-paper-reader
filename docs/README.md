@@ -48,17 +48,17 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-11-23 ~ 2026-12-02</span>
+      <span class="dpr-home-dashboard-kicker">2026-11-24 ~ 2026-12-03</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">共 17 篇</strong>
+    <strong class="dpr-home-dashboard-count">共 16 篇</strong>
   </div>
   <dl class="dpr-home-dashboard-stats">
     <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>1 次</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>6</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>5</dd></div>
     <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>11</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-02 04:00:06 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-03 05:52:26 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,7 +69,9 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>2026年11月23日至12月2日，日报完成17篇机器人学习论文筛选，精读6篇、速读11篇，重点集中在全身人形交互与操作数据生成方向。最值得看的是两篇9.0分工作：VIRGO展示全身人形视觉运动通才框架，HuScale用关键点VLA实现可扩展的移动操作任务级数据生成。普通读者可优先了解人形机器人全身控制与仿真数据生成，再按兴趣回看速读中的几何先验蒸馏与VLA强化学习。</p>
+<p>本期共筛读 16 篇论文，其中精读 5 篇、速读 11 篇，重点关注人形协作搬运和面向视觉-语言-动作模型的语义化 3D 表征。</p>
+<p>最值得看的是《COACT》用接触引导的运动跟踪实现人-人形协同搬运，以及《SAGE-3D》用语义感知 3D 表征提升 VLA 泛化性，两篇均为 8.0 分。</p>
+<p>普通读者可先读这两篇精读文章，再按兴趣用《Ego2Real》《ActiveBridge》等 7.0 分工作补充第一视角数据与主动感知的思路。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -78,12 +80,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">精读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">6 篇</strong>
+    <strong class="dpr-home-dashboard-count">5 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="VIRGO: A Visuomotor Generalist for Whole-Body Humanoid Interaction">VIRGO: A Visuomotor Generalist for Whole-Body Humanoid Interaction</span></li><li><span class="dpr-home-dashboard-paper-title" title="HuScale: Scalable Task-Level Data Generation for Humanoid Loco-Manipulation with KeypointVLA">HuScale: Scalable Task-Level Data Generation for Humanoid Loco-Manipulation with KeypointVLA</span></li><li><span class="dpr-home-dashboard-paper-title" title="PIVOT: Learning Cooperative Humanoid Loco-Manipulation in Confined Spaces">PIVOT: Learning Cooperative Humanoid Loco-Manipulation in Confined Spaces</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="COACT: Learning Human-Humanoid Collaborative Carrying via Contact-Guided Motion Tracking">COACT: Learning Human-Humanoid Collaborative Carrying via Contact-Guided Motion Tracking</span></li><li><span class="dpr-home-dashboard-paper-title" title="SAGE-3D: Semantic-Aware 3D Representations for Generalizable Vision-Language-Action Models">SAGE-3D: Semantic-Aware 3D Representations for Generalizable Vision-Language-Action Models</span></li><li><span class="dpr-home-dashboard-paper-title" title="Vision Pretraining for Efficient Online Reinforcement Learning">Vision Pretraining for Efficient Online Reinforcement Learning</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid-rl <strong>6</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid-rl <strong>5</strong></span></div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -94,7 +96,7 @@
     <strong class="dpr-home-dashboard-count">11 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="GeoAlign: Distilling Geometric Priors for Real-Time Robot Manipulation">GeoAlign: Distilling Geometric Priors for Real-Time Robot Manipulation</span></li><li><span class="dpr-home-dashboard-paper-title" title="ALV: Advancing Whole-Body Intelligence in Reverse, from Action to Language to Vision">ALV: Advancing Whole-Body Intelligence in Reverse, from Action to Language to Vision</span></li><li><span class="dpr-home-dashboard-paper-title" title="ReCal-VLA: Sample-Efficient VLA Reinforcement Learning via Replay-Calibrated World-Model Mixing">ReCal-VLA: Sample-Efficient VLA Reinforcement Learning via Replay-Calibrated World-Model Mixing</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="ActiveBridge: Scaling Active Prior for Robots through Egocentric Perception-Interaction Modeling">ActiveBridge: Scaling Active Prior for Robots through Egocentric Perception-Interaction Modeling</span></li><li><span class="dpr-home-dashboard-paper-title" title="Ego2Real: Learning Bimanual Dexterous Manipulation from Egocentric Visuo-Tactile Demonstrations">Ego2Real: Learning Bimanual Dexterous Manipulation from Egocentric Visuo-Tactile Demonstrations</span></li><li><span class="dpr-home-dashboard-paper-title" title="Relation Before Action: Explicit Relation Modeling for Latent Action Pretraining">Relation Before Action: Explicit Relation Modeling for Latent Action Pretraining</span></li></ul>
   </div>
   <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid-rl <strong>11</strong></span></div>
 </section>

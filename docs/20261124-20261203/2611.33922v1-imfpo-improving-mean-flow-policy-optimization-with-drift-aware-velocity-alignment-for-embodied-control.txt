@@ -1,0 +1,1238 @@
+iMFPO: Improving Mean Flow Policy Optimization with Drift-Aware Velocity
+Alignment for Embodied Control
+Lisiyu Pan∗
+Ting Huang∗
+Zeyu Zhang†
+Hao Tang‡
+School of Computer Science, Peking University
+∗Equal contribution. †Project lead. ‡Corresponding author: bjdxtanghao@gmail.com
+Language-Guided Navigation
+RL Locomotion
+Go near
+the door.
+Go between 
+the trash can 
+and the chair.
+Forward
+REAL
+Lateral
+Turning
+REAL
+REAL
+SIM
+SIM
+SIM
+r = t
+Instantaneous velocity
+RL policy update
+r < t
+Interval-averaged velocity
+One-step action generation
+Shared actor, two roles
+Figure 1. iMFPO for one-step Go2 control. Real-robot locomotion frames, two language-guided navigation prompts, and real/simulation
+control examples accompany the shared actor’s instantaneous- and interval-velocity roles.
+Abstract
+Flow-based generative policies offer expressive action mod-
+eling for embodied control, yet achieving efficient one-
+step generation under reward-driven policy optimization
+remains challenging.
+In particular, evolving action dis-
+tributions during online reinforcement learning may intro-
+duce inconsistencies between instantaneous-velocity learn-
+ing and interval-averaged action generation. To address
+this challenge, we propose iMFPO, a one-step gener-
+ative policy optimization framework with decoupled ve-
+locity learning and drift-aware velocity alignment.
+A
+shared interval-conditioned actor supports instantaneous-
+velocity supervision and interval-averaged action gener-
+ation.
+JVP-corrected velocity regression is jointly opti-
+mized with reward-driven policy objectives, with action-
+level guidance from a frozen PPO teacher during training.
+At inference, iMFPO directly generates actions through
+interval-averaged velocity prediction, achieving one-step
+control without iterative flow integration. Across Go2, G1,
+H1, and Spot, zero-latent evaluation yields mean returns
+of 35.69, 34.44, 416.23, and 29.86.
+On Go2, action-
+generation latency drops from 15.57 ms to 0.41 ms relative
+to 64-step RFPO. Code & Website.
+1. Introduction
+Recent advances in spatial understanding, video reasoning,
+and vision-language-action learning have expanded the ca-
+pabilities of embodied intelligence [8, 9, 11]. However, re-
+liable physical interaction requires expressive control poli-
+cies with low inference latency.
+Generative policies of-
+fer flexible modeling of complex action distributions. Dif-
+fusion models generate actions through iterative denois-
+arXiv:2611.33922v1  [cs.RO]  25 Nov 2026
+
+
+ing [7, 29] and have shown promising results in robotic ma-
+nipulation and control [2, 26, 31]. Flow matching [18, 19]
+provides an alternative through continuous velocity fields.
+Recent flow-based policy optimization methods, including
+FPO [21], FPO++ [32], and RFPO [10], further improve
+generative policies through reinforcement learning. Never-
+theless, iterative generation introduces substantial inference
+overhead, limiting its use in real-time robotic control.
+One-step generative modeling offers a promising solu-
+tion to this limitation. MeanFlow [5] enables direct gener-
+ation through interval-averaged velocity prediction, while
+Improved MeanFlow (iMF) [6] reformulates training as
+instantaneous-velocity regression. Recent robotic methods
+extend these ideas through velocity constraints, directional
+alignment, and reinforcement learning [3, 4, 14, 33, 37].
+However, integrating one-step velocity learning with online
+policy optimization remains challenging. MeanFlow-based
+objectives involve model-dependent velocity predictions
+and Jacobian–vector products (JVPs). Meanwhile, reward-
+driven policy updates continuously change the action dis-
+tribution and its associated velocity targets. This interac-
+tion can introduce inconsistencies between instantaneous-
+velocity supervision and interval-averaged action genera-
+tion. A key challenge is therefore to coordinate velocity
+learning with policy improvement under evolving rollout
+distributions.
+To address this challenge, we propose iMFPO, a one-
+step generative policy optimization framework for embod-
+ied control (Fig. 1).
+Our framework builds on a shared
+interval-conditioned actor that supports two complementary
+velocity representations. At zero-length intervals, the actor
+estimates instantaneous velocities for training. Over the full
+interval, it predicts the average velocity required for direct
+noise-to-action generation. This design connects local ve-
+locity supervision with one-step action prediction without
+introducing separate networks. It also allows both learning
+objectives to operate within a unified policy representation.
+We further introduce drift-aware velocity alignment to
+keep instantaneous-velocity supervision, interval-averaged
+generation, and reward-driven updates consistent as the roll-
+out distribution drifts. Specifically, JVP-corrected veloc-
+ity regression provides supervision for the shared veloc-
+ity field, while a loss-induced policy surrogate aligns that
+field with reward feedback from online rollouts. A frozen
+PPO teacher supplies additional action-level guidance dur-
+ing training. These components jointly align the actor’s ve-
+locity predictions under evolving policy distributions. At
+inference, the learned policy generates actions with a sin-
+gle network evaluation, without iterative flow integration or
+teacher guidance. Experiments across four robotic embod-
+iments demonstrate competitive control performance with
+substantially reduced inference latency.
+The main contributions are summarized as follows:
+• We propose iMFPO, a one-step MeanFlow policy
+optimization framework that decouples instantaneous-
+velocity learning from interval-averaged action genera-
+tion through a shared interval-conditioned actor.
+• We introduce drift-aware velocity alignment, which
+couples JVP-corrected iMF regression with a velocity-
+based policy ratio so that reward updates reshape the
+same interval-conditioned field used for one-step gener-
+ation under evolving rollouts.
+• We demonstrate competitive one-step control perfor-
+mance across four robotic embodiments, achieving mean
+returns of 35.69, 34.44, 416.23, and 29.86 on Go2, G1,
+H1, and Spot, respectively.
+On Go2, iMFPO reduces
+action-generation latency from 15.57 ms to 0.41 ms com-
+pared with 64-step RFPO, with additional real-world lo-
+comotion demonstrations.
+2. Related Work
+Generative policies for robot control. Generative policies
+have emerged as expressive alternatives to conventional uni-
+modal action distributions, enabling the modeling of com-
+plex and multimodal robot behaviors. Diffusion Policy [2]
+demonstrates the effectiveness of diffusion models for vi-
+suomotor control, while Diffusion Q-Learning [31] and
+Diffusion Policy Policy Optimization (DPPO) [26] extend
+diffusion-based policies to reinforcement learning (RL). Al-
+ternatively, flow matching [18] and rectified flow [19] for-
+mulate generation through continuous velocity fields, offer-
+ing efficient transport-based generative modeling. Recent
+approaches, including consistency models [30], FlowPol-
+icy [35], and Flow Q-Learning [25], further explore efficient
+action generation.
+For language-guided legged naviga-
+tion, NaVILA [1] combines a VILA-based visual-language
+model [17] with a locomotion policy through metric mid-
+level commands. Real-time robotic control places action
+quality, optimization efficiency, and inference latency un-
+der a shared deployment constraint.
+Legged locomotion and visual navigation.
+Early
+sim-to-real studies demonstrated learned dynamic motor
+skills [12] and proprioceptive locomotion over challeng-
+ing terrain [16].
+Massively parallel reinforcement learn-
+ing enables rapid training of quadrupedal locomotion poli-
+cies [27], while RMA [15] adapts a simulated policy online
+to changing terrain and robot dynamics. Rapid Locomo-
+tion [20] studies high-speed velocity tracking and transfer
+to a physical quadruped, and perceptive locomotion [22]
+uses exteroceptive sensing to traverse challenging terrain.
+For vision-and-language navigation, NaVid [34] predicts
+the next action from an instruction and a video stream. Our
+experiments focus on one-step low-level action generation
+under velocity commands, including commands issued by
+NaVILA.
+Reinforcement learning for flow policies. Building upon
+
+
+proximal policy optimization (PPO) [28], recent studies
+have investigated RL optimization of flow-based policies.
+ReinFlow [36] introduces stochastic transitions into flow
+trajectories to enable likelihood-based online policy opti-
+mization.
+Flow Policy Optimization (FPO) [21] instead
+constructs a policy optimization surrogate using conditional
+flow-matching losses, avoiding explicit likelihood compu-
+tation. FPO++ [32] further improves optimization stabil-
+ity through per-sample importance ratios and an asymmet-
+ric trust region. To address performance degradation un-
+der coarse numerical integration, Rectified Flow Policy Op-
+timization [10] employs reward-aware online reflow and
+teacher-guided supervision for reliable few-step execution.
+Refinement-Based Flow Policy Optimization [24] alterna-
+tively combines Q-guided action refinement with self-target
+flow matching to improve the learned action distribution.
+Our setting focuses on learning a one-step velocity repre-
+sentation during reward-driven policy updates.
+MeanFlow and one-step policy optimization.
+Mean-
+Flow [5] enables one-step generation by directly pre-
+dicting interval-averaged velocities, eliminating the need
+for iterative ODE integration.
+Improved MeanFlow
+(iMF) [6] reformulates its self-dependent training objective
+as instantaneous-velocity regression, while further anal-
+ysis [13] investigates the relationship between instanta-
+neous and average velocities. For robotic control, Mean
+Velocity Policy (MVP) [33] introduces instantaneous-
+velocity boundary constraints, whereas One-step Mean-
+Flow Policy (OMP) [4] employs directional velocity align-
+ment and efficient Jacobian–vector product approxima-
+tion. Recent studies have also extended MeanFlow to RL.
+Mean Flow Policy Optimization (MFPO) [3] develops a
+maximum-entropy policy optimization framework, while
+Dispersive MeanFlow Policy Optimization (DMPO) [37]
+and Score-Based One-step MeanFlow Policy Optimiza-
+tion (SOM) [14] incorporate dispersive regularization and
+Q-guided velocity targets, respectively.
+One-Step Flow
+Q-Learning [23] further explores average-velocity repre-
+sentations for offline RL. Our work studies the interac-
+tion between instantaneous-velocity supervision, interval-
+averaged action generation, and reward-driven policy up-
+dates within a shared one-step actor.
+3. Method
+3.1. Overview
+As illustrated in Fig. 2, we present iMFPO, a one-step
+generative policy optimization framework that connects lo-
+cal velocity learning with finite-interval action generation
+through a shared actor.
+Decoupled velocity learning as-
+signs complementary roles to instantaneous and interval-
+averaged velocities. Drift-aware velocity alignment couples
+iMF velocity regression with reward-driven updates on the
+shared interval-conditioned field under evolving rollout dis-
+tributions. During training, auxiliary action-level guidance
+further regularizes the shared velocity field, promoting sta-
+ble one-step action generation. The resulting actor produces
+actions in a single forward pass without iterative flow inte-
+gration.
+3.2. Problem Formulation
+We consider an observation-conditioned generative policy
+that maps a robot observation o ∈O and an initial latent
+ϵ to a continuous action a ∈A.
+At policy iteration k,
+the agent collects an on-policy batch Dk containing obser-
+vations, executed actions, and reward-derived learning sig-
+nals. Our objective is to improve control performance under
+the evolving rollout distribution while retaining direct one-
+step generation.
+We parameterize the flow from noise at t = 1 to actions
+at t = 0. For an action a and Gaussian noise ϵ ∼N(0, I),
+the interpolated state and its conditional velocity are
+zt = (1 −t)a + tϵ,
+vc = ϵ −a,
+(1)
+where t
+∈
+[0, 1].
+We introduce a shared interval-
+conditioned actor uθ(o, zt, r, t), defined for 0 ≤r ≤t ≤1,
+to predict the average velocity between the two time end-
+points. It specifies the finite-interval transport
+ˆzr = zt −(t −r)uθ(o, zt, r, t).
+(2)
+The zero-length interval r = t yields a local velocity esti-
+mate, whereas the full interval (r, t) = (0, 1) directly maps
+noise to an action.
+3.3. Decoupled Velocity Learning
+Instantaneous and interval-averaged velocities. Consider
+a probability-flow trajectory {zτ} with instantaneous veloc-
+ity v⋆(o, zτ, τ). Its average velocity over [r, t] is
+u⋆(o, zt, r, t) =
+1
+t −r
+Z t
+r
+v⋆(o, zτ, τ) dτ,
+r < t.
+(3)
+Differentiating (t −r)u⋆= zt −zr along the trajectory
+while keeping r fixed gives the MeanFlow identity [5]:
+v⋆= u⋆+ (t −r) (∂tu⋆+ ∇zu⋆v⋆) .
+(4)
+This relation connects local velocity to finite-interval trans-
+port, allowing the two quantities to be represented by one
+interval-conditioned field.
+We exploit the interval endpoints to assign distinct roles
+to the shared actor. At r = t, it yields the instantaneous
+velocity
+vθ(o, zt, t) ≜uθ(o, zt, t, t),
+(5)
+which supplies local velocity supervision and the direction
+for derivative estimation. For r < t, the actor predicts the
+
+
+One-Step Robot Control
+TRAINING
+Evolving
+Update
+Task settings
+NaVILA + iMFPO
+(language-guided)
+Go near
+the chair
+iMFPO
+(pure locomotion)
+DEPLOYMENT
+One-step inference (1 NFE)
+Observation o
++ noise
+Shared actor
+action
+(1 NFE)
+NaVILA + iMFPO
+(language)
+Go near
+the chair.
+iMFPO
+(locomotion)
+Interpolation
+Target velocity
+Shared actor
+Instantaneous
+velocity
+Interval-averaged
+velocity
+RL policy update
+JVP +
+stop-grad
+Velocity
+regression
+Joint
+update
+Frozen PPO teacher matching (training only)
+Online RL
+Gaussian
+Interval
+batch
+noise
+Figure 2. Overview of iMFPO. The shared actor supports instantaneous-velocity learning and one-step action generation. Training
+combines JVP-corrected velocity regression, reward-driven policy updates, and frozen PPO teacher guidance.
+interval-averaged velocity needed for finite-time transport.
+The two roles share parameters, so velocity learning and
+deployed action prediction are optimized within the same
+representation rather than with separate networks.
+JVP-corrected velocity regression. We couple the two ve-
+locity regimes through the total-derivative term in Eq. (4).
+Using the instantaneous prediction as the tangent direction,
+the iMF-style Jacobian–vector product (JVP) [6] and cor-
+rected velocity are
+dθ = JVP(zt,r,t)[uθ; (sg(vθ), 0, 1)] ,
+˜vθ = uθ(o, zt, r, t) + (t −r) sg(dθ),
+(6)
+where o and r are fixed during differentiation and sg(·) de-
+notes stop-gradient. Detaching the JVP correction prevents
+gradients from propagating through derivative computation
+while retaining gradients through the direct actor prediction.
+We define the per-sample regression error as the squared
+residual scaled by the square root of the action dimension:
+ℓiMF(θ; ξ) =
+1
+√da
+∥˜vθ −vc∥2
+2 ,
+(7)
+where da is the action dimension and ξ = (o, a, ϵ, r, t).
+During training, r is sampled from U(0, t), with r = t
+enforced with probability pb.
+Boundary samples reduce
+Eq. (7) to instantaneous-velocity regression, while non-
+boundary samples supervise the interval-conditioned field.
+This shared loss connects local velocity estimation with
+full-interval action generation.
+3.4. Drift-Aware Velocity Alignment
+Online policy improvement changes the action distribution
+between rollout iterations, so the actions and velocity tar-
+gets used to train uθ evolve with the policy.
+We align
+reward-driven updates with velocity learning on the current
+rollout distribution through a shared surrogate. Instead of
+introducing a separate action likelihood, we construct the
+policy ratio from changes in the iMF residual on stored
+interval-conditioned tuples. This design keeps reward up-
+dates inside the same velocity field that produces one-step
+actions at deployment, which is the core of drift-aware ve-
+locity alignment.
+In particular, policy improvement and
+iMF regression share the stored (o, a, ϵ, r, t) tuples collected
+online, so distribution shift is handled without switching the
+deployed generator.
+Velocity-based policy ratio. We construct a loss-induced
+surrogate ratio from the change in iMF regression error. Let
+θk denote the behavior policy that collected Dk. For a stored
+tuple ξij = (oi, ai, ϵij, rij, tij), we define
+ρF
+ij(θ) = exp[ℓiMF(θk; ξij) −ℓiMF(θ; ξij)] .
+(8)
+Both regression errors are evaluated on the same stored
+tuple, with a clipped log-ratio for numerical stability. A
+decrease in ℓiMF increases ρF, so advantageous updates
+preferentially reshape the interval-conditioned actor toward
+lower residual on reward-favored samples. Because each
+tuple stores the interval endpoints (r, t) used during collec-
+tion, the same surrogate can act on instantaneous endpoints
+and longer chords without changing the actor architecture.
+As a result, instantaneous supervision through JVP–iMF
+
+
+and full-interval generation remain coupled under one trust-
+region signal while the rollout distribution drifts. Reward
+feedback therefore updates the shared velocity field through
+the regression-induced policy surrogate rather than through
+a detached action head.
+Constrained policy optimization. We optimize ρF with an
+asymmetric trust-region objective. Let ρ = ρF and ¯ρ =
+clip(ρ, 1 −δ, 1 + δ) for threshold δ > 0. The per-sample
+surrogate is
+S(ρ, ˆA) =
+
+
+
+max(−ρ ˆA, −¯ρ ˆA),
+ˆA > 0,
+−ρ ˆA + | ˆA|
+2δ (ρ −1)2,
+ˆA ≤0,
+(9)
+with LRL = E[S(ρ, ˆA)]. The positive-advantage branch
+employs clipped policy updates, while the non-positive
+branch imposes a quadratic penalty to constrain deviations
+from the behavior policy. This asymmetric treatment lim-
+its large destructive updates while still allowing informative
+positive-advantage steps to reshape uθ. Together with ρF,
+the trust region therefore stabilizes online improvement of
+the one-step velocity field under distribution shift.
+Joint Policy Optimization and Action-Level Regulariza-
+tion. To further stabilize one-step policy learning, we in-
+corporate auxiliary action-level supervision from a frozen
+reference policy during training.
+Let gθ(o, ϵ) = ϵ −
+uθ(o, ϵ, 0, 1) denote the one-step prediction of the shared
+actor. Denoting the reference policy output by aT (o), the
+student is supervised through
+LT = Eo,˜ϵ
+ 1
+da
+∥gθ(o, ˜ϵ) −sg(aT (o))∥2
+2
+
+,
+(10)
+where ˜ϵ follows the training mixture of Gaussian and zero
+initializations. Teacher matching regularizes the deployed
+one-step map without changing the inference graph. The
+overall optimization objective is
+Ltotal = λπLRL + λV LV + λT LT ,
+(11)
+where LV is the critic regression loss.
+Our unified op-
+timization framework integrates the velocity-based policy
+surrogate with auxiliary action-level regularization, jointly
+aligning reward-driven policy improvement and interval-
+conditioned velocity learning within a shared representa-
+tion. This choice matches the deployed full-interval map
+in Eq. (12): reward updates reshape the same velocity field
+that produces aθ(o, ϵ) at inference. The resulting policy op-
+erates as a self-contained one-step generator, directly pro-
+ducing actions through the learned interval-averaged veloc-
+ity field without auxiliary inference components.
+3.5. Direct One-Step Action Generation
+At deployment, we evaluate the learned actor on the full
+interval (r, t) = (0, 1). Given an observation o and initial
+Table 1. Locomotion performance across four embodiments.
+Mean episode return; higher is better.
+Method
+NFE
+Go2
+G1
+H1
+Spot
+Zero latent
+FPO++ [32]
+64
+18.56
+18.17
+380.00
+9.96
+RFPO [10]
+35.58
+32.55
+416.06
+28.19
+FPO++ [32]
+1
+−185.70
+−1.57
+19.38
+−462.99
+RFPO [10]
+35.16
+33.59
+412.40
+27.89
+iMFPO (Ours)
+35.69
+34.44
+416.23
+29.86
+Random latent
+FPO++ [32]
+64
+17.96
+3.96
+340.28
+9.16
+RFPO [10]
+33.03
+8.84
+404.32
+24.58
+FPO++ [32]
+1
+−211.67
+−2.78
+23.84
+−204.53
+RFPO [10]
+33.30
+17.71
+397.55
+24.27
+iMFPO (Ours)
+35.34
+30.79
+406.77
+30.15
+latent ϵ, the generated action is
+aθ(o, ϵ) = ϵ −uθ(o, ϵ, 0, 1).
+(12)
+The latent can be Gaussian noise ϵ ∼N(0, I) or a zero vec-
+tor ϵ = 0, according to the evaluation protocol. Since the
+full-interval displacement is predicted directly, action gen-
+eration requires one network function evaluation (1 NFE),
+with neither numerical flow integration nor teacher infer-
+ence.
+4. Experiments
+4.1. Experimental Setup
+Tasks and embodiments. We evaluate iMFPO on velocity-
+tracking locomotion in Isaac Lab with a unified velocity-
+control interface across four embodiments:
+Go2, G1-
+29DoF, H1, and Spot. Each embodiment uses its native
+robot model and robot-specific observation, action, reward,
+and termination definitions. Policies receive proprioceptive
+observations and commanded planar velocities (vx, vy, ωz),
+and output continuous low-level actions. For a given em-
+bodiment, all methods share the same task implementation
+and inference protocol. We also study recorded Go2 com-
+mand replay in Isaac Lab and hierarchical language-guided
+control in MuJoCo.
+Baselines and evaluation protocol.
+We compare with
+FPO++ [32] and RFPO [10] at 64 and 1 network function
+evaluations (NFEs). iMFPO uses 1 NFE throughout. We
+report mean episode return under Zero (ϵ = 0) and Random
+(ϵ ∼N(0, I)) initial latents. Unless otherwise specified,
+each result averages 256 evaluation episodes.
+Implementation details. The actor is a three-layer MLP
+with 256 hidden units per layer. The critic is a three-layer
+MLP with 768 hidden units per layer. Both use ELU acti-
+vations. We optimize with AdamW (learning rate 1×10−4,
+
+
+Table 2. Go2 control performance and inference latency. Zero-
+latent evaluation with 256 episodes.
+Latency is batch-size-one
+GPU actor latency (p50), excluding environment stepping.
+Method
+NFE
+Return ↑
+Latency (ms) ↓
+FPO++ [32]
+64
+18.56
+14.94
+FPO++
+1
+−185.70
+1.18
+RFPO [10]
+64
+35.58
+15.57
+RFPO
+1
+35.16
+0.39
+MFPO [3]
+1
+35.54
+0.41
+iMFPO (Ours)
+1
+35.69
+0.41
+weight decay 1×10−4). Training uses 4096 parallel envi-
+ronments on Go2, H1, and Spot, and 2048 on G1. The
+PPO teacher distillation weight is 0.1 in the first stage and
+0.2 in the polish stage. The interval endpoint is sampled as
+r ∼U(0, t) with boundary probability pb = 0.25. All four
+embodiments use the ρF recipe with frozen PPO teacher
+matching at training time, and deploy a single-step actor at
+1 NFE.
+4.2. Comparative Analysis
+Performance across robotic embodiments.
+Tab. 1
+summarizes returns across four embodiments under a
+matched evaluation protocol. Under zero-latent initializa-
+tion, iMFPO obtains 35.69, 34.44, 416.23, and 29.86 on
+Go2, G1, H1, and Spot with a single network evaluation.
+These scores are comparable to, or slightly above, the cor-
+responding 64-NFE RFPO baselines (35.58, 32.55, 416.06,
+and 28.19). This indicates that a policy trained for full-
+interval MeanFlow prediction can match a strong multi-
+step flow optimizer at test time with one network evalua-
+tion. The cross-embodiment consistency further indicates
+that the shared one-step actor transfers across quadruped
+and humanoid morphologies under the same evaluation pro-
+tocol. Reducing FPO++ from 64 NFEs to 1 NFE causes
+large degradations on every robot (for example, Go2 falls
+from 18.56 to −185.70). This pattern indicates that a multi-
+step solver trained for fine numerical integration becomes
+unreliable when forced to act with a single coarse step.
+iMFPO instead optimizes the deployed map in Eq. (12) dur-
+ing training, so reward updates reshape the same interval-
+conditioned field used at inference.
+Aligning the train-
+ing objective with the inference map therefore explains
+why one-step deployment remains competitive with 64-
+NFE RFPO.
+Under random latents, iMFPO remains stable on Go2
+(35.34), G1 (30.79), H1 (406.77), and Spot (30.15). 1-NFE
+RFPO stays close to its 64-NFE score on Go2 and Spot,
+but drops sharply on G1 from 33.59 (Zero) to 17.71 (Ran-
+dom). The G1 gap indicates that a ρF-trained full-interval
+policy keeps the noise endpoint inside the transport used
+online. The same Random protocol also shows that iMFPO
+preserves near-zero gaps on Go2, H1, and Spot, which sup-
+Table 3. Ablation study on Go2. Mean episode return under zero
+and random initial latents.
+Variant
+Zero ↑Random ↑
+Full iMFPO
+35.69
+35.34
+W/o JVP–iMF
+29.21
+26.24
+Full-interval sampling (r = 0)
+34.93
+34.88
+W/o interval loss
+21.00
+18.91
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+1.2
+1.4
+Latent noise scale   (x0 =
+)
+0
+10
+20
+30
+40
+50
+Mean episode return
+G1 latent-noise ablation: RFPO vs iMFPO
+RFPO (1 NFE)
+iMFPO (1 NFE)
+Figure 3.
+Latent-noise robustness on G1.
+Mean episode re-
+turn under different initial noise scales. Each point averages 256
+episodes.
+ports Contribution 2 beyond a single embodiment.
+One-step inference efficiency. Tab. 2 isolates the return–
+latency trade-off on Go2.
+iMFPO reaches 35.69 return
+at 0.41 ms batch-size-one actor latency.
+64-NFE RFPO
+reaches a similar return (35.58) at 15.57 ms, an approx-
+imately 38× reduction in measured action-generation la-
+tency.
+This latency gap matches the Method claim that
+full-interval MeanFlow generation removes iterative ODE
+integration at deployment. Under random latents on Go2,
+iMFPO scores 35.34, while 64-NFE RFPO scores 33.03.
+Reading return and latency together indicates that iMFPO
+delivers multi-step-level return at 1-NFE latency, with
+stronger random-latent behavior than RFPO on this bench-
+mark. MFPO obtains 35.54 return at the same 0.41 ms la-
+tency. FPO++ at 1 NFE collapses to −185.70 at 1.18 ms,
+which indicates that low latency is useful only when the
+policy is trained for that operating point. Overall, the table
+links teacher-free one-step inference with a practical wall-
+clock advantage on Go2.
+4.3. Ablation Study
+Component ablation. Tab. 3 isolates design choices that
+implement decoupled velocity learning on Go2. Remov-
+ing JVP–iMF lowers zero- and random-latent returns from
+35.69 and 35.34 to 29.21 and 26.24. The larger random-
+latent drop indicates that local–interval consistency mat-
+ters more when the initial latent varies, supporting Con-
+tribution 1 and the JVP correction in Eq. (6).
+Fixing
+every sample to the full interval (r = 0) yields 34.93
+
+
+2
+1
+0
+1
+2
+action
+a0
+a1
+a2
+a3
+a4
+a5
+0.0
+0.5
+1.0
+2
+1
+0
+1
+2
+action
+a6
+0.0
+0.5
+1.0
+a7
+0.0
+0.5
+1.0
+a8
+0.0
+0.5
+1.0
+a9
+0.0
+0.5
+1.0
+a10
+0.0
+0.5
+1.0
+a11
+0
+1
+2
+3
+4
+5
+6
+7
+8
+density
+Figure 4. Action-flow visualization on Go2. Marginal densities of 12 action dimensions over 10,000 samples. Horizontal axis is
+generation progress s=1−t (0: noise, 1: action), with chords zt = (1 −t)a + tϵ. Orange curves show mean trajectories.
+Figure 5. Go2 velocity tracking in Isaac Lab. Commanded and simulated velocities (top) and planar trajectories (bottom). The controller
+runs at 50 Hz with 1 NFE.
+and 34.88, a smaller gap relative to the full model. This
+small change indicates that matching the deployed interval
+(r, t) = (0, 1) already captures most of the one-step ob-
+jective, while random-r sampling provides an additional re-
+finement. Removing the interval iMF regression term yields
+21.00 and 18.91, which indicates that finite-interval veloc-
+ity learning is essential for stable one-step control under the
+same ρF+KD recipe. Taken together, JVP–iMF and interval
+regression are the main drivers of the Full model, while full-
+interval sampling is a milder change. Because all variants
+share the same architecture and training budget, the gaps at-
+tribute performance differences to the velocity-learning ob-
+jective.
+Latent-noise robustness.
+Fig. 3 provides a controlled
+stress test of drift-aware velocity alignment on G1.
+We
+evaluate return under ϵ ←σξ with ξ ∼N(0, I) for
+σ ∈{0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5}, where σ = 0 and
+σ = 1 recover the Zero and Random protocols. At matched
+σ = 0 starting points, both methods are competitive, so later
+divergence is attributable to increasing noise scale. As σ in-
+creases, 1-NFE RFPO degrades sharply, whereas ρF-trained
+iMFPO stays nearly flat.
+This indicates that drift-aware
+velocity alignment keeps moderate noise-endpoint pertur-
+bations inside a transport optimized end-to-end by ρF and
+iMF. The smooth growth of the gap with σ complements
+the large Random gap on G1 in Tab. 1. The sweep therefore
+provides continuous evidence for Contribution 2 across a
+range of latent scales rather than a single operating point.
+4.4. Qualitative Analysis
+Action-flow visualization. Fig. 4 visualizes the action dis-
+tributions generated by iMFPO on Go2. For a fixed obser-
+vation, we sample multiple noise inputs and visualize the
+marginal densities of all twelve action dimensions. The dis-
+tributions gradually concentrate from noise to actions, with
+orange curves indicating the mean trajectories. The hori-
+zontal axis denotes generation progress s = 1 −t, from
+noise (s = 0) to actions (s = 1).
+
+
+Turn
+Go near the 
+chair
+Go between 
+the trash can 
+and the chair
+Real
+Sim
+Fwd/Back
+Real
+Sim
+Lateral
+Real
+Sim
+Figure 6. Go2 navigation and locomotion keyframes. Real-world navigation sequences (top) and real/simulated locomotion examples
+(bottom).
+Velocity tracking. We replay three recorded Go2 velocity-
+command trajectories in Isaac Lab using the 1-NFE iMFPO
+controller at 50 Hz.
+The trajectories cover forward, lat-
+eral, and turning motions, each lasting approximately 19–
+20 seconds. All simulated rollouts complete without falls.
+The mean absolute tracking errors range from 0.014 to
+0.145 m/s longitudinally and from 0.025 to 0.093 m/s lat-
+erally. Fig. 5 shows the velocity responses and planar tra-
+jectories. The results demonstrate stable velocity tracking
+under different motion commands.
+Real-world demonstrations.
+Fig. 6 presents real-world
+Go2 navigation sequences and real/simulation locomotion
+comparisons. The results illustrate the deployment of the 1-
+NFE controller on a physical robot and its integration with
+high-level navigation commands.
+4.5. Language-Guided Control
+We connect NaVILA [1] to the frozen Go2 iMFPO locomo-
+tion controller. Given a language instruction, NaVILA gen-
+erates mid-level navigation commands, which are converted
+into planar velocity targets and executed by the 1-NFE con-
+troller. We consider three spatial instructions: “Go near the
+chair,” “Go between the trash can and the chair,” and “Go
+near the door.” Figs. 1 and 6 show the corresponding exe-
+cution sequences. For the chair instruction, we evaluate a
+MuJoCo scene with an obstacle between the robot and the
+target. A scripted mid-level command sequence brings the
+robot within 0.52 m of the chair without a fall. NaVILA-
+driven rollouts and the remaining instructions are shown
+in Figs. 1 and 6. These results illustrate the integration of
+language-guided navigation with one-step locomotion con-
+trol.
+5. Limitations
+Our quantitative evaluation focuses on flat velocity track-
+ing in simulation, without systematic terrain or disturbance
+stress tests. Reported returns use selected checkpoints, and
+real-robot results are qualitative rather than full tracking or
+navigation success rates.
+6. Conclusion
+We presented iMFPO, a one-step generative policy opti-
+mization framework for embodied control. A shared ac-
+tor decouples instantaneous-velocity learning from interval-
+averaged action generation, and drift-aware velocity align-
+ment couples iMF regression with reward-driven updates
+under evolving rollouts. Across four embodiments, iMFPO
+supports competitive one-step control. On Go2, it reaches
+35.69 return while reducing action-generation latency from
+
+
+15.57 ms to 0.41 ms versus 64-step RFPO. Command re-
+play and language-guided control further illustrate the con-
+troller in extended pipelines.
+Future work will study
+broader alignment objectives and real-world generalization.
+LLM Usage Statement
+OpenAI ChatGPT was used to assist with language edit-
+ing and drafting portions of the manuscript. The authors
+remain responsible for all scientific claims, citations, and
+experimental results.
+References
+[1] An-Chieh Cheng, Yandong Ji, Zhaojing Yang, Zaitian
+Gongye, Xueyan Zou, Jan Kautz, Erdem Biyik, Hongxu
+Yin, Sifei Liu, and Xiaolong Wang. NaVILA: Legged robot
+vision-language-action model for navigation. In Proceedings
+of Robotics: Science and Systems, 2025. 2, 8
+[2] Cheng Chi, Zhenjia Xu, Siyuan Feng, Eric Cousineau, Yilun
+Du, Benjamin Burchfiel, Russ Tedrake, and Shuran Song.
+Diffusion policy: Visuomotor policy learning via action dif-
+fusion. The International Journal of Robotics Research, 44
+(10-11):1684–1704, 2025. 2
+[3] Xiaoyi Dong, Xi Sheryl Zhang, and Jian Cheng. Mean flow
+policy optimization. arXiv preprint arXiv:2604.14698, 2026.
+2, 3, 6
+[4] Han Fang, Yize Huang, Yuheng Zhao, Paul Weng, Xiao Li,
+and Yutong Ban. Omp: One-step meanflow policy with di-
+rectional alignment. arXiv preprint arXiv:2512.19347, 2025.
+2, 3
+[5] Zhengyang Geng, Mingyang Deng, Xingjian Bai, Zico
+Kolter, and Kaiming He. Mean flows for one-step genera-
+tive modeling. Advances in Neural Information Processing
+Systems, 38:75460–75482, 2025. 2, 3
+[6] Zhengyang Geng, Yiyang Lu, Zongze Wu, Eli Shechtman,
+J Zico Kolter, and Kaiming He. Improved mean flows: On
+the challenges of fastforward generative models. In Proceed-
+ings of the IEEE/CVF Conference on Computer Vision and
+Pattern Recognition, pages 30467–30476, 2026. 2, 3, 4
+[7] Jonathan Ho, Ajay Jain, and Pieter Abbeel. Denoising dif-
+fusion probabilistic models. In Advances in Neural Informa-
+tion Processing Systems, pages 6840–6851, 2020. 2
+[8] Ting Huang, Zeyu Zhang, and Hao Tang. 3d-r1: Enhancing
+reasoning in 3d vlms for unified scene understanding. arXiv
+preprint arXiv:2507.23478, 2025. 1
+[9] Ting Huang, Dongjian Li, Rui Yang, Zeyu Zhang, Zida
+Yang, and Hao Tang.
+Mobilevla-r1: Reinforcing vision-
+language-action for mobile robots. In European Conference
+on Computer Vision, pages 341–361. Springer, 2026. 1
+[10] Ting Huang, Lisiyu Pan, Haoyu Wang, Zeyu Zhang, Siyuan
+Qian, Yanjun Li, Yandong Guo, Boxin Shi, and Hao Tang.
+Rfpo: Rectified flow policy optimization for embodied con-
+trol. arXiv preprint arXiv:2610.10453, 2026. 2, 3, 5, 6
+[11] Ting Huang, Zhenyu Zhang, Wenyuan Huang, Jian Yang,
+and Hao Tang. Consispace: Learning geometric consistency
+matters for video spatial reasoning. In European Conference
+on Computer Vision, pages 249–269. Springer, 2026. 1
+[12] Jemin Hwangbo, Joonho Lee, Alexey Dosovitskiy, Dario
+Bellicoso, Vassilios Tsounis, Vladlen Koltun, and Marco
+Hutter. Learning agile and dynamic motor skills for legged
+robots. Science Robotics, 4(26):eaau5872, 2019. 2
+[13] Jin-Young Kim, Hyojun Go, Lea Bogensperger, Julius
+Erbach, Nikolai Kalischek, Federico Tombari, Konrad
+Schindler, and Dominik Narnhofer. Understanding, accel-
+erating, and improving meanflow training. In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, pages 37992–38003, 2026. 3
+[14] Kyungyoon Kim, Donghyeon Ki, Hee-Jun Ahn, and Byung-
+Jun Lee. Score-based one-step meanflow policy optimiza-
+tion. arXiv preprint arXiv:2605.23365, 2026. 2, 3
+[15] Ashish Kumar, Zipeng Fu, Deepak Pathak, and Jitendra Ma-
+lik. RMA: Rapid motor adaptation for legged robots. In
+Proceedings of Robotics: Science and Systems, 2021. 2
+[16] Joonho Lee, Jemin Hwangbo, Lorenz Wellhausen, Vladlen
+Koltun, and Marco Hutter. Learning quadrupedal locomotion
+over challenging terrain. Science Robotics, 5(47):eabc5986,
+2020. 2
+[17] Ji Lin, Hongxu Yin, Wei Ping, Pavlo Molchanov, Moham-
+mad Shoeybi, and Song Han. VILA: On pre-training for vi-
+sual language models. In Proceedings of the IEEE/CVF Con-
+ference on Computer Vision and Pattern Recognition, pages
+26689–26699, 2024. 2
+[18] Yaron Lipman, Ricky TQ Chen, Heli Ben-Hamu, Maximil-
+ian Nickel, and Matt Le. Flow matching for generative mod-
+eling. arXiv preprint arXiv:2210.02747, 2022. 2
+[19] Xingchao Liu, Chengyue Gong, and Qiang Liu.
+Flow
+straight and fast: Learning to generate and transfer data with
+rectified flow. arXiv preprint arXiv:2209.03003, 2022. 2
+[20] Gabriel B. Margolis, Ge Yang, Kartik Paigwar, Tao Chen,
+and Pulkit Agrawal.
+Rapid locomotion via reinforcement
+learning. In Proceedings of Robotics: Science and Systems,
+2022. 2
+[21] David McAllister, Songwei Ge, Brent Yi, Chung Min Kim,
+Ethan Weber, Hongsuk Choi, Haiwen Feng, and Angjoo
+Kanazawa.
+Flow matching policy gradients.
+In Inter-
+national Conference on Learning Representations, pages
+36352–36372, 2026. 2, 3
+[22] Takahiro Miki, Joonho Lee, Jemin Hwangbo, Lorenz Well-
+hausen, Vladlen Koltun, and Marco Hutter. Learning robust
+perceptive locomotion for quadrupedal robots in the wild.
+Science Robotics, 7(62):eabk2822, 2022. 2
+[23] Xuan Thanh Nguyen and Chang Yoo.
+One-step flow q-
+learning: Addressing the diffusion policy bottleneck in of-
+fline reinforcement learning. In International Conference on
+Learning Representations, pages 12397–12421, 2026. 3
+[24] Bumgeun Park,
+Hyukjun Yang,
+and Donghwan Lee.
+Refinement-based flow policy optimization. arXiv preprint
+arXiv:2609.15123, 2026. 3
+[25] Seohong Park, Qiyang Li, and Sergey Levine.
+Flow q-
+learning. arXiv preprint arXiv:2502.02538, 2025. 2
+[26] Allen Ren, Justin Lidard, Lars Ankile, Anthony Simeonov,
+Pulkit Agrawal, Anirudha Majumdar, Benjamin Burchfiel,
+Hongkai Dai, and Max Simchowitz. Diffusion policy pol-
+icy optimization. In International Conference on Learning
+Representations, pages 77288–77329, 2025. 2
+
+
+[27] Nikita Rudin, David Hoeller, Philipp Reist, and Marco Hut-
+ter. Learning to walk in minutes using massively parallel
+deep reinforcement learning. In Proceedings of the 5th Con-
+ference on Robot Learning, pages 91–100, 2022. 2
+[28] John Schulman, Filip Wolski, Prafulla Dhariwal, Alec Rad-
+ford, and Oleg Klimov. Proximal policy optimization algo-
+rithms. arXiv preprint arXiv:1707.06347, 2017. 3
+[29] Jiaming Song, Chenlin Meng, and Stefano Ermon. Denois-
+ing diffusion implicit models. In International Conference
+on Learning Representations, 2021. 2
+[30] Yang Song, Prafulla Dhariwal, Mark Chen, and Ilya
+Sutskever.
+Consistency
+models.
+arXiv
+preprint
+arXiv:2303.01469, 2023. 2
+[31] Zhendong Wang, Jonathan J Hunt, and Mingyuan Zhou. Dif-
+fusion policies as an expressive policy class for offline rein-
+forcement learning. arXiv preprint arXiv:2208.06193, 2022.
+2
+[32] Brent Yi, Hongsuk Choi, Himanshu Gaurav Singh, Xiaoyu
+Huang, Takara E Truong, Carmelo Sferrazza, Yi Ma, Rocky
+Duan, Pieter Abbeel, Guanya Shi, et al. Flow policy gra-
+dients for robot control. arXiv preprint arXiv:2602.02481,
+2026. 2, 3, 5, 6
+[33] Guojian Zhan, Letian Tao, Pengcheng Wang, Yixiao Wang,
+Yuxin Chen, Yiheng Li, Hongyang Li, Masayoshi Tomizuka,
+and Shengbo Li. Mean flow policy with instantaneous veloc-
+ity constraint for one-step action generation. In International
+Conference on Learning Representations, pages 157132–
+157154, 2026. 2, 3
+[34] Jiazhao Zhang, Kunyu Wang, Rongtao Xu, Gengze Zhou,
+Yicong Hong, Xiaomeng Fang, Qi Wu, Zhizheng Zhang, and
+He Wang. NaVid: Video-based vlm plans the next step for
+vision-and-language navigation. In Proceedings of Robotics:
+Science and Systems, 2024. 2
+[35] Qinglun Zhang, Zhen Liu, Haoqiang Fan, Guanghui Liu,
+Bing Zeng, and Shuaicheng Liu. Flowpolicy: Enabling fast
+and robust 3d flow-based policy via consistency flow match-
+ing for robot manipulation. In Proceedings of the AAAI Con-
+ference on Artificial Intelligence, pages 14754–14762, 2025.
+2
+[36] Tonghe Zhang, Chao Yu, Sichang Su, and Yu Wang. Re-
+inflow: Fine-tuning flow matching policy with online rein-
+forcement learning. Advances in Neural Information Pro-
+cessing Systems, 38:106282–106319, 2025. 3
+[37] Guowei Zou, Haitao Wang, Hejun Wu, Yukun Qian,
+Yuhang Wang, and Weibing Li.
+One step is enough:
+Dispersive meanflow policy optimization.
+arXiv preprint
+arXiv:2601.20701, 2026. 2, 3
+
+
+iMFPO: Improving Mean Flow Policy Optimization with Drift-Aware Velocity
+Alignment for Embodied Control
+Supplementary Material
+A. Additional Experimental Details
+A.1. Training Configurations
+We provide additional implementation details for the loco-
+motion experiments across Go2, G1, H1, and Spot. All em-
+bodiments share the same interval-conditioned policy repre-
+sentation and one-step action generation formulation, while
+their policy optimization objectives follow the correspond-
+ing exploration configurations.
+The actor and critic are implemented as multilayer per-
+ceptrons with ELU activations. The actor contains three
+hidden layers of 256 units, while the critic uses three hidden
+layers of 768 units. The shared optimization hyperparame-
+ters are summarized in Tab. S1.
+Table S1. Shared training configurations.
+Setting
+Value
+Optimizer
+AdamW
+Learning rate
+1 × 10−4
+Discount factor γ
+0.99
+GAE parameter λ
+0.95
+Optimization epochs
+16
+Mini-batches
+4
+Rollout horizon (steps)
+24
+Trust-region bound δ
+0.05
+Actor architecture
+[256, 256, 256]
+Critic architecture
+[768, 768, 768]
+Activation
+ELU
+Interval sampling
+r ∼U(0, t)
+Boundary probability pb
+0.25
+Tab. S2 summarizes the embodiment-specific environ-
+ment configurations. The action dimensionality follows the
+corresponding robot control interfaces.
+Table S2. Robot-specific configurations.
+Robot
+Parallel environments
+Action dimension
+Go2
+4096
+12
+G1 (29-DoF)
+2048
+29
+H1
+4096
+19
+Spot
+4096
+12
+The Go2 training schedule consists of an initial opti-
+mization stage followed by checkpoint-based refinement.
+The initial stage runs for 1,500 iterations with a teacher-
+matching coefficient of 0.1.
+The subsequent refinement
+stage runs for 1,001 iterations, increasing the coefficient
+to 0.2. The Spot training curve reports the initial 1,500-
+iteration stage.
+A.2. Policy Optimization and Inference
+Interval-conditioned training. At each optimization itera-
+tion, an on-policy batch is collected using the current actor.
+Given an action a and Gaussian noise ϵ, an intermediate
+state is constructed as
+zt = (1 −t)a + tϵ.
+(13)
+The interval endpoint is sampled according to r ∼U(0, t),
+with the boundary case r = t selected with probability
+pb = 0.25. Both interval-averaged and instantaneous ve-
+locity predictions are obtained from the same actor.
+Embodiment-specific policy updates.
+The policy opti-
+mization follows the exploration configuration of each em-
+bodiment. For Go2, the iMF regression error contributes to
+the loss-induced policy ratio used for reward-driven policy
+improvement. For G1, H1, and Spot, a diagonal Gaussian
+exploration policy is used, with the one-step actor predic-
+tion serving as its mean. An additional advantage-weighted
+iMF regression objective supervises the velocity represen-
+tation using positive-advantage samples.
+Teacher-guided training. A frozen PPO teacher provides
+action-level supervision through a teacher-matching objec-
+tive. The teacher parameters remain fixed throughout stu-
+dent optimization. This supervision is applied only during
+training and does not introduce additional inference-time
+computation.
+Deployment. At deployment, the actor is evaluated over
+the full interval (r, t) = (0, 1):
+aθ(o, ϵ) = ϵ −uθ(o, ϵ, 0, 1).
+(14)
+Only the shared actor is retained. The critic, frozen teacher,
+velocity-regression objective, and JVP computation are dis-
+carded. Consequently, each action is generated using a sin-
+gle network evaluation, without iterative flow integration.
+B. Training Dynamics
+B.1. Go2 Training Dynamics
+Fig. S1 presents the complete training trajectory of iMFPO
+on Go2. The initial optimization stage progressively im-
+proves the mean episode reward, although noticeable fluctu-
+ations occur throughout online training. At the transition to
+checkpoint-based refinement, the teacher-matching coeffi-
+cient is increased from 0.1 to 0.2. The reward subsequently
+
+
+Figure S1. Training dynamics of iMFPO on Go2. (a) Mean episode reward during the initial optimization and refinement stages. The
+dashed line marks the transition at 1,500 iterations, where the teacher-matching coefficient increases from 0.1 to 0.2. (b) Corresponding
+teacher-matching and value losses.
+Figure S2. Training dynamics of iMFPO on Spot. (a) Mean episode reward during the initial training stage. (b) Corresponding teacher-
+matching and value losses.
+recovers and approaches approximately 35 toward the end
+of training.
+The teacher-matching and value losses generally de-
+crease during optimization, with transient peaks at several
+update intervals. These curves provide complementary di-
+agnostics of the interaction between policy optimization and
+auxiliary supervision.
+B.2. Spot Training Dynamics
+Fig. S2 shows the training trajectory on Spot during the ini-
+tial optimization stage. The mean episode reward gradually
+increases and reaches approximately 30. Although several
+performance drops occur during training, the reward sub-
+sequently recovers. The teacher-matching and value losses
+exhibit corresponding transient fluctuations before decreas-
+ing toward smaller values.
+Together, the Go2 and Spot curves provide additional
+training diagnostics across two different robotic embodi-
+ments, complementing the final evaluation results reported
+in the main paper.
+C. Additional Qualitative Results
+C.1. Cross-Embodiment Locomotion Visualiza-
+tions
+Figs. S3–S5 provide additional qualitative visualizations of
+simulated locomotion rollouts across Go2, Spot, G1, and
+H1. The figures present representative snapshots of policy
+execution at different timestamps, illustrating locomotion
+behaviors across robotic embodiments with distinct mor-
+phologies and action spaces. These visualizations comple-
+ment the quantitative results reported in the main paper by
+providing qualitative observations of the learned one-step
+generative policies.
+
+
+Figure S3. Cross-embodiment locomotion visualization (I). Representative simulation rollout frames of Go2, Spot, G1, and H1 under
+the learned one-step generative policies.
+
+
+Figure S4. Cross-embodiment locomotion visualization (II). Additional simulation rollout frames illustrating policy execution across
+the four robotic embodiments.
+
+
+Figure S5. Cross-embodiment locomotion visualization (III). Representative simulation snapshots providing further qualitative visual-
+izations of the learned locomotion policies.
