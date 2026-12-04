@@ -1,0 +1,2674 @@
+Art2Sim: Learning Physically Executable Full-Body Humanoid Interaction with
+Articulated Objects from Video Priors
+Hang Ye1,∗
+Yuan Xu1,∗
+Baiting Zhan2,∗
+Jinlu Zhang1
+Tianshu Wu1
+Qin Xu3
+Hao Dong1
+Yizhou Wang1,#
+1CFCS, School of Computer Science, Peking University
+2Yuanpei College, Peking University
+3School of EECS, Peking University
+Contact-Aware
+Articulated Recon.
+Generated Video
+Real Video
+Captured HOI
+Articulation-Guided 
+Physics Refiner
+4D HOI Reference
+Physics Rollout
+Contact Detail
+Diverse Interaction with Articulated Objects
+…
+…
+…
+…
+Figure 1. Art2Sim converts diverse interaction priors into physically executable whole-body interactions with articulated objects.
+Across real videos, asset-conditioned generated videos, and captured HOI references, the humanoid maintains contact with the moving
+link and drives the passive joint in simulation. The inset zooms in on the hand-link contact.
+Abstract
+Videos offer a scalable source of whole-body human-object
+interactions, yet visually coherent trajectories recovered
+from them do not guarantee successful physical execution.
+This gap is especially acute for articulated objects, where a
+humanoid must sustain contact with the correct moving link
+and coordinate its whole body to drive the passive joint.
+We present Art2Sim, a complete video-to-physics pipeline
+that turns monocular interaction videos paired with artic-
+ulated assets into physically executable humanoid skills.
+Contact-Aware Articulated Reconstruction tracks the ar-
+ticulation at the trajectory level and aligns the arm and
+hand with the moving link using vision-language contact
+cues and a grasp prior on the link surface.
+It recovers
+more accurate hand-link contact and smoother motion than
+∗Equal contribution.
+#Corresponding author.
+prior articulated HOI reconstruction methods, while opti-
+mizing nearly 10× faster on generated videos. Articulation-
+Guided Physics Refinement then learns a residual policy
+on top of a frozen pretrained whole-body tracker, allow-
+ing each per-asset policy to focus on contact and actua-
+tion across diverse trajectories of that object. Fine-grained
+contact and phase-grounded progress rewards keep the fin-
+gers on the moving link and pace the passive joint along
+the reference. On real videos, Art2Sim improves execution
+success from 38.6% for the strongest physics-based HOI
+baseline to 68.1%, while also leading on generated videos
+and motion-captured references. Moreover, under the same
+physics refiner, our reconstructions consistently outperform
+those of the strongest reconstruction baseline. Preliminary
+experiments on policy distillation and humanoid-robot re-
+targeting suggest potential for downstream embodied ap-
+plications. Project Page: https://alvinyh.github.io/Art2Sim
+1
+arXiv:2611.41803v1  [cs.CV]  30 Nov 2026
+
+
+1. Introduction
+Articulated objects such as doors, drawers, and cabinets
+are ubiquitous in human environments, and manipulating
+them is a core capability for humanoid robots [9, 44].
+Learning diverse articulated interactions requires demon-
+strations across objects and behaviors, but motion capture
+and teleoperation are expensive to collect at scale. Monoc-
+ular videos provide widely available human-object interac-
+tion priors, yet existing methods mainly recover visually
+plausible kinematic motion without ensuring physical fea-
+sibility [7, 43, 52]. In parallel, physics-based HOI meth-
+ods learn full-body interaction policies from motion ref-
+erences [41, 42, 50, 51], while recent efforts on full-body
+articulated manipulation still rely on motion-captured ob-
+ject poses or annotated contact trajectories [44].
+Recent
+work further bridges monocular videos and physics-based
+control by reproducing reconstructed interactions in simu-
+lation [6, 12, 45, 48], but remains largely confined to rigid
+objects. Articulated objects introduce a distinct challenge
+because joint structures restrict object motion, requiring the
+humanoid to establish contact with the correct moving link
+and generate forces that drive the passive joint along its con-
+strained degrees of freedom. Converting monocular articu-
+lated HOI videos directly into physically executable full-
+body humanoid policies remains an open problem.
+Physically
+executing
+articulated
+interactions
+from
+monocular video requires three capabilities beyond motion
+tracking [3, 58, 59, 63]: (1) contact-aware reference recov-
+ery to overcome occlusion and depth ambiguity, coherently
+tracking part articulation while aligning the hand with
+the moving contact surface from limited observations; (2)
+contact-mediated joint actuation to realize this hand-link
+relation under contact dynamics and generate forces that
+advance the passive joint; and (3) sustained whole-body
+coordination to continually adjust posture and balance as
+the link moves (e.g., bending the body while following a
+rotating low oven door in Fig. 1).
+To address this challenge, we introduce Art2Sim, a
+video-to-physics framework bridging contact-aware recon-
+struction and physics execution via a shared contact refer-
+ence (Fig. 1). Given a monocular video and a paired ar-
+ticulated asset, Contact-Aware Articulated Reconstruc-
+tion tracks full-sequence object articulation at the trajec-
+tory level and refines the arm and hand poses to align with
+the moving contact surface, recovering smoother motion
+and more accurate contact nearly 10× faster than frame-by-
+frame baselines. Next, Articulation-Guided Physics Re-
+finement learns a closed-loop residual policy atop a frozen
+dexterous whole-body tracker [18]. Guided by fine-grained
+contact and phase-grounded progress rewards, the policy
+learns to sustain actionable finger contact and actuate the
+passive joint across diverse trajectories of each asset.
+We evaluate Art2Sim on real videos from D3D-
+HOI [52], synthesized RoboCasa videos [23], and captured
+ARCTIC references [4]. Art2Sim recovers superior hand-
+link contact at a fraction of the optimization cost, which
+directly translates into higher physics execution success un-
+der the same refiner.
+Under matched RL training bud-
+gets, our per-asset policies raise execution success on real
+videos from 38.6% for the strongest baseline to 68.1%,
+while achieving the highest success on both generated and
+captured benchmarks. The resulting physically executable
+interactions further support goal-conditioned policy distilla-
+tion and cross-embodiment humanoid retargeting. In sum-
+mary, our contributions are:
+• Art2Sim, a scalable video-to-physics framework that
+converts monocular articulated HOI videos into physi-
+cally executable full-body humanoid skills.
+• A two-stage pipeline combining efficient trajectory-level
+reconstruction and contact-aware HOI alignment with a
+residual RL policy guided by fine-grained contact and
+phase-grounded progress rewards for physics refinement.
+• Comprehensive validation across real, generated, and
+captured interactions plus downstream transfer, achieving
+nearly 10× faster reconstruction on generated videos and
+substantial gains in physical execution success.
+2. Related Work
+Articulated
+object
+and
+interaction
+reconstruction.
+Object-centric methods recover part geometry and joint pa-
+rameters from images and videos [16, 30], while D3D-
+HOI [52] incorporates human motion cues for articulated
+object reconstruction. Hand-centric methods study biman-
+ual articulated interaction reconstruction [1, 4, 43], and full-
+body approaches typically rely on multi-view or motion-
+capture inputs [9, 13]. Monocular world-frame reconstruc-
+tion has mainly focused on rigid objects [54]. However,
+these approaches focus on kinematic plausibility, leaving
+physical executability unverified.
+Kinematic HOI generation. Kinematic HOI generation
+methods synthesize human-object interactions through mo-
+tion generation or optimization. Existing approaches study
+whole-body grasping and contact control [36, 60], diffu-
+sion models with physics-informed corrections or contact
+guidance [14, 49], and task-driven interactions with rigid
+props [5].
+For articulated objects, CoDA [28] and GI-
+RAF [61] synthesize whole-body manipulation by explic-
+itly generating object joint trajectories rather than driving
+them through physical contact dynamics.
+Physics-based HOI. Physics-based HOI methods learn hu-
+manoid policies that execute interaction references under
+physical dynamics. Humanoid tracking has evolved from
+motion imitation [26, 27] to robust tracking of noisy or
+partial references [17, 19, 37, 57].
+For object interac-
+tion, PhysHOI [41] introduces contact-aware imitation re-
+2
+
+
+wards, which are extended to broader skills and object di-
+versity [18, 42, 50]. Recent works further bridge reference
+generation and humanoid execution through video-driven
+reconstruction or residual control [6, 45, 48, 62].
+Inter-
+Prior [51] additionally studies goal-driven whole-body ob-
+ject interaction using a generative prior. Still, most con-
+trollers target rigid objects, leaving contact-driven actuation
+of reconstructed articulated objects largely open.
+Contact-driven articulated manipulation.
+Contact-
+driven articulation has been studied with dexterous hands,
+robot grippers, and demonstration retargeting [11, 21, 58,
+59]. While showing that contact can drive articulation, they
+mostly target disembodied hands or specialized embodi-
+ments. Recent works further investigate contact modeling:
+CHORD [63] reproduces demonstrated object-level con-
+tact wrenches, while WristMimic [56] uses kinematic wrist
+guidance without force- or torque-level supervision.
+In
+contrast, turning monocular full-body videos into contact-
+driven articulated humanoid skills remains unaddressed.
+3. Method
+Art2Sim converts a monocular human-object interaction
+video and a paired articulated asset into a physically ex-
+ecutable full-body humanoid skill (Fig. 2). To bridge the
+gap between noisy visual observations and contact-rich ar-
+ticulated dynamics, our framework operates in two coupled
+stages. First, Contact-Aware Articulated Reconstruction
+recovers a 4D kinematic reference by efficient trajectory-
+level articulation tracking and contact-aware HOI align-
+ment (Sec. 3.2). Second, Articulation-Guided Physics Re-
+finement adapts a pretrained whole-body motion tracker
+through residual reinforcement learning guided by fine-
+grained contact and articulation-progress rewards, enabling
+the humanoid to sustain contact and actuate the passive joint
+in simulation (Sec. 3.3).
+3.1. Problem Formulation
+Given a T-frame monocular video V
+= {It}T
+t=1 and a
+matched articulated object asset A specifying canonical ge-
+ometry and joint kinematics, our goal is to reconstruct the
+observed interaction and reproduce it with a full-body hu-
+manoid in physics simulation. In practice, A is either the
+3D asset used to condition a generated video or a matched
+articulated CAD model of the object in a real video. The
+reconstruction stage maps (V, A) to a metric object scale
+bs ∈R+ and a 4D kinematic reference:
+bR1:T = Recon(V, A) =
+ bHt, bT o
+t , bqt
+	T
+t=1,
+(1)
+where bHt denotes the full-body SMPL-X human motion,
+bT o
+t
+∈SE(3) is the object root pose, and bqt ∈RJ rep-
+resents the articulated joint states. Conditioned on bR1:T ,
+the physics refiner learns a closed-loop humanoid policy
+πθ(at | xt, bRt:t+K) that maps the simulator state xt and
+a future reference window to control actions under multi-
+body contact dynamics.
+Crucially, the object’s internal
+joints remain purely passive in simulation: no joint actua-
+tors are enabled and reference states bqt are never prescribed
+during rollout, requiring all joint motion to arise from hu-
+manoid contact forces.
+3.2. Contact-Aware Articulated Reconstruction
+Existing monocular articulated HOI methods typically fit
+part states frame by frame via propagation from a canon-
+ical frame [7, 43].
+Since past estimates are never re-
+vised, per-frame depth noise causes severe articulation jit-
+ter and hand-object contact drift, yielding kinematic refer-
+ences unsuitable for passive physics control. To overcome
+this, we formulate articulated reconstruction as a global se-
+quence optimization followed by contact-aware arm-hand
+alignment. Specifically, we first extract per-frame metric
+depth {Dt}T
+t=1, part segmentation masks, dense 2D point
+tracks, and initial SMPL-X motion [55] from V . In parallel,
+Qwen3.7-Plus [31] annotates the active part ℓand its candi-
+date contact region on A, while Qwen3.8-Flash-Next [32]
+identifies the contact frames C and participating finger seg-
+ments Ft in the video (Sec. A).
+Trajectory-Level Articulation Tracking. To track the ac-
+tive part ℓcoherently over time, we sample N 2D point
+tracks within its segmentation mask and back-project them
+using the metric depth maps Dt to obtain 3D trajectories
+{Xt,i ∈R3}(t,i)∈V. Here, V ⊂{1, . . . , T} × {1, . . . , N}
+indexes the visible frame-track pairs. Each track i is an-
+chored to a fixed surface point Φℓ(bi) ∈R3 on the canon-
+ical CAD model of part ℓ, parameterized by time-invariant
+barycentric coordinates bi. Given the estimated object scale
+s, root pose T o
+t ∈SE(3), and joint state qt ∈RJ, forward
+kinematics Tcam(·) maps the canonical surface point Φℓ(bi)
+to the camera frame as Tcam(T o
+t , s, qt, ℓ) Φℓ(bi) ∈R3.
+Holding T o
+t and s fixed at their initial estimates, we opti-
+mize the full-sequence joint trajectory q1:T by minimizing:
+Ltraj(q1:T ) =
+X
+(t,i)∈V
+Xt,i −Tcam(T o
+t , s, qt, ℓ) Φℓ(bi)
+
+1
++λacc
+T −1
+X
+t=2
+qt+1−2qt+qt−1
+2
+2+λinit
+X
+t<t0
+qt−qinit2
+2,
+(2)
+where qinit is the initial joint state, t0 = min C is the contact
+onset frame detected by the VLM, and λacc, λinit weight
+the acceleration smoothness and pre-contact clamping pri-
+ors. To avoid local minima, we initialize q1:T globally via
+the Viterbi algorithm [40] over discretized joint states by
+matching rendered and segmented part silhouettes before
+minimizing Eq. (2).
+3
+
+
+(a) Contact-Aware Articulated Reconstruction
+Input Video V
+Asset A
+Visual Cues
+Tracks X
+​
+t,i
+Mask
+Depth
+Human Motion
+Contact C
+Trajectory-Level
+Articulation Tracking
+Contact-Aware HOI Alignment
+Φ
+​(b
+​)
+ℓ
+i
+Fixed Track-to-Link Binding
+min
+​ L
+​(q
+​)
+q
+​
+1:T
+traj
+1:T
+S
+​
+ℓ,t
+Arm–Hand IK with a Grasp Prior
+① Object refine.
+② Arm–hand IK
+q
+​
+1:T
+4D HOI Reference
+Grasp
+Open
+​ =
+R1:T
+{
+​,
+​,
+​
+​}
+​
+Ht Tt
+o qt t=1
+T
+(b) Articulation-Guided Physics Refinement
+Reference 
+​
+Rt:t+K
+Human Motion 
+​
+Ht
+Object Motion 
+​,
+​
+​
+Tt
+o qt
+Contact Frames C
+Whole-Body Residual Policy
+Frozen Tracker
+PHC-X
+Residual Policy π
+​θ
+u
+​
+t
+ref
+σδ
+​t
+u
+​
+t
+pd
+x
+​t
+PPO
+Physics Simulation
+passive joint; no joint actuation
+Articulation-Guided Rewards
+r
+​ =
+t
+​ +
+tracking product
+​
+r
+​ r
+​ r
+​
+t
+body
+t
+obj
+t
+contact
+​
+weighted progress
+​
+w
+​ r
+​
+prog
+t
+prog
+Fine-Grained Contact
+Phase-Grounded Progress
+F
+​t
+S
+​
+ℓ,t
+q
+​e
+t
+​
+​qt
+q
+​t
+overshoot
+Physics Rollout
+Grasp
+Open
+τ
+​ =
+1:T
+sim
+{x
+​}
+​
+t t=1
+T
+Figure 2. Overview of Art2Sim. (a) Contact-Aware Articulated Reconstruction first extracts visual cues from a monocular video. It
+recovers the articulation at the trajectory level and aligns the arms and hands with the contact surface of the moving part, producing a
+4D HOI reference. (b) Articulation-Guided Physics Refinement adds a learned residual to a frozen whole-body tracker and trains the
+residual policy with articulation-aware rewards, producing a physics rollout that drives the object’s passive joint through contact.
+Contact-Aware HOI Alignment. We then fix the recov-
+ered articulation q1:T and align the human and object in
+two stages, as shown in Fig. 2. (i) Object refinement. For
+real monocular videos, we optimize a sequence-wide cor-
+rection to the object root pose and scale while holding the
+human motion and recovered articulation fixed. For asset-
+conditioned generated videos, the camera, object root pose,
+and scale are known from the 3D scene layout and require
+no further refinement. (ii) Contact-anchored arm–hand IK.
+With object placement fixed, we optimize the arm and fin-
+ger joints to bring the VLM-identified finger regions onto
+the annotated contact region carried by the moving link. To
+retain natural body motion and obtain smooth corrections
+over time, we parameterize these rotations with a residual
+cubic B-spline, θt = ¯θt + P
+k Bk(t)ck, where ¯θt is the ini-
+tial pose, Bk(t) are spline bases, and ck are sparse control
+points. The human root and remaining joints retain their
+original motion. We optimize the control points with the
+following objective:
+Ealign = λcLcontact + λpLpen +
+X
+t∈C
+Egrasp(t) + Lreg. (3)
+The contact and penetration losses place the manipulating
+hand on the moving contact surface while limiting intersec-
+tions. We further integrate the grasp prior Egrasp adapted
+from HOI-FHLI [46], which regularizes the finger config-
+uration toward plausible grasp poses and encourages force
+closure. By refining the hand shape, this prior complements
+arm alignment and directly benefits physical execution, as
+confirmed by our ablation in Tab. 4. While the contact, pen-
+etration, and grasp terms act only during contact frames C,
+the smoothness regularizer Lreg penalizes joint velocity and
+acceleration across the entire sequence (Sec. A).
+3.3. Articulation-Guided Physics Refinement
+While bR1:T specifies kinematic hand-link association, it
+lacks the contact forces needed to drive the passive joint
+in physics simulation. Our proposed Articulation-Guided
+Physics Refinement (Fig. 2(b)) trains a closed-loop policy
+πθ under contact dynamics by pairing a residual policy atop
+a frozen dexterous tracker with articulation-guided contact
+and progress rewards.
+Residual Policy Learning. To avoid learning whole-body
+balance and tracking from scratch within a fixed training
+budget, we build a closed-loop residual policy πθ atop
+the frozen pretrained PHC-X tracker with articulated fin-
+gers [18]. At each step t, the frozen tracker outputs nomi-
+nal PD targets uref
+t , and πθ adds bounded corrections δt ∈
+[−1, 1] across all body and finger degrees of freedom:
+upd
+t
+= uref
+t
++ σ δt,
+(4)
+where σ scales the residual. With the frozen tracker main-
+taining base balance and coordinated whole-body motion,
+πθ is trained with PPO [35] using proprioception, refer-
+ence states, fingertip contact forces, and relative hand-to-
+link poses as inputs. This residual structure lets exploration
+focus on sustaining contact and actuating the passive joint,
+4
+
+
+allowing each per-asset policy to train jointly across multi-
+ple interaction trajectories of that object.
+Articulation-Guided Rewards. Driving articulated parts
+requires placing fingers precisely on the actionable sur-
+face and applying sustained force along the constrained
+joint axis. We formulate the total reward by combining a
+multiplicative tracking product with an additive actuation
+progress term:
+rt = rbody
+t
+robj
+t
+rcontact
+t
++ wprog rprog
+t
+,
+(5)
+where wprog weights joint progress, and rbody
+t
+, robj
+t
+∈(0, 1]
+are exponential tracking rewards for the human and object
+states (Sec. A.2). To guide precise finger placement over
+active contact frames t ∈C, we define:
+rcontact
+t
+=
+1
+|Ft|
+X
+j∈Ft
+exp(−wc dt,j),
+(6)
+averaging the exponential distance kernel over distances
+dt,j from each participating finger segment j ∈Ft to its
+actionable link region (with rcontact
+t
+= 1 for t /∈C).
+However, relying solely on frame-wise tracking often
+fails to open or move the passive joint early in training, as
+any lag behind the advancing reference bqt rapidly decays the
+instantaneous tracking product and leaves little gradient for
+exploration. We therefore add a phase-grounded progress
+reward rprog
+t
+∈[0, 1] outside the product that directly re-
+wards advancing the joint from its initial state, giving im-
+mediate positive feedback once the link moves so the pol-
+icy quickly learns to actuate the joint. During each active
+opening or closing phase with direction d ∈{−1, 1}, refer-
+ence amplitude ∆, and phase-entry joint state qe (rprog
+t
+= 0
+on stationary phases), we define normalized progress ¯pt =
+clip
+ d(qt −qe)/∆, 0, clip(d(bqt −qe)/∆, 0, 1)
+
+and set:
+rprog
+t
+=
+"
+mt ¯pt −λo
+d (qt −bqt)
+∆
+
++
+#
++
+,
+(7)
+where [·]+ = max(·, 0), λo penalizes overshoot beyond bqt,
+and mt ∈[0, 1] is the fraction of target finger segments
+in active contact with the link. Weighting ¯pt by mt cred-
+its joint motion only under active finger contact, whereas
+bounding ¯pt by the reference progress and penalizing over-
+shoot keeps actuation paced with bqt.
+4. Experiments
+We evaluate Art2Sim across three complementary sources
+of articulated interaction priors to answer four questions:
+(1) Does Contact-Aware Articulated Reconstruction recover
+accurate object articulation and physically plausible hand-
+link contact from both synthetic and real monocular videos
+(Sec. 4.2)? (2) Can Articulation-Guided Physics Refine-
+ment convert imperfect kinematic references into full-body
+control that actuates passive joints through contact, effi-
+ciently enough for one policy to cover many trajectories of
+an asset (Sec. 4.3)? (3) How do individual reconstruction
+constraints and physics learning components contribute to
+execution performance (Sec. 4.4)? (4) Do the physically
+refined interactions support downstream object-goal pol-
+icy learning and cross-embodiment transfer to a humanoid
+robot (Sec. 4.5)?
+4.1. Experimental Setup
+Benchmarks.
+For
+generated
+videos,
+we
+follow
+GRAIL [48] to synthesize 276 clips conditioned on
+RoboCasa assets [23], retaining 203 clips after artifact
+filtering for reconstruction and 128 trajectories across 16
+CAD assets for per-CAD physics evaluation.
+For real
+videos, we use D3D-HOI [52], which provides a matched
+PartNet-Mobility [47] CAD model for each clip while
+leaving camera, object pose, scale, and articulation to be
+estimated; after filtering non-hand and negligible-motion
+clips, we evaluate 253 videos for reconstruction and 251
+trajectories across 16 assets for physics.
+For motion
+capture, we use 178 sequences across 8 assets from ARC-
+TIC [4] to evaluate physics control without reconstruction
+error. Dataset details are provided in Sec. B.
+Baselines.
+For reconstruction,
+we compare Art2Sim
+against matched-CAD adaptations of ArtHOI-GS [7] and
+ArtHOI-Hand [43], providing all three methods with the
+same CAD model, camera, masks, and initial object state.
+ArtHOI-GS and Art2Sim additionally share the same ini-
+tial full-body pose estimates, and both baseline adaptations
+recover part motion by fitting the active joint of the CAD
+model. On D3D-HOI (Tab. 2), we also include the object
+predictions released with the dataset. For physics execu-
+tion, we compare with InterMimic [50], HDMI [44], and
+CoDA [28]. All physics methods execute the same frozen
+references under a shared training budget of 4096 paral-
+lel environments and 1000 policy updates, and are evalu-
+ated under the same protocol. Implementation details of the
+adapted baselines are provided in Sec. B.4.
+Metrics.
+Since generated videos lack 3D ground truth, we
+evaluate reconstruction quality by hand-link contact and in-
+terpenetration, 2D consistency with the input video, and
+temporal smoothness. On D3D-HOI, we additionally mea-
+sure joint-state and object pose errors against ground-truth
+annotations. For physics execution, we report the success
+rate, global human pose error (G-MPJPE), active-frame ar-
+ticulation error (AAE), normalized joint progress, and con-
+tact coverage of the moving link. Formal definitions of all
+metrics are given in Secs. B.5 and B.6.
+5
+
+
+Table 1. Articulated HOI reconstruction on videos generated with RoboCasa [23] assets. All methods are evaluated on the same 203
+videos. We report the average optimization time per video on a single NVIDIA V100 GPU, excluding shared preprocessing. † denotes
+adaptation to the matched-CAD setting. Best and second-best results are shown in bold and underlined, respectively.
+Efficiency
+Interaction
+Input consistency
+Smoothness (×10−2)
+Method
+Time (min) ↓
+Contact (cm) ↓
+Pen. (%) ↓
+Part IoU ↑
+Body 2D ↓
+Hand 2D ↓
+Human ↓
+Object ↓
+ArtHOI-Hand† [43]
+38.98
+45.59
+11.18
+0.61
+–
+26.48
+1.63
+0.23
+ArtHOI-GS† [7]
+40.38
+21.15
+2.31
+0.65
+11.78
+15.94
+2.04
+0.29
+Ours w/o HOI Align
+1.06
+26.85
+2.23
+0.63
+5.03
+6.32
+0.25
+0.14
+Ours
+4.23
+4.69
+2.63
+0.63
+6.92
+14.84
+0.29
+0.14
+Table 2. Articulated HOI reconstruction on real D3D-HOI [52] videos with corresponding CAD models. † denotes adaptation to the
+matched-CAD setting. Best and second-best results are shown in bold and underlined, respectively.
+Interaction
+Articulation
+Object Pose
+Method
+Contact (cm) ↓
+Pen. (%) ↓
+Revolute (deg) ↓
+Prismatic (cm) ↓
+Orient. (deg) ↓
+Loc. (cm) ↓
+D3D-HOI [52]
+37.48
+3.79
+16.13
+3.40
+18.29
+31.17
+ArtHOI-Hand† [43]
+24.16
+15.49
+25.96
+8.09
+10.17
+32.16
+ArtHOI-GS† [7]
+19.93
+4.24
+19.38
+2.70
+10.15
+32.25
+Ours w/o HOI Align
+18.38
+3.87
+12.54
+3.12
+10.17
+32.16
+Ours
+7.79
+4.67
+12.54
+3.00
+11.50
+30.98
+4.2. Articulated HOI Reconstruction
+As reported in Tabs. 1 and 2, Art2Sim achieves a markedly
+lower hand-link contact distance than all baselines on both
+generated and real videos, while optimizing nearly 10×
+faster than the ArtHOI baselines on generated videos.
+ArtHOI-Hand and ArtHOI-GS fit the part motion frame by
+frame. On generated videos, ArtHOI-GS attains the highest
+part-mask IoU, with larger 3D hand-link distances and less
+smooth motion than Art2Sim. Art2Sim also attains the low-
+est revolute joint error on D3D-HOI. Notably, HOI align-
+ment accounts for most of the contact improvement, and
+Fig. 3 demonstrates that it keeps the hand on the moving
+handle throughout the articulation.
+4.3. Physics Execution
+We next execute the reconstructed and captured references
+in simulation, training one policy per CAD asset on all ref-
+erence trajectories of that asset, as reported in Tab. 3.
+Execution from video references.
+With one policy per
+CAD asset, Art2Sim achieves the highest success, joint
+progress, and contact coverage on both real and generated
+videos, improving success over the strongest baseline from
+38.6% to 68.1% on D3D-HOI. On the RoboCasa physics
+subset, more than half of the evaluated references are exe-
+cuted successfully, showing that generated videos can pro-
+vide physically usable interaction priors. Building on a pre-
+trained whole-body tracker lets Art2Sim focus learning on
+contact and actuation, whereas the baselines learn balance,
+tracking, and contact jointly within a single policy. In the
+45-case D3D-HOI per-trajectory evaluation, Art2Sim still
+achieves the best body tracking, articulation accuracy, joint
+progress, and contact coverage (Sec. C).
+Dexterous execution from captured references.
+ARC-
+TIC poses a different challenge, as its small tabletop objects
+require dexterous finger manipulation, while its motion-
+captured references remove reconstruction error so that per-
+formance reflects control alone. Here, Art2Sim turns con-
+tact into actuation most effectively, lifting success over the
+strongest baseline from 27.5% to 51.1% with the lowest
+tracking error. InterMimic attains the highest contact cover-
+age yet advances the joint far less. Fig. 4 shows representa-
+tive rollouts, in which only Art2Sim sustains hand contact
+while advancing the passive joint along the reference.
+4.4. Ablation Studies
+Effect of contact-aware reconstruction on physical ex-
+ecution. With the physics refiner fixed, references from
+Art2Sim yield the best success, tracking accuracy, joint
+progress, and contact coverage in Tab. 4, improving success
+from 40.6% with ArtHOI-GS to 53.1% with lower motion
+jerk. Among our reconstruction components, HOI align-
+ment contributes most to success, joint progress, and espe-
+cially contact coverage, as aligning the hand with the mov-
+ing link helps the policy establish contact. The grasp prior
+6
+
+
+Input Video
+ArtHOI-Hand
+ArtHOI-GS
+Ours w/o Align
+Ours
+B008-0022
+B007-0057
+032 Microwave
+045 Dishwasher
+Figure 3. Qualitative comparison of articulated HOI reconstruction. On real D3D-HOI (top) and generated RoboCasa (bottom) videos,
+the baselines misestimate the articulation and leave the hand away from the handle, whereas Art2Sim recovers accurate link motion and
+places the hand on the moving handle, providing contact-consistent references for physics execution.
+Table 3. Physics execution with per-CAD policies. Each policy is trained on all reference trajectories of one articulated asset. Within each
+dataset, all methods use the same frozen references, training budget, and evaluation protocol. Success rate (SR) uses the phase-duration-
+weighted mean progress criterion P ≥0.5 (Sec. B.6). Results are averaged over three random seeds. Best results are in bold. † denotes
+adaptation to the articulated-object setting.
+Method
+SR (%) ↑
+G-MPJPE (mm) ↓
+AAE ↓
+Prog. (%) ↑
+Cov. (%) ↑
+Rev. (◦)
+Pris. (cm)
+RoboCasa
+Generated Video
+16 assets / 128 trajectories
+InterMimic† [50]
+2.3
+246.3
+32.50
+15.98
+7.4
+29.9
+HDMI [44]
+4.7
+355.7
+26.54
+15.44
+10.4
+28.2
+CoDA [28]
+25.8
+160.6
+23.97
+4.28
+29.1
+43.6
+Ours
+53.1
+100.6
+17.17
+5.27
+55.9
+81.7
+D3D-HOI
+Real Video
+16 assets / 251 trajectories
+InterMimic† [50]
+17.5
+270.9
+25.94
+12.52
+33.8
+35.6
+HDMI [44]
+4.4
+323.5
+19.25
+12.37
+18.7
+22.3
+CoDA [28]
+38.6
+235.3
+16.02
+10.03
+49.6
+39.8
+Ours
+68.1
+115.4
+11.66
+7.75
+73.9
+78.3
+ARCTIC
+Captured Reference
+8 assets / 178 trajectories
+InterMimic† [50]
+27.5
+75.5
+56.60
+–
+46.6
+83.9
+HDMI [44]
+10.7
+228.6
+55.11
+–
+41.8
+35.7
+CoDA [28]
+19.1
+172.7
+56.05
+–
+38.6
+17.7
+Ours
+51.1
+71.5
+43.31
+–
+61.6
+72.5
+contributes to tracking accuracy and also raises success by
+refining finger placement on the handle.
+Components of the physics refiner.
+Tab. 5 starts from
+a direct policy trained without the pretrained tracker and
+adds residual control, fine-grained contact, and the phase-
+grounded progress reward one at a time. Residual control on
+top of the frozen whole-body tracker brings the largest gain,
+lifting success from 34.7% to 62.9% and roughly halving
+the tracking error. Fine-grained contact rewards improve all
+four metrics, most notably tracking accuracy and contact
+7
+
+
+Figure 4. Qualitative comparison of physics execution. All methods follow the same reference for a refrigerator (left), an oven (middle),
+and a microwave (right), shown at five shared timesteps. Art2Sim keeps the hand on the moving part and advances each joint along the
+reference, whereas the baselines stall the joint or lose hand contact.
+Table 4. Effect of articulated HOI reconstruction on physics
+execution. The same physics refiner executes each reconstruction
+on 128 trajectories from 16 RoboCasa [23] assets.
+Reconstruction
+Physics execution
+SR↑
+G-MPJPE↓
+Prog.↑
+Cov.↑
+Jerk↓
+ArtHOI-GS† [7]
+40.6
+155.8
+48.4
+66.7
+2.20
+Ours w/o HOI Align
+46.9
+109.0
+52.5
+70.0
+0.95
+Ours w/o Grasp Prior
+50.8
+112.0
+53.7
+80.1
+0.92
+Ours
+53.1
+100.6
+55.9
+81.7
+1.01
+Table 5. Ablation of the physics refiner on D3D-HOI [52]. Each
+row adds one component to a vanilla policy, and all variants share
+the same references and training budget.
+Design choices
+Physics execution
+Residual
+Contact
+Progress
+SR↑
+G-MPJPE↓
+Prog.↑
+Cov.↑
+34.7
+219.4
+48.2
+73.1
+✓
+62.9
+112.3
+66.0
+75.1
+✓
+✓
+65.7
+101.8
+68.3
+79.1
+✓
+✓
+✓
+68.1
+115.4
+73.9
+78.3
+coverage. The progress reward, which encourages advanc-
+ing the passive joint along the reference, yields the highest
+success and joint progress at a moderate tracking cost.
+4.5. Downstream Applications
+We further demonstrate two downstream applications of the
+physically executable trajectories produced by Art2Sim. (1)
+Object-goal policy distillation. Following InterPrior [51],
+we distill each full-reference physics teacher into a goal-
+conditioned student policy through online distillation fol-
+lowed by RL finetuning.
+The student has no access to
+the full motion reference and observes only the current hu-
+manoid and object states with a target joint trajectory. Dur-
+Table 6. Object-goal policy distillation. Each student tracks a
+commanded joint trajectory without human reference motion.
+Asset
+No
+Perturb.
+Human
+Perturb.
+Human + Goal
+Perturb.
+SR ↑AAE ↓Fall ↓SR ↑AAE ↓Fall ↓SR ↑AAE ↓Fall ↓
+Microwave
+69.4
+5.42
+8.3
+34.4
+11.32
+23.1
+31.7
+11.63
+23.3
+Dishwasher
+90.9
+2.09
+0.0
+42.7
+12.77
+22.7
+43.6
+12.54
+23.6
+Refrigerator
+71.4
+0.69
+0.0
+45.7
+1.55
+14.3
+40.0
+1.51
+15.7
+ing training, we randomly perturb the initial humanoid po-
+sition and heading by small offsets, whereas at test time we
+apply larger unseen perturbations of up to 20 cm and 30◦
+and add smooth perturbations bounded by 10◦to the tar-
+get joint sequence. As shown in Tab. 6, the students retain
+over 30% success under these perturbations, demonstrat-
+ing robustness beyond the training distribution. (2) Cross-
+embodiment transfer. We retarget our references to a Uni-
+tree G1 [39] with SUGAR [45] and adapt our articulation-
+aware rewards, enabling the robot to approach, grasp, and
+actuate articulated appliances in simulation. Training de-
+tails of the students and qualitative G1 demonstrations in
+simulation are provided in Secs. C.3 and C.4.
+5. Conclusion
+We presented Art2Sim, a scalable and efficient video-to-
+physics framework that turns monocular interaction videos
+into physically executable humanoid skills with articulated
+objects. Its Contact-Aware Articulated Reconstruction re-
+covers kinematic references with more accurate hand-link
+contact and smoother motion while optimizing nearly 10×
+faster than frame-by-frame baselines on generated videos.
+Articulation-Guided Physics Refinement leverages a resid-
+ual policy on a frozen dexterous tracker with articulation-
+8
+
+
+guided rewards to turn reconstructed trajectories into phys-
+ically executable humanoid skills; under the same training
+budget, it reaches higher success than physics-based HOI
+baselines on diverse interaction sources. Better reconstruc-
+tions in turn yield better execution, and preliminary results
+on policy distillation and humanoid transfer show potential
+for embodied learning.
+Acknowledgments
+We sincerely thank Luyang Niu and Yue Chen for their in-
+sightful feedback and valuable discussions throughout the
+course of this project.
+LLM Usage Statement
+Generative AI tools and Large Language Models (including
+Codex) were used to assist with manuscript language pol-
+ishing (improving wording, grammar, and structural clar-
+ity), preliminary literature discovery, code implementation,
+and scripting for data visualization. As part of the method,
+Qwen3.7-Plus [31] selects the target object and active part
+in RoboCasa scenes. Qwen3.8-Flash-Next [32] labels hand-
+object contact and screens generated videos.
+The Mini-
+Max H3 [22] image-to-video model generates the interac-
+tion videos used in our experiments. All research ideation,
+methodological design, and analysis were conducted by the
+authors. The authors have thoroughly reviewed and verified
+all AI-assisted outputs and take full responsibility for the
+integrity and content of this paper.
+References
+[1] Siddhant Bansal, Zhifan Zhu, Shashank Tripathi, Jiahe Zhao,
+Michael J. Black, and Dima Damen. Towards in-the-wild
+egocentric 3D hand-object pose estimation.
+In European
+Conference on Computer Vision, 2026. 2
+[2] Nicolas Carion, Laura Gustafson, Yuan-Ting Hu, Shoub-
+hik Debnath, Ronghang Hu, D´ıdac Suris, Chaitanya Ryali,
+Kalyan Vasudev Alwala, Haitham Khedr, Andrew Huang,
+Jie Lei, Tengyu Ma, Baishan Guo, Arpit Kalla, Markus
+Marks, Joseph Greer, Meng Wang, Peize Sun, Roman
+R¨adle, Triantafyllos Afouras, Effrosyni Mavroudi, Kather-
+ine Xu, Tsung-Han Wu, Yu Zhou, Liliane Momeni, Rishi
+Hazra, Shuangrui Ding, Sagar Vaze, Francois Porcher, Feng
+Li, Siyuan Li, Aishwarya Kamath, Ho Kei Cheng, Piotr
+Doll´ar, Nikhila Ravi, Kate Saenko, Pengchuan Zhang, and
+Christoph Feichtenhofer. SAM 3: Segment anything with
+concepts. arXiv preprint arXiv:2511.16719, 2025. 12
+[3] Zekai Deng, Ye Shi, Kaiyang Ji, Lan Xu, Shaoli Huang, and
+Jingya Wang. Human-object interaction via automatically
+designed VLM-guided motion policy. In International Con-
+ference on Learning Representations, 2026. 2
+[4] Zicong Fan, Omid Taheri, Dimitrios Tzionas, Muhammed
+Kocabas, Manuel Kaufmann, Michael J. Black, and Otmar
+Hilliges. ARCTIC: A dataset for dexterous bimanual hand-
+object manipulation. In Proceedings of the IEEE/CVF Con-
+ference on Computer Vision and Pattern Recognition, pages
+12943–12954, 2023. 2, 5, 15, 17, 19
+[5] Mohamed Hassan, Yunrong Guo, Tingwu Wang, Michael
+Black, Sanja Fidler, and Xue Bin Peng. Synthesizing phys-
+ical character-scene interactions. In ACM SIGGRAPH 2023
+Conference Proceedings, 2023. 2
+[6] Dingbang Huang, Etienne Vouga, Qixing Huang, and Geor-
+gios Pavlakos.
+Recovering physically plausible human-
+object interactions from monocular videos. In Proceedings
+of the IEEE/CVF Conference on Computer Vision and Pat-
+tern Recognition, 2026. 2, 3
+[7] Zihao Huang, Tianqi Liu, Zhaoxi Chen, Shaocong Xu, Sain-
+ing Zhang, Lixing Xiao, Zhiguo Cao, Wei Li, Hao Zhao,
+and Ziwei Liu. ArtHOI: Articulated human-object interac-
+tion synthesis by 4D reconstruction from video priors. arXiv
+preprint arXiv:2603.04338, 2026. 2, 3, 5, 6, 8, 16, 18
+[8] Innerscene. Free 3D people and scale figures. Innerscene 3D
+Parts Library, n.d. 15
+[9] Nan Jiang, Tengyu Liu, Zhexuan Cao, Jieming Cui, Zhiyuan
+Zhang, Yixin Chen, He Wang, Yixin Zhu, and Siyuan Huang.
+Full-body articulated human-object interaction. In Proceed-
+ings of the IEEE/CVF International Conference on Com-
+puter Vision, 2023. 2
+[10] Nikita Karaev, Yuri Makarov, Jianyuan Wang, Natalia
+Neverova, Andrea Vedaldi, and Christian Rupprecht. Co-
+Tracker3:
+Simpler and better point tracking by pseudo-
+labelling real videos. In Proceedings of the IEEE/CVF Inter-
+national Conference on Computer Vision, pages 6013–6022,
+2025. 12
+[11] Justin Kerr, Chung Min Kim, Mingxuan Wu, Brent Yi, Qian-
+qian Wang, Ken Goldberg, and Angjoo Kanazawa. Robot
+see robot do: Imitating articulated object manipulation with
+monocular 4D reconstruction.
+In Conference on Robot
+Learning (CoRL), 2024. 3
+[12] Hyeonwoo Kim, Jeonghwan Kim, Kyungwon Cho, and Han-
+byul Joo.
+DeVI: Physics-based dexterous human-object
+interaction via synthetic video imitation.
+arXiv preprint
+arXiv:2604.20841, 2026. 2
+[13] Jeonghwan Kim, Jisoo Kim, Jeonghyeon Na, and Hanbyul
+Joo. ParaHome: Parameterizing everyday home activities to-
+wards 3D generative modeling of human-object interactions.
+In Proceedings of the IEEE/CVF Conference on Computer
+Vision and Pattern Recognition, 2025. 2
+[14] Jiaman Li, Alexander Clegg, Roozbeh Mottaghi, Jiajun Wu,
+Xavier Puig, and C. Karen Liu. Controllable human-object
+interaction synthesis. In European Conference on Computer
+Vision, 2024. 2
+[15] Haotong Lin, Sili Chen, Jun Hao Liew, Donny Y. Chen,
+Zhenyu Li, Guang Shi, Jiashi Feng, and Bingyi Kang. Depth
+anything 3: Recovering the visual space from any views.
+arXiv preprint arXiv:2511.10647, 2025. 12
+[16] Yu Liu, Baoxiong Jia, Ruijie Lu, Chuyue Gan, Huayu
+Chen, Junfeng Ni, Song-Chun Zhu, and Siyuan Huang.
+VideoArtGS: Building digital twins of articulated objects
+from monocular video.
+arXiv preprint arXiv:2509.17647,
+2025. 2
+9
+
+
+[17] Zhengyi Luo, Jinkun Cao, Alexander Winkler, Kris Kitani,
+and Weipeng Xu. Perpetual humanoid control for real-time
+simulated avatars. In Proceedings of the IEEE/CVF Interna-
+tional Conference on Computer Vision, 2023. 2
+[18] Zhengyi Luo, Jinkun Cao, Sammy Christen, Alexander Win-
+kler, Kris Kitani, and Weipeng Xu. Omnigrasp: Grasping
+diverse objects with simulated humanoids. In Advances in
+Neural Information Processing Systems, pages 2161–2184,
+2024. 2, 3, 4, 13
+[19] Zhengyi Luo, Jinkun Cao, Josh Merel, Alexander Winkler,
+Jing Huang, Kris Kitani, and Weipeng Xu. Universal hu-
+manoid motion representations for physics-based control.
+In International Conference on Learning Representations,
+2024. 2
+[20] Viktor Makoviychuk, Lukasz Wawrzyniak, Yunrong Guo,
+Michelle Lu, Kier Storey, Miles Macklin, David Hoeller,
+Nikita Rudin, Arthur Allshire, Ankur Handa, and Gavriel
+State.
+Isaac gym: High performance GPU-based physics
+simulation for robot learning.
+In NeurIPS Datasets and
+Benchmarks Track, 2021. 13
+[21] Zhao Mandi, Yifan Hou, Dieter Fox, Yashraj Narang, Ajay
+Mandlekar, and Shuran Song. DexMachina: Functional re-
+targeting for bimanual dexterous manipulation. In Interna-
+tional Conference on Machine Learning (ICML), 2026. 3
+[22] MiniMax.
+MiniMax H3.
+https://github.com/
+MiniMax-AI/MiniMax-H3, 2026. 9, 15
+[23] Soroush Nasiriany, Abhiram Maddukuri, Lance Zhang,
+Adeet Parikh, Aaron Lo, Abhishek Joshi, Ajay Mandlekar,
+and Yuke Zhu. RoboCasa: Large-scale simulation of house-
+hold tasks for generalist robots. In Robotics: Science and
+Systems, 2024. 2, 5, 6, 8, 12, 15
+[24] Georgios Pavlakos, Vasileios Choutas, Nima Ghorbani,
+Timo Bolkart, Ahmed A. A. Osman, Dimitrios Tzionas, and
+Michael J. Black.
+Expressive body capture: 3D hands,
+face, and body from a single image.
+In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, pages 10967–10977, 2019. 12, 13, 17
+[25] Georgios Pavlakos, Dandan Shan, Ilija Radosavovic, Angjoo
+Kanazawa, David Fouhey, and Jitendra Malik. Reconstruct-
+ing hands in 3D with transformers.
+In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, pages 9826–9836, 2024. 16
+[26] Xue Bin Peng, Pieter Abbeel, Sergey Levine, and Michiel
+van de Panne. Deepmimic: Example-guided deep reinforce-
+ment learning of physics-based character skills. ACM Trans-
+actions on Graphics, 37(4), 2018. 2
+[27] Xue Bin Peng, Ze Ma, Pieter Abbeel, Sergey Levine, and
+Angjoo Kanazawa. AMP: Adversarial motion priors for styl-
+ized physics-based character control. ACM Transactions on
+Graphics, 40(4), 2021. 2
+[28] Huaijin Pi, Zhi Cen, Zhiyang Dou, and Taku Komura.
+CoDA: Coordinated diffusion noise optimization for whole-
+body manipulation of articulated objects.
+In Advances
+in Neural Information Processing Systems, pages 31758–
+31780, 2025. 2, 5, 7, 18, 19
+[29] Rolandos Alexandros Potamias, Jinglei Zhang, Jiankang
+Deng, and Stefanos Zafeiriou. WiLoR: End-to-end 3D hand
+localization and reconstruction in-the-wild. In Proceedings
+of the IEEE/CVF Conference on Computer Vision and Pat-
+tern Recognition, pages 12242–12254, 2025. 16, 18
+[30] Shengyi Qian, Linyi Jin, Chris Rockwell, Siyi Chen, and
+David F. Fouhey. Understanding 3D object articulation in in-
+ternet videos. In Proceedings of the IEEE/CVF Conference
+on Computer Vision and Pattern Recognition, pages 1599–
+1609, 2022. 2
+[31] Qwen Team. Qwen3.7-Plus. Alibaba Cloud Model Studio,
+2026. 3, 9, 13
+[32] Qwen Team.
+Qwen3.8-Flash-Next.
+Official model card,
+2026. 3, 9, 13, 16
+[33] Nikhila Ravi, Valentin Gabeur, Yuan-Ting Hu, Ronghang
+Hu, Chaitanya Ryali, Tengyu Ma, Haitham Khedr, Roman
+R¨adle, Chlo´e Rolland, Laura Gustafson, Eric Mintun, Junt-
+ing Pan, Kalyan Vasudev Alwala, Nicolas Carion, Chao-
+Yuan Wu, Ross Girshick, Piotr Doll´ar, and Christoph Feicht-
+enhofer. SAM 2: Segment anything in images and videos.
+In International Conference on Learning Representations,
+2025. 12
+[34] Javier Romero, Dimitrios Tzionas, and Michael J. Black.
+Embodied hands: Modeling and capturing hands and bod-
+ies together. ACM Transactions on Graphics, 36(6):245:1–
+245:17, 2017. 17
+[35] John Schulman, Filip Wolski, Prafulla Dhariwal, Alec Rad-
+ford, and Oleg Klimov. Proximal policy optimization algo-
+rithms. arXiv preprint arXiv:1707.06347, 2017. 4, 14
+[36] Omid Taheri, Vasileios Choutas, Michael J. Black, and Dim-
+itrios Tzionas. GOAL: Generating 4D whole-body motion
+for hand-object grasping. In Proceedings of the IEEE/CVF
+Conference on Computer Vision and Pattern Recognition,
+2022. 2
+[37] Chen Tessler, Yunrong Guo, Ofir Nabati, Gal Chechik, and
+Xue Bin Peng. MaskedMimic: Unified physics-based char-
+acter control through masked motion inpainting. ACM Trans-
+actions on Graphics, 43(6), 2024. 2
+[38] Emanuel Todorov, Tom Erez, and Yuval Tassa. MuJoCo: A
+physics engine for model-based control. In 2012 IEEE/RSJ
+International Conference on Intelligent Robots and Systems,
+pages 5026–5033. IEEE, 2012. 15
+[39] Unitree Robotics. Unitree g1 humanoid, 2024. 8, 19
+[40] Andrew J. Viterbi.
+Error bounds for convolutional codes
+and an asymptotically optimum decoding algorithm. IEEE
+Transactions on Information Theory, 13(2):260–269, 1967.
+3
+[41] Yinhuai Wang, Jing Lin, Ailing Zeng, Zhengyi Luo, Jian
+Zhang, and Lei Zhang.
+PhysHOI: Physics-based imita-
+tion of dynamic human-object interaction.
+arXiv preprint
+arXiv:2312.04393, 2023. 2, 17
+[42] Yinhuai Wang, Qihan Zhao, Runyi Yu, Hok Wai Tsui, Ail-
+ing Zeng, Jing Lin, Zhengyi Luo, Jiwen Yu, Xiu Li, Qifeng
+Chen, Jian Zhang, Lei Zhang, and Ping Tan. SkillMimic:
+Learning basketball interaction skills from demonstrations.
+In Proceedings of the IEEE/CVF Conference on Computer
+Vision and Pattern Recognition, 2025. 2, 3
+[43] Zikai Wang, Zhilu Zhang, Yiqing Wang, Hui Li, and Wang-
+meng Zuo. ArtHOI: Taming foundation models for monocu-
+lar 4D reconstruction of hand-articulated-object interactions.
+10
+
+
+In Proceedings of the IEEE/CVF Conference on Computer
+Vision and Pattern Recognition, pages 15998–16009, 2026.
+2, 3, 5, 6, 16, 18
+[44] Haoyang Weng, Yitang Li, Nikhil Sobanbabu, Zihan Wang,
+Zhengyi Luo, Tairan He, Deva Ramanan, and Guanya Shi.
+HDMI: Learning interactive humanoid whole-body control
+from human videos. arXiv preprint arXiv:2509.16757, 2025.
+2, 5, 7, 18, 19
+[45] Tianshu Wu, Xiangqi Kong, Yue Chen, Qize Yu, Hang
+Ye, Jia Li, Yizhou Wang,
+and Hao Dong.
+Sugar:
+A scalable human-video-driven generalizable humanoid
+loco-manipulation learning framework.
+arXiv preprint
+arXiv:2605.20373, 2026. 2, 3, 8, 19
+[46] Zhen Wu, Jiaman Li, Pei Xu, and C. Karen Liu. Human-
+object interaction from human-level instructions.
+In Pro-
+ceedings of the IEEE/CVF International Conference on
+Computer Vision, pages 11176–11186, 2025. 4, 12
+[47] Fanbo Xiang, Yuzhe Qin, Kaichun Mo, Yikuan Xia, Hao
+Zhu, Fangchen Liu, Minghua Liu, Hanxiao Jiang, Yifu Yuan,
+He Wang, Li Yi, Angel X. Chang, Leonidas J. Guibas, and
+Hao Su. SAPIEN: A SimulAted Part-Based Interactive EN-
+vironment.
+In Proceedings of the IEEE/CVF Conference
+on Computer Vision and Pattern Recognition, pages 11097–
+11107, 2020. 5, 15
+[48] Tianyi Xie, Haotian Zhang, Jinhyung Park, Zi Wang, Bowen
+Wen, Jiefeng Li, Xueting Li, Qingwei Ben, Haoyang Weng,
+Yufei Ye, David Minor, Tingwu Wang, Chenfanfu Jiang,
+Sanja Fidler, Jan Kautz, Linxi Fan, Yuke Zhu, Zhengyi
+Luo, Umar Iqbal, and Ye Yuan.
+GRAIL: Generating
+humanoid loco-manipulation from world models.
+arXiv
+preprint arXiv:2606.05160, 2026. 2, 3, 5, 18
+[49] Sirui Xu, Zhengyuan Li, Yu-Xiong Wang, and Liang-Yan
+Gui.
+InterDiff: Generating 3D human-object interactions
+with physics-informed diffusion.
+In Proceedings of the
+IEEE/CVF International Conference on Computer Vision,
+2023. 2
+[50] Sirui Xu, Hung Yu Ling, Yu-Xiong Wang, and Liang-Yan
+Gui. InterMimic: Towards universal whole-body control for
+physics-based human-object interactions. In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, pages 12266–12277, 2025. 2, 3, 5, 7, 14, 18,
+19
+[51] Sirui Xu, Samuel Schulter, Morteza Ziyadi, Xialin He, Xi-
+aohan Fei, Yu-Xiong Wang, and Liangyan Gui. InterPrior:
+Scaling generative control for physics-based human-object
+interactions. In Proceedings of the IEEE/CVF Conference
+on Computer Vision and Pattern Recognition, 2026. 2, 3, 8
+[52] Xiang Xu, Hanbyul Joo, Greg Mori, and Manolis Savva.
+D3D-HOI: Dynamic 3D human-object interactions from
+videos. arXiv preprint arXiv:2108.08420, 2021. 2, 5, 6, 8,
+12, 15, 17, 19
+[53] Yufei Xu, Jing Zhang, Qiming Zhang, and Dacheng Tao.
+ViTPose: Simple vision transformer baselines for human
+pose estimation. In Advances in Neural Information Pro-
+cessing Systems, pages 38571–38584, 2022. 16, 18
+[54] Lixin Xue, Chengwei Zheng, Georgios Paschalidis, Chen
+Guo,
+Manuel Kaufmann,
+Juan Zarate,
+and Dimitrios
+Tzionas. RHINO: Reconstructing human interactions with
+novel objects from monocular videos.
+In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, 2026. 2
+[55] Xitong Yang, Devansh Kukreja, Don Pinkus, Anushka Sagar,
+Taosha Fan, Jinhyung Park, Soyong Shin, Jinkun Cao, Jiawei
+Liu, Nicolas Ugrinovic, Matt Feiszli, Jitendra Malik, Piotr
+Doll´ar, and Kris Kitani. SAM 3D body: Robust full-body hu-
+man mesh recovery. arXiv preprint arXiv:2602.15989, 2026.
+3, 12
+[56] Wongyun Yu, Youngwoon Kim, and Minsu Cho.
+Wrist-
+Mimic: Full-body humanoid control with wrist-guided ma-
+nipulation.
+In European Conference on Computer Vision,
+2026. 3
+[57] Ye Yuan, Shih-En Wei, Tomas Simon, Kris Kitani, and Jason
+Saragih. SimPoE: Simulated character control for 3D human
+pose estimation. In Proceedings of the IEEE/CVF Confer-
+ence on Computer Vision and Pattern Recognition, 2021. 2
+[58] Hui Zhang, Sammy Christen, Zicong Fan, Luocheng Zheng,
+Jemin Hwangbo, Jie Song, and Otmar Hilliges. ArtiGrasp:
+Physically plausible synthesis of bi-manual dexterous grasp-
+ing and articulation. In International Conference on 3D Vi-
+sion (3DV), 2024. 2, 3
+[59] Tianshan Zhang, Yijia Duan, Yanjun Li, Zeyu Zhang, and
+Hao Tang.
+DragMesh-2: Physically plausible dexterous
+hand-object interaction with articulated objects.
+arXiv
+preprint arXiv:2606.15133, 2026. 2, 3
+[60] Xiaohan Zhang, Bharat Lal Bhatnagar, Vladimir Guzov, Se-
+bastian Starke, and Gerard Pons-Moll. COUCH: Towards
+controllable human-chair interactions. In European Confer-
+ence on Computer Vision, 2022. 2
+[61] Xiaohan Zhang, Sebastian Starke, Alexander Winkler, Fed-
+erica Bogo, Samir Aroudj, and Yuting Ye. GIRAF: Towards
+generalizable human interactions with articulated objects. In
+Proceedings of the IEEE/CVF Conference on Computer Vi-
+sion and Pattern Recognition Workshops, 2026. 2
+[62] Siheng Zhao, Yanjie Ze, Yue Wang, C. Karen Liu, Pieter
+Abbeel, Guanya Shi, and Rocky Duan.
+ResMimic:
+From general motion tracking to humanoid whole-body
+loco-manipulation via residual learning.
+arXiv preprint
+arXiv:2510.05070, 2025. 3
+[63] Xinghao Zhu, Zixi Liu, Shalin Jain, Chenran Li, Milad
+Noori, Michael Andres Lin, Huihua Zhao, John Welsh,
+Mrinal Verghese, Wei Liu, Tingwu Wang, Xingye Da,
+Zhengyi Luo, Vishal Kulkarni, Naema Bhatti, Yuke Zhu,
+Linxi Fan, Bowen Wen, Danfei Xu, Soha Pouya, and Yan
+Chang.
+Learning dexterous manipulation using contact
+wrench guidance from human demonstration. arXiv preprint
+arXiv:2607.00033, 2026. 2, 3
+11
+
+
+Art2Sim: Learning Physically Executable Full-Body Humanoid Interaction with
+Articulated Objects from Video Priors
+Appendix
+This appendix provides further implementation and evalu-
+ation details for Art2Sim. Sec. A details the reconstruc-
+tion pipeline and physics refiner, including the simulation
+setup, policy observations, rewards, and training. Sec. B in-
+troduces the benchmarks and RoboCasa video generation,
+then specifies the baseline adaptations, evaluation proto-
+col, and metrics.
+Sec. C presents further reconstruction
+and physics comparisons, covers computational cost and
+object-goal policy distillation, shows a qualitative Unitree
+G1 demonstration in simulation, and analyzes failed roll-
+outs.
+Finally, Sec. D outlines the limitations of our ap-
+proach, directions for future work, and broader impact.
+A. Implementation Details
+A.1. Contact-Aware Articulated Reconstruction
+Given a video-asset pair (V, A), reconstruction estimates
+the reference bR1:T , where A defines the canonical geom-
+etry and kinematics. The object state consists of a world
+6D pose bT o
+t , the revolute and prismatic joint values bqt, and
+a scalar scale bs. Our reconstruction pipeline initializes the
+scene and object, tracks the moving joint over the video, and
+aligns the hand with the object’s moving contact surface.
+Stage 1:
+Scene and object initialization (domain-
+dependent). From the video, the asset, and the preprocessed
+depth, human pose, and mask cues, this stage establishes the
+world frame, camera parameters, and initial object root pose
+T o
+t and scale s. On generated RoboCasa [23] videos, the
+camera, floor height, object root pose, and scale are known
+from the case file and stay fixed. On real D3D-HOI [52]
+videos, neither the camera nor the object pose is given, so
+this stage estimates a gravity-aligned floor plane and opti-
+mizes the initial object translation, scale, and yaw.
+Stage 2: Trajectory-level articulation tracking.
+This
+stage takes the 3D lifted point tracks {Xt,i} on the mov-
+ing part, the part silhouettes, the asset kinematics, and the
+VLM contact onset t0. With T o
+t and s fixed, it initializes
+the joint trajectory from the silhouettes and fits q1:T to the
+lifted tracks under joint limits and temporal regularization.
+We then refine the tracks and joint trajectory, and smooth
+the recovered joint states before export.
+Stage 3: Contact-aware HOI alignment. We hold the re-
+covered articulation q1:T fixed throughout alignment. On
+D3D-HOI, we optimize a sequence-wide correction to the
+object root pose and scale for 200 iterations with the initial
+SMPL-X motion fixed. The contact, penetration, and grasp
+terms use the VLM contact cues (C, Ft) and canonical con-
+tact surface Sℓ. The objective also includes a support-plane
+term. On RoboCasa, the object root pose and scale stay at
+their scene layout values.
+On both datasets, we hold the object state, human root
+trajectory, body shape, and remaining body joints fixed and
+refine the manipulating arm and hand for 800 iterations. We
+parameterize the clavicle, shoulder, elbow, wrist, and finger
+rotations as residual cubic B-splines, θt = ¯θt+P
+k Bk(t)ck,
+where ¯θt is the initial pose, Bk are uniform cubic bases, and
+ck are the optimized control points. The knots are spaced 16
+frames apart for the arm rotations and 12 frames apart for
+the fingers. The canonical contact region Sℓis attached to
+the active link and follows it as Sℓ,t = Tcam(T o
+t , s, qt, ℓ) Sℓ.
+The contact loss pulls the VLM-identified finger regions
+toward this surface, and the penetration loss penalizes the
+deepest penetrating hand vertices.
+The grasp energy of
+HOI-FHLI [46] rewards finger-surface proximity and force
+closure while penalizing penetration and implausible finger
+poses. These three terms act only on the manipulating hand
+during annotated contact frames, whereas the velocity and
+acceleration regularizer covers the full sequence.
+Preprocessing and dataset-specific details.
+Real and
+generated videos share the same observation extractors but
+differ in how the camera, object, and active joint are ob-
+tained. Details are listed as follows.
+Shared observations. We estimate camera-frame human
+meshes with SAM 3D Body [55], convert them to SMPL-
+X [24], and smooth pose and shape with five passes of tem-
+poral blending. Depth Anything 3 [15] estimates per-frame
+depth in streaming chunks of eight frames with four-frame
+overlap. As monocular depth has no reliable metric scale,
+we fit a single robust offset to the depth rendered from the
+SMPL-X body over the human-mask pixels of all frames
+and apply it to the whole video, which preserves relative
+depth while placing the sequence in the metric frame of the
+body. CoTracker3 [10] tracks points on the moving part: we
+query an 11 × 11 grid inside the eroded part mask every ten
+frames to catch points entering view later, and keep the vis-
+ibility flags. We lift each visible track to the camera frame
+as Xt,i = Dt(ut,i)K−1
+t
+¯ut,i, where ¯ut,i is the homogeneous
+pixel coordinate. SAM 3 [2] provides the human masks for
+depth alignment and the floor mask.
+Real videos (D3D-HOI). The benchmark provides the
+matched CAD and moving joint but neither the camera nor
+the object pose, so we estimate both. SAM 2 [33] propa-
+gates the object and moving-part masks from the keyframe
+12
+
+
+annotations. The gravity-aligned world frame comes from
+the plane fitted to the SAM 3 floor depth in the first frame,
+shifted along its normal until the SMPL-X feet rest on it in
+frames where both feet move slowly (below 0.25 m/s for at
+least eight frames). We initialize the object at the frame with
+the largest moving-part mask among those, sampled every
+five frames, after the tracked points start to move. The scale
+follows from matching the CAD extent to the depth inside
+the mask. We search 36 gravity-aligned yaw hypotheses
+from −90◦to 85◦in 5◦steps, solve the translation from
+mask and depth, and refine translation, scale, and yaw for
+200 iterations under the mask loss and a human-position
+prior. For objects standing on the floor, a soft support term
+pulls the lowest CAD vertices onto the floor.
+Generated videos (RoboCasa). As the scene is known,
+we estimate neither the camera nor the object pose. The
+case file gives the camera parameters, floor height, and the
+target fixture’s root pose, scale, and initial joint value, which
+stay fixed while only the joint trajectory and the human mo-
+tion are optimized. If the scene contains several instances of
+the same category, Qwen3.7-Plus [31] returns a box around
+the moving part in the first frame. We prompt SAM 2 with
+this box and select the candidate whose projected mask has
+the highest IoU with the resulting mask. The moving-part
+mask is propagated from the same box, and floor segmenta-
+tion is skipped because the scene defines the ground.
+VLM contact labeling.
+Qwen3.8-Flash-Next [32] labels
+which fingers of which hand touch the moving part in two
+stages using the prompts in Fig. C4. In the first stage, it
+takes uniformly sampled full-scene frames with timestamps
+and predicts a coarse interval-level role for each hand (ac-
+tive, passive, none, or uncertain). In the second stage, we
+query keyframes at a regular temporal stride (shortened for
+short clips); each query supplies the target frame and its
+neighboring queried frames, pairing the full-scene image
+with projected left- and right-hand crops from the SAM 3D
+Body SMPL-X joints (Fig. A1). Conditioned on the first-
+stage assessment, which it overrides when local visual evi-
+dence disagrees, the model outputs a per-hand role and per-
+finger contact booleans, where a finger counts as touching
+only if its hand is active. Each label holds until the next
+query. The labeled fingers define the participating finger
+segments Ft, and frames with at least one labeled finger
+form the contact frames C. Each labeled hand is assigned
+to the nearest object part and smoothed over time, and the
+link’s contact region is the vertex set stored with the asset.
+A.2. Articulation-Guided Physics Refinement
+To convert kinematic references into physically executable
+skills without learning whole-body balance from scratch,
+Art2Sim builds a residual policy on top of the frozen pre-
+trained PHC-X whole-body tracker [18] with articulated
+Table A1. Policy observations. The tracker action is zero for the
+direct-policy ablation.
+Term
+Dim.
+Humanoid state (bodies, DOF position and velocity)
+1084
+Object state (links, active joint)
+31
+Tracker action
+153
+Reference humanoid DOF
+153
+Reference object state and its tracking error
+61
+Fingertip contact forces
+30
+Finger and wrist poses relative to the object
+480
+Total
+1992
+fingers. At each control step, the frozen tracker outputs
+nominal proportional-derivative (PD) joint targets uref
+t
+and
+the learned residual policy predicts bounded corrections
+δt ∈[−1, 1]153 across the body and finger joints. The hu-
+manoid tracks the combined targets upd
+t
+= uref
+t
++ σ δt us-
+ing the PD gains of PHC-X, with σ scaling the residual.
+The simulator initializes the object’s joints from the ref-
+erence. During the rollout, the joints are passive, with no
+joint drives or actuators, and the humanoid actuates them
+through contact. Below we detail the simulation parame-
+ters, the 1992-dimensional policy observation, the reward
+formulation, and the PPO training protocol.
+Simulation.
+The SMPL-X [24] humanoid with articu-
+lated fingers and the articulated asset are simulated in Isaac
+Gym [20] at 60 Hz with two substeps, four position solver
+iterations, one velocity solver iteration, and a contact offset
+of 2 mm. The policy acts at 30 Hz. Objects have a density
+of 1000 kg/m3 and no restitution, and the object and ground
+friction coefficients are both 1.0.
+Policy.
+At each control step, the policy observes the cur-
+rent humanoid and object state, the reference humanoid
+DOF, the reference object state and its error to the current
+object state, the action of the frozen PHC-X tracker [18],
+the fingertip contact forces, and the poses of the finger seg-
+ments and wrists relative to the object, which form a 1992-D
+observation (Tab. A1).
+Rewards.
+The body and object tracking rewards combine
+into one exponential of weighted costs,
+rbody
+t
+robj
+t
+= exp
+
+−
+X
+k
+λkEk
+
+,
+(A1)
+with the weights λk in Tab. A2. The body costs Eh
+p , Eh
+θ ,
+Eh
+v , and Eh
+ω are the position, rotation, linear-velocity, and
+angular-velocity errors to the reference, averaged over the
+bodies, with a lower weight on the hand bodies. The object
+costs Er
+p, Er
+θ, and Er
+v are the pose and velocity errors of the
+13
+
+
+Figure A1. Visual input of one contact query. The query frame (80) is shown with the previous and the next queried frame, and each
+frame contributes the full-scene image and the left and right hand crops. The boxes come from the projected SMPL-X hand joints and
+mark an estimated hand position only, and the left box here lies on the sleeve. The model labels the right thumb, index finger, and middle
+finger as touching the dishwasher door.
+object root, Eℓ
+p and Eℓ
+θ the pose errors of the active link,
+and Eq and E ˙q the squared errors of the active joint value
+and velocity. Inspired by InterMimic’s energy regulariza-
+tion [50], we use Eh
+a, Er
+a, and Ef to penalize the squared
+joint acceleration, the squared object acceleration, and the
+squared total contact force on the humanoid. On labeled
+contact frames, the contact reward averages exp(−wcdt,j)
+over the proximal, middle, and distal segments of each la-
+beled finger in Ft, where wc sets the distance sensitivity
+and dt,j measures the distance to the contact region of the
+moving link (Sec. A.1). The ablation without fine-grained
+contact applies the same kernel to the distance from each la-
+beled hand to the object. The progress reward credits joint
+displacement in the opening or closing direction, weights it
+by active contact, and penalizes overshoot. We detect open-
+ing and closing phases once from the smoothed reference
+joint trajectory and measure active contact as the fraction
+mt of labeled segments within 2 cm of the object with a
+contact force above 0.1 N. A phase pays progress only after
+the prior phase reaches half its reference displacement.
+Training.
+In the main experiments, one policy is trained
+per CAD asset, with its parallel environments distributed
+Table A2. Reward weights.
+Term
+Weight
+Body (λh
+p, λh
+θ , λh
+v, λh
+ω)
+(30, 1.5, 0.25, 0.02)
+Hand-body weight
+0.2
+Object root (λr
+p, λr
+θ, λr
+v)
+(5, 0.1, 0.1)
+Active link (λℓ
+p, λℓ
+θ)
+(5, 0.1)
+Active joint (λq, λ ˙q)
+(6, 0.5)
+Energy (λh
+a, λr
+a, λf)
+(2 × 10−5, 2 × 10−5, 10−10)
+Contact kernel wc
+10
+Progress (wprog, λo)
+(1.5, 0.5)
+over that asset’s reference trajectories. The single-trajectory
+setting of Tab. C2 trains one policy per trajectory.
+An
+episode starts at the first reference frame, or with probability
+0.1 at a random reference state in the first half of the trajec-
+tory. It terminates after 300 steps, when the pelvis drops be-
+low 0.3 m, when the mean key-body or object-surface error
+exceeds 0.5 m, or when a labeled hand has no contact for ten
+consecutive steps. Evaluation disables these terminations
+and runs every reference from its first to its last frame. We
+train with PPO [35] using the hyperparameters in Tab. A3
+and evaluate the final checkpoint.
+14
+
+
+Table A3. PPO hyperparameters, shared by all benchmarks and
+ablations.
+Hyperparameter
+Value
+Policy network
+separate actor and critic MLPs,
+1024-1024-512, ReLU
+Residual scale σ
+1.0
+Exploration standard deviation
+exp(−2.9) (fixed)
+Parallel environments per asset
+4096
+Horizon / episode length
+32 / 300 steps
+Minibatch size / mini-epochs
+16384 / 6
+Discount γ / GAE τ
+0.99 / 0.95
+Learning rate
+2 × 10−5 (constant)
+PPO clip coefficient
+0.2
+Policy updates
+1000
+B. Experimental Details
+B.1. Benchmarks
+Tab. B1 summarizes the per-CAD composition of the main
+physics benchmarks and the object-category breakdown
+of the per-trajectory evaluation sets.
+D3D-HOI [52]
+pairs each real RGB sequence with a matched PartNet-
+Mobility [47] CAD model and supports both reconstruc-
+tion and video-to-physics evaluation. We exclude three of
+its 256 videos that show a foot-operated trash-can, as they
+contain no hand-object interaction, which leaves 253 videos
+for reconstruction. The revolute and prismatic joint met-
+rics cover 236 and 17 of these videos, respectively. For
+the main per-CAD physics evaluation, excluding two ad-
+ditional clips with negligible articulation yields 251 D3D-
+HOI trajectories across 16 CAD assets. The D3D-HOI per-
+trajectory experiment evaluates 45 cases (Tab. C2).
+For
+RoboCasa [23], we retain 203 of 276 generated videos after
+filtering and evaluate 128 trajectories across 16 CAD as-
+sets in the main per-CAD physics benchmark. ARCTIC [4]
+provides motion-captured references and is used for physics
+evaluation only. ARCTIC’s main per-CAD physics evalua-
+tion uses 178 trajectories across 8 object assets. The ARC-
+TIC per-trajectory experiment trains one policy per trajec-
+tory across 40 captured sequences (Tab. C3).
+B.2. Asset-Conditioned Generated Videos
+Generated videos provide interaction priors at scale without
+motion capture. We build them from the kitchen scenes of
+RoboCasa [23], whose fixtures are articulated MuJoCo [38]
+models with known kinematics. The same asset therefore
+conditions video generation and defines the reconstruction
+and simulation model. As shown in Fig. B1, the pipeline
+places a person in front of the target fixture, renders the first
+frame, generates a video from it, and stores the video to-
+gether with the scene, the target joint, its initial state, and
+its limits.
+Scenes and targets.
+We use 50 kitchen scene cases cov-
+ering eight articulated targets: cabinet doors, drawers, re-
+frigerator doors, microwave doors, oven doors, oven racks,
+dishwasher doors, and dishwasher racks. The scenes come
+from 12 RoboCasa floor-plan layouts with two style vari-
+ants each, and a style change alone does not count as a new
+layout. Each case specifies the target fixture and joint and
+is exported with its initial state, so every target has a known
+pose, joint type, and joint limits. We generate 276 videos
+from these scene and target configurations, varying the hu-
+man identity, placement, camera, and interaction direction
+while retaining the same asset-conditioned scene metadata.
+Most cases start with the person standing in front of the tar-
+get, and the interaction prompt selects the approach motion
+from the initial distance to the target: the person remains
+within arm’s reach for nearby placements, takes a small step
+for intermediate placements, and walks several natural steps
+for more distant placements.
+Human placement.
+We assign one of ten static adult In-
+nerScene assets [8] to each generated video and sample can-
+didate root positions on a 20 cm grid around the anchor
+of the moving part, rank them by their deviation from a
+horizon-dependent target distance, and discard every can-
+didate whose body bounding box collides with the kitchen.
+The selected person faces the target with small offset and
+yaw perturbations drawn from fixed per-case seeds. The
+initial pose is selected from the standing assets, with the
+prompt specifying a natural reach or approach consistent
+with the target height and the initial distance.
+Camera search and first-frame rendering.
+We place an
+eye-level camera on a ring around the person and the target,
+at a side three-quarter view relative to the person’s facing
+direction and at a horizon-dependent radius. For each case
+we render twelve candidate views in MuJoCo at 768 × 512
+pixels together with the human and target-part masks, and
+retain the highest-scoring geometrically valid view after a
+low-resolution pass and a full-resolution check. A view is
+scored by whether the full body is visible and sufficiently
+large, by the visible area and image position of the mov-
+ing part, and by the relative position and orientation of the
+person and the target.
+Video generation.
+We generate each video with the dis-
+tilled MiniMax H3 image-to-video model [22], conditioned
+on the selected first frame and a prompt instantiated from
+the template in Fig. B2. The generator uses eight inference
+steps, a fixed seed for each recorded generation request, a
+spatial resolution of 832 × 544 pixels, 124 frames at 24 Hz,
+and a duration of approximately 5.17 s. The rendered first
+frame is resized and encoded to the video resolution before
+image-to-video inference.
+15
+
+
+Table B1. Composition of the main per-CAD physics benchmarks and per-trajectory evaluation sets. Counts report evaluated
+trajectories per object category. ∗In the D3D-HOI per-trajectory set, storage furniture comprises 5 prismatic and 5 revolute trajectories.
+(a) RoboCasa (16 assets)
+Category
+Per-CAD
+Cabinet door
+19
+Drawer
+14
+Refrigerator
+17
+Microwave
+25
+Oven
+31
+Dishwasher
+22
+Total
+128
+(b) D3D-HOI (16 assets)
+Category
+Per-CAD
+Per-Traj.
+Dishwasher
+11
+5
+Laptop
+41
+5
+Microwave
+36
+5
+Oven
+11
+5
+Refrigerator
+80
+5
+Storage furniture∗
+32
+10
+Trash can
+16
+5
+Washing machine
+24
+5
+Total
+251
+45
+(c) ARCTIC (8 assets)
+Category
+Per-CAD
+Per-Traj.
+Box
+20
+4
+Capsule machine
+22
+4
+Espresso machine
+22
+4
+Laptop
+24
+4
+Microwave
+21
+4
+Mixer
+23
+4
+Notebook
+22
+4
+Waffle iron
+24
+4
+Ketchup
+–
+4
+Phone
+–
+4
+Total
+178
+40
+Scene and target
+RoboCasa kitchen,
+target joint
+Human placement
+collision-free,
+facing the target
+Camera search
+candidate views
+First-frame render
+MuJoCo, masks
+Video generation
+MiniMax H3
+Filtering
+Case file
+scene, joint state,
+camera, prompt
+Case metadata: category, target joint, action, horizon, random seeds
+Rejected views
+Rejected videos
+Reconstruction
+and physics
+Figure B1. Generated-video pipeline on RoboCasa kitchens. Solid arrows denote the per-case data flow, and dashed arrows denote case
+metadata reused by later stages and the views and videos rejected by filtering. Every stage reads the output of the previous one together
+with the case metadata, so the pipeline scales with the number of scenes and targets.
+Prompt. A single adult performs a natural full-body kitchen in-
+teraction: {action}. Keep the camera fixed, preserve the kitchen
+layout and the target appliance, show the whole body and the
+moving articulated part clearly, realistic motion, no cuts.
+Negative prompt. Camera cut, camera motion, extra people,
+object deformation, changing kitchen, cropped body, hidden tar-
+get.
+Figure B2. Prompt template for generated videos. The italic
+field is filled with the target action, for example “pull a drawer
+open” or “open the oven and pull its rack out”.
+Video Filtering.
+Before reconstruction, Qwen3.8-Flash-
+Next [32] filters each generated video against four criteria:
+the whole body and the target stay in view, the clip has no
+cut or camera motion, the moving part is the target part, and
+it moves in the direction of the action only after contact. Fil-
+tering retains 203 of the 276 generated videos (73.6%) and
+mainly removes videos with generation artifacts. Fig. B3
+shows the source assets and generated video frames for two
+RoboCasa cases.
+B.3. Articulated Object Models
+Each articulated asset provides the kinematic tree, the joint
+types and limits, and the visual and collision geometry. The
+visual meshes drive reconstruction and rendering, while the
+collision geometry, mass, inertia, and joint limits drive sim-
+ulation. Both share the same link names, joint axes, and root
+frame, and joint values are absolute, in radians for revolute
+joints and meters for prismatic joints.
+B.4. Baseline Implementations
+Reconstruction baselines.
+ArtHOI-GS [7] and ArtHOI-
+Hand [43] receive the same CAD asset, camera parame-
+ters, masks, and initial object pose, scale, and joint state
+as Art2Sim, and recover part motion by fitting the CAD
+joint. On D3D-HOI, the baselines and Art2Sim without
+HOI alignment keep the initial object scale, which the full
+method can refine.
+ArtHOI-GS starts from the same SAM 3D Body esti-
+mate, adds HaMeR [25] hand poses and ViTPose [53] key-
+points, and infers contact from object motion, keypoints,
+masks, and depth, which yields no valid keypoints in 51
+of the 253 D3D-HOI videos.
+It uses CAD meshes on
+D3D-HOI and converts them to 3D Gaussians for generated
+videos. ArtHOI-Hand reconstructs hands with WiLoR [29]
+16
+
+
+Drawer
+Microwave
+Scene asset
+Human asset
+Generated video
+0 s
+2 s
+4 s
+Figure B3. Representative generated videos on RoboCasa. Each row shows the source kitchen scene, the original InnerScene avatar,
+and frames from the generated video at 0, 2, and 4 seconds.
+and MANO [34], uses the shared per-finger contact labels,
+and computes its own depth and point tracks, with the depth
+scale aligned to the shared depth on D3D-HOI.
+We also score the released D3D-HOI [52] object predic-
+tions on the 253-video benchmark with the shared evaluator,
+after mapping them to the shared CAD models and interpo-
+lating object motion between annotated frames.
+Physics baselines.
+Tab. B2 summarizes each method’s
+original task, objects, and embodiment.
+We adapt the
+physics baselines to the same SMPL-X [24] humanoid,
+motion references, articulated assets, and evaluator. Each
+method keeps its original learning objective.
+We run
+CoDA’s released articulated-object controller, which ex-
+tends PhysHOI [41] through the shared interface.
+B.5. Evaluation Protocol
+Within each interaction source, all methods execute the
+same references: the Art2Sim reconstructions of real D3D-
+HOI [52] videos and generated RoboCasa videos, or the
+captured ARCTIC [4] motions.
+All methods are trained
+with 1000 policy updates, 4096 parallel environments, and a
+32-step horizon, and every rollout starts from the first refer-
+ence frame and is scheduled to run to the last. A rollout that
+falls or stops early counts as a failure, and continuous errors
+are averaged over the valid frames, up to and including the
+first fall frame when a fall occurs.
+Per-CAD policies.
+In the main comparison, each method
+trains one policy per articulated asset on all of its reference
+trajectories and is evaluated on these trajectories. RoboCasa
+uses 128 trajectories across 16 CAD assets, D3D-HOI uses
+251 trajectories across 16 CAD assets, and ARCTIC uses
+178 trajectories across 8 object assets. Each trajectory is
+evaluated with three seeds, and results are averaged over
+seeds and then over trajectories with equal weight.
+Per-trajectory policies.
+In two per-trajectory experi-
+ments, each method trains one policy per trajectory on 45
+reconstructed D3D-HOI cases (Tab. C2) and on 40 captured
+ARCTIC trajectories (Tab. C3).
+B.6. Metrics
+Articulation progress and success.
+The evaluator seg-
+ments each reference joint trajectory into movement phases
+k with start and end frames (sk, ek) and joint jk, and com-
+putes the phase-duration-weighted mean progress P from
+the per-phase reference-normalized progress pk:
+pk = clip[0,1]
+"
+max
+t∈Wk
+qsim
+t,jk −qref
+sk,jk
+qref
+ek,jk −qref
+sk,jk
+#
+,
+P =
+P
+k Lkpk
+P
+k Lk
+,
+Lk = ek −sk + 1,
+(B1)
+where Wk is the five-frame window centered on the end of
+phase k. A rollout succeeds if its phase-duration-weighted
+mean progress satisfies P ≥τ, it reaches the end of the ref-
+erence without the pelvis dropping below 0.2 m, the mean
+global MPJPE over 22 body joints is below 0.2 m, and the
+joint error over the reference-active frames is below 1.0 rad
+for revolute joints or 0.10 m for prismatic joints. We use
+τ = 0.5 in the main per-asset evaluation and τ = 0.8 in
+the per-trajectory comparisons (Tabs. C2 and C3). Contact
+coverage is the fraction of reference contact frames where
+the labeled hand lies within 2 cm of the moving link’s con-
+tact region with nonzero contact force, using 2,048 sampled
+surface points on ARCTIC.
+Tracking and joint errors.
+G-MPJPE is the mean global
+position error over the 22 body joints, and AAE is the mean
+absolute error of the active joint over the reference-active
+frames, in degrees for revolute and centimeters for prismatic
+joints. For the free-root ARCTIC objects, we additionally
+17
+
+
+Table B2. Comparison of reconstruction and physics methods in their native settings. (a) We compare reconstruction methods by
+video input, human scope, and whether the object model is recovered or provided. (b) We compare physics methods by native task, object
+type, and embodiment.
+(a) Articulated HOI Reconstruction
+Method
+Video Input
+Human Scope
+Object Representation
+ArtHOI [43]
+Monocular RGB
+Hands (MANO)
+Recovered articulated mesh
+ArtHOI-GS [7]
+Generated video prior
+Full body (SMPL-X)
+Recovered 3D Gaussians
+Ours
+Monocular RGB / video prior
+Full body (SMPL-X)
+Provided articulated CAD asset
+(b) Physics Execution
+Method
+Native Task
+Object Type
+Embodiment
+InterMimic [50]
+Whole-body HOI imitation
+Rigid
+SMPL-X
+HDMI [44]
+Whole-body control from human videos
+Articulated
+Unitree G1
+CoDA [28]
+Whole-body articulated manipulation
+Articulated
+SMPL-X
+Ours
+Video-to-physics execution
+Articulated
+SMPL-X
+report the mean world-frame translation error and the mean
+geodesic rotation error of the object root.
+Reconstruction metrics.
+For each annotated contact
+frame and fingertip, Contact measures the mean one-way
+distance from the fingertip-region vertices to the nearest
+vertices in the object contact region. For D3D-HOI, we an-
+notated the contact frames and the object contact regions.
+Pen. is the percentage of human vertices inside the articu-
+lated object mesh, averaged over frames and videos. Part
+IoU is the frame-averaged IoU between the rendered vis-
+ible mask of the moving part and its input mask. Body
+2D and Hand 2D are the mean pixel distances between the
+projected SMPL-X body and hand joints and the 2D key-
+points detected by ViTPose [53] and WiLoR [29]. Human
+and object smoothness are the mean norm of the per-vertex
+second-order finite difference across frames. On generated
+videos, we follow GRAIL [48] for contact, penetration, and
+smoothness alongside part IoU and 2D keypoint errors, av-
+eraging all metrics per video and then across videos.
+Executed-motion jerk.
+We compute executed-motion
+jerk as the second finite difference of the simulated linear
+velocities of the 22 body joints at 30 Hz, taking the maxi-
+mum norm over joints at each step and averaging over time
+and over the 128 evaluated trajectories.
+C. Additional Results
+C.1. Additional Comparisons
+Sensitivity to the progress threshold.
+Tab. C1 reports
+the success rate on D3D-HOI as the progress threshold in-
+creases from 0.5 to 0.8. Art2Sim achieves the highest suc-
+cess at every threshold, decreasing from 68.1% to 53.4%,
+Table C1. Success rate under different progress thresholds on
+D3D-HOI. Each column reports the success rate (%) of the per-
+asset policies at a different cutoff τ for phase-duration-weighted
+mean progress P. All columns use the remaining success condi-
+tions in Sec. B.6. † denotes task adaptation.
+Method
+τ=0.50 0.55 0.60 0.65 0.70 0.75 0.80
+InterMimic† [50]
+17.5
+11.6
+5.6
+2.4
+2.4
+2.0
+1.2
+HDMI [44]
+4.4
+2.0
+1.2
+0.8
+0.0
+0.0
+0.0
+CoDA [28]
+38.6
+36.3 33.5 31.5 30.7 28.3 25.9
+Ours
+68.1
+64.5 60.6 58.6 57.4 55.4 53.4
+while CoDA decreases from 38.6% to 25.9% and Inter-
+Mimic and HDMI approach zero.
+CoDA makes substan-
+tial joint progress when each policy is trained on a single
+reference (Tabs. C2 and C3). Art2Sim still achieves the
+highest success rate, joint progress, and contact coverage
+on both benchmarks.
+Figures C5 and C6 provide ad-
+ditional qualitative comparisons on sixteen D3D-HOI and
+RoboCasa cases. Each row shows the input frame, ArtHOI-
+Hand, ArtHOI-GS, Ours without alignment, and Ours.
+C.2. Computational Cost
+Reconstruction.
+Table C4 reports the mean preprocess-
+ing time per video on D3D-HOI. The timed stages take 9.5
+minutes per video on average. Mask segmentation, human
+motion estimation, depth prediction, and point tracking ac-
+count for 96.3% of this time.
+Physics refinement.
+We train one residual RL policy per
+CAD asset using its reference trajectories. Each policy is
+trained with 4,096 parallel environments for 1,000 updates,
+collecting 32 steps per environment per update for a total of
+131.1 million environment steps per policy.
+18
+
+
+Table C2. Per-trajectory physics execution on D3D-HOI [52]. We train one policy for each of 45 human–object trajectories reconstructed
+from real videos. In simulation, the humanoid must track the reference body motion and move the passive object joint through contact.
+Success rate (SR) uses an 80% threshold on phase-duration-weighted joint progress. † denotes task adaptation.
+Method
+SR (%) ↑
+G-MPJPE (mm) ↓
+AAE ↓
+Prog. (%) ↑
+Cov. (%) ↑
+Rev. (◦)
+Pris. (cm)
+InterMimic† [50]
+2.9
+285.8
+28.38
+13.20
+48.9
+52.3
+HDMI [44]
+5.6
+595.5
+28.81
+11.33
+58.2
+4.4
+CoDA [28]
+64.1
+345.6
+8.84
+9.71
+82.7
+53.1
+Ours
+90.5
+84.4
+5.13
+3.21
+94.2
+85.9
+Table C3. Per-trajectory physics execution on ARCTIC [4]. We train one policy for each of 40 motion-captured human–object trajecto-
+ries. The objects can move freely, so we also report object-root translation (Root-T) and rotation (Root-R) errors. Success rate (SR) uses
+an 80% threshold on phase-duration-weighted joint progress. † denotes task adaptation.
+Method
+SR (%) ↑
+G-MPJPE (mm) ↓
+Object errors ↓
+Prog. (%) ↑
+Cov. (%) ↑
+AAE (◦)
+Root-T (cm)
+Root-R (◦)
+InterMimic† [50]
+0.0
+104.8
+53.3
+16.7
+51.1
+47.0
+38.1
+HDMI [44]
+0.0
+278.8
+58.2
+64.2
+96.2
+49.1
+7.4
+CoDA [28]
+32.5
+779.3
+37.4
+35.2
+43.8
+63.8
+4.2
+Ours
+62.5
+149.5
+36.3
+20.1
+48.5
+82.8
+47.2
+Table C4.
+Reconstruction preprocessing time on D3D-HOI.
+Mean wall-clock times on one GPU per video, measured over 253
+D3D-HOI videos of 50–302 frames with complete stage timings.
+Stage
+Time (s)
+Mask segmentation (SAM 2 and SAM 3)
+178.9
+Depth prediction (Depth Anything 3)
+139.5
+Human motion estimation (SAM 3D Body)
+140.2
+Human–depth alignment
+5.8
+Point tracking (CoTracker3)
+89.0
+Object pose and scale initialization
+13.6
+Active-joint selection
+1.6
+Total preprocessing time
+568.6
+C.3. Object-Goal Policy Distillation
+Student training.
+For each articulated asset, we distill
+its reference-conditioned physics teacher into a student that
+observes the current humanoid and object state and future
+active-joint targets at offsets of 1, 4, 16, and 64 control
+frames, together with their differences from the current joint
+state. The student receives neither future human poses nor
+the teacher action at inference and outputs a full-body PD
+target. We adapt the online distillation framework of Inter-
+Mimic [50], in which rollouts gradually switch from teacher
+to student actions while the teacher labels the visited states,
+and combine action supervision with reinforcement learn-
+ing on the tracking, contact, and articulation-progress re-
+wards of the teacher.
+Evaluation.
+We evaluate each reference once without
+perturbation and ten times per perturbation setting, with
+identical initial states for the Human and Human + Goal
+settings. Goal perturbations add uniform noise at knots one
+second apart, bounded by 10◦, which fades in over the first
+second and is attenuated near joint limits.
+A student rollout succeeds if it reaches the full horizon,
+achieves at least 50% progress in each phase of the per-
+turbed command, and satisfies shared kinematic smooth-
+ness thresholds across body velocity, acceleration, jerk, and
+contact-foot motion. AAE measures how closely the exe-
+cuted motion follows the perturbed command over the valid
+prefix, and non-foot low-body contacts, judged from the net
+body force and the distance to the active object link, count
+as falls. In Fig. C1, the microwave student opens and closes
+the door at all three command amplitudes, and the peak
+opening angle increases with the commanded amplitude.
+C.4. Cross-Embodiment Transfer to a Unitree G1
+We retarget the reconstructed trajectories to a Unitree
+G1 [39] with the SUGAR [45] codebase and adapt the re-
+wards of our physics refiner to the G1 embodiment. Fig. C2
+shows two keyframes from the simulated rollouts (videos
+are available on our project page).
+C.5. Failure Analysis
+We group failed physics-refinement rollouts into two typi-
+cal categories (Fig. C3). (1) Contact acquisition and main-
+tenance failures. The hand either fails to reach the intended
+contact region or loses contact before completing the inter-
+action, resulting in little object motion. (2) Object inter-
+19
+
+
+0
+1
+2
+3
+4
+5
+6
+Time (s)
+0
+0.5
+1.0
+1.5
+Door angle (rad)
+Command
+Executed
+0.6×
+0.8×
+1.0×
+Figure C1. Microwave student response to door-angle com-
+mands. We vary the command amplitude for one training ref-
+erence and keep the initial state fixed. Dashed curves show the
+commanded angle, and solid curves show the executed angle.
+Figure C2. Cross-embodiment transfer to a Unitree G1. The
+robot follows retargeted human–object trajectories in simulation,
+pulling open the side-hinged door of a washing machine (left) and
+lowering an oven door by its handle (right).
+action and actuation failures. Despite establishing contact,
+the hand fails to produce the intended object motion due to
+spatial misalignment caused by object reconstruction errors,
+insufficient force along the required direction, or failure to
+sustain the interaction. In both cases, the articulated object
+makes limited progress toward its target state.
+Figure C3. Examples of failure modes. The snapshots illustrate
+failures to establish or maintain effective contact and failures to
+actuate the object after contact.
+D. Limitations and Future Work
+Occlusion, monocular ambiguity, and thin contact gaps.
+Art2Sim still fails under severe occlusion and when the con-
+tact gap is very thin. Occluding the hand and occluding the
+moving part hurt different stages. When the manipulating
+hand is heavily occluded, VLM contact labels and finger-
+surface alignment become unreliable or incomplete. When
+the moving part is occluded, point tracks and silhouettes
+degrade, which impairs articulation tracking. Depth-scale
+uncertainty and foreshortening can also make the recon-
+struction underestimate the joint amplitude, so the physics
+refiner receives an understated target.
+Stronger contact
+perception and an explicit model of reference uncertainty
+would let the refiner discount unreliable segments.
+Embodiment gap and qualitative G1 scope.
+Our current
+Unitree G1 results are qualitative demonstrations in simula-
+tion. Because of their size, the G1 hands may also struggle
+to grasp thin or recessed handles.
+Asset requirement and future directions.
+Each input
+video must be paired with an articulated asset that provides
+its geometry and kinematics. Future work includes scal-
+ing to more diverse interaction data and articulated assets,
+for example through asset retrieval and multi-joint or multi-
+object scenes, running broader quantitative G1 experiments
+on contact, actuation, and stability in simulation, and then
+moving to hardware evaluation.
+Broader Impact.
+Art2Sim generates physically exe-
+cutable full-body interactions with articulated objects from
+video, which can support digital human animation, embod-
+ied AI research, and robot manipulation demonstrations.
+The same capability could be misused to fabricate or mis-
+represent human behavior in video, and reconstructing from
+human videos raises privacy concerns for the people who
+appear in them. Our experiments use only publicly avail-
+able benchmark data and generated videos, and any use on
+footage of real people should follow the consent and licens-
+ing terms attached to it. The learned policies also inherit the
+biases of the simulation environment and the assets they are
+trained on.
+20
+
+
+Prompts for Finger-Contact Labeling
+Stage 1: Whole-Video Prompt
+The following are timestamped, uniformly sampled full-scene images spanning the entire video. Identify the articulated object
+and its moving part, and describe how it changes over time. For each time interval, assess whether the person’s anatomical left
+and/or right hand actively moves the articulated part or maintains its manipulated position. A hand resting on the fixed body,
+holding a separate object, or merely nearby is not active. A hand maintaining a grip during a brief pause can be active. Both
+hands, hand switches, and no active hand are possible. Do not infer handedness from screen side alone; mark uncertain when the
+anatomy, contact, or role is unclear. Sparse images can miss short events; report uncertainty and do not invent precise boundaries.
+Output format
+{"target_object":
+"...", "motion":
+"...",
+"intervals":
+[{"start_seconds":
+0.0, "end_seconds":
+1.0,
+"left":
+"active/passive/none/uncertain", "right":
+"active/passive/none/uncertain",
+"evidence":
+"short description"}]}
+Stage 2: Per-Frame Prompt
+You are given PREVIOUS, TARGET, and NEXT frames from a video. Each time has a full-scene image and labelled LEFT-
+/RIGHT HMR-projected hand crops when available. Return contact labels for the TARGET frame only.
+Target object First identify the target articulated object: the object whose connected part moves relative to its main body as the
+person operates it. Use the full-scene images to distinguish this object and its moving part from any separate objects nearby or
+held by the person. Do not count contact with a separate item, the environment, the person’s body, or the target’s fixed body as
+contact with its movable part.
+Active hand For each labelled hand, determine whether it is an active manipulation hand. A hand is active only if it touches the
+target’s moving part or its attached handle/control and contributes to moving that part or maintaining its manipulated position.
+A hand merely holding another item, resting on the fixed body, or near the object is not active. A hand that maintains a grip
+can remain active during a brief pause; it does not need to move at every frame. Do not infer active manipulation from action
+category, proximity, or image-box overlap alone.
+Fingers and temporal evidence For each active hand, decide separately which of the thumb, index, middle, ring and pinky
+contact the target moving part or attached handle/control. Do not assume all five touch. For a hand that is passive, not in contact,
+or uncertain, set every finger false. Use the provided LEFT/RIGHT crop labels, which refer to the person’s actual hands. Use
+temporal visual evidence for brief occlusion: a visible continuous grip before and after an occlusion can support contact through
+it; a hidden finger alone does not prove release. Visible separation or release is evidence against contact. If the images do not
+support an active grip or contact for a particular finger, do not guess: use uncertain for the role or false for that finger.
+Hand crops Hand crops are positioned using HMR body-model projections, not a visual hand detector. A crop may be provided
+even when the hand or fingers are occluded or outside the image. The box indicates only an estimated hand location and
+anatomical side: it does not prove that the hand is visible or touching the object. Do not infer contact from box overlap. When
+the hand or fingers are hidden, use prior and subsequent frames and the full action to judge a continuous grip; if evidence is
+insufficient use uncertain or false rather than guessing.
+Output format
+{"target_object":
+"short visual description",
+"left":
+{"role":
+"active/passive/none/uncertain",
+"fingers":
+{"thumb":
+false, "index":
+false, "middle":
+false, "ring":
+false, "pinky":
+false}},
+"right":
+{same fields as left }}
+Appended to the Per-Frame Prompt
+Whole-video sparse-frame assessment (fallible, not ground truth): {stage-1 answer}. Use the interval times only as coarse
+context. The target frame must be judged using its local images; override the global assessment if local evidence disagrees. Do
+not infer contact from the global assessment alone. Target times can be obtained by dividing the frame index by {fps} frames
+per second.
+Figure C4. Prompts for finger-contact labeling. The first prompt is sent once per video with the sampled full-scene frames, and the
+second prompt is sent for every queried frame with the images of Fig. A1 and the answer to the first prompt.
+21
+
+
+Input Video
+ArtHOI-Hand
+ArtHOI-GS
+Ours w/o Align
+Ours
+B004-0014
+Cad7221
+B004-0034
+Cad7221
+B005-0016
+Cad10900
+B006-0002
+Cad102156
+B001-0007
+Cad12561
+B001-0009
+Cad12561
+B003-0015
+Cad10213
+B004-0013
+Cad7221
+Figure C5. Additional reconstruction comparisons (cases 1–8). Each row shows the input and reconstructions at the selected contact
+frame.
+22
+
+
+Input Video
+ArtHOI-Hand
+ArtHOI-GS
+Ours w/o Align
+Ours
+B007-0019
+Cad100282
+B008-0019
+Cad45354
+015 Drawer
+025 Fridge
+028 Microwave
+031 Microwave
+043 Dishwasher
+045 Dishwasher
+Figure C6. Additional reconstruction comparisons (cases 9–16). Each row shows the input and reconstructions at the selected contact
+frame.
+23

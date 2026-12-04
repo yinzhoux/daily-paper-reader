@@ -1,0 +1,1062 @@
+Title: PDM: Improved Adversarial Imitation Learning for Legged Robots via Parallel-Policy Distribution Matching
+
+URL Source: https://arxiv.org/pdf/2611.37622v2
+
+Published Time: Wed, 02 Dec 2026 02:38:56 GMT
+
+Number of Pages: 18
+
+Markdown Content:
+> 1
+
+# PDM : Improved Adversarial Imitation Learning for Legged Robots via Parallel-Policy Distribution Matching 
+
+Jiahui Zhang ∗1, Zeren Luo ∗1, Yimin Han ∗1,Yeke Chen 1, Shihao Dong 1, Liu Zhao 1, Yudong Zhao 2, Annan Tang 2 and Peng Lu †1tracking matching reference state distribution expert state distribution task state distribution iterations 
+
+Fig. 1: Concept of PDM: the tracking reward moves the expert state distribution toward the reference state distribution, while distribution matching draws the state distribution of the downstream task policy toward the evolving expert state distribution over the training iterations. 
+
+Abstract —Adversarial imitation learning enables agents to ac-quire skills from expert demonstrations, but early discriminator saturation can leave policies with uninformative rewards. We introduce Parallel-Policy Distribution Matching (PDM), a multi-task reinforcement learning framework with separate tracking and downstream policies. Both policies are trained concur-rently from scratch with distinct tracking and task objectives. The tracking policy follows reference motions and generates physically feasible trajectories online. Stochastic rollouts from both policies provide samples for discriminator training. We couple the policies through occupancy-measure matching and derive discriminator-based matching rewards for both. Simula-tion experiments show that the generated trajectories improve downstream tracking accuracy and that stochastic training sam-ples help mitigate early discriminator saturation. In real-world experiments, the downstream policy preserved the desired motion style during locomotion, recovered from disturbances, climbed obstacles of varying heights, and executed a flip on command. For a brief introduction and videos, see https://p2dm.github.io/ 
+
+Index Terms —Adversarial Imitation Learning, Distribution Matching, Legged Robot, Multi-task Reinforcement Learning 
+
+I. INTRODUCTION Humanoid robots are being developed for factories, ware-houses, homes, and public environments designed around peo-         
+
+> ∗Equal Contribution. †Corresponding author
+> 1Adaptive Robotic Controls Lab (ArcLab), Department of Mechanical Engineering, University of Hong Kong, Hong Kong SAR, China, holmesz, zerluo@connect.hku.hk,lupeng@hku.hk.
+> 2EngineAI Robotics Inc., Guangdong, China, zhaoyd,robert nan@ engineai.com.cn.
+
+ple. Their human-like form is useful only if they can perform the corresponding whole-body skills. Reinforcement learning with hand-crafted objectives can produce agile behavior in massively parallel simulators [1], [2]. Each new skill requires an appropriate objective, however, and motion qualities such as naturalness are difficult to specify explicitly. Human mo-tion data provide an alternative source of supervision. Two common paradigms use these data differently: feature-based tracking matches a time-aligned reference frame by frame, whereas adversarial imitation matches a state distribution. Feature-based tracking was established by DeepMimic [3]. This approach derives dense rewards from framewise errors in kinematic features and now supports dynamic skills on physical humanoids [4], [5], [6], [7], [8]. The dense signal en-courages accurate reproduction. Conventional tracking policies are conditioned on a reference trajectory or phase, although task changes may require them to depart from that trajectory. Existing methods relax this dependence through phase fallback under conflicting task constraints [9] or sparse keyframe tracking [10]. Others use constraint-gated imitation [11] or omit reference inputs at deployment [12]. These methods primarily use tracking supervision to shape the controller itself. Our framework uses tracking only during training to generate motion supervision for a separate downstream policy. Adversarial imitation removes framewise alignment and treats imitation as distribution matching. Generative adversar-ial imitation learning (GAIL) [13] matches expert and policy occupancy measures, using a discriminator to provide the arXiv:2611.37622v2 [cs.RO] 1 Dec 2026 2
+
+reward. The adversarial motion priors (AMP) framework [14] applies this supervision to short motion transitions. Its discrim-inator output is a style reward that can be combined with task rewards [15], [16]. Meta Motivo [17] interprets this reward at the distribution level. It writes the Kullback–Leibler (KL) divergence between a policy’s state distribution and that of an unlabeled motion dataset as an expected return. The per-step reward is the log density ratio of the two distributions, estimated by the discriminator logit. BFM-Zero [18] uses the same reward to regularize whole-body control policies for a real humanoid. Under this interpretation, the reward measures how close the policy distribution is to the dataset distribution, while the logit indicates how well they match. When the distributions coincide, the logits of dataset and policy samples converge to a common equilibrium value. Persistent separation between these logits indicates discriminator saturation. Prior work has addressed instability, discriminator satura-tion, and mode collapse through Wasserstein objectives [19], [20] and latent-conditioned representations [21], [22], [23], [24]. These methods modify the adversarial objective or motion representation but retain the dataset as the target distribution. They do not ensure that reference transitions used as positive samples are consistent with the robot dynamics. Kinematic retargeting is a common source of this mismatch. It maps human motion to the robot before policy training and can introduce foot sliding, ground penetration, and violations of actuation limits [25], [26]. Some retargeted transitions may therefore be inconsistent with the dynamics and contacts used to optimize the policy. The discriminator can exploit these artifacts to separate reference and policy samples instead of relying on behaviorally meaningful differences. The logits of reference and policy samples can then remain separated, causing early discriminator saturation and an uninformative style reward. The target distribution supplying positive samples therefore matters alongside the adversarial objective. Existing remedies fall into three families with different costs. The first changes how imitation influences policy opti-mization through Wasserstein rewards [19], [20], task-priority gradient projection [27], or constraint-dependent gating [11], [28]. The underlying reference transitions remain unchanged. The second refines retargeted data through kinodynamic or physics-aware optimization [29], [30], [31], adding a motion-processing stage tied to a chosen dynamics model. The third uses rollouts from a trained teacher as executable supervision. For example, adversarial distillation [32] first trains a teacher, then uses its behavior to supervise a student. These staged methods provide robot-generated data, but the teacher is trained before the downstream policy and is not updated jointly with it. We introduce Parallel-Policy Distribution Matching (PDM) , a framework that combines feature-based motion tracking with motion imitation based on a generative adversar-ial network (GAN). PDM concurrently trains a tracking expert policy and a downstream task policy with KL-divergence regularization. Each policy pursues its own tracking or task objective. The expert receives dense motion-tracking rewards and generates physically feasible trajectories in simulation. We train the discriminator on stochastic rollouts from both policies. Its distribution-matching reward accounts for all input features when distinguishing samples from the two policies. We observed that the downstream policy generated samples that challenged the discriminator. These samples contributed to a smaller logit gap and better preservation of the desired motion style during downstream task execution on hardware. The contributions are as follows:  
+
+> •
+
+We offer a new perspective on understanding and shaping discriminator behavior through the distribution of samples in its training buffer. Stochastic rollouts prevent discrim-inator overfitting, while excessive action noise makes the matching reward less informative.  
+
+> •
+
+We extend occupancy-measure matching to concurrent training of a tracking policy and a downstream policy. We show that a single discriminator provides matching rewards for both.  
+
+> •
+
+We evaluate PDM in simulation and real-world experi-ments. The discriminator logits converge without early saturation in simulation, and the downstream policies robustly execute diverse tasks with the desired motion style on hardware. II. RELATED WORK 
+
+A. Feature-Based Motion Imitation and Tracking 
+
+DeepMimic [3] popularized dense, phase-aligned feature matching for physics-based motion imitation. This approach now supports whole-body humanoid tracking on hardware [5], [6], [33], [4], [7], [8] and structured motion representations that scale to large clip collections [34], [35], [36], [37]. Related work relaxes exact tracking when task constraints require deviations or improves motion data through physics-based augmentation [9], [10], [11], [38]. These methods use tracking supervision to train the con-troller itself or learn a representation that is later distilled. In PDM, a separate tracking policy executes transitions in simulation to provide adversarial supervision. This policy is used only during training. The deployed downstream policy receives neither a reference frame nor a phase input. 
+
+B. Adversarial Motion Priors and Latent Structure 
+
+GAIL [13] formulates imitation as adversarial matching of expert and policy occupancy measures over state–action pairs. AMP [14] applies adversarial supervision to short motion-transition features. AMP-style discriminators have since been used as motion priors for robotic control [15], [24]. Later work improves coverage and controllability through latent or behavior-conditioned representations [21], [22], [23], [17]. Wasserstein objectives can reduce early saturation [19], [20]. A recent survey examines trade-offs between feature-based and GAN-based rewards and discusses structured motion represen-tations [39]. These formulations generally train the discriminator against a motion dataset fixed before policy optimization. Latent structure addresses coverage and controllability within that dataset. PDM changes the source and update schedule of the discriminator’s reference samples. The two directions 3
+
+are complementary: PDM does not introduce a latent skill representation, and latent conditioning does not ensure the dynamic consistency of retargeted transitions. 
+
+C. Imperfect and Dynamically Inconsistent References 
+
+Work on imperfect demonstrations modifies either the learn-ing objective or the reference data. For the objective, Wasser-stein rewards retain a usable signal from a strong discrim-inator [19], [20]. Task-priority gradient projection protects the task objective from conflicting imitation gradients [27], while gated imitation applies tracking or style rewards only when they are locally compatible with the task [11], [28]. For reference data, retargeting studies show that quality materially affects downstream tracking [25], [26]. Kinodynamic trajec-tory optimization refines kinematic clips under a dynamics model [29], [30], and bilevel methods jointly adapt retargeting parameters and a tracking policy [31]. Objective-level methods can reduce the effect of a poor reference but do not replace its transitions. Data-refinement methods address reference quality through an additional op-timization stage tied to the selected dynamics model. PDM trains the discriminator on transitions executed by the tracking policy under sampled dynamics in the randomized training simulator. The joint data-adaptation method in [31] optimizes a retargeting map together with a tracking policy. PDM updates the realized reference distribution online and uses it to supervise a separate downstream policy. 
+
+D. Self-Imitation and Staged Supervision 
+
+Self-imitation learning [40] and generative adversarial self-imitation learning [41] reuse high-return trajectories gen-erated by the learning agent. Hindsight generative adver-sarial imitation learning [42] uses hindsight transformations to synthesize expert-like samples. The unlabeled imperfect demonstrations method [43] selects samples from a fixed imperfect-demonstration set according to their compatibility with the evolving policy. Self-supervised adversarial imitation learning [44] combines teacher observations with selected policy rollouts for self-supervised imitation. In these methods, supervision comes from the learning policy’s own behavior or is selected for compatibility with it. StyleLoco [32] uses policy-generated references in stages. It first trains a task-oriented control policy, then trains the deployable policy with separate discriminators for the first policy’s rollouts and for motion-capture data. The first policy is trained beforehand and is not updated jointly with the deployable policy. PDM also uses policy-executed transitions as adversarial positive samples. They come from a separate tracking policy optimized concurrently with the downstream policy. The track-ing policy remains anchored to the motion reference, while a single discriminator compares the two rollout distributions as the reference distribution evolves. 
+
+E. Multi-Task Concurrent Training 
+
+A smaller group of methods partitions parallel environments between complementary training modes. Concurrent teacher-student reinforcement learning [45] trains privileged teacher and proprioceptive student groups concurrently with shared policy and critic networks. The partition separates information pathways for one locomotion objective. Hybrid imitation learn-ing (HIL) [46] trains one controller in frame-level tracking and AMP-based target-following modes, with a unified observation space after a tracking warm-up. HIL is structurally close to PDM, but its discriminator draws positive samples from a fixed, physics-refined reference-motion dataset. PDM uses online rollouts from the tracking environments. Generalizing from References [47] jointly trains a single goal-conditioned policy on reference-guided imitation and goal-reaching tasks without an adversarial objective. PDM assigns separate policies and critics to the two en-vironment groups. The tracking group optimizes reference tracking, while the downstream group pursues its task ob-jective. Transitions executed by the tracking group define the discriminator reference. This separation is essential to PDM: the tracking objective shapes the source distribution without becoming an observation or a deployment-time constraint for the downstream policy. III. M ETHOD 
+
+Section III-A defines the two learning problems, the nota-tion, and the overall objective. Section III-B decomposes this objective into two policy objectives, each of which maximizes return with a Kullback–Leibler (KL) regularizer on the state distributions. Section III-C uses an adversarial discriminator to estimate this regularizer as a reward, and Section III-D describes the training procedure. Figure 2 gives an overview of the framework. 
+
+A. Problem Formulation with Parallel MDPs 
+
+A multi-task reinforcement-learning problem is commonly formulated as a family of Markov decision processes (MDPs) with a shared policy or shared parameters. We train two separate policies, each in its own MDP, with shared dy-namics and a shared action space. Let s ∈ S denote the robot state and a ∈ A the action. Both policies use the transition dynamics s′ ∼ P (· | s, a ). The two MDPs are MDP E = (S, A, P, r E , γ E , μ E ) for the expert policy and MDP D = ( S, A, P, r D , γ D , μ D ) for the downstream policy, where ri is the per-step reward, γi ∈ [0 , 1) is the discount factor, and μi is the initial-state distribution for i ∈ { E, D }.Although the two MDPs share S, A, and P , their policies receive different goals and observations. The expert policy 
+
+a ∼ πE (· | oE ) is conditioned on a tracking goal, usually the states of the reference motion, whereas the observation oD
+
+of the downstream policy a ∼ πD (· | oD ) usually contains a task-dependent command. Distribution matching couples the policies through their induced state distributions. Let ρE and ρD denote the dis-tributions of st induced by rolling out πE in MDP E and πD
+
+in MDP D , respectively. We write sE ∼ ρE and sD ∼ ρD for the corresponding samples, and sE,t and sD,t for the states at time step t of expert and downstream rollouts, respectively. 4ρE
+
+ρD
+
+> Expert state distribution
+> Downstream task state distribution
+> Motion Reference
+> Expert Policy
+
+## πE
+
+> Downstream Task Policy
+
+## πD
+
+Environment 
+
+> Shared state space
+
+s ∈ 
+
+> Shared action space
+
+a ∈ 
+
+> Shared dynamics
+> P(s′ | s, a)
+
+Discriminator 
+
+## D
+
+> Estimate
+
+d(ρ E, ρ D)
+
+Discriminator loss     
+
+> Total Expert Reward
+> rE= r track + f E(z)
+> Total Task Reward
+> rD= r task + f D(z)
+
+aE
+
+aD
+
+∇
+
+logit z 
+
+fE
+
+fD
+
+rtrack : tracking reward from the motion reference (expert only) 
+
+Policy gradient ∇θ E (expert PPO backprop) 
+
+Policy gradient ∇θ D (downstream task PPO backprop, separate) 
+
+> Gradient update
+> Rollout / data flow
+
+/ Reward signal 
+
+Fig. 2: Overview of PDM. The expert policy πE and the downstream policy πD interact with the same randomized robot dynamics and action space but retain separate MDPs, parameters, and PPO updates. A single discriminator Dφ is trained to separate the expert distribution ρE from the downstream distribution ρD , and its logit z is mapped by fE and fD to the distribution-matching rewards of the two branches. The overall objective maximizes the expected return of both policies while penalizing the divergence between ρE and ρD :
+
+max  
+
+> πE,π D
+
+Ei∼p(i)
+
+"
+
+Eτi∼(MDP i,π i)
+
+" ∞X
+
+> t=0
+
+γti ri,t (st, a t)
+
+## 
+
+− β KL sym (ρE ∥ ρD ) , i ∈ { E, D },
+
+(1) where τi is a trajectory generated by πi in MDP i, p(i)
+
+is the probability of assigning an agent to MDP i, and 
+
+KL sym (ρE ∥ρD ) = KL( ρE ∥ρD ) + KL( ρD ∥ρE ).The tracking expert in PDM generates motion samples online for discriminator training, replacing the fixed reference dataset used in conventional adversarial imitation learning. This design enables distribution-matching regularization for both policies. Because ρE is induced by executing πE under the dynamics P , it contains only states realized by the sim-ulated robot. This differs from the kinematically retargeted motion distribution derived from M.
+
+B. Decomposition into Parallel Subproblems 
+
+We decompose the objective in (1) into two reinforcement-learning subproblems and solve them in parallel. Each sub-problem maximizes the return of one policy, with the objec-tives 
+
+JE (πE ) = EτE ∼πE ,s0∼μE
+
+" ∞X
+
+> t=0
+
+γtE rtrack 
+
+> t
+
+#
+
+− βE KL ( ρE ∥ ρD ) , (2a) 
+
+JD (πD ) = EτD ∼πD ,s0∼μD
+
+" ∞X
+
+> t=0
+
+γtD rtask 
+
+> t
+
+#
+
+− βD KL ( ρD ∥ ρE ) . (2b) The two policies pursue distinct rewards, with regularization encouraging their state distributions to remain close. The expert policy tracks the reference motion M using the tracking reward rtrack  
+
+> t
+
+, whereas the downstream policy pursues its task reward rtask  
+
+> t
+
+while remaining consistent with the robot-executable and physically feasible state distribution generated by the expert. The coefficients βE and βD balance each policy’s return against its KL regularizer and allow the regular-ization strengths to be set separately. Appropriate coefficients can improve policy performance. Excessive regularization, however, can cause the policies to collapse to a degenerate solution in which their state distributions match but neither policy completes its task. Each policy is regularized by the reverse KL divergence to the other policy’s distribution. This regularizer penalizes samples that are unlikely under the other policy’s distribution. When optimizing one policy, we treat the other policy’s distri-bution as fixed, so neither objective introduces a gradient path between the policies. The return term determines what each 5
+
+policy should accomplish, whereas the KL term regularizes 
+
+how it executes the behavior. For the downstream policy, this separation permits departures from the nominal motion when the task requires them. 
+
+C. Adversarial Distribution-Matching Reward 
+
+The KL terms in (2a) and (2b) are intractable because the state densities are unknown and depend on the policies through the non-differentiable dynamics P . Although the KL regularizer can be converted into a reinforcement-learning reward and estimated with an objective similar to that of a generative adversarial network (GAN) [17], [18], these methods apply only to one-sided distribution matching toward the fixed state distribution of a finite reference motion M. We extend this conversion to bilateral distribution matching. In our parallel-policy formulation, ρE and ρD are induced by πE
+
+and πD , respectively, and evolve as the policies are updated. The discriminator therefore learns to distinguish samples from the current policy distributions instead of comparing policy samples with a fixed dataset. A single discriminator suffices to provide matching rewards for both policies because it distinguishes between their samples. We derive the result for the downstream policy; the expert case is analogous. 
+
+1) Distribution Matching as Return Maximization: We define ρD and ρE as the normalized discounted visitation distributions of st under πD and πE , respectively. Under these definitions, the KL term in (2b) can be written as a negative expected return (Appendix IX-A): 
+
+KL ( ρD ∥ ρE )= −(1 − γD )EτD ∼πD ,s0∼μD
+
+" ∞X
+
+> t=0
+
+γtD log ρE (st)
+
+ρD (st)
+
+#
+
+. (3) The log ratio inside the expectation defines the distribution-matching reward of the downstream policy, 
+
+¯rD (s) = log ρE (s)
+
+ρD (s) , (4) which is positive for states that are more likely under the expert distribution than under the downstream distribution. Absorbing the positive constant 1 − γD into βD and substituting (3) into (2b) yields 
+
+JD (πD ) = EτD ∼πD ,s0∼μD
+
+" ∞X
+
+> t=0
+
+γtD
+
+ rtask  
+
+> t
+
++ βD ¯rD (sD,t )#
+
+. (5) The KL regularizer of the downstream policy therefore be-comes a per-step reward that can be estimated after each environment step. 
+
+2) Log-Ratio Estimation from Policy Rollouts: Whereas prior adversarial imitation algorithms [13], [14], [48] train the discriminator to distinguish reference motion samples from policy samples, PDM trains it to distinguish states sampled from the two policies. This change is the main source of the difference in discriminator training dynamics. We parameterize the discriminator using its logit zφ(s) and the sigmoid function 
+
+σ as Dφ(s) = σ (zφ(s)) , which predicts the probability that a state s was drawn from ρE rather than from ρD . The discriminator is trained with the binary cross-entropy objective 
+
+L(φ) = − Es∼ρE [log Dφ(s)] 
+
+− Es∼ρD [log (1 − Dφ(s))] + λGP LGP , (6) where λGP weights the gradient penalty 
+
+LGP = Es∼ρE
+
+h
+
+∥∇ szφ(s)∥22
+
+i
+
++ Es∼ρD
+
+h
+
+∥∇ szφ(s)∥22
+
+i
+
+. (7) We penalize the gradient of the logit zφ on samples from both 
+
+ρE and ρD to keep the reward smooth in regions visited by the policies. For fixed ρE and ρD , omitting the gradient penalty gives the optimal discriminator that minimizes the objective in (6) [49], [50], 
+
+D∗ = ρE
+
+ρE + ρD
+
+. (8) Solving (8) for the density ratio and replacing D∗ with the trained discriminator yields 
+
+¯rD = log D∗
+
+1 − D∗
+
+≈ log Dφ
+
+1 − Dφ
+
+= log σ(zφ)1 − σ(zφ) = zφ.
+
+(9) The discriminator logit is therefore an estimate of the distribution-matching reward in (4), and the accuracy of this estimate depends on how closely Dφ approaches D∗. For 
+
+KL( ρE ∥ρD ) in (2a), the same derivation holds with the roles of the two distributions exchanged (Appendix IX-A). Accordingly, the distribution-matching reward of the expert becomes ¯rE = log( ρD /ρ E ) ≈ − zφ, which is the logit of the discriminator that predicts the probability that s was drawn from ρD rather than from ρE . Because DE = 1 − Dφ, no separate discriminator is needed for the expert policy: both distribution-matching rewards are obtained from the same logit 
+
+zφ.−4 −3 −2 −1 0 1 2 3 4 
+
+> Discriminator logit z
+> 00.5
+> Reward  r(z)
+
+Fig. 3: The discriminator logit z can decrease sharply. Two alternative mappings therefore replace the identity mapping in practice and keep the reward nonnegative. Solid lines show 
+
+fD for the downstream policy, and dashed lines show the corresponding fE for the expert policy. 6
+
+Algorithm 1 Parallel-Policy Distribution Matching  
+
+> 1:
+
+input M: reference motion clips  
+
+> 2:
+
+input βE , β D : KL weights for each branch  
+
+> 3:
+
+Dφ ← initialize discriminator  
+
+> 4:
+
+πE , π D ← initialize policies  
+
+> 5:
+
+VE , V D ← initialize value functions  
+
+> 6:
+
+BE , BD ← ∅ initialize discriminator buffers  
+
+> 7:
+
+while not done do  
+
+> 8:
+
+for trajectory i = 1 , . . . , m do  
+
+> 9:
+
+τ iE ← collect trajectory in MDP E with πE tracking M 
+
+> 10:
+
+τ iD ← collect trajectory in MDP D with πD 
+
+> 11:
+
+for time step t = 0 , . . . , T − 1 do  
+
+> 12:
+
+rE,t ← calculate reward with (11a)  
+
+> 13:
+
+rD,t ← calculate reward with (11b)  
+
+> 14:
+
+record rE,t in τ iE and rD,t in τ iD 
+
+> 15:
+
+end for  
+
+> 16:
+
+store states sE,t of τ iE in BE 
+
+> 17:
+
+store states sD,t of τ iD in BD 
+
+> 18:
+
+end for  
+
+> 19:
+
+for update step = 1 , . . . , N disc do  
+
+> 20:
+
+bE ← sample mini-batch of states from BE 
+
+> 21:
+
+bD ← sample mini-batch of states from BD 
+
+> 22:
+
+update Dφ according to (6) using bE and bD 
+
+> 23:
+
+end for  
+
+> 24:
+
+update VE and πE with PPO using {τ iE }mi=1  
+
+> 25:
+
+update VD and πD with PPO using {τ iD }mi=1  
+
+> 26:
+
+end while 
+
+3) Reward Mapping: The raw logit zφ can decrease sharply and become negative during training. Because negative re-wards can shorten episodes, we map the logit through fD and define the downstream distribution-matching reward as 
+
+rSD,t = fD (zφ(sD,t )) . (10) Figure 3 compares three mappings. The identity fD (z) = z
+
+recovers (9). We use the clipped linear mapping fD (z) = 0.25 (max( z, −2) + 2) to obtain a nonnegative reward. For comparisons with AMP, we also use the logarithmic mapping 
+
+fD (z) = − log (1 − σ(z)) , which corresponds to minimizing the Jensen–Shannon divergence between ρE and ρD [13]. In our simulation experiments, the two mappings produced only small differences in training logits and tracking performance. Replacing ¯rD and ¯rE in (5) and its expert counterpart by the mapped rewards, with fE (z) = fD (−z) for the expert, gives the final rewards of MDP E and MDP D :
+
+rE,t = rtrack  
+
+> t
+
++ βE fE (zφ(sE,t )) , (11a) 
+
+rD,t = rtask  
+
+> t
+
++ βD fD (zφ(sD,t )) . (11b) Setting βE = 0 in (11a) reduces the expert reward to rtrack  
+
+> t
+
+, so the downstream policy no longer affects the expert. The down-stream reward in (11b), however, still draws the downstream policy toward the expert’s state distribution through fD ; the coupling between the two policies therefore becomes one-way. 
+
+D. Parallel-Policy Distribution Matching Algorithm 
+
+Each parallel simulation environment is assigned to MDP E
+
+or MDP D at every reset with a fixed probability. In each iteration, the expert policy πE collects trajectories τ iE of 
+
+T time steps in the environments assigned to MDP E while tracking the reference motion clips M, and the downstream policy πD collects trajectories τ iD of the same length in the environments assigned to MDP D . Algorithm 1 denotes the number of trajectories of each policy by m; under this assignment, the two numbers are equal in expectation. At every time step, the current discriminator evaluates the logits of the visited states, from which the rewards rE,t and rD,t in (11) are computed and recorded in the corresponding trajectories. The states sE,t and sD,t visited in these trajectories are stored in the discriminator buffers BE and BD , respectively. The discriminator is then updated for Ndisc steps, each of which minimizes the objective in (6) on mini-batches bE and 
+
+bD sampled from BE and BD . Finally, each policy and its critic, whose value function is VE or VD , are updated with proximal policy optimization (PPO) [51] using the trajectories and rewards of that policy. We trained both policies from scratch in the reported exper-iments. PDM also supports initialization from a well-trained policy, which can be held fixed to collect rollouts or fine-tuned during training. This initialization can increase the magnitude of the discriminator logits early in training, indicating stronger separation between the two policies. We observed that the logits subsequently converged to the equilibrium value. IV. I MPLEMENTATION DETAILS 
+
+This section describes the implementation used in the real-world experiments in Section VI. Section IV-A lists the rewards, Section IV-C describes the inputs to the policies, critics, and discriminator, and Section IV-D gives the training, domain-randomization, and deployment settings. 
+
+A. Rewards 
+
+Table I lists the reward terms. The expert policy receives the tracking reward rtrack  
+
+> t
+
+, and the downstream policy receives the task reward rtask  
+
+> t
+
+; in the real-world experiments, both rewards also include the regularization reward rreg  
+
+> t
+
+.
+
+1) Tracking Reward: Following the approaches in [3] and [4], we compute rtrack  
+
+> t
+
+at each control step by summing exponential kernels of the squared errors between the robot and the time-synchronized reference motion clips M. For the root (the base link) and each key body b ∈ K , p, R, v, and 
+
+ω denote the position, orientation, linear velocity, and angular velocity; ∆x = ˆ x − x; ∆θ(·, ·) is the angle of the relative rotation between two orientations; and ⟨·⟩ K is the average over 
+
+K. We compute the root and velocity terms in the world frame. For the body-pose terms, we use the reference pose ( ˜ p b, ˜R b).We translate the reference motion horizontally and rotate it about the vertical axis to align its root with the robot root in horizontal position and heading, while retaining the reference root height. The body-pose terms are therefore unaffected by horizontal or heading drift of the root. 
+
+2) Task Reward: The task reward specifies task completion without an online motion reference. A pure tracking task uses the distribution-matching reward and requires no additional task reward. For the other tasks, we found that task rewards 7
+
+TABLE I: Reward terms. Each term contributes the product of its weight and its expression to its reward, and α is the scale in the last column. A hat denotes a target value: the reference value in the tracking terms and the commanded value in the task terms. Only the central task terms, which couple the task command ct to the motion or the goal, are listed.                                                                                                                                                            
+
+> Reward Term Expression Weight Scale α
+> Tracking Root position exp  −α∥∆proot ∥22
+> 0.50.3−2
+> rtrack
+> t(πE)Root orientation exp  −α∆θ( ˆRroot ,Rroot )20.50.4−2
+> Body position exp  −α⟨∥ ˜pb−pb∥22⟩K
+> 1.00.3−2
+> Body orientation exp  −α⟨∆θ( ˜Rb,Rb)2⟩K
+> 1.00.4−2
+> Body lin. velocity exp  −α⟨∥ ∆vb∥22⟩K
+> 1.01.0
+> Body ang. velocity exp  −α⟨∥ ∆ωb∥22⟩K
+> 1.03.14 −2
+> Task rtask
+> t(πD)Flat terrain Linear velocity exp  −α∥ˆvxy −vxy ∥22
+> 2.05.0
+> and stairs Yaw rate exp  −α(ˆ ωz−ωz)22.55.0
+> Box climbing Base height rbase -height 1.0
+> Foot on top surface rfoot -surface 1.0
+> Recovery Upright trunk  nT
+> trunk ez
+> +2.0
+> Standing Istanding 1.0
+> Forward flip Pitch tracking exp  −α(θpitch −ˆθpitch (t)) 25.02.0
+> Feet landing Ifeet -landing 2.5
+> Regularization Undesired contact P
+> b∈C I[fb> f c]−0.1
+> rreg
+> t(πE,πD)Action rate ∥at−at−1∥22−0.1
+> Action smoothness ∥at−2at−1+at−2∥22−0.04
+> Joint limit P
+> j
+> (qmin
+> j−qj)++ ( qj−qmax
+> j)+−10 .0
+> Joint acceleration ∥¨q∥22−5×10 −8
+> Joint torque ∥τ∥22−2×10 −5
+> Energy P
+> j|τj˙qj|−4×10 −4
+> Joint velocity ∥˙q∥22−1×10 −3
+> Body sliding P
+> b∈F I[fb> f c]∥vbxy ∥2−0.1
+
+and termination conditions helped the robot complete the task and mitigated mode collapse. We use two reward settings. For flat-terrain walking and blind stair locomotion, the task reward adds auxiliary style-shaping terms, such as foot clearance and stance duration, to the velocity-tracking terms. To compare the two methods fairly in this general locomotion setting, we trained AMP with the same terms. For two-leg jumping, crawling, recovery, box climbing, and the forward flip, the task reward contains only the central terms in Table I and no style-shaping terms. These terms reward the task goal but do not specify how the robot reaches it. Combined with the kinematically retargeted refer-ence motions, these minimal rewards create an extreme setting in which the motion is guided mainly by the distribution-matching reward. More elaborate task rewards may improve performance on these tasks; we keep them minimal to isolate the effect of distribution matching. Table I lists the central terms of all tasks and omits the auxiliary shaping terms. Table III summarizes the task command ct for each task. For walking, two-leg jumping, crawling, and blind stair loco-motion, ct = (ˆ vxy , ˆωz ) is the commanded horizontal velocity and yaw rate, which are tracked in a yaw-aligned frame. For box climbing, ct is a completion signal indicating whether the climb has finished, and rfoot -surface rewards the feet for reach-ing the top surface of the box. For recovery, ct is a completion signal indicating whether recovery has finished. Here, ntrunk 
+
+is the upward normal of the trunk, ez is the upward vertical direction, (·)+ is the positive part, and Istanding indicates a stable standing state; a sustained-standing bonus rewards task completion rather than a momentary upright pose. For the forward flip, ct contains the commanded pitch rate and a flag that indicates whether the flip has been completed. The target 
+
+ˆθpitch (t) of the trunk pitch θpitch progresses from 0 to 2π
+
+over the desired rotation interval, and Ifeet -landing indicates a feet-first landing. 
+
+3) Regularization Reward: The regularization reward rreg 
+
+> t
+
+includes penalties on contacts, actions, and joint-level quan-tities. In Table I, at is the action; q, ˙q, ¨q, and τ are the joint positions, velocities, accelerations, and torques; and qmin 
+
+> j
+
+and qmax  
+
+> j
+
+are the soft limits of joint j. The quantities f b and 
+
+v bxy are the contact-force magnitude and horizontal velocity of body b, and fc is a contact threshold. The set F contains the feet, C contains all bodies except the feet and the elbow-yaw links. Table I reports the default weights, which the expert and downstream policies share. Box climbing and the forward flip use weights of −0.5 and −0.08 for the action-rate and action-smoothness terms, and box climbing also uses weights of −1 × 10 −7, −1 × 10 −5, and −2 × 10 −3 for the joint-acceleration, joint-torque, and joint-velocity terms. The active terms also vary across tasks: box climbing omits the energy term, the recovery task omits the contact penalty, and the recovery and crawling tasks apply the sliding penalty to all bodies. 
+
+B. Reference Motion Preparation and Usage 
+
+Demonstration quality affects imitation learning perfor-mance, particularly in adversarial approaches. Because adver-sarial rewards are difficult to interpret, poor task learning can 8
+
+TABLE II: Network inputs. A check mark indicates that the network receives the term, and an open circle ◦ indicates an optional or task-dependent input.                                                                          
+
+> Expert Downstream Input Actor Critic Actor Critic Disc.
+> Proprioception oprop
+> t
+> Root angular velocity ✓✓✓✓✓
+> Gravity direction ✓✓✓✓✓
+> Joint positions ✓✓✓✓✓
+> Joint velocities ✓✓✓✓✓
+> Previous action ✓✓✓✓◦
+> Reference oref
+> t
+> Joint positions ✓✓
+> Joint velocities ✓✓
+> Delta root position ✓✓
+> Delta root orientation ✓✓
+> Key-body poses ✓✓
+> Privileged state opriv
+> tand other inputs
+> Root height ◦✓✓✓
+> Root linear velocity ✓✓✓✓
+> Key-body poses ✓✓✓✓
+> Key-body velocities ◦✓✓✓
+> Height scan ht◦◦◦
+> Task command ct✓✓
+> History length (steps) 1110 10 3
+
+be hard to attribute to either the motion data or the choice of algorithm hyperparameters. More sophisticated retargeting methods can improve data quality but often require substantial expertise and specialized optimization. Motions optimized for a nominal robot model may also need further adaptation to the randomized dynamics used during policy training. Our tracking expert learns to execute reference motions under domain randomization. This simplifies retargeting and pro-duces trajectories that account for robot dynamics and contact interactions. We use basic kinematic retargeting to prepare the reference motions. The tracking policy compensates for retargeting in-accuracies and accounts for dynamics and contact constraints. We map the original motion-capture data directly to the robot’s configuration space using the kinematic retargeting procedure described in [25]. The motions used in the real-world ex-periments came primarily from the LAFAN1 dataset [52]. We trimmed each sequence to the segment needed for the corresponding downstream task and collected the remaining clips with a motion-capture device. During training, expert agents can start from any reference state, whereas downstream agents can start from either a reference state or the default initial state. We apply early termination to expert agents to facilitate motion tracking. Downstream agents use the termination conditions of their respective tasks. 
+
+C. Network Architectures and Inputs 1) Network Architectures: The expert and downstream ac-tors and critics, as well as the discriminator, are multilayer perceptrons (MLPs) with hidden layers of 512, 256, and 128 units and exponential linear unit (ELU) activations. We nor-TABLE III: Task command ct of the downstream policy.                                  
+
+> Task Command ctDim. Flat-terrain walking Velocity and yaw rate (ˆ vxy ,ˆωz)3
+> Two-leg jumping Velocity and yaw rate (ˆ vxy ,ˆωz)3
+> Crawling Velocity and yaw rate (ˆ vxy ,ˆωz)3
+> Blind stair locomotion Velocity and yaw rate (ˆ vxy ,ˆωz)3
+> Recovery Completion signal 1
+> Box climbing Completion signal 1
+> Forward flip Pitch rate and completion signal 2
+
+malize discriminator, all actor and critic inputs using running estimates of their mean and standard deviation. 
+
+2) Actor and Critic Inputs: Table II lists the actor and critic inputs. Key-body poses and velocities are expressed in the root frame, reference root quantities are expressed relative to the robot root, and root height is expressed in the world frame. Both branches use asymmetric actor–critic training, in which each critic also receives privileged simulation quantities. The inputs comprise proprioception oprop  
+
+> t
+
+measured on the robot; reference observations oref  
+
+> t
+
+taken from the frame of 
+
+M at the current motion time; privileged state opriv  
+
+> t
+
+, which contains body-state quantities that are not measured on the robot; a terrain height scan ht, which is used only in blind stair locomotion and box climbing; and the task command 
+
+ct. The actor columns of Table II define the policy inputs 
+
+oE and oD . Because the expert actor is used only during training, it also receives part of opriv  
+
+> t
+
+. The downstream actor receives only quantities available on the robot. It does not observe M, expert samples, or a reference frame or phase. It also receives no terrain input in blind stair locomotion and no box height in box climbing. Exteroceptive observations may improve performance on terrain-interaction tasks, but incorporating them requires additional engineering beyond the scope of this paper. 
+
+3) Discriminator Input: Previous adversarial imitation learning frameworks [14] rely on features available from reference motion data, which may contain noise from motion capture or retargeting. These inaccuracies can make some features easy to distinguish and cause the discriminator to rely excessively on them. PDM allows the discriminator to use a flexible set of features with ground-truth values from the simulator. We construct the feature vector Φ( st) identically for ex-pert and downstream samples. It comprises root height, root linear velocity, root angular velocity, gravity direction, joint positions, joint velocities, and key-body poses and velocities, as listed in Table II. The discriminator receives a history of H rollout steps, with H = 3 , (Φ( st−H+1 ), . . . , Φ( st)) .Actions can also be included in this history, although they had a negligible effect on performance in our experiments, possibly because the state history already captures some of their effects. The discriminator can also incorporate per-body contact signals and terrain information; we leave their effects for future study. 9
+
+TABLE IV: PDM training hyperparameters. GAE denotes generalized advantage estimation.                                           
+
+> Parameter Expert policy Downstream policy Steps per rollout 24 24
+> PPO mini-epochs 55
+> PPO mini-batches 44
+> Discount factor γ0.99 0.99
+> GAE parameter λ0.95 0.95
+> PPO clip range ϵ0.20.2
+> Value-loss coefficient 1.01.0
+> Entropy coefficient 0.01 0.01
+> Learning rate 3×10 −51×10 −5
+> Gradient clipping 1.01.0
+> KL weight β0.01.0
+> Discriminator Learning rate 2×10 −5
+> Weight decay 1×10 −5
+> Mini-epochs 2
+> Mini-batches 2
+> Replay buffer size 200 ,000
+> New samples 20 ,000
+
+D. Training and Deployment Settings 
+
+We trained the policies for the real-world experiments with RSL-RL [53] and IsaacLab [54], using the hyperparameters in Table IV. A training run takes approximately 20 hours on a single NVIDIA RTX 4090 GPU, with some variation across skills. We simulate 8,192 parallel environments. At every reset, we reassign each environment to MDP E or MDP D
+
+with a fixed probability of 0.5. This gives a 1:1 allocation between the branches, with 4,096 environments per branch in expectation, rather than a fixed set assigned to each branch. Because some domain-randomization terms are sampled only once at startup, this reassignment exposes both branches to the full randomization ranges. With βE > 0, distribution matching also draws the expert policy toward the downstream distribution, so both policies match the other’s distribution while pursuing their own rewards. With βE = 0, as in Table IV, the expert is a pure tracking policy unaffected by the downstream branch, and information flows in one direction. We conducted all real-world experiments on the PM01 humanoid robot, which has a mass of approximately 42 kg TABLE V: Domain-randomization terms. CoM denotes center of mass. Parameters are sampled uniformly from the listed ranges.                               
+
+> Term Range
+> Sampled once per environment at startup
+> Static friction coefficient [0 .3,1.6]
+> Dynamic friction coefficient [0 .3,1.2]
+> Restitution coefficient [0 ,0.5]
+> Base CoM offset ±(0 .025 ,0.05 ,0.05) mDefault joint-position offset ±0.01 rad Joint stiffness scale [0 .9,1.1]
+> Joint damping scale [0 .75 ,1.5]
+> Applied at random intervals of 1–3s
+> Root linear-velocity push ±(0 .5,0.5,0.2) m/s Root angular-velocity push ±(0 .52 ,0.52 ,0.78) rad/s
+> Resampled after environment resets
+> Action delay [0 .02 ,0.08] s
+
+and a standing height of approximately 1.5 m. We used 23 joints: five in each arm, six in each leg, and one in the torso. We trained both policies with the domain-randomization settings in Table V. To improve generalization in blind stair locomotion and box climbing, we also randomized the terrain geometry. For box climbing, we randomized the box height within [0 .4, 0.8] m, while the reference motion corresponded to a fixed box height of 0.4 m. For blind stair locomotion, we sampled stair heights uniformly from [0 , 0.25] m. To further reduce the sim-to-real gap, we added observation noise only to the downstream actor inputs. The expert actor, discriminator, and both critics received noise-free observations. We set the downstream actor’s ankle-joint velocity inputs to zero to mitigate the mismatch between the simulated ankle model and the parallel-ankle mechanism on hardware. After training, we deployed only the downstream policy on hardware, using proprioceptive observations and task commands. V. S IMULATION RESULTS 
+
+We used a setup different from that of the real-world experiments because our AMP baseline learned some down-stream tasks poorly under the extreme settings. To compare the methods in this section fairly, we trained all of them with MimicKit [55], which provides a well-tuned AMP im-plementation. We reimplemented the PDM method described in Section III in MimicKit. The downstream policy πD and the discriminator used the parameters of the AMP baseline, and the tracking policy πE used the DeepMimic pipeline. To focus on adversarial training, we exclude latent-conditioned and diffusion methods and compare PDM with two adversarial baselines: AMP [14] and AMP-Rollout. The three methods are as follows. 1) AMP: AMP uses the standard adversarial motion imita-tion setting [14]. Its expert dataset is the kinematically retargeted motion clip, fixed before policy optimization and unchanged throughout training 2) AMP-Rollout: We introduce an AMP variant that adopts the collect-then-imitate structure of GAIL [13] but not its original implementation. We first trained a tracking policy with DeepMimic [3] and then evaluated the policy to generate the trajectory that the robot actually executed. This trajectory served as the entire expert dataset and remained fixed throughout adversarial training. 3) PDM(Ours): In PDM, the tracking policy πE and the downstream task policy πD are trained concurrently from scratch. As πE moves closer to the reference motion, part of its rollout replaces the expert buffer, and the adversarial distribution-matching reward guides πD
+
+to match the evolving expert distribution. The comparison examines two factors. First, AMP uses kinematically retargeted expert data for the discriminator, whereas AMP-Rollout and PDM use expert data executed by the robot. Second, AMP-Rollout records the expert motion with deterministic action sampling, whereas PDM generates expert rollouts online with stochastic action sampling during training. To examine how these factors affect adversarial 10 0.01 0.03 0.1 0.3 1                     
+
+> Dsym KL
+> 0.02 0.05 0.1 0.2
+> Tracking err. (m)  ↓
+> Humanoid
+> 0.01 0.03 0.1 0.3 1
+> Dsym KL
+> 0.02 0.05 0.1
+> G1
+> 0.01 0.03 0.1 0.3 1
+> Dsym KL
+> 0.01 0.015 0.02 0.025 Go2
+> AMP AMP-Rollout PDM Cartwheel Spin Kick Kick Combo Run Walk Pace Trot
+
+Fig. 4: Tracking position error versus the symmetric-KL logit-gap diagnostic for AMP, AMP-Rollout, and PDM (Ours) on 12 motion clips across three platforms. The horizontal axes use logarithmic scales. motion imitation, we evaluated single-clip motion imitation on 12 motion clips across three platforms and ran each training configuration with three random seeds. For evaluation, we used a fixed random seed and started each rollout from the first frame of the reference motion. To keep the discriminator rewards consistent across methods, all adversarial methods used the logarithmic reward mapping in Fig. 3 in the tracking, logit, and mechanism experiments. 
+
+A. Comparison study 
+
+We assess tracking performance by measuring the similarity between the robot’s motion and the reference motion [3], [14]. The tracking position error etrack  
+
+> t
+
+combines the global root-position error with the root-relative joint-position errors: 
+
+etrack  
+
+> t
+
+= 1
+
+NJ + 1 ˆp root  
+
+> t
+
+− p root  
+
+> t2
+
++ X
+
+> j∈J
+
+  ˆp jt − ˆp root 
+
+> t
+
+ −  p jt − p root 
+
+> t
+
+
+
+> 2
+
+!
+
+,
+
+(12) where p jt and ˆp jt denote the three-dimensional Cartesian positions of joint j in the simulated robot and reference motion, respectively, and NJ is the number of joints. By including both global root-position error and root-relative joint errors, etrack  
+
+> t
+
+captures deviations of the root and errors in body configuration. We average this error over all time steps of the evaluation episodes. We also report a diagnostic of how readily each discriminator distinguishes its expert and policy samples. We define this metric as 
+
+DKL sym =
+
+(
+
+EρE [z∗] − EρD [z∗], PDM ,
+
+EM[z∗] − EρD [z∗], AMP/AMP-Rollout . (13) Because each policy is trained against its own discriminator, 
+
+DKL sym serves only as a relaxed comparison across methods. It indicates overall trends rather than a strict ranking. Figure 4 compares AMP, AMP-Rollout, and PDM after about 2 billion training samples. PDM achieved lower tracking error than AMP on 7 of the 12 clips, and AMP-Rollout achieved lower tracking error than AMP on 6 of the 12 clips. Both methods reduced the error most on the Cartwheel and Kick Combo clips of Humanoid and G1, where AMP-Rollout achieved the lowest error. On the Run and Walk clips of Humanoid and G1, AMP achieved tracking error comparable to or lower than that of AMP-Rollout. AMP-Rollout yielded a smaller DKL sym than AMP on 10 of the 12 clips, and PDM yielded the smallest 
+
+DKL sym on all 12 clips. For pure tracking tasks, these results suggest that reference-trajectory quality is a primary factor in tracking accuracy. Physically executable reference motions provided the largest benefits on the Cartwheel and Kick Combo clips and lim-ited benefits on running and walking, where the retargeted trajectories were already within the robot’s capabilities. On the Cartwheel and Kick Combo clips, AMP-Rollout was the most accurate but requires a separate tracking-policy training stage, whereas PDM avoids this stage and still reduced the tracking error relative to AMP. The remaining gap between PDM and AMP-Rollout may arise because the training budget was insufficient for the tracking policy to converge and because the stochastic rollout buffer can suppress tracking performance. Longer training may further reduce the tracking error at the cost of additional training time. Under the relaxed DKL sym comparison, the smaller value of AMP-Rollout relative to AMP suggests that improving reference-motion quality makes expert and policy samples harder to distinguish. PDM obtained the smallest value, which is consistent with the logits approaching equilibrium as both policies generate evolving samples for discriminator training and suggests stronger distribution matching between the expert and downstream policies. This stronger matching may offer greater benefits for downstream tasks, where the policy must preserve the desired motion style while adapting to task requirements. 
+
+B. Logit and Distribution Training Dynamics 
+
+The most distinct difference concerns discriminator-logit convergence. The discriminator can become overconfident and 11 0 0.5 1 1.5 2−1 01                                                
+
+> Disc. logit Humanoid – Cartwheel
+> 00.5 11.5 2
+> G1 – Cartwheel
+> 00.5 11.5 2
+> Humanoid – Spin Kick
+> 00.5 11.5 2
+> G1 – Spin Kick
+> 00.5 11.5 2−1 01
+> Disc. logit Humanoid – Kick Combo
+> 00.5 11.5 2
+> G1 – Kick Combo
+> 00.5 11.5 2
+> Humanoid – Run
+> 00.5 11.5 2
+> G1 – Run
+> 00.5 11.5 2−1 01
+> Disc. logit Humanoid – Walk
+> 00.5 11.5 2
+> G1 – Walk
+> 00.5 11.5 2
+> Go2 – Pace
+> 00.5 11.5 2
+> Go2 – Trot Samples (×10 9)
+> AMP AMP-Rollout Ours Demo logit Agent logit
+
+Fig. 5: Demo (solid) and agent (dashed) discriminator logits of AMP, AMP-Rollout, and PDM during training on each motion clip. (a) PDM expert all iterations     
+
+> 500 1k 2k 5k 40k
+> Iteration
+
+(b) PDM downstream all iterations     
+
+> 500 1k 2k 5k 40k
+> Iteration
+
+(c) Iter. 500 (d) Iter. 1k (e) Iter. 2k (f) Iter. 5k   
+
+> Demo PDM expert PDM downstream
+
+Fig. 6: Uniform manifold approximation and projection (UMAP) of the state transitions of the PDM expert and downstream policies during training on the G1–Run clip. (a), (b) Expert and downstream samples at iterations 500, 1k, 2k, 5k, and 40k, together with the reference motion (Demo). (c)– (f) Samples of both policies and of the reference motion at iterations 500, 1k, 2k, and 5k. saturate early in training, making its rewards less informa-tive [19], [39]. Retargeting artifacts and domain randomization can aggravate this problem. The discriminator often relies on features other than those used for frame-aligned tracking. This allows it to replace manually designed rewards, but noisy features can cause early saturation. As the policy improves, the logits decrease. If the discriminator becomes too strong and dominates training, policy samples receive small rewards that can be obscured by noise, reducing learning efficiency and performance. These dynamics make it difficult to choose hyperparameters that work across tasks. Pure tracking is a special case in which the logits can reach equilibrium. With an additional task reward, the logits can diverge as the agent omits some motions, leaving a larger reverse-KL gap. We visualize the state-transition distributions during training to examine how PDM moves both policies toward the refer-ence motion. We collected state transitions (s, s ′) from the ex-pert and downstream policies on the G1–Run clip at different training iterations, together with reference-motion transitions (Demo), as shown in Fig. 6. The policies initially occupy different regions of the state space. Their distributions move closer during training, while tracking rewards guide the expert to produce transitions near the reference trajectories. Using only the matching reward, the downstream policy matches the evolving expert distribution and eventually reproduces the reference trajectory. The AMP baselines instead match the reference distribution directly and suffer from early saturation. 
+
+C. Stochastic Action Noise Ablation 
+
+The stochastic rollout buffer is a key design choice in PDM and may be the main factor that determines logit convergence. To isolate the effect of action sampling in the expert rollouts, we loaded the expert from the same well-trained 20k-iteration checkpoint and held it fixed. The loaded expert received no fur-ther PPO updates and only generated rollouts for downstream-policy training. The fixed expert sampled actions with standard 12 Input features Horizon 
+
+> 00.01 0.1 1.0 2.0 4.0
+> |SHAP| importance %
+
+(a) σ = 0 (b) σ = 0.01 (c) σ = 0.02 (d) σ = 0.03 (e) σ = 0.05 (f) σ = 0.1        
+
+> 00.01 0.02 0.03 0.05 0.1
+> Action std  σ
+> Demo
+> 00.01 0.02 0.03 0.05 0.1 0.2 1.0
+> Action std σ
+> 050 100
+> Success rate (%)
+> 64.6%
+
+(m)       
+
+> 00.01 0.02 0.03 0.05 0.1
+> Action std σ
+> 0.03 0.04
+> Tracking error (m)
+
+(n)  
+
+> σ= 0
+
+(g) σ = 0.01 (h) σ = 0.02 (i) σ = 0.03 (j) σ = 0.05 (k) σ = 0.1 (l) 
+
+Fig. 7: Effect of the expert action standard deviation σ on the G1–Run clip. (a)–(f) PCA of the expert state occupancy and the reference motion (Demo). (g)–(l) Absolute SHAP importance (%) of the discriminator input features. (m) Expert success rate. (n) Final downstream tracking error. −1 −0.1 −0.01 00.01 0.1 1
+
+> Disc. logit
+
+(a) Demo logit Agent logit          
+
+> 0.00 0.25 0.50 0.75 1.00 1.25 1.50 1.75 2.00
+> Samples 1e9 0.3 0.5 0.7 1
+> Disc. loss
+
+(b)       
+
+> σ= 0 (det.) 0.01 0.02 0.03 0.05 (scratch) 0.05 (resumed) 0.1
+
+Fig. 8: (a) Demo (solid) and agent (dashed) discriminator logits and (b) discriminator loss of PDM for different expert action standard deviations σ. scratch: expert trained from scratch. deviation σ ∈ { 0, 0.01 , 0.02 , 0.03 , 0.05 , 0.1}, where σ = 0 
+
+denotes deterministic sampling. In addition, we trained an expert from scratch with σ = 0 .05 (labeled “scratch” in Fig. 8) and updated it concurrently with the downstream policy using PPO. This run follows the standard PDM setting used in the tracking experiments above and also serves as a reference for the fixed experts. The downstream policy used a fixed action standard deviation of 0.05 in all runs. The logit and loss curves in Fig. 8 differ between determin-istic and stochastic sampling. Under deterministic sampling, the expert and downstream logits initially approach equilib-rium but then rapidly diverge before stabilizing, a pattern similar to that of AMP. As σ increases from 0.01 to the matched value of 0.05, the expert and downstream logits stabilize progressively closer to zero, while the discriminator loss reaches higher plateaus. Both σ = 0 .05 cases yield similar small nonzero logits and losses near 0.69, regardless of expert initialization. At σ = 0 .1, the expert logit and the loss settle near the levels observed at σ = 0 .03 .These logit trends coincide with changes in the expert state occupancy and in the absolute SHAP importance of the discriminator input features. The projections onto the first two principal components in Fig. 7(a)–(f) show increasingly broad state-space coverage around the reference motion as 
+
+σ increases. However, the expert success rate in Fig. 7(m) decreases as σ increases and reaches zero at σ = 0.1.The absolute SHAP importance in Fig. 7(g)–(l) shows sharp peaks under deterministic sampling. As σ increases to 0.05, the importance shifts to lower values that are more evenly distributed across features and the horizon. At σ = 0 .1, the importance becomes less evenly distributed than at σ = 0 .05 .The final downstream tracking error in Fig. 7(n) decreases as 
+
+σ increases from 0 to 0.03, where it reaches its lowest value, and increases at larger σ.Together, these observations associate reduced logit sepa-ration with broader sample coverage and less concentrated feature importance. We attribute this difference to stochastic sampling, which increases both the diversity of expert trajec-tories and the overlap between the expert and downstream distributions. The broader distribution of expert samples over the state space reduces overfitting of the discriminator to the narrow set of states visited by the expert. This reduction improves matching performance, whereas excessive action noise degrades the fidelity of the expert motion and limits this improvement. This finding suggests that discriminator 13 
+
+matching performance depends not only on the fidelity of the expert motion but also on how expert samples are generated. In particular, even a well-trained expert can limit matching per-formance if its samples are generated either deterministically or with large action noise. 
+
+D. Mixing Ratio Ablation 
+
+To study how the expert’s distribution-matching reward affects training, we mix the tracking and distribution-matching rewards using the ratio βE :
+
+rE = (1 − βE )rtrack + βE fE , (14) and report the raw values of rtrack and fE , without weighting. When βE → 0, the KL regularizer no longer acts on the expert branch. This limit coincides with the setting βE = 0 in (11a) used for the baseline comparison. When βE → 1, the expert receives only the distribution-matching reward. 0 0.15 0.25 0.5 0.75 0.9 1    
+
+> Expert disc. reward ratio βE
+> 0.03 0.05 0.07
+> 0.12 0.14 0.00 0.25 0.50 0.75 1.00
+> Final reward
+> Tracking error (m)
+> Expert Downstream Tracking reward Disc. reward
+
+Fig. 9: Effect of the mixing ratio βE on the tracking errors of the expert and downstream policies (solid lines, left axis) and on the final tracking and discriminator rewards (dashed lines, right axis). We tested βE ∈ { 0.15 , 0.25 , 0.5, 0.75 , 0.9, 1} on the G1– Run clip. For each ratio, Fig. 9 reports the tracking errors of the expert and downstream policies and the final values of rtrack and fE . For 0.15 ≤ βE ≤ 0.75 , the tracking reward remains between 0.86 and 0.87, whereas the dis-criminator reward remains at approximately 0.69 for every tested βE ; therefore, a larger βE reduces tracking accuracy without increasing the discriminator reward. For βE ≤ 0.9,the downstream tracking error remains between 0.031 and 0.043 m. As βE approaches 1, however, both errors increase sharply, and at βE = 1 , both policies fail to complete the task. These results indicate that the tracking accuracy of the downstream policy depends on that of the expert: when the expert loses tracking accuracy, the downstream policy loses it as well. VI. R EAL -W ORLD EXPERIMENTS 
+
+Our proposed framework enables reliable human-like exe-cution, physical robustness, and task adaptation on hardware, even when neither refined reference motions nor detailed reward shaping is available. We trained all policies in this section with RSL-RL and IsaacLab, following the algorithm 
+
+Fig. 10: Real-world flat-terrain skills of the deployed down-stream policies on the PM01 humanoid robot: two-leg jumping (top), walking (middle), and crawling (bottom). implementation and the domain-randomization and deploy-ment settings in Section IV. The tasks are divided into two groups serving different purposes. For flat-terrain walking and blind stair locomotion, the task reward includes auxiliary style-shaping terms to ensure a fair comparison in a general locomotion setting. With these terms, AMP learns both tasks but performs worse than PDM on each, and we quantify this difference for flat-terrain walking. The remaining tasks use a more challenging setting, combining kinematically retargeted reference motions with only core task rewards in Table I. Under these conditions, AMP learns poorly in simulation and fails to achieve the task goals, as its style reward provides insufficient guidance, pos-sibly due to vanishing gradients associated with discriminator saturation. PDM learns all tasks, and the resulting policies transfer successfully to hardware. 
+
+A. Style Preservation on Uneven Terrain 
+
+Humans can navigate stairs or climb onto boxes carefully and instinctively, even without vision. This capacity and the ability to perceive an object’s spatial properties through contact are of interest in robotics. Prior work uses predefined reference motions to reward robot exploration over terrain [29] or distills a reference-guided policy into a policy conditioned on exte-roceptive observations from additional sensors [56]. We treat the adaptation of behavior to terrain as the central problem and formulate it as distribution matching across terrains. We evaluate this formulation on blind stair locomotion and box climbing. For both tasks, the downstream policy is an MLP that handles terrain contacts through proprioceptive feedback 14  
+
+> (a) (b) 0.40 m
+> (c) Low platform 0.56 m
+> (d) High platform
+
+Fig. 11: Real-world locomotion on unseen terrain without terrain observations: (a), (b) blind stair locomotion, and box climbing with a single policy onto (c) a platform 0.40 m high, which matches the reference motion, and (d) a platform 0.56 m high, which is 40% higher than the reference. alone, without access to terrain geometry, exteroceptive obser-vations, or reference trajectories. Blind stair locomotion builds on flat-terrain walking, with the expert additionally tracking stair-ascending and stair-descending trajectories with step heights of 15–20 cm. Fig-ure 11 shows that PDM generalizes the demonstrated skill to stair heights absent from the reference trajectories, enabling the deployed policy to traverse stairs without terrain observa-tions. Box climbing tests generalization to platform heights that differ from the reference. The box-climbing task reward in Table I encourages only raising the base and placing the feet on the top surface. Figure 11 shows the same policy on a platform 0.40 m high, matching the reference, and a platform 0.56 m high, which is 40% higher. On both platforms, the robot places its hands on the top surface, brings its legs onto it, and rises to a standing posture. The policy preserves the reference’s climbing structure while adapting to the higher platform without observing its height. We also observed that the robot retried the step when its leg failed to reach the top surface. With this reward and the kinematically retargeted reference motion, AMP did not achieve the climbing goal in simulation. Basically, both tasks indicate that PDM remains applicable on challenging terrain using proprioceptive observations alone. This is primarily because the distribution-matching reward provides a soft style constraint by rewarding transitions that resemble expert behavior, allowing the downstream policy to adapt to different terrains while preserving the desired motion style across the tested stair and platform heights. 
+
+B. Style Preservation Under Large Deviations 
+
+Using a single motion clip, we trained the robot to get up from a face-down posture. The recovery task reward in Table I rewards only an upright trunk and stable standing without prescribing the recovery motion, whereas the discriminator constrains how the robot reaches these states. However, the AMP policy trained under the same conditions in simulation 15 1 2 3 4 5
+
+> (a) Getup
+> (b) Push Forward
+> (c) Push Downward
+
+Fig. 12: Real-world get-up and recovery behavior. (a) The robot gets up from the ground. (b) After a forward push, it regains a stable stance by stepping. (c) After a downward push, it falls and then returns to standing. became stuck in an unnatural configuration, bending its body and supporting it with its head. This failure possibly resulted from retargeting artifacts or exploitation of the task reward. We find that the downstream policy trained on PDM pro-duces natural behavior after large state deviations. Although the policy was trained only to get up, natural recovery behav-iors also emerged when the robot was pushed. In the hardware tests, we vary the direction, timing, and intensity of pushes to displace the robot from its goal, while Fig. 12(a) shows its default get-up behavior. After a mild push (Fig. 12(b)), the robot remains on its feet and regains a stable stance within a few steps. After a strong push (Fig. 12(c)), it falls to the ground and returns to standing through a kneeling posture. The robot adapts its recovery to the push intensity, ab-sorbing a small push by stepping and switching to a get-up motion after a hard push causes a fall. Both responses use coordinated, natural motions that the task reward does not specify. These observations indicate that the distribution-matching reward constrains feasible behavior both near and far from the nominal trajectory. Stronger motion matching may further reduce the need for manually designed rewards and handcrafted components. This possibility warrants further study with matching-based approaches. 
+
+C. Style Consistency Across Skills and Velocities 
+
+We compared the AMP and PDM walking policies in sim-ulation using their mechanical cost of transport (CoT) under different commands. Although CoT does not directly measure motion style, we use its time profile as indirect quantitative evidence, as it reflects gait regularity and periodicity. Both policies were trained with the same task reward, including the auxiliary style-shaping terms. The CoT at time t is 
+
+CoT t =
+
+P
+
+> j
+
+ τj,t ˙qj,t 
+
++
+
+m |vx,t | , (15) where τj,t and ˙qj,t are the torque and velocity of joint j at time t, (·)+ retains only positive mechanical power, m is the robot mass, and vx,t is the forward velocity of the root. Figure 13 shows the CoT over a steady-state interval of 5 s during a simulated walking episode lasting 20 s. At all three commanded velocities, the PDM trace consists of regular periodic peaks separated by low values. The AMP trace, in contrast, shows broad high-CoT plateaus at 0.5 m/s and fluctuates between its main peaks at 1.0 and 1.5 m/s. The 16 0510                 
+
+> CoT
+> (a)
+> AMP
+> 3.74 (b)
+> PDM
+> 1.83 0510
+> CoT
+> (c) 2.66 (d) 1.98 5678910
+> Time (s)
+> 0510
+> CoT
+> (e) 3.03 5678910
+> Time (s)
+> (f) 2.72
+
+Fig. 13: CoT of AMP (left column) and PDM (right column) at commanded forward velocities of 0.5, 1.0, and 1.5 m/s from top to bottom. Red solid curves represent instantaneous CoT, and black dashed lines indicate the mean over the displayed interval. mean CoT over the displayed interval is also lower for PDM at every velocity: 1.83, 1.98, and 2.72, compared with 3.74, 2.66, and 3.03 for AMP. These results show that PDM maintains regular, periodic walking over the tested velocity range and follows the walking commands with less positive mechanical work than AMP. In our experiments, PDM performed closely to the refer-ence motion. Figure 10 shows the deployed walking, two-leg jumping, and crawling policies on flat terrain. Walking tests basic locomotion stability, jumping involves dynamic transitions between takeoff and landing, and crawling requires contact-rich motion in a nonstandard body configuration. We want to highlight that controllers for jumping and crawling can be trained simply by substituting the corresponding reference motions within the same PDM procedure of walking, with-out adding auxiliary style-shaping rewards. The distribution-matching reward makes the policy produce different motion styles and contact patterns, extending PDM beyond walking to other flat-terrain skills without manually designed gait-phase or leg-threshold rewards. This improvement may arise from the ability of PDM to strengthen discriminator-based style guid-ance across different motion types by limiting discriminator reliance on motion artifacts. 
+
+D. Style Guidance for Agile Motions 
+
+Figure 14 shows a forward flip executed on hardware. A trigger command initiates the flip and is reset once the flip is completed. The flip task reward in Table I specifies trunk pitch during rotation and a stable feet-first landing, without prescribing the full-body motion. The downstream t = 0.00 s t = 0.30 s   
+
+> t = 0.45 s t = 0.60 s
+> t = 0.75 s t = 1.95 s
+
+Fig. 14: Snapshots of a real-world forward flip on the PM01 humanoid robot, from takeoff to stable standing. policy is sometimes prone to mode collapse, for example, toward moving forward, and often omits key frames of the reference trajectory. This limitation is common to adversarial imitation methods. With this minimal task reward and under extensive domain randomization and action delay, PDM could still learn the flip, whereas AMP did not complete it even with substantially longer training. This result suggests that PDM’s stronger distribution-matching reward guides the robot toward the expert motion and may indirectly mitigate mode collapse. VII. L IMITATIONS AND FUTURE WORK 
+
+Stochastic rollouts from the tracking policy provide high-fidelity motion samples for downstream training. Training both policies from scratch requires separate PPO updates at each iteration, so an iteration in our current implementation can take 1.5–2 times as long as an iteration of single-policy training. A pretrained tracking policy can instead generate the rollouts during downstream training, moving the cost of its PPO updates to a separate pretraining stage. We evaluated the method on a limited set of real-world tasks using only proprioceptive observations. More complex tasks in human environments, such as carrying a box or climbing onto a high table, may require both reference motions to guide behavior and exteroceptive feedback to adapt to object geometry and location. We will investigate how exteroceptive observations can support a broader range of real-world tasks while preserving a human-like motion style. We train a separate discriminator for each task using a small set of task-specific reference motion clips. The downstream policy may still exhibit mode collapse and reproduce only a narrow subset of the behaviors in those clips. Prior work has used latent representations to mitigate mode collapse [17], [18], [21] and terrain conditioning to improve transitions 17 
+
+across terrains [46], [57]. Building on these methods, we will test whether parallel-policy training helps the robot perform multiple tasks within a shared command space and combine learned skills. VIII. C ONCLUSION 
+
+This paper introduces PDM to address early discriminator saturation in adversarial imitation learning for legged robots. Saturation can occur when the discriminator relies on a few features that readily distinguish reference motions from policy rollouts. To limit this reliance, we train the discriminator on stochastic rollouts from both the tracking and downstream policies, using the same robot model and physics simula-tor. In this setting, the discriminator’s logit approaches the equilibrium implied by its loss. The resulting distribution-matching reward helps the downstream policy preserve the desired motion style while achieving its task goals. In simulation, physically feasible trajectories improved motion-tracking accuracy and downstream policy performance but only slightly reduced the discriminator logit gap. With stochastic rollouts, all input features contributed to the dis-criminator’s judgments of downstream samples. Higher action noise reduced tracking accuracy, suggesting that it may make the reward less informative for reproducing the expert motion. In real-world experiments, the downstream policy performed tasks on which the baselines struggled. It also maintained more consistent motion patterns across the tested command range in both level-ground and blind locomotion. The robot executed a flip in response to a trigger command. IX. A PPENDIX 
+
+A. Derivation of the KL Term as a Return 
+
+This appendix derives (3) for the downstream policy by means of the successor measure. For a set X ⊆ S , let the downstream successor measure be 
+
+MD (X | s) = 
+
+> ∞
+
+X
+
+> t=0
+
+γtD Pr  sD,t ∈ X | sD, 0 = s, π D
+
+, (16) which accumulates the discounted probability that a rollout of 
+
+πD from s visits the set X. Because P∞ 
+
+> t=0
+
+γtD = (1 − γD )−1,the normalized discounted visitation distribution is 
+
+ρD (X) = (1 − γD ) Es0∼μD [MD (X | s0)] , (17) or equivalently, for any function g,
+
+Es∼ρD [g(s)] = (1 − γD )EτD ∼πD ,s0∼μD
+
+" ∞X
+
+> t=0
+
+γtD g(sD,t )
+
+#
+
+. (18) The expert successor measure ME and distribution ρE are defined analogously with πE , γE , and μE .Substituting ρD into the KL divergence gives 
+
+KL ( ρD ∥ ρE ) = 
+
+Z
+
+> S
+
+log ρD (s)
+
+ρE (s) ρD (ds )= (1 − γD ) Es0∼μD
+
+Z 
+
+> S
+
+log ρD (s)
+
+ρE (s) MD (ds | s0)
+
+
+
+= −(1 − γD )EτD ∼πD ,s0∼μD
+
+" ∞X
+
+> t=0
+
+γtD log ρE (sD,t )
+
+ρD (sD,t )
+
+#
+
+,
+
+(19) which is (3). The second equality uses the definition of ρD ,and the third expands MD over the rollout. Minimizing the KL term thus maximizes the expected discounted return of the per-step reward ¯rD (s) = log  ρE (s)/ρ D (s) in (4). Similarly, for the expert policy, KL( ρE ∥ρD ) gives 
+
+KL ( ρE ∥ ρD ) = 
+
+Z
+
+> S
+
+log ρE (s)
+
+ρD (s) ρE (ds )= (1 − γE ) Es0∼μE
+
+Z 
+
+> S
+
+log ρE (s)
+
+ρD (s) ME (ds | s0)
+
+
+
+= −(1 − γE )EτE ∼πE ,s0∼μE
+
+" ∞X
+
+> t=0
+
+γtE log ρD (sE,t )
+
+ρE (sE,t )
+
+#
+
+,
+
+(20) and the corresponding per-step reward is ¯rE = log  ρD /ρ E
+
+.Eqs. (19) and (20) differ in three respects. First, each expectation is over rollouts of the policy in the first KL argument, so each reward is evaluated only on that policy’s samples. Second, the log ratio is inverted, so ¯rE (s) = −¯rD (s)
+
+at every state, and one discriminator can estimate both rewards with ¯rD ≈ zφ and ¯rE ≈ − zφ (Section III-C). Third, the normalizing factor 1 − γE replaces 1 − γD and is absorbed into βE . Although ¯rE = −¯rD pointwise, the returns do not cancel in KL sym because their distributions differ. REFERENCES [1] N. Rudin, D. Hoeller, P. Reist, and M. Hutter, “Learning to walk in minutes using massively parallel deep reinforcement learning,” in 
+
+Conference on Robot Learning . PMLR, 2022, pp. 91–100. [2] Z. Luo, J. Zhang, Z. Xu, W. Li, X. Li, X. Chen, Z. Yu, A. Tang, and P. Lu, “Mild: Tractable terrain modeling for learning improved bipedal locomotion on deformable surfaces,” IEEE Robotics and Automation Letters , vol. 11, no. 2, pp. 1922–1929, 2025. [3] X. B. Peng, P. Abbeel, S. Levine, and M. Van de Panne, “Deepmimic: Example-guided deep reinforcement learning of physics-based character skills,” ACM Transactions On Graphics (TOG) , vol. 37, no. 4, pp. 1–14, 2018. [4] Q. Liao, T. E. Truong, X. Huang, Y. Gao, G. Tevet, K. Sreenath, and C. K. Liu, “Beyondmimic: From motion tracking to versatile humanoid control via guided diffusion,” arXiv preprint arXiv:2508.08241 , 2025. [5] X. Cheng, Y. Ji, J. Chen, R. Yang, G. Yang, and X. Wang, “Ex-pressive whole-body control for humanoid robots,” arXiv preprint arXiv:2402.16796 , 2024. [6] T. He, Z. Luo, X. He, W. Xiao, C. Zhang, W. Zhang, K. Kitani, C. Liu, and G. Shi, “OmniH2O: Universal and dexterous human-to-humanoid whole-body teleoperation and learning,” in Conference on Robot Learning , 2024. [7] Z. Chen, M. Ji, X. Cheng, X. Peng, X. B. Peng, and X. Wang, “GMT: General motion tracking for humanoid whole-body control,” 
+
+arXiv preprint arXiv:2506.14770 , 2025. [8] Y. Ze, Z. Chen, J. P. Ara´ ujo, Z.-a. Cao, X. B. Peng, J. Wu, and C. K. Liu, “TWIST: Teleoperated whole-body imitation system,” arXiv preprint arXiv:2505.02833 , 2025. [9] J.-P. Sleiman, M. Mittal, and M. Hutter, “Guided reinforcement learning for robust multi-contact loco-manipulation,” in Conference on Robot Learning , 2024. [10] F. Zargarbashi, J. Cheng, D. Kang, R. Sumner, and S. Coros, “RobotKeyframing: Learning locomotion with high-level objectives via mixture of dense and sparse rewards,” arXiv preprint arXiv:2407.11562 ,2024. [11] K. Wen, C. Li, J. He, and M. Hutter, “Constrained style learning from imperfect demonstrations under task optimality,” arXiv preprint arXiv:2507.09371 , 2025. [12] S. Sood et al. , “APEX: Action priors enable efficient explo-ration for robust motion tracking on legged robots,” arXiv preprint arXiv:2511.09091 , 2025. [13] J. Ho and S. Ermon, “Generative adversarial imitation learning,” Ad-vances in neural information processing systems , vol. 29, 2016. 18 
+
+[14] X. B. Peng, Z. Ma, P. Abbeel, S. Levine, and A. Kanazawa, “Amp: Adversarial motion priors for stylized physics-based character control,” 
+
+ACM Transactions on Graphics (ToG) , vol. 40, no. 4, pp. 1–20, 2021. [15] A. Escontrela, X. B. Peng, W. Yu, T. Zhang, A. Iscen, K. Goldberg, and P. Abbeel, “Adversarial motion priors make good substitutes for complex reward functions,” in 2022 IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS) . IEEE, 2022, pp. 25–32. [16] Z. Luo, J. Zhang, Y. Han, J. Ma, M. Lu, I. Havoutis, and P. Lu, “Learning highly dynamic skills transition for quadruped jumping through con-strained space,” Advanced Robotics Research , p. e202500032, 2025. [17] A. Tirinzoni, A. Touati, J. Farebrother, M. Guzek, A. Kanervisto, Y. Xu, A. Lazaric, and M. Pirotta, “Zero-shot whole-body humanoid control via behavioral foundation models,” in International Conference on Learning Representations , vol. 2025, 2025, pp. 21 693–21 748. [18] Y. Li, Z. Luo, T. Zhang, C. Dai, A. Kanervisto, A. Tirinzoni, H. Weng, K. Kitani, M. Guzek, A. Touati, et al. , “Bfm-zero: A promptable behavioral foundation model for humanoid control using unsupervised reinforcement learning,” in International Conference on Learning Rep-resentations , vol. 2026, 2026, pp. 79 697–79 725. [19] C. Li, M. Vlastelica, S. Blaes, J. Frey, F. Grimminger, and G. Mar-tius, “Learning agile skills via adversarial imitation of rough partial demonstrations,” in Conference on Robot Learning . PMLR, 2023, pp. 342–352. [20] A. Tang, T. Hiraoka, N. Hiraoka, F. Shi, K. Kawaharazuka, K. Kojima, K. Okada, and M. Inaba, “HumanMimic: Learning natural locomotion and transitions for humanoid robot via Wasserstein adversarial imita-tion,” arXiv preprint arXiv:2309.14225 , 2024. [21] X. B. Peng, Y. Guo, L. Halper, S. Levine, and S. Fidler, “Ase: Large-scale reusable adversarial skill embeddings for physically simulated characters,” ACM Transactions On Graphics (TOG) , vol. 41, no. 4, pp. 1–17, 2022. [22] C. Tessler, Y. Kasten, Y. Guo, S. Mannor, G. Chechik, and X. B. Peng, “CALM: Conditional adversarial latent models for directable virtual characters,” in ACM SIGGRAPH 2023 Conference Proceedings , 2023. [23] Z. Dou, X. Chen, Q. Fan, T. Komura, and W. Wang, “C ·ASE: Learning conditional adversarial skill embeddings for physics-based characters,” in SIGGRAPH Asia 2023 Conference Papers , 2023. [24] E. Vollenweider, M. Bjelonic, V. Klemm, N. Rudin, J. Lee, and M. Hutter, “Advanced skills through multiple adversarial motion priors in reinforcement learning,” in 2023 IEEE International Conference on Robotics and Automation (ICRA) . IEEE, 2023, pp. 5120–5126. [25] J. P. Araujo, Y. Ze, P. Xu, J. Wu, and C. K. Liu, “Retargeting matters: General motion retargeting for humanoid motion tracking,” 
+
+arXiv preprint arXiv:2510.02252 , 2025. [26] L. Yang, X. Huang, Z. Wu, A. Kanazawa, P. Abbeel, C. Sferrazza, C. K. Liu, R. Duan, and G. Shi, “Omniretarget: Interaction-preserving data generation for humanoid whole-body loco-manipulation and scene interaction,” arXiv preprint arXiv:2509.26633 , 2025. [27] o. Zhang, “Task-centric policy optimization from misaligned motion priors,” arXiv preprint arXiv:2601.19411 , 2026. [28] o. Xu, “Multi-gait learning for humanoid robots using reinforce-ment learning with selective adversarial motion prior,” arXiv preprint arXiv:2604.19102 , 2026. [29] o. Wang, “SPARK: Skeleton-parameter aligned retargeting on hu-manoid robots with kinodynamic trajectory optimization,” arXiv preprint arXiv:2603.11480 , 2026. [30] o. Ferrari, “DynaRetarget: Dynamically-feasible retargeting using sampling-based trajectory optimization,” arXiv preprint arXiv:2602.06827 , 2026. [31] D. M¨ uller, A. Serifi, S. Christen, R. Grandia, E. Knoop, and M. B¨ acher, “ReActor: Reinforcement learning for physics-aware motion retarget-ing,” arXiv preprint arXiv:2605.06593 , 2026. [32] o. Long, “StyleLoco: Generative adversarial distillation for natural humanoid robot locomotion,” arXiv preprint arXiv:2503.15082 , 2025. [33] Z. Fu, Q. Zhao, Q. Wu, G. Wetzstein, and C. Finn, “HumanPlus: Humanoid shadowing and imitation from humans,” arXiv preprint arXiv:2406.10454 , 2024. [34] Z. Luo, J. Cao, K. Kitani, and W. Xu, “Perpetual humanoid control for real-time simulated avatars,” arXiv preprint arXiv:2305.06456 , 2023. [35] Z. Luo, J. Cao, J. Merel, A. Winkler, J. Huang, K. Kitani, and W. Xu, “Universal humanoid motion representations for physics-based control,” 
+
+arXiv preprint arXiv:2310.04582 , 2023. [36] C. Tessler, Y. Guo, O. Nabati, G. Chechik, and X. B. Peng, “Masked-Mimic: Unified physics-based character control through masked motion inpainting,” ACM Transactions on Graphics (TOG) , vol. 43, no. 6, 2024. [37] A. Serifi, R. Grandia, E. Knoop, M. Gross, and M. B¨ acher, “VMP: Ver-satile motion priors for robustly tracking motion on physical characters,” 
+
+Computer Graphics Forum , vol. 43, 2024. [38] M. Xu, Y. Shi, K. Yin, and X. B. Peng, “Parc: Physics-based aug-mentation with reinforcement learning for character controllers,” in 
+
+Proceedings of the Special Interest Group on Computer Graphics and Interactive Techniques Conference Conference Papers , 2025, pp. 1–11. [39] C. Li, M. Hutter, and A. Krause, “Feature-based vs. GAN-based learning from demonstrations: When and why,” arXiv preprint arXiv:2507.05906 ,2025. [40] J. Oh, Y. Guo, S. Singh, and H. Lee, “Self-imitation learning,” in 
+
+International Conference on Machine Learning , 2018, pp. 3878–3887. [41] Y. Guo, J. Oh, S. Singh, and H. Lee, “Generative adversarial self-imitation learning,” arXiv preprint arXiv:1812.00950 , 2018. [42] ——, “Hindsight generative adversarial imitation learning,” arXiv preprint arXiv:1903.07854 , 2019. [43] Y. Wang, C. Xu, et al. , “Unlabeled imperfect demonstrations in adver-sarial imitation learning,” in AAAI Conference on Artificial Intelligence ,2023. [44] o. Monteiro, “SAIL: Self-supervised adversarial imitation learning,” 
+
+arXiv preprint arXiv:2304.08714 , 2023. [45] L. Jia et al. , “CTS: Concurrent teacher-student reinforcement learning for legged locomotion,” IEEE Robotics and Automation Letters , 2024. [46] J. Wang, Y. Jiang, H. Zhang, C. Tessler, D. Rempe, J. Hodgins, and X. B. Peng, “Hil: Hybrid imitation learning of diverse parkour skills from videos,” arXiv preprint arXiv:2505.12619 , 2025. [47] J. Wang et al. , “Generalizing from references using a multi-task refer-ence and goal-driven RL framework,” arXiv preprint arXiv:2602.20375 ,2026. [48] Z. Zhang, S. Bashkirov, D. Yang, Y. Shi, M. Taylor, and X. B. Peng, “Physics-based motion imitation with adversarial differential discrimi-nators,” in SIGGRAPH Asia 2025 Conference Papers (SIGGRAPH Asia ’25 Conference Papers) , 2025. [49] I. J. Goodfellow, J. Pouget-Abadie, M. Mirza, B. Xu, D. Warde-Farley, S. Ozair, A. Courville, and Y. Bengio, “Generative adversarial nets,” 
+
+Advances in neural information processing systems , vol. 27, 2014. [50] S. Nowozin, B. Cseke, and R. Tomioka, “f-gan: Training generative neural samplers using variational divergence minimization,” Advances in neural information processing systems , vol. 29, 2016. [51] J. Schulman, F. Wolski, P. Dhariwal, A. Radford, and O. Klimov, “Prox-imal policy optimization algorithms,” arXiv preprint arXiv:1707.06347 ,2017. [52] F. G. Harvey, M. Yurick, D. Nowrouzezahrai, and C. Pal, “Robust motion in-betweening,” vol. 39, no. 4, 2020. [53] C. Schwarke, M. Mittal, N. Rudin, D. Hoeller, and M. Hutter, “Rsl-rl: A learning library for robotics research,” arXiv preprint arXiv:2509.10771 ,2025. [54] M. Mittal, P. Roth, J. Tigue, A. Richard, et al. , “Isaac lab: A gpu-accelerated simulation framework for multi-modal robot learning,” arXiv preprint arXiv:2511.04831 , 2025. [Online]. Available: https://arxiv.org/abs/2511.04831 [55] X. B. Peng, “Mimickit: A reinforcement learning framework for motion imitation and control,” arXiv preprint arXiv:2510.13794 , 2025. [56] Z. Wu, X. Huang, L. Yang, Y. Zhang, X. Chen, P. Abbeel, R. Duan, A. Kanazawa, C. Sferrazza, G. Shi, et al. , “Perceptive humanoid parkour: Chaining dynamic human skills via motion matching,” arXiv preprint arXiv:2602.15827 , 2026. [57] H. Chen, Z. Li, H. Wang, J. Hu, Z. Li, P. Liu, Q. Zhao, X. Liu, L. Pan, X. Lyu, Y. Ma, and T. Fan, “Light-Loco-Parkour: Versatile perceptive whole-body locomotion via multi-skill distillation,” 2026.
