@@ -1,0 +1,1469 @@
+EgoMIP: Learning Multi-Level Interaction Priors for Robot Manipulation
+Bowen Yang1∗‡
+Ruizhe Yang2∗
+Xinke Lyu3
+Zhongzhong Liu4
+Xin Qiu5
+Xu-Yao Zhang1
+Zhicheng Wang5†
+Jian Xu1†
+1Institute of Automation, Chinese Academy of Sciences
+2Harbin Institute of Technology
+3Beijing University of Posts and Telecommunications
+4University of the Chinese Academy of Sciences
+5Powertech Inc.
+Abstract
+Human egocentric videos provide rich observations of ob-
+ject interactions and environmental changes, yet embodi-
+ment differences make such experience difficult to transfer
+directly into robotic control. We introduce EgoMIP, a uni-
+fied framework that learns multi-level interaction priors by
+combining transferable visual foresight with embodiment-
+specific contact learning. Leveraging public and in-house
+egocentric videos, EgoMIP constructs interaction-aware
+world supervision through task alignment, camera-motion
+compensation, interaction-region masking, and future vi-
+sual representation learning. Our compact World–Contact–
+Action (WCA) transformer integrates three specialized ex-
+perts: World predicts future visual dynamics, Contact mod-
+els robot-specific 2.5D interaction trajectories, and Ac-
+tion generates executable robot actions.
+Human videos
+supervise world representations, while contact and action
+learning rely exclusively on robot demonstrations.
+On
+50 RoboTwin 2.0 manipulation tasks, EgoMIP achieves
+93.36% success rate in clean scenes and 93.34% in ran-
+domized scenes with egocentric world supervision, improv-
+ing generalization over the robot-only baseline. The ben-
+efits are particularly pronounced in task-aligned settings,
+where egocentric supervision yields an 8.2 percentage-point
+improvement in randomized success on a targeted 10-task
+evaluation. Real-world experiments on a dual-arm robot
+further indicate promising performance in contact-intensive
+real-world manipulation. These results highlight the value
+of integrating shared world foresight with embodiment-
+specific contact priors for robust robotic manipulation.
+*Equal contribution.
+†Corresponding authors: Zhicheng Wang and Jian Xu.
+‡This work was conducted during an internship at Powertech Inc.
+1. Introduction
+Robotic manipulation requires more than recognizing ob-
+jects or producing a sequence of motor commands.
+A
+robot must anticipate how an interaction will change the
+environment [12–14], determine where and how to estab-
+lish contact [40], and translate this understanding into exe-
+cutable actions [10, 47]. These requirements operate at dif-
+ferent levels of abstraction: future scene changes describe
+what should happen, contact motion specifies how the robot
+should interact, and joint-space control determines how the
+interaction is executed. Connecting these complementary
+levels is essential for reliable manipulation, particularly in
+tasks involving precise physical interactions and multiple
+execution stages.
+Recent vision-language-action (VLA) [5, 21] and world–
+action models [19, 41] have advanced robotic manipula-
+tion from visual observations and demonstrations [6, 15].
+Nevertheless, collecting diverse robot trajectories remains
+costly [20, 37, 38], and even strong policies may strug-
+gle when object configurations, backgrounds, or interac-
+tion dynamics differ from those encountered during train-
+ing [9, 32]. Human egocentric videos offer a complemen-
+tary source of experience: they record how objects are
+moved, transformed, and used across varied environments
+without requiring robot teleoperation [11, 16, 18]. Yet their
+value for robot learning should not be confused with direct
+action transfer. Human hands and robot grippers can bring
+about similar changes in the world while relying on differ-
+ent contact geometries and control spaces [2, 39].
+Despite this opportunity, learning manipulation policies
+from egocentric experience presents three challenges. First,
+camera motion, hand occlusion, and background varia-
+tion complicate the extraction of transferable world knowl-
+edge [3, 22], potentially causing future prediction to capture
+viewpoint changes rather than task-relevant object dynam-
+ics. Second, visual foresight alone does not specify robot-
+specific contact trajectories, approach directions, or gripper
+states. Directly using human hand trajectories as robot con-
+1
+arXiv:2611.40708v1  [cs.RO]  30 Nov 2026
+
+
+Figure 1. Motivation and overview of EgoMIP. Human egocentric videos provide transferable world priors, while robot demonstrations
+provide embodiment-specific contact information for executable manipulation.
+tact targets can further introduce embodiment-dependent
+errors [46].
+Third, contact errors may accumulate dur-
+ing closed-loop, multi-stage execution, particularly under
+scene randomization and real-world disturbances. There-
+fore, human-derived visual knowledge must be grounded in
+robot-specific interaction geometry to reliably support ac-
+tion generation.
+Existing studies have explored learning from egocen-
+tric demonstrations through affordance prediction [3, 23],
+human motion alignment [7], and future-outcome supervi-
+sion [46]. In contrast, we investigate a deliberately asym-
+metric interface between the two embodiments. Rather than
+requiring human videos to provide robot-compatible con-
+tact or action labels, we use them to supervise shared visual
+foresight, while learning embodiment-specific contact mo-
+tion and executable actions from robot demonstrations. Our
+central premise is that the consequences of interaction can
+be more transferable than the physical movements that pro-
+duce them.
+To this end, we introduce EgoMIP, a unified World–
+Contact–Action (WCA) framework for learning multi-level
+interaction priors. EgoMIP constructs world-level super-
+vision from task-aligned public and in-house egocentric
+videos through camera-motion compensation, hand and arm
+masking, and future visual feature extraction using a frozen
+visual encoder [35].
+Human videos thus supervise task-
+relevant visual changes rather than robot joint control, while
+robot observations contribute to world representation learn-
+ing in the same future-feature space.
+On the robot side, EgoMIP introduces a robot-specific
+2.5D contact representation between visual foresight and
+action generation.
+A compact WCA transformer jointly
+models three specialized experts: World predicts future
+visual representations, Contact models bimanual inter-
+action trajectories, and Action generates executable 14-
+dimensional robot action chunks. Human videos supervise
+only World, while robot demonstrations supervise all three
+experts. Rather than forming a rigid sequential pipeline,
+the experts jointly learn complementary representations.
+A second training stage further refines the policy through
+temporal-prior adaptation and auxiliary far-motion predic-
+tion.
+We evaluate EgoMIP on 50 RoboTwin 2.0 manipulation
+tasks under clean and randomized settings [9]. The two-
+stage WCA policy achieves 93.36% success in clean scenes
+and 93.34% in randomized scenes. In a separate limited-
+demonstration study on ten task-aligned tasks, matched hu-
+man World-only supervision improves randomized-scene
+success by 8.2 percentage points, although its benefits de-
+pend on the evaluation setting and supervision interface. We
+further examine physical feasibility through preliminary de-
+ployment on a dual-arm robot. In summary, our contribu-
+tions are threefold:
+• Interaction-Oriented Egocentric World Supervision.
+We develop a task-aligned pipeline to extract camera-
+compensated, agent-masked future visual representations
+from human videos, enabling world-level supervision
+without robot action or contact labels.
+• Asymmetric World–Contact–Action Learning. We in-
+troduce EgoMIP, a lightweight framework that jointly
+2
+
+
+learns visual foresight, robot-specific 2.5D contact mo-
+tion, and executable actions through asymmetric human–
+robot supervision.
+• Multi-Task Evaluation and Real-World Deployment.
+We evaluate EgoMIP on 50 RoboTwin 2.0 tasks, analyze
+component contributions and task-level supervision ef-
+fects, and demonstrate preliminary deployment on a phys-
+ical dual-arm robot.
+2. Related Work
+Learning Transferable Priors from Egocentric Videos.
+Human egocentric videos provide scalable interaction
+knowledge for robot learning, capturing diverse object
+manipulations and scene transitions [11, 16, 18].
+Ex-
+isting studies transfer such experience through human
+motion reconstruction and alignment [7], action retar-
+geting and reliability-aware supervision [46], latent ac-
+tion learning [43], and future visual prediction or cross-
+demonstration correspondence [22, 31]. Despite these ad-
+vances, directly transferring human motion or contact in-
+formation remains challenging due to embodiment differ-
+ences and the heterogeneous visual conditions of egocentric
+recordings.
+In contrast, EgoMIP focuses on transferable world-level
+interaction priors rather than human-motion retargeting.
+Human videos supervise shared visual foresight, while
+robot demonstrations provide embodiment-specific contact
+geometry and executable action supervision. This separa-
+tion enables cross-embodiment knowledge transfer without
+imposing human-specific motion constraints on robot con-
+trol.
+World Modeling and Contact-Grounded Robotic Ma-
+nipulation. Vision-language-action models map visual ob-
+servations and task instructions to robot actions [5, 21, 50],
+while world–action models additionally predict future envi-
+ronment states to guide manipulation [19, 27, 41, 42]. Rep-
+resentative approaches include latent world–action reason-
+ing [42], multi-horizon future visual prediction [27], and
+predictive representation learning [1]. However, visual fore-
+sight alone does not specify the contact geometry, approach
+direction, or gripper motion required for precise physical
+interaction.
+Robot interaction modeling has explored contact-guided
+trajectory generation [40], geometric action representa-
+tions [17, 34, 45], and structured motion prediction [7].
+Nevertheless, integrating transferable human visual knowl-
+edge with robot-specific contact supervision remains chal-
+lenging.
+EgoMIP addresses this gap through a unified
+World–Contact–Action framework, jointly learning shared
+future visual dynamics, robot-specific 2.5D contact trajec-
+tories, and executable actions without requiring human-to-
+robot contact correspondence.
+3. Method
+3.1. Egocentric World Foresight Learning
+Human egocentric videos provide transferable knowledge
+of object interactions and environmental changes [28–30,
+33]. However, camera motion, hand occlusion, and appear-
+ance variations complicate direct learning from raw videos.
+We therefore construct an interaction-aware pipeline to ex-
+tract task-relevant future visual representations.
+Task-Aligned Egocentric Video Processing.
+We com-
+bine public human interaction videos from EgoDex and
+TACO [18, 26], synthetic manipulation videos from Hu-
+manGen [49],
+and in-house human-object interaction
+videos. Video segments are aligned with robot task cate-
+gories to construct task-conditioned samples. Given Vh =
+{Ih
+t }T
+t=1, we sample observation–future pairs (Ih
+t , Ih
+t+∆).
+To reduce viewpoint variations, future observations are
+warped into the reference view through camera-motion
+compensation. Hand and forearm regions, together with in-
+valid warped regions, are masked to suppress embodiment-
+specific visual distractions.
+Future Visual Representation Supervision. Rather than
+reconstructing future RGB frames, we use a frozen DI-
+NOv3 encoder [35] to extract future visual targets. Given
+the aligned observation eIh
+t+∆, the target is
+zh
+t+∆= ϕ(eIh
+t+∆).
+(1)
+Given the current observation and task condition, the
+World expert predicts the corresponding future representa-
+tion ˆzh
+t+∆. We optimize a masked feature prediction objec-
+tive:
+Lh
+W =
+1
+P
+p mp
+X
+p
+mpwp
+ 
+1 −⟨ˆzh
+p, zh
+p⟩
+∥ˆzhp∥∥zhp∥
+!
+,
+(2)
+where p indexes visual tokens, mp excludes masked agent
+regions and invalid warped regions, and wp denotes an
+optional interaction-effect weight (wp = 1 for uniform
+supervision).
+Robot observations share the same future-
+feature space, enabling complementary world-level super-
+vision. Human videos provide no contact or robot-action
+targets: these objectives are supervised exclusively by robot
+demonstrations.
+3.2. Contact-Grounded Interaction Modeling
+While visual foresight captures how the environment is ex-
+pected to evolve, it does not explicitly specify the physi-
+cal interactions required to achieve the predicted changes.
+In particular, precise manipulation depends on where the
+robot establishes contact, how its end-effector moves, and
+when the gripper opens or closes. To bridge the gap be-
+tween visual prediction and executable control, we intro-
+duce a structured 2.5D contact representation that captures
+robot-specific interaction geometry and temporal motion.
+3
+
+
+Figure 2. Architecture of EgoMIP. Human egocentric videos and robot demonstrations jointly provide future visual feature supervision,
+with camera alignment and agent masking applied to human world supervision. Robot demonstrations additionally supervise 2.5D contact
+trajectories and executable actions. A unified World–Contact–Action Transformer integrates these complementary signals through directed
+attention and demonstration-derived visual task conditioning.
+Robot-Centric Contact Representation.
+Given a robot
+demonstration, we approximate the interaction point us-
+ing the end-effector pose and a calibrated tool-center-point
+(TCP) offset:
+pa
+t = ta
+t + Ra
+t d,
+(3)
+where ta
+t and Ra
+t denote the end-effector position and ori-
+entation of arm a, and d is the fixed offset to the interaction
+point. We transform the resulting points into the reference
+camera coordinate system and represent each future contact
+state as
+ca
+t+i =
+Xa
+t+i
+Za
+t+i
+, Y a
+t+i
+Za
+t+i
+, log Za
+t+i
+Za
+t
+, oa
+t+i
+
+,
+(4)
+where (X, Y, Z) denotes the camera-frame interaction point
+and o ∈[0, 1] represents the normalized gripper openness.
+This representation combines image-plane contact location,
+relative depth, and gripper state while avoiding dependence
+on absolute scene scale.
+Structured Contact Motion Modeling. We model the bi-
+manual contact motion on a future horizon of H = 32 steps:
+Ct = [ct+1, . . . , ct+H] ∈RH×8,
+(5)
+where each step concatenates the four-dimensional contact
+states of both arms. A dimension-wise validity mask han-
+dles invalid observations, and the resulting trajectories su-
+pervise the Contact expert through flow matching [25].
+Importantly,
+contact supervision is derived exclu-
+sively from robot demonstrations, without requiring hu-
+man hand-to-robot contact correspondence.
+In this way,
+EgoMIP separates transferable world-level knowledge from
+embodiment-specific interaction geometry, allowing con-
+tact representations to provide an intermediate grounding
+between visual foresight and robot action generation.
+3.3. Unified World–Contact–Action Learning
+Building upon the transferable world supervision in Sec. 3.1
+and the robot-specific contact representation in Sec. 3.2, we
+introduce a unified World–Contact–Action (WCA) archi-
+tecture that integrates interaction priors at different levels
+of abstraction. Rather than treating visual prediction and ac-
+tion generation as independent objectives, EgoMIP jointly
+models future world dynamics, structured contact motion,
+and executable robot actions within a compact transformer.
+Multi-Level Expert Architecture. Given the current vi-
+sual observation, the proprioceptive state of the robot, and
+the task condition, a frozen visual encoder extracts compact
+visual representations through 64 learnable visual queries.
+These features are combined with modality-specific and
+task-conditioning tokens and processed by a 12-layer trans-
+former [36] with a hidden dimension of 768 and 8 attention
+heads.
+The architecture consists of three specialized experts.
+The World expert predicts future visual representations,
+capturing anticipated changes in the environment. The Con-
+tact expert models the 32-step bimanual contact trajectory
+using 16 motion tokens and a contact-state token. The Ac-
+tion expert takes robot proprioception and 32 action tokens
+to generate a sequence of 14-dimensional robot actions. Ex-
+perts maintain modality-specific representations while ex-
+changing information through masked attention.
+Integration of Cross-Level Information. To preserve the
+complementary roles of different interaction priors, we in-
+troduce an asymmetric attention structure. The World and
+Contact experts do not attend to Action tokens, whereas the
+Action expert can attend to World, Contact, and Action rep-
+resentations. This allows action prediction to incorporate
+both anticipated visual changes and structured interaction
+4
+
+
+geometry without making world or contact prediction de-
+pendent on the action-generation tokens.
+Moreover, we randomly remove contact conditioning
+from the Action expert during training to reduce its depen-
+dence on explicit contact features. We also include an aux-
+iliary training mode that optimizes World and Contact pre-
+diction without action supervision. These mechanisms en-
+courage the model to learn complementary interaction rep-
+resentations while maintaining robust action generation.
+Asymmetric
+Supervision
+and
+Joint
+Optimization.
+EgoMIP adopts an asymmetric supervision strategy for
+human and robot demonstrations.
+For robot samples,
+all three experts are jointly supervised, including future
+visual prediction, contact trajectory prediction, and action
+generation. In particular, the robot World expert is trained
+with uniform feature supervision over valid visual regions,
+while the Contact and Action experts are optimized using
+flow-matching objectives [25]:
+LR = LR
+W + LR
+C + LR
+A,
+(6)
+where LR
+W denotes the uniform future visual feature pre-
+diction loss, and LR
+C and LR
+A represent the flow-matching
+objectives for robot contact trajectories and actions, respec-
+tively.
+For human egocentric videos, only the World expert re-
+ceives supervision. Unlike the uniform visual supervision
+used for robot observations, human world supervision em-
+ploys an adaptive action-effect feature (AAEF) objective
+to emphasize visually informative regions associated with
+interaction-induced scene changes.
+LH = LH
+AAEF.
+(7)
+Adaptive Action-Effect Feature Supervision.
+After
+camera-motion compensation and agent-region masking,
+we compute the feature-change magnitude of each valid to-
+ken as a proxy for interaction-related visual changes:
+δp = 1 −cos
+ zH
+t+∆,p, zH
+t,p
+
+,
+(8)
+Here, the feature-change magnitude serves as a heuristic
+proxy for visual changes rather than a causal estimate of
+action effects. We define the adaptive weight as
+wp = vp(1 −ap)
+
+1 + β δp
+¯δ + ϵ
+
+,
+(9)
+where vp indicates whether the visual token is valid after
+geometric alignment, ap denotes the agent-region mask, ¯δ
+is the mean interaction-effect magnitude over valid regions,
+β controls the effect-aware weighting strength, and ϵ is a
+small constant for numerical stability.
+The resulting AAEF objective is formulated as
+LH
+AAEF =
+P
+p wp
+ 1 −cos(ˆzH
+t+∆,p, zH
+t+∆,p)
+
+P
+p wp
+.
+(10)
+AAEF reweights only valid, unmasked tokens in human
+World supervision. Robot World prediction retains uniform
+weighting, and human videos provide no Contact or Action
+targets.
+The overall training objective is defined as
+LWCA = LR + αLH,
+(11)
+where α controls the relative contribution of human ego-
+centric supervision. This asymmetric design enables human
+and robot demonstrations to share predictive visual knowl-
+edge while keeping contact and action learning grounded in
+robot-specific supervision.
+Two-Stage Policy Learning. We adopt a two-stage training
+strategy for high-performance manipulation. The first stage
+jointly learns world prediction, contact motion, and action
+generation through the WCA objectives.
+In the second
+stage, we introduce a lightweight temporal prior adapter and
+an auxiliary far-motion prediction head to further refine the
+learned policy. The additional temporal supervision com-
+plements the original contact and action objectives while
+preserving the unified WCA structure. During inference,
+the policy predicts executable robot action chunks from cur-
+rent observations and task conditions, without requiring hu-
+man egocentric demonstrations as online input.
+4. Experiments
+In this section, we comprehensively evaluate EgoMIP from
+three perspectives: multi-task manipulation performance,
+the effectiveness of egocentric world supervision, and the
+contribution of multi-level interaction priors. We first com-
+pare EgoMIP with representative VLA and world–action
+models on 50 RoboTwin 2.0 manipulation tasks under both
+clean and randomized settings. We then conduct ablation
+studies to investigate the individual contributions of egocen-
+tric visual foresight, robot-specific contact modeling, and
+unified World–Contact–Action learning. In addition, we an-
+alyze the generalization benefits of egocentric supervision
+in different data and task categories. Finally, we investi-
+gate real-world deployment on a Galaxea dual-arm robot,
+focusing on contact-intensive manipulation and multi-stage
+execution. Additional real-world evaluation details, abla-
+tion studies, and contact trajectory analysis are provided in
+Appendices S1–S3.
+4.1. Multi-Task Robot Manipulation
+Evaluation Protocol. We evaluate EgoMIP on RoboTwin
+2.0 [9], a benchmark consisting of 50 different bimanual
+manipulation tasks, including object grasping, placement,
+5
+
+
+Table 1. Performance comparison on RoboTwin 2.0-Full. Bold
+scores indicate the best performance.
+Method
+Type
+Clean
+Rand.
+Avg.
+X-VLA [48]
+VLA
+72.80
+72.84
+72.82
+π0.5 [32]
+VLA
+82.74
+76.76
+79.75
+Motus [4]
+WAM
+88.66
+87.02
+87.84
+LaWAM [8]
+WAM
+92.64
+89.80
+91.22
+Fast-WAM [44]
+WAM
+91.88
+91.78
+91.83
+LingBot-VA [24]
+WAM
+92.90
+91.50
+92.20
+EgoMIP (Ours)
+WAM
+93.36
+93.34
+93.35
+stacking, and contact-intensive interactions.
+The robot
+training set contains 27,071 demonstrations, covering both
+clean and randomized environments.
+Egocentric videos
+provide additional world-level supervision, while contact
+and action prediction are supervised by robot demonstra-
+tions. We evaluate a unified multi-task policy under clean
+and randomized settings using fixed evaluation seeds, with
+up to 50 trials per task. All simulation results for our model
+variants are averaged over three training seeds.
+Comparison with Existing Methods.
+Table 1 presents
+a comparison with representative Vision-Language-Action
+(VLA) and World-Action Models (WAMs).
+EgoMIP
+achieves 93.36% success in clean scenes and 93.34% in
+randomized scenes, demonstrating competitive multi-task
+manipulation performance. These results numerically ex-
+ceed the reported performance of several established world-
+action models, including Motus, LaWAM, Fast-WAM, and
+LingBot-VA. In particular, EgoMIP achieves approximately
+1.5 percentage points higher success than Fast-WAM in
+both evaluation settings.
+Unlike large video-generation-based world-action mod-
+els, EgoMIP employs a compact WCA backbone with ap-
+proximately 0.31B parameters, excluding the frozen visual
+encoder. By learning future visual representations rather
+than generating dense RGB videos, our framework offers
+a lightweight approach to integrating world foresight and
+physical interaction learning. This demonstrates a favorable
+performance-capacity trade-off relative to several multi-
+billion-parameter world-action architectures.
+4.2. Egocentric Supervision and Generalization
+We investigate how egocentric visual supervision and robot-
+specific contact modeling contribute to manipulation per-
+formance. Table 2 compares five configurations on all 50
+RoboTwin 2.0 tasks, varying the inclusion of the Contact
+expert and the allocation of human supervision. All config-
+urations retain robot-supervised world prediction and action
+learning. We also examined a separate task-aligned study
+with limited robot demonstrations to characterize the effects
+of human experience under a limited training budget.
+Effect of Robot Contact Modeling.
+We first compare
+world action learning with and without explicit contact
+modeling. Under robot-only supervision, the introduction
+of the Contact expert increases the clean-scene success from
+90.28% to 93.06% and the randomized-scene success from
+89.16% to 92.04%, corresponding to improvements of 2.78
+and 2.88 percentage points, respectively. Contact modeling
+also provides gains when egocentric world supervision is
+present: the full model exceeds its no-Contact counterpart
+by 2.82 points in clean scenes and 3.49 points in random-
+ized scenes. These comparisons support the use of struc-
+tured 2.5D TCP trajectories and gripper states as intermedi-
+ate interaction-motion cues for action generation.
+Effect of Egocentric World Supervision. We first examine
+the contribution of human world supervision under different
+model configurations. Without the Contact expert, adding
+Ego World supervision improves clean and randomized
+success by 0.26 and 0.69 percentage points, respectively.
+With robot-specific contact modeling, the full EgoMIP fur-
+ther improves the success from 93.06% to 93.36% in clean
+scenes and from 92.04% to 93.34% in randomized scenes,
+corresponding to gains of 0.30 and 1.30 percentage points.
+In particular, the larger gain under randomization suggests
+that transferable visual foresight is particularly beneficial
+when the scene configuration varies. These consistent im-
+provements across both configurations support the comple-
+mentary role of human-derived world knowledge in robot
+manipulation.
+Asymmetric Supervision Allocation.
+We further investigate whether human videos should
+supervise contact motion in addition to world representa-
+tions.
+Adding human contact supervision to the robot-
+only WCA model yields 92.92% clean and 92.19% ran-
+domized success, compared with 93.06% and 92.04% un-
+der robot-only supervision. This results in a marginal de-
+crease of 0.14 percentage points in clean scenes and a neg-
+ligible gain of 0.15 points under randomization. In contrast,
+EgoMIP, which restricts human supervision to the World
+while retaining robot-specific Contact and Action supervi-
+sion, achieves 93.36% and 93.34%, respectively. These re-
+sults suggest that human contact supervision provides no
+consistent additional benefit, whereas selectively transfer-
+ring visual foresight while preserving robot-specific inter-
+action supervision yields the strongest overall performance.
+Effect of Human Supervision Allocation under Lim-
+ited Robot Demonstrations. We conducted a controlled
+study on ten task-aligned RoboTwin tasks, using approxi-
+mately 150 robot demonstrations per task, to compare dif-
+ferent human supervision strategies under a limited robot-
+data budget. As shown in Table 3, adding matched human
+World-only supervision improves success from 72.0% to
+76.2% in clean scenes and from 60.2% to 68.4% in ran-
+domized scenes, producing gains of 4.2 and 8.2 percentage
+points, respectively, and a 6.2-point improvement in aver-
+6
+
+
+age success. In contrast, joint human World–Contact super-
+vision achieves 71.6% clean and 61.4% randomized suc-
+cess, yielding only a marginal average gain of 0.4 percent-
+age points over robot-only training. These results indicate
+that, under limited robot demonstrations, transferring hu-
+man visual foresight alone is more beneficial than addition-
+ally imposing human contact supervision. This controlled
+comparison further supports EgoMIP’s asymmetric super-
+vision strategy: sharing world-level knowledge across em-
+bodiments while retaining robot-specific contact and action
+supervision.
+Task-level Effects of Human World Supervision.
+We
+further examine task-level variations when adding human
+World-only supervision to robot-only training. Contact and
+Action remain supervised exclusively by robot demonstra-
+tions. As shown in Table 4, substantial gains are observed
+in object-centric tasks involving spatial arrangement, object
+placement, and bimanual grasping, while tasks involving
+tool use, articulated interactions, and constrained manipula-
+tion exhibit less favorable results. These variations indicate
+that the benefits of human-derived visual foresight depend
+on task characteristics, even when contact and action super-
+vision remain robot-specific.
+4.3. Qualitative Analysis and Real-World Deploy-
+ment
+Qualitative Analysis.
+To further examine the learned
+visual and interaction representations, we visualize the
+attention patterns of different supervision configurations
+across representative RoboTwin tasks. As shown in Fig. 3,
+EgoMIP exhibits task-relevant attention responses around
+manipulated objects and their associated interaction re-
+gions. These visualizations provide qualitative evidence of
+how different supervision strategies shape the visual repre-
+sentations learned by the policy.
+We further visualize the predicted 2.5D contact trajec-
+tories in Fig. 4. The results include scene-level bimanual
+contact paths, projected TCP trajectories, and the tempo-
+ral evolution of contact states over 32 future steps. Com-
+pared with robot-only supervision, EgoMIP produces con-
+tact trajectories that more closely follow the ground-truth
+references in the illustrated examples, providing additional
+evidence for the role of structured contact modeling in con-
+necting visual foresight with action generation.
+Table 5
+shows that EgoMIP achieves the lowest mean trajectory er-
+ror (2.258 × 10−3), reducing it by 12.2% over Robot WCA
+and 68.5% over Robot-only. Additional contact trajectory
+analysis across ten representative tasks is provided in Ap-
+pendix S3.
+Real-World Deployment. To examine physical feasibility,
+we deploy the simulation-trained WCA policy on a physical
+dual-arm robot. A small set of teleoperated demonstrations
+is used for task-specific post-training, with 2.5D contact
+Figure 3. Attention visualization across representative RoboTwin
+tasks under different supervision configurations.
+Figure 4. Contact trajectory analysis. (a) Scene-level contact visu-
+alization. (b) Projected TCP trajectories and mean u-v errors. (c)
+Temporal evolution of 2.5D contact states.
+targets reconstructed from calibrated camera extrinsics and
+forward kinematics. Fig. 5 shows representative executions
+of bottle position adjustment and Bowl Stacking. These re-
+sults provide preliminary evidence that the proposed policy
+can be adapted to real-world dual-arm manipulation. Addi-
+tional deployment details and further quantitative evaluation
+are provided in Appendix S1.
+7
+
+
+Table 2. Component and supervision ablations on the 50 RoboTwin 2.0 tasks. All values are success rates (%). Avg. denotes the arithmetic
+mean of Clean and Randomized success rates.
+Model Configuration
+Supervision
+Success Rate (%)
+Robot Contact
+Human World
+Human Contact
+Clean
+Rand.
+Avg.
+W–A (Robot-only)
+–
+–
+–
+90.28
+89.16
+89.72
+W–A + Ego World
+–
+✓
+–
+90.54
+89.85
+90.20
+W–C–A (Robot-only)
+✓
+–
+–
+93.06
+92.04
+92.55
+EgoMIP + Human Contact
+✓
+✓
+✓
+92.92
+92.19
+92.56
+EgoMIP (Full)
+✓
+✓
+–
+93.36
+93.34
+93.35
+Table 3. Controlled comparison of human supervision strategies
+under limited robot demonstrations on ten task-aligned RoboTwin
+2.0 tasks. W-only and W+C denote human World-only and joint
+World–Contact supervision, respectively. All results are success
+rates (%).
+Model Configuration
+Clean
+Rand.
+Avg.
+Robot-only W–C–A
+72.0
+60.2
+66.1
++ Matched Ego (W+C)
+71.6
+61.4
+66.5
++ Matched Ego (W-only)
+76.2
+68.4
+72.3
+∆(W-only vs. Robot-only)
++4.2
++8.2
++6.2
+Table 4. Task-level success-rate changes with human World-only
+supervision relative to robot-only training. Contact and Action
+remain supervised exclusively by robot demonstrations. Values
+are in percentage points (pp); Avg. denotes the mean of Clean and
+Randomized changes.
+Task
+Clean
+Rand.
+Avg.
+Object-centric Manipulation
+stack blocks three
++34.0
++36.0
++35.0
+place cans plasticbox
++24.0
++28.0
++26.0
+place bread skillet
++14.0
++22.0
++18.0
+pick dual bottles
++20.0
++12.0
++16.0
+Task-specific Interactions
+beat block hammer
+-4.0
+-16.0
+-10.0
+turn switch
+0.0
+-20.0
+-10.0
+rotate qrcode
+-12.0
+-18.0
+-15.0
+hanging mug
+-10.0
+-12.0
+-11.0
+Table 5. Quantitative comparison of predicted 2.5D contact trajec-
+tories on two representative randomized RoboTwin 2.0 episodes.
+Lower values indicate better agreement with ground-truth TCP tra-
+jectories. Errors are averaged over both arms and reported in units
+of 10−3.
+Task
+Robot-only
+Robot WCA
+EgoMIP
+Place Cans
+9.107
+2.394
+2.122
+Stack Blocks Three
+5.214
+2.748
+2.394
+Overall Mean
+7.161
+2.571
+2.258
+Figure 5. Real-world deployment of EgoMIP. (a) Physical dual-
+arm robot platform. (b) Exocentric execution of bowl stacking and
+bottle manipulation. (c) Egocentric execution of the corresponding
+tasks.
+5. Conclusion
+In this work, we presented EgoMIP, a unified World–
+Contact–Action framework for transferring interaction
+knowledge from human egocentric videos to robotic ma-
+nipulation.
+By combining shared visual foresight with
+robot-specific 2.5D contact modeling and action learning,
+EgoMIP exploits complementary supervision across em-
+bodiments without requiring direct human-to-robot motion
+correspondence.
+Experiments on RoboTwin 2.0 demon-
+strate strong multi-task manipulation performance and im-
+proved robustness under scene randomization, while fur-
+ther analyses reveal that the benefits of human supervision
+8
+
+
+depend on task characteristics and supervision allocation.
+Qualitative trajectory analysis and real-world dual-arm de-
+ployment further illustrate the practical potential of the pro-
+posed framework. These findings highlight the importance
+of selectively transferring visual knowledge while ground-
+ing physical interaction and control in robot demonstra-
+tions. Future work will explore longer-horizon task reason-
+ing and additional robot-specific supervision to better han-
+dle complex interaction constraints and multi-stage manip-
+ulation.
+LLM Usage Statement
+Large language models (LLMs),
+including Anthropic
+Claude and OpenAI ChatGPT, were used exclusively to
+assist with preparing and refining author-produced mate-
+rials. Their use was limited to: (1) improving the gram-
+mar, clarity, and organization of manuscript text; (2) editing
+author-drafted related work and standardizing citation for-
+matting; (3) assisting with the refactoring, debugging, and
+documentation of author-written code; (4) refining plotting
+and layout code, typography, and presentation of author-
+designed figures; and (5) providing reviewer-style feedback
+on manuscript clarity and presentation. No LLMs or gener-
+ative AI tools were used to originate research ideas, formu-
+late hypotheses, establish scientific claims or conclusions,
+design or conduct experiments, analyze experimental re-
+sults, or generate synthetic data, datasets, or annotations.
+All scientific contributions, experimental findings, and in-
+terpretations are the authors’ own. The authors reviewed
+and verified all AI-assisted materials, take full responsibil-
+ity for the submission, and can explain, reproduce, and de-
+fend the work.
+References
+[1] Mido Assran, Adrien Bardes, David Fan, Quentin Garrido,
+Russell Howes, Matthew Muckley, Ammar Rizvi, Claire
+Roberts, Koustuv Sinha, Artem Zholus, et al. V-jepa 2: Self-
+supervised video models enable understanding, prediction
+and planning. arXiv preprint arXiv:2506.09985, 2025.
+[2] Shikhar Bahl, Abhinav Gupta, and Deepak Pathak. Human-
+to-Robot Imitation in the Wild. In Proceedings of Robotics:
+Science and Systems, 2022.
+[3] Shikhar Bahl, Russell Mendonca, Lili Chen, Unnat Jain,
+and Deepak Pathak.
+Affordances from Human Videos as
+a Versatile Representation for Robotics. In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, pages 13778–13790, 2023.
+[4] Hongzhe Bi, Hengkai Tan, Shenghao Xie, Zeyuan Wang,
+Shuhe Huang, Haitian Liu, Ruowen Zhao, Yao Feng, Chen-
+dong Xiang, Yinze Rong, Hongyan Zhao, Hanyu Liu,
+Zhizhong Su, Lei Ma, Hang Su, and Jun Zhu.
+Motus:
+A Unified Latent Action World Model.
+arXiv preprint
+arXiv:2512.13030, 2025.
+[5] Kevin Black, Noah Brown, Danny Driess, Adnan Esmail,
+Michael Robert Equi, Chelsea Finn, Niccolo Fusai, Lachy
+Groom, Karol Hausman, Brian Ichter, Szymon Jakubczak,
+Tim Jones, Liyiming Ke, Sergey Levine, Adrian Li-Bell,
+Mohith Mothukuri, Suraj Nair, Karl Pertsch, Lucy Xi-
+aoyang Shi, Laura Smith, James Tanner, Quan Vuong, Anna
+Walling, Haohuan Wang, and Ury Zhilinsky. π0: A Vision-
+Language-Action Flow Model for General Robot Control. In
+Proceedings of Robotics: Science and Systems, 2025.
+[6] Anthony Brohan, Noah Brown, Justice Carbajal, Yevgen
+Chebotar, Joseph Dabis, Chelsea Finn, Keerthana Gopalakr-
+ishnan, Karol Hausman, Alexander Herzog, Jasmine Hsu,
+Julian Ibarz, Brian Ichter, Alex Irpan, Tomas Jackson,
+Sally Jesmonth, Nikhil Joshi, Ryan Julian, Dmitry Kalash-
+nikov, Yuheng Kuang, Isabel Leal, Kuang-Huei Lee, Sergey
+Levine, Yao Lu, Utsav Malla, Deeksha Manjunath, Igor
+Mordatch, Ofir Nachum, Carolina Parada, Jodilyn Peralta,
+Emily Perez, Karl Pertsch, Jornell Quiambao, Kanishka Rao,
+Michael S Ryoo, Grecia Salazar, Pannag R Sanketi, Kevin
+Sayed, Jaspiar Singh, Sumedh Sontakke, Austin Stone, Clay-
+ton Tan, Huong Tran, Vincent Vanhoucke, Steve Vega,
+Quan H Vuong, Fei Xia, Ted Xiao, Peng Xu, Sichun Xu,
+Tianhe Yu, and Brianna Zitkovich. RT-1: Robotics Trans-
+former for Real-World Control at Scale. In Proceedings of
+Robotics: Science and Systems, 2023.
+[7] Zetao Cai, Yaping Li, Yiqun Wang, Xinyu Zhan, Yuyin
+Yang, Haoxiang Ma, Kailin Li, Tao Lu, Jiangmiao Pang,
+Linning Xu, and Dahua Lin. Skel-WAM: A Hand-Skeleton-
+Conditioned World Action Model for Human-to-Robot Ma-
+nipulation Transfer. arXiv preprint arXiv:2609.21514, 2026.
+[8] Jialei Chen, Kai Wang, Kang Chen, Shuaihang Chen, Feng
+Gao, Wenhao Tang, Zhiyuan Li, Weilin Liu, Zhuyu Yao,
+Boxun Li, Yuanbo Xu, and Chao Yu. LaWAM: Latent World
+Action Models for Efficient Dynamics-Aware Robot Poli-
+cies. arXiv preprint arXiv:2606.15768, 2026.
+[9] Tianxing Chen, Zanxin Chen, Baijun Chen, Zijian Cai, Yibin
+Liu, Zixuan Li, Qiwei Liang, Xianliang Lin, Yiheng Ge,
+Zhenyu Gu, et al.
+Robotwin 2.0: A scalable data gen-
+erator and benchmark with strong domain randomization
+for robust bimanual robotic manipulation.
+arXiv preprint
+arXiv:2506.18088, 2025.
+[10] Cheng Chi, Siyuan Feng, Yilun Du, Zhenjia Xu, Eric
+Cousineau, Benjamin CM Burchfiel, and Shuran Song. Dif-
+fusion Policy: Visuomotor Policy Learning via Action Dif-
+fusion. In Proceedings of Robotics: Science and Systems,
+2023.
+[11] Dima Damen, Hazel Doughty, Giovanni Maria Farinella,
+Antonino Furnari, Evangelos Kazakos, Jian Ma, Davide
+Moltisanti, Jonathan Munro, Toby Perrett, Will Price, and
+Michael Wray.
+Rescaling Egocentric Vision: Collection,
+Pipeline and Challenges for EPIC-KITCHENS-100. Inter-
+national Journal of Computer Vision, 130:33–55, 2022.
+[12] Yilun Du, Mengjiao Yang, Bo Dai, Hanjun Dai, Ofir
+Nachum, Joshua B. Tenenbaum, Dale Schuurmans, and
+Pieter Abbeel. Learning Universal Policies via Text-Guided
+Video Generation. In Advances in Neural Information Pro-
+cessing Systems, pages 9156–9172, 2023.
+[13] Yilun Du, Mengjiao Yang, Pete Florence, Fei Xia, Ayzaan
+Wahid, Brian Ichter, Pierre Sermanet, Tianhe Yu, Pieter
+Abbeel, Joshua B. Tenenbaum, Leslie Kaelbling, Andy
+Zeng, and Jonathan Tompson. Video Language Planning.
+9
+
+
+In International Conference on Learning Representations,
+2024.
+[14] Frederik Ebert, Chelsea Finn, Sudeep Dasari, Annie Xie,
+Alex Lee, and Sergey Levine.
+Visual Foresight: Model-
+Based Deep Reinforcement Learning for Vision-Based
+Robotic Control. arXiv preprint arXiv:1812.00568, 2018.
+[15] Dibya Ghosh, Homer Rich Walke, Karl Pertsch, Kevin
+Black, Oier Mees, Sudeep Dasari, Joey Hejna, Tobias
+Kreiman,
+Charles Xu,
+Jianlan Luo,
+You Liang Tan,
+Lawrence Yunliang Chen, Quan Vuong, Ted Xiao, Pannag R
+Sanketi, Dorsa Sadigh, Chelsea Finn, and Sergey Levine.
+Octo: An Open-Source Generalist Robot Policy. In Proceed-
+ings of Robotics: Science and Systems, 2024.
+[16] Kristen
+Grauman,
+Andrew
+Westbury,
+Eugene
+Byrne,
+Zachary Chavis, Antonino Furnari, Rohit Girdhar, Jackson
+Hamburger, Hao Jiang, Miao Liu, Xingyu Liu, Miguel Mar-
+tin, Tushar Nagarajan, Ilija Radosavovic, Santhosh Kumar
+Ramakrishnan, Fiona Ryan, Jayant Sharma, Michael Wray,
+Mengmeng Xu, Eric Zhongcong Xu, Chen Zhao, Siddhant
+Bansal, Dhruv Batra, Vincent Cartillier, Sean Crane, Tien
+Do, Morrie Doulaty, Akshay Erapalli, Christoph Feichten-
+hofer, Adriano Fragomeni, Qichen Fu, Abrham Gebrese-
+lasie, Cristina Gonzalez, James Hillis, Xuhua Huang, Yifei
+Huang, Wenqi Jia, Weslie Khoo, Jachym Kolar, Satwik Kot-
+tur, Anurag Kumar, Federico Landini, Chao Li, Yanghao
+Li, Zhenqiang Li, Karttikeya Mangalam, Raghava Modhugu,
+Jonathan Munro, Tullie Murrell, Takumi Nishiyasu, Will
+Price, Paola Ruiz Puentes, Merey Ramazanova, Leda Sari,
+Kiran Somasundaram, Audrey Southerland, Yusuke Sugano,
+Ruijie Tao, Minh Vo, Yuchen Wang, Xindi Wu, Takuma
+Yagi, Ziwei Zhao, Yunyi Zhu, Pablo Arbelaez, David Cran-
+dall, Dima Damen, Giovanni Maria Farinella, Christian Fue-
+gen, Bernard Ghanem, Vamsi Krishna Ithapu, C. V. Jawahar,
+Hanbyul Joo, Kris Kitani, Haizhou Li, Richard Newcombe,
+Aude Oliva, Hyun Soo Park, James M. Rehg, Yoichi Sato,
+Jianbo Shi, Mike Zheng Shou, Antonio Torralba, Lorenzo
+Torresani, Mingfei Yan, and Jitendra Malik. Ego4D: Around
+the World in 3,000 Hours of Egocentric Video. In Proceed-
+ings of the IEEE/CVF Conference on Computer Vision and
+Pattern Recognition, 2022.
+[17] Jisang Han, Seonghu Jeon, Jaewoo Jung, Ren´e Zurbr¨ugg,
+Honggyu An, Tifanny Portela, Marco Hutter, Marc Polle-
+feys, Seungryong Kim, and Sunghwan Hong.
+Geometric
+Action Model for Robot Policy Learning.
+arXiv preprint
+arXiv:2606.17046, 2026.
+[18] Ryan Hoque, Peide Huang, David J. Yoon, Mouli Sivapu-
+rapu, and Jian Zhang. EgoDex: Learning Dexterous Manip-
+ulation from Large-Scale Egocentric Video. In International
+Conference on Learning Representations, 2026.
+[19] Yucheng Hu, Yanjiang Guo, Pengchao Wang, Xiaoyu Chen,
+Yen-Jen Wang, Jianke Zhang, Koushil Sreenath, Chaochao
+Lu, and Jianyu Chen. Video Prediction Policy: A Generalist
+Robot Policy with Predictive Visual Representations. In In-
+ternational Conference on Machine Learning, pages 24328–
+24346, 2025.
+[20] Alexander Khazatsky, Karl Pertsch, Suraj Nair, Ashwin Bal-
+akrishna, Sudeep Dasari, Siddharth Karamcheti, Soroush
+Nasiriany, Mohan Kumar Srirama, Lawrence Yunliang
+Chen, Kirsty Ellis, Peter David Fagan, Joey Hejna, Masha
+Itkina, Marion Lepert, Yecheng Jason Ma, Patrick Tree
+Miller, Jimmy Wu, Suneel Belkhale, Shivin Dass, Huy Ha,
+Arhan Jain, Abraham Lee, Youngwoon Lee, Marius Mem-
+mel, Sungjae Park, Ilija Radosavovic, Kaiyuan Wang, Al-
+bert Zhan, Kevin Black, Cheng Chi, Kyle Beltran Hatch,
+Shan Lin, Jingpei Lu, Jean Mercat, Abdul Rehman, Pan-
+nag R Sanketi, Archit Sharma, Cody Simpson, Quan Vuong,
+Homer Rich Walke, Blake Wulfe, Ted Xiao, Jonathan Hee-
+won Yang, Arefeh Yavary, Tony Z. Zhao, Christopher Agia,
+Rohan Baijal, Mateo Guaman Castro, Daphne Chen, Qi-
+uyu Chen, Trinity Chung, Jaimyn Drake, Ethan Paul Foster,
+Jensen Gao, David Antonio Herrera, Minho Heo, Kyle Hsu,
+Jiaheng Hu, Donovon Jackson, Charlotte Le, Yunshuang Li,
+Roy Lin, Zehan Ma, Abhiram Maddukuri, Suvir Mirchan-
+dani, Daniel Morton, Tony Nguyen, Abigail O’Neill, Rosario
+Scalise, Derick Seale, Victor Son, Stephen Tian, Emi Tran,
+Andrew E. Wang, Yilin Wu, Annie Xie, Jingyun Yang,
+Patrick Yin, Yunchu Zhang, Osbert Bastani, Glen Berseth,
+Jeannette Bohg, Ken Goldberg, Abhinav Gupta, Abhishek
+Gupta, Dinesh Jayaraman, Joseph J Lim, Jitendra Malik,
+Roberto Mart´ın-Mart´ın, Subramanian Ramamoorthy, Dorsa
+Sadigh, Shuran Song, Jiajun Wu, Michael C. Yip, Yuke Zhu,
+Thomas Kollar, Sergey Levine, and Chelsea Finn. DROID:
+A Large-Scale In-The-Wild Robot Manipulation Dataset. In
+Proceedings of Robotics: Science and Systems, 2024.
+[21] Moo Jin Kim, Karl Pertsch, Siddharth Karamcheti, Ted Xiao,
+Ashwin Balakrishna, Suraj Nair, Rafael Rafailov, Ethan P
+Foster, Pannag R Sanketi, Quan Vuong, Thomas Kollar,
+Benjamin Burchfiel, Russ Tedrake, Dorsa Sadigh, Sergey
+Levine, Percy Liang, and Chelsea Finn.
+OpenVLA: An
+Open-Source Vision-Language-Action Model.
+In Confer-
+ence on Robot Learning, pages 2679–2713, 2025.
+[22] Baoyu Li, Xinchen Yin, Mengying Lin, Yixin Zhang, and
+Danfei Xu. EgoWAM: World Action Models Beyond Pixels
+with In-the-Wild Egocentric Human Data.
+arXiv preprint
+arXiv:2607.08436, 2026.
+[23] Gen Li, Nikolaos Tsagkas, Jifei Song, Ruaridh Mon-
+Williams, Sethu Vijayakumar, Kun Shao, and Laura Sevilla-
+Lara. Learning precise affordances from egocentric videos
+for robotic manipulation. In 2025 IEEE/CVF International
+Conference on Computer Vision (ICCV), pages 10581–
+10591. IEEE, 2025.
+[24] Lin Li, Qihang Zhang, Yiming Luo, Shuai Yang, Ruilin
+Wang, Fei Han, Mingrui Yu, Zelin Gao, Nan Xue, Xing Zhu,
+Yujun Shen, and Yinghao Xu. Causal world modeling for
+robot control, 2026.
+[25] Yaron Lipman, Ricky T. Q. Chen, Heli Ben-Hamu, Maxi-
+milian Nickel, and Matt Le. Flow Matching for Generative
+Modeling. In International Conference on Learning Repre-
+sentations, 2023.
+[26] Yun Liu, Haolin Yang, Xu Si, Ling Liu, Zipeng Li, Yuxiang
+Zhang, Yebin Liu, and Li Yi. TACO: Benchmarking Gen-
+eralizable Bimanual Tool-ACtion-Object Understanding. In
+Proceedings of the IEEE/CVF Conference on Computer Vi-
+sion and Pattern Recognition, 2024.
+[27] Yang Liu, Xiaoli Liu, Liuzhao Li, Yuduo Song, Muyuan Liu,
+and Xiang Gao. GAWM: A Compact Latent World-Action
+10
+
+
+Model for Multi-Task Robot Manipulation. arXiv preprint
+arXiv:2610.37091, 2026.
+[28] Yecheng Jason Ma, Shagun Sodhani, Dinesh Jayaraman,
+Osbert Bastani, Vikash Kumar, and Amy Zhang.
+VIP:
+Towards Universal Visual Reward and Representation via
+Value-Implicit Pre-Training. In International Conference on
+Learning Representations, 2023.
+[29] Arjun
+Majumdar,
+Karmesh
+Yadav,
+Sergio
+Arnaud,
+Yecheng Jason Ma, Claire Chen, Sneha Silwal, Aryan
+Jain, Vincent-Pierre Berges, Pieter Abbeel, Jitendra Malik,
+Dhruv Batra, Yixin Lin, Oleksandr Maksymets, Aravind Ra-
+jeswaran, and Franziska Meier. Where are we in the search
+for an Artificial Visual Cortex for Embodied Intelligence?
+arXiv preprint arXiv:2303.18240, 2023.
+[30] Suraj Nair, Aravind Rajeswaran, Vikash Kumar, Chelsea
+Finn, and Abhinav Gupta. R3M: A Universal Visual Rep-
+resentation for Robot Manipulation. In Proceedings of The
+6th Conference on Robot Learning, pages 892–909, 2023.
+[31] Jeongeun Park, Taekyung Kim, Dongyoon Han, and Sang-
+doo Yun.
+Learning Transferable World-Action Mod-
+els from Task-Paired Human Videos.
+arXiv preprint
+arXiv:2610.14351, 2026.
+[32] Physical Intelligence, Kevin Black, Noah Brown, James
+Darpinian, Karan Dhabalia, Danny Driess, Adnan Esmail,
+Michael Equi, Chelsea Finn, Niccolo Fusai, Manuel Y. Gal-
+liker, Dibya Ghosh, Lachy Groom, Karol Hausman, Brian
+Ichter, Szymon Jakubczak, Tim Jones, Liyiming Ke, Devin
+LeBlanc, Sergey Levine, Adrian Li-Bell, Mohith Mothukuri,
+Suraj Nair, Karl Pertsch, Allen Z. Ren, Lucy Xiaoyang Shi,
+Laura Smith, Jost Tobias Springenberg, Kyle Stachowicz,
+James Tanner, Quan Vuong, Homer Walke, Anna Walling,
+Haohuan Wang, Lili Yu, and Ury Zhilinsky. π0.5: a Vision-
+Language-Action Model with Open-World Generalization.
+arXiv preprint arXiv:2504.16054, 2025.
+[33] Ilija Radosavovic, Tete Xiao, Stephen James, Pieter Abbeel,
+Jitendra Malik, and Trevor Darrell. Real-World Robot Learn-
+ing with Masked Visual Pre-training. In Proceedings of The
+6th Conference on Robot Learning, pages 416–426, 2023.
+[34] Mohit Shridhar, Lucas Manuelli, and Dieter Fox. Perceiver-
+Actor: A Multi-Task Transformer for Robotic Manipulation.
+In Conference on Robot Learning, pages 785–799, 2023.
+[35] Oriane Sim´eoni, Huy V. Vo, Maximilian Seitzer, Federico
+Baldassarre, Maxime Oquab, Cijo Jose, Vasil Khalidov,
+Marc Szafraniec, Seungeun Yi, Micha¨el Ramamonjisoa,
+Francisco Massa, Daniel Haziza, Luca Wehrstedt, Jianyuan
+Wang, Timoth´ee Darcet, Th´eo Moutakanni, Leonel Sentana,
+Claire Roberts, Andrea Vedaldi, Jamie Tolan, John Brandt,
+Camille Couprie, Julien Mairal, Herv´e J´egou, Patrick La-
+batut, and Piotr Bojanowski.
+DINOv3.
+arXiv preprint
+arXiv:2508.10104, 2025.
+[36] Ashish Vaswani, Noam Shazeer, Niki Parmar, Jakob Uszko-
+reit, Llion Jones, Aidan N. Gomez, Lukasz Kaiser, and Illia
+Polosukhin. Attention Is All You Need. In Advances in Neu-
+ral Information Processing Systems, 2017.
+[37] Quan Vuong, Sergey Levine, Homer Rich Walke, Karl
+Pertsch, Anikait Singh, Ria Doshi, Charles Xu, Jianlan Luo,
+Liam Tan, Dhruv Shah, et al. Open x-embodiment: Robotic
+learning datasets and rt-x models.
+In Towards Generalist
+Robots: Learning Paradigms for Scalable Skill Acquisition
+@ CoRL 2023, 2023.
+[38] Homer Rich Walke, Kevin Black, Tony Z. Zhao, Quan
+Vuong, Chongyi Zheng, Philippe Hansen-Estruch, An-
+dre Wang He, Vivek Myers, Moo Jin Kim, Max Du, Abra-
+ham Lee, Kuan Fang, Chelsea Finn, and Sergey Levine.
+BridgeData V2: A Dataset for Robot Learning at Scale. In
+Conference on Robot Learning, pages 1723–1736, 2023.
+[39] Chen Wang, Linxi Fan, Jiankai Sun, Ruohan Zhang, Li Fei-
+Fei, Danfei Xu, Yuke Zhu, and Anima Anandkumar. Mimic-
+Play: Long-Horizon Imitation Learning by Watching Human
+Play. In Proceedings of The 7th Conference on Robot Learn-
+ing, pages 201–221, 2023.
+[40] Dexin Wang, Chunsheng Liu, Faliang Chang, and Yichen
+Xu.
+Hierarchical Diffusion Policy: Manipulation Trajec-
+tory Generation via Contact Guidance. IEEE Transactions
+on Robotics, 41:2086–2104, 2025.
+[41] Hongtao Wu, Ya Jing, Chilam Cheang, Guangzeng Chen,
+Jiafeng Xu, Xinghang Li, Minghuan Liu, Hang Li, and
+Tao Kong. Unleashing Large-Scale Video Generative Pre-
+training for Visual Robot Manipulation.
+In International
+Conference on Learning Representations, 2024.
+[42] Fan Yang, Yuting Su, Xiaobo Wang, Yuncheng You, Fugui
+Fan, Yuting Wu, Minghui Wu, Chenxu Zhao, JiaHong Ning,
+and Peiguang Jing. LiLa-WAM: Lightweight Latent Reason-
+ing World-Action Model for Robotic Manipulation. arXiv
+preprint arXiv:2608.03701, 2026.
+[43] Seonghyeon Ye, Joel Jang, Byeongguk Jeon, Sejune Joo,
+Jianwei Yang, Baolin Peng, Ajay Mandlekar, Reuben Tan,
+Yu-Wei Chao, Bill Yuchen Lin, Lars Liden, Kimin Lee, Jian-
+feng Gao, Luke Zettlemoyer, Dieter Fox, and Minjoon Seo.
+Latent Action Pretraining from Videos.
+In International
+Conference on Learning Representations, 2025.
+[44] Tianyuan Yuan, Zibin Dong, Yicheng Liu, and Hang Zhao.
+Fast-WAM: Do World Action Models Need Test-time Future
+Imagination? arXiv preprint arXiv:2603.16666, 2026.
+[45] Yanjie Ze, Gu Zhang, Kangning Zhang, Chenyuan Hu,
+Muhan Wang, and Huazhe Xu. 3D Diffusion Policy: Gener-
+alizable Visuomotor Policy Learning via Simple 3D Repre-
+sentations. In Proceedings of Robotics: Science and Systems,
+2024.
+[46] Chubin Zhang, Changyuan Wang, Yirui Wang, Ao Li, Shilin
+Ma, Yue Su, Cai Zhou, Xiuwei Xu, Tianle Zhang, and
+Yansong Tang.
+EgoForesight: Effectively Scaling Policy
+Learning with Noisy Egocentric Actions.
+arXiv preprint
+arXiv:2610.31845, 2026.
+[47] Tony Z. Zhao, Vikash Kumar, Sergey Levine, and Chelsea
+Finn.
+Learning fine-grained bimanual manipulation with
+low-cost hardware. In Proceedings of Robotics: Science and
+Systems (RSS), 2023.
+[48] Jinliang Zheng, Jianxiong Li, Zhihao Wang, Dongxiu
+Liu, Xirui Kang, Yuchun Feng, Yinan Zheng, Jiayin
+Zou,
+Yilun Chen,
+Jia Zeng,
+Ya-Qin Zhang,
+Jiang-
+miao Pang,
+Jingjing Liu,
+Tai Wang,
+and Xianyuan
+Zhan.
+X-VLA: Soft-Prompted Transformer as Scalable
+Cross-Embodiment Vision-Language-Action Model. arXiv
+preprint arXiv:2510.10274, 2025.
+11
+
+
+[49] Jiaming Zhou, Qihang Zhang, Gangwei Xu, Cunxin Fan,
+Yujie Zhao, Ruilin Wang, Yiming Luo, Shuai Yang, Xing
+Zhu, Yujun Shen, Junwei Liang, and Yinghao Xu.
+Zero-
+WAM: In-Context World-Action Modeling from Human
+Videos for Open-Ended Task Generalization. arXiv preprint
+arXiv:2608.26103, 2026.
+[50] Brianna Zitkovich, Tianhe Yu, Sichun Xu, Peng Xu, Ted
+Xiao, Fei Xia, Jialin Wu, Paul Wohlhart, Stefan Welker,
+Ayzaan Wahid, Quan Vuong, Vincent Vanhoucke, Huong
+Tran, Radu Soricut, Anikait Singh, Jaspiar Singh, Pierre
+Sermanet, Pannag R. Sanketi, Grecia Salazar, Michael S.
+Ryoo, Krista Reymann, Kanishka Rao, Karl Pertsch, Igor
+Mordatch, Henryk Michalewski, Yao Lu, Sergey Levine,
+Lisa Lee, Tsang-Wei Edward Lee, Isabel Leal, Yuheng
+Kuang, Dmitry Kalashnikov, Ryan Julian, Nikhil J. Joshi,
+Alex Irpan, Brian Ichter, Jasmine Hsu, Alexander Herzog,
+Karol Hausman, Keerthana Gopalakrishnan, Chuyuan Fu,
+Pete Florence, Chelsea Finn, Kumar Avinava Dubey, Danny
+Driess, Tianli Ding, Krzysztof Marcin Choromanski, Xi
+Chen, Yevgen Chebotar, Justice Carbajal, Noah Brown, An-
+thony Brohan, Montserrat Gonzalez Arenas, and Kehang
+Han. RT-2: Vision-Language-Action Models Transfer Web
+Knowledge to Robotic Control.
+In Conference on Robot
+Learning, pages 2165–2183, 2023.
+12
+
+
+Appendix
+Method
+Bowl Stacking
+Bottle Adjustment
+Robot-only W–A
+63.3 (19/30)
+56.7 (17/30)
+Robot WCA
+76.7 (23/30)
+66.7 (20/30)
+EgoMIP
+83.3 (25/30)
+73.3 (22/30)
+Table S1. Real-world manipulation success rates (%). Successful
+trials over total trials are shown in parentheses. All variants use
+identical real-world adaptation and evaluation protocols.
+S1. Real-World Robot Evaluation
+Setups. We evaluate EgoMIP on a Galaxea dual-arm robot
+using two real-world tasks: Bowl Stacking and Bottle Ad-
+justment, as illustrated in Fig. 5 of the main paper. The pol-
+icy takes RGB observations and 14-D joint proprioception
+as input and predicts 32-step action chunks. Bowl Stack-
+ing requires bimanual coordination, whereas Bottle Adjust-
+ment is performed using the left arm. All compared meth-
+ods share identical visual preprocessing, action interfaces,
+and control configurations to ensure a fair comparison.
+Data Collection and Training. For each task, we collect
+30 teleoperated demonstrations for real-world adaptation.
+We compare three variants: Robot-only W–A, Robot WCA,
+and EgoMIP. All variants are initialized from their corre-
+sponding simulation-trained checkpoints and adapted using
+identical real-world demonstrations and post-training bud-
+gets. For contact-aware variants, 2.5D contact targets are
+reconstructed from calibrated camera extrinsics and robot
+forward kinematics.
+Evaluation Results. We evaluate each policy over 30 au-
+tonomous trials per task under matched initial configura-
+tions. As shown in Table S1, EgoMIP achieves 83.3% and
+73.3% success on Bowl Stacking and Bottle Adjustment,
+respectively, outperforming Robot WCA by 6.7 percentage
+points on both tasks. The improvement from Robot-only
+W–A to Robot WCA further supports the contribution of
+explicit contact modeling. These results provide prelimi-
+nary evidence of the physical applicability of EgoMIP, al-
+though the limited trial count does not establish statistically
+significant differences.
+S2. Additional Ablation Studies
+Evaluation Protocol. Unless otherwise specified, all sim-
+ulation success rates reported in this section are aver-
+aged over three independent training seeds under the same
+RoboTwin 2.0 evaluation protocol.
+Contact Representation Ablation.
+We further investi-
+gate whether the improvements from contact modeling
+arise from additional auxiliary supervision or the geomet-
+ric structure of the contact representation.
+As shown in
+Contact Representation
+Clean
+Rand.
+None (W–A)
+90.28
+89.16
+Non-geometric Auxiliary
+91.14
+90.32
+3D TCP + Gripper
+92.41
+91.28
+2.5D TCP + Gripper (Ours)
+93.06
+92.04
+Table S2. Contact representation ablation on 50 RoboTwin 2.0
+tasks. All values denote success rates (%). The proposed 2.5D
+representation achieves the highest performance under both clean
+and randomized settings.
+Table S2, introducing a non-geometric auxiliary prediction
+branch improves performance over the W–A baseline, sug-
+gesting that additional predictive supervision itself bene-
+fits action learning. Explicit geometric modeling provides
+further gains, with the 3D TCP representation achieving
+92.41% and 91.28% success in clean and randomized en-
+vironments, respectively.
+The proposed 2.5D representation further improves per-
+formance to 93.06% and 92.04%, outperforming 3D TCP
+by 0.65 and 0.76 percentage points. Unlike Cartesian 3D
+coordinates, the 2.5D formulation combines normalized
+image-plane coordinates with logarithmic depth and gripper
+openness. This parameterization may facilitate the align-
+ment of contact trajectories with image-based visual repre-
+sentations while providing a compact description of inter-
+action geometry. These results suggest that both explicit
+geometric supervision and its representation contribute to
+contact-aware action learning, although the observed differ-
+ences alone do not establish the underlying mechanism.
+Adaptive World Supervision. We investigate the contribu-
+tion of adaptive action-effect feature weighting (AAEF) by
+comparing it with uniform human World supervision. Both
+configurations retain identical camera alignment and agent
+masking, differing only in the weighting of valid visual to-
+kens. As shown in Table S3, AAEF improves success rates
+by 0.25 and 0.82 percentage points in clean and randomized
+environments, respectively.
+While uniform weighting treats all valid visual regions
+equally, AAEF emphasizes regions exhibiting larger future
+feature changes. This encourages the World expert to fo-
+cus more strongly on potentially interaction-relevant scene
+dynamics. The larger improvement under randomization is
+consistent with the intended role of adaptive visual supervi-
+sion, although feature-change magnitude remains a heuris-
+tic rather than a direct estimate of physical action effects.
+13
+
+
+Human World Supervision
+Clean
+Rand.
+Uniform Weighting
+93.11
+92.52
+AAEF (Ours)
+93.36
+93.34
+Table S3. Effect of adaptive action-effect feature weighting on 50
+RoboTwin 2.0 tasks. Success rates (%) are averaged over three in-
+dependent training seeds. Both configurations use identical data,
+agent masking, camera alignment, and optimization settings, dif-
+fering only in human World loss weighting.
+Figure S1. Mean contact trajectory errors over ten representa-
+tive contact-centric RoboTwin 2.0 tasks under randomized envi-
+ronments. Lower is better.
+S3. Extended Experimental Results
+Extended Contact Trajectory Analysis. To complement
+the representative examples in Table 5 of the main paper, we
+further evaluate contact trajectory prediction on ten repre-
+sentative contact-centric RoboTwin 2.0 tasks under random-
+ized environments. We compare Robot-only, Robot WCA,
+and EgoMIP using the same trajectory error metric.
+As shown in Fig. S1, the three methods achieve mean
+trajectory errors of 8.050×10−3, 2.920×10−3, and 2.609×
+10−3, respectively. EgoMIP reduces the average trajectory
+error by approximately 10.6% compared with Robot WCA
+and 67.6% compared with Robot-only.
+These results further support the role of structured con-
+tact modeling in improving interaction prediction. The ad-
+ditional reduction achieved by EgoMIP also suggests that
+human-derived visual foresight provides complementary in-
+formation for robot-specific contact prediction.
+14

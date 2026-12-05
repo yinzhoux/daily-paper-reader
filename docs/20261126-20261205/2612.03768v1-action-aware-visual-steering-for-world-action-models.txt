@@ -1,0 +1,3532 @@
+Action-aware visual steering for world-action models
+Guofeng Mei1
+Zanxi Ruan2
+Qinfeng Xiao3
+Jaime Corsetti1
+Chenhan Jiang4
+Marco Cristani2,5
+Yiming Wang1
+Fabio Poiesi1
+1Fondazione Bruno Kessler
+2University of Verona
+3Hong Kong Polytechnic University
+4Hong Kong University of Science and Technology
+5Reykjavík University
+Email: gmei@fbk.eu
+Project page: https://tev-fbk.github.io/rare/
+Existing WAMs
+Action-aware visual steering
+Informative RARE tokens
+observation
+vision
+encoder
+action-agnostic tokens
+language instruction
+observation
+vision encoder
+steering     
+action-aware tokens
+instruction-conditioned
+encoder steering
+future observation
+vision
+encoder
+latent change
+action-aware relevance
+supervision
+EfficientWAM, fine-tuned without steering
+fine-tuned with steering
+%
+76
+80
+84
+24
+60
+112
+240
++4.3
++1.3
++1.6
++1.3
+future tokens (budget)
+RARE: larger gains in mean success
+on RoboTwin 2.0, under tighter token budgets
+Figure 1. Action-aware visual steering. Existing efficient WAMs use frozen, instruction-agnostic encoders, spending their budget on
+action-agnostic tokens (left). RARE lets instructions steer intermediate features via trainable modules, yielding action-aware tokens
+without changing token counts (center). Without relevance labels, spatial allocation is supervised by latent changes between current and
+future demonstration frames. Under matched token counts, RARE improves mean success at every future-token budget (right).
+Abstract
+World-action models (WAMs) couple future visual predic-
+tion with robot control, but often encode the current ob-
+servation with a frozen, instruction-independent visual en-
+coder.
+Action instruction conditioning interprets the re-
+sulting tokens but does not adapt the encoder’s interme-
+diate representations to the action. We introduce RARE,
+an action-aware visual steering method that adapts these
+features through bounded rotations driven by instruction
+and region context, preserving the WAM’s token count and
+prediction schedule.
+An attention module allocates fea-
+ture updates and predicts relevance, supervised by two
+demonstration-derived targets. The observed-change target
+measures differences between frozen encodings of a demon-
+stration clip. The action-sensitivity target measures the cur-
+rent policy’s action-loss sensitivity to each visual token. De-
+ployment needs only current images and the instruction,
+with no future frames or backward pass.
+Across all 50
+RoboTwin 2.0 tasks, RARE outperforms matched unsteered
+fine-tuning baselines at every future-token budget, gaining
+4.3 points at 24 tokens to match the 60-token baseline.
+1. Introduction
+World-action models (WAMs) use predicted future obser-
+vations to guide action generation [8, 20, 24]. Many WAMs
+encode current observations with a frozen pretrained vi-
+sual encoder and pass the resulting latents, with the action
+language instruction, to a downstream predictor [23, 24]
+(Fig. 1, left).
+Freezing the encoder preserves the latent
+space in which the predictor forecasts future frames and
+avoids backpropagation through the encoder. Predictor cost
+grows with the number of visual tokens, so efficient WAMs
+keep the token budget small by predicting in low-resolution
+latents [12, 23]. Each token then summarizes a large image
+region, and the encoder’s pretraining objectives determine
+what it retains. The resulting tokens are therefore action-
+agnostic, i.e., they need not retain the spatial and semantic
+information relevant to the prompted action [22]. This moti-
+vates our central question. Under a fixed token budget, how
+can the instructed action explicitly inform visual encoding?
+Addressing this question is challenging. First, how can
+action awareness enter a pretrained vision encoder without
+disrupting its feature space? The adaptation must control
+local feature perturbations while preserving the spatial grid
+and token count expected by the WAM. Second, what su-
+1
+arXiv:2612.03768v1  [cs.CV]  2 Dec 2026
+
+
+pervision can teach the encoder where to adapt? An instruc-
+tion names objects, actions and goals, but no label indicates
+which regions matter for the requested action.
+To address these challenges, we introduce Relevance-
+supervised Action-aware Rotation of Encoder features
+(RARE), an action-aware visual steering method that adapts
+the features of a frozen encoder through two coupled com-
+ponents, one for each challenge. Instruction-conditioned
+encoder steering addresses the first challenge: the instruc-
+tion adjusts intermediate encoder features at both training
+and inference, while bounding the local perturbation of each
+feature. Action-aware relevance supervision addresses the
+second: during training, it tells the steering where to act,
+using spatial targets from robot demonstrations instead of
+manual relevance labels, which are rarely available.
+The encoder steering is inspired by action instruction-
+conditioned feature modulation and encoder adaptation [7,
+30, 34]. We introduce small steering modules inside the vi-
+sion encoder that read the instruction and a superpixel sum-
+mary of the current scene. We then apply bounded feature
+rotations on intermediate features to preserve local feature
+norms, the spatial grid and the number of WAM tokens. The
+relevance supervision teaches the modules which image re-
+gions should receive stronger steering. Because demonstra-
+tions do not label which parts of an image matter for an
+action, we derive two complementary cues from them. The
+observed-change target highlights regions that change most
+as the demonstration unfolds, often including the gripper
+and the object being moved [29]. The action-sensitivity tar-
+get highlights regions whose visual features most affect the
+policy’s error in predicting the demonstrated action [4, 40].
+The first suggests where the action takes place, and the sec-
+ond which visual information shapes the policy’s predic-
+tion. Neither is a direct label of relevance, but together they
+guide steering toward potentially useful regions. We hy-
+pothesize that focusing steering on these regions makes the
+frozen encoder’s features more useful for action generation.
+Because both targets rely on recorded future frames or
+demonstrated actions, they are restricted to training. At in-
+ference, RARE operates solely on the current images and
+instruction without future observations, steering the encoder
+only once per action chunk. Executed outside the denoising
+loop, this step adds no cost per denoising step and preserves
+the base model’s denoising schedule.
+To measure the benefit of steering at a fixed inference
+budget, we compare RARE with matched baselines [23].
+We evaluate on all 50 RoboTwin 2.0 tasks [11], across
+clean and randomized scenes. At both 60 and 240 future
+tokens, RARE improves mean success rate over matched
+fine-tuning baselines by ≈1.3 percentage points, achieving
+82.0% and 85.0%, respectively. At 60 future tokens, steer-
+ing introduces minimal inference overhead, adding only
+0.4% more FLOPs and ≈10% more latency per policy step
+without altering token counts or prediction schedules.
+In summary, our main contributions are:
+• We introduce RARE for action-aware visual steering,
+which makes each visual token more informative for the
+instructed action, improving performance under a limited
+token budget without adding WAM tokens.
+• We design bounded feature rotations that preserve local
+feature norms and bound the angle of each update.
+• We introduce action-aware relevance supervision that
+learns where to steer from demonstrations,
+using
+observed-change and action-sensitivity targets.
+• We empirically find that steering becomes increasingly
+important under tight token budgets, yielding a 4.3-point
+improvement with just 24 tokens.
+2. Related work
+World-action models and efficiency. World models pre-
+dict observations or latent states for planning and policy
+learning [14–18].
+DINO-WM [47] plans on predictions
+in a frozen visual feature space.
+WAMs tie visual pre-
+diction more directly to action generation. UniPi [13] re-
+covers actions from a generated video plan, GR-2 [8] and
+UVA [24] learn joint visual and action prediction, and
+Video Prediction Policy [20] conditions a policy on pre-
+dictive video representations.
+To cut the cost of future
+prediction, EfficientWAM [23] combines a compact model
+with coarse future representations and fewer video denois-
+ing steps. Fast-WAM [43] keeps video prediction for train-
+ing but drops future generation at deployment, and Glance-
+WAM [38] decouples the rate of future imagination from
+that of control. Faster-WAM [46], RIFT [44] and Rolling-
+WAM [48] study the efficient use of future information
+at inference. RARE complements them with action-aware
+steering of current-observation features, leaving token lay-
+outs and prediction schedules unchanged.
+Instruction-conditioned visual representations. The use-
+fulness of pretrained visual features depends on the down-
+stream control task [19, 28]. FiLM [30] modulates visual
+features with text-conditioned affine transformations, RT-
+1 [7] conditions image features on the instruction for con-
+trol, and Voltron [22] learns representations from captioned
+human videos.
+Without instruction conditioning, Adapt-
+Former [10] adapts a frozen visual transformer through
+lightweight added modules. SteerViT [34] inserts language
+cross-attention into a frozen visual encoder and trains it with
+referring-region segmentation supervision. RARE differs
+from these established ideas by coupling instruction and re-
+gion context, applying locally bounded feature rotations,
+and supervising the attention that allocates them inside a
+WAM with observed-change and action-sensitivity targets.
+These targets follow motion-based feature learning [29] and
+gradient-based attribution [4], and provide spatial supervi-
+sion without assigning causal relevance to objects. AGRA
+2
+
+
+[31] also addresses the mismatch between visual prediction
+and control, by aligning intermediate video features with
+a visual foundation encoder.
+RARE instead acts on the
+current-observation encoder and is supervised by demon-
+strated interactions, without a semantic teacher.
+Spatial relevance and visual computation. Token merg-
+ing [6], pruning [33] and caching [26] reduce computa-
+tion by removing or reusing redundant visual informa-
+tion. FastV [9], SparseVLM [45], EfficientVLA [41] and
+VLA-Cache [39] make these selections task-dependent, and
+Sparse Imagination [12] studies reduced spatial coverage in
+visual world-model planning. RARE instead keeps every
+current visual token and changes only its features, with su-
+perpixels [1, 21] supplying spatial context within the fixed
+grid. Its predicted relevance only allocates steering. It nei-
+ther weights the future loss nor explains policy decisions,
+separating the effect of instruction-conditioned representa-
+tions from changes in token coverage or loss weighting.
+3. RARE
+RARE performs action-aware visual steering by adapting
+the features of the frozen encoder that embeds a WAM’s
+observations into tokens (Fig. 2). Instruction-conditioned
+encoder steering applies bounded rotations to intermediate
+encoder features, without changing the token count. Action-
+aware relevance supervision teaches the steering where to
+act, using spatial targets derived from robot demonstrations
+during training. The steering attention both allocates feature
+updates and provides the supervised relevance prediction.
+Base WAM. At robot step t, the policy receives multi-
+camera images ot, instruction-token embeddings u, and
+robot state qt.
+Across views v ∈V, let Nv denote the
+valid current-token indices for view v, with N = S
+v∈V Nv.
+The frozen encoder E outputs z0 = pack(E(ot)), where
+pack(·) concatenates latent cells per fixed spatial patch into
+a token z0
+i ∈RDz (i ∈N). Conditioned on (z0, u, qt), the
+WAM’s action and video experts jointly learn action gener-
+ation and future visual prediction via flow-matching [25]
+objectives Lact and Lfut.
+Given recorded future images
+YF with frozen, unsteered latent targets ZF and normal-
+ized demonstration action chunks A, both losses compute
+the batch-averaged MSE between predicted and target flow
+velocities constructed from A and ZF , respectively, with
+Gaussian noise under the flow-matching timestep schedule.
+3.1. Instruction-conditioned encoder steering
+We replace z0 with z = pack(Eθ(ot; C)), where θ contains
+the trainable parameters of the added steering modules, con-
+text connectors and relevance readout, and C is their base
+context. The original encoder weights remain frozen, and
+future targets continue to use unsteered E. At each steer-
+ing module, cross-attention constructs a context-dependent
+update direction and an attention-derived spatial allocation.
+A gated update changes each feature’s direction while pre-
+serving its norm. The same attention also yields a relevance
+prediction, which is supervised during training. Task losses
+also reach the steered features through later encoder layers,
+whose weights are frozen but whose operations remain dif-
+ferentiable with respect to their inputs.
+Instruction and region context. The instruction alone can-
+not describe where objects are in the current scene. The
+context therefore combines the instruction with region de-
+scriptors, which also serve as units for allocating steering.
+Camera-local superpixels [1] partition each view into non-
+empty regions indexed by Rv, with unique indices across
+cameras and union R = S
+v∈V Rv.
+For each region r,
+we pool an early-encoder appearance descriptor fr and col-
+lect its centroid, extent, area and camera identity in ζr.
+Learned context connectors ϕtext, ϕrgb and ϕgeom map in-
+struction, appearance and geometry inputs to the common
+width DC. We add learned type embeddings to ϕtext(u) and
+ϕrgb(fr) + ϕgeom(ζr), and denote the resulting instruction
+sequence and region token by ˜u and ˜rr, respectively. Their
+concatenation is C = [˜u; ˜r1; . . . ; ˜r|R|], where [ ; ] concate-
+nates tokens along the sequence dimension.
+Bounded feature rotation. To limit perturbations of the
+pretrained encoder, we preserve each incoming feature’s
+magnitude and learn only a bounded change in its direction.
+This still lets the instruction alter relative channel responses.
+We insert L steering modules Sℓ, indexed by ℓ= 1, . . . , L,
+between frozen encoder blocks. At module ℓ, x = xℓa ∈
+RDℓis the incoming feature at encoder position a, and Dℓ
+is its channel dimension. Cross-attention [36] to the mod-
+ule’s context Cℓproduces Uℓa ∈RDℓ, where C1 = C and
+later contexts also contain the visual prompts defined below.
+For nonzero x, projecting out the parallel component gives
+the tangent direction dℓa = Uℓa −(x⊤Uℓa/∥x∥2
+2)x. If it is
+nonzero, we apply a gated update and restore the norm:
+hℓa = x + ψℓwℓa∥x∥2
+dℓa
+∥dℓa∥2
+, x′
+ℓa = ∥x∥2
+hℓa
+∥hℓa∥2
+.
+(1)
+Here hℓa is the proposed feature and x′
+ℓa its norm-restored
+output. Zero inputs or zero tangent directions receive no
+update. The scalar gate ψℓ= κ tanh(γℓ/κ) has learned
+parameter γℓand bound κ > 0. The steering weight wℓa
+scales the tangent step, with minimum and maximum val-
+ues 0 < wmin ≤1 ≤wmax. Because the update is or-
+thogonal to x, the rotation angle arctan(|ψℓ|wℓa) is at most
+arctan(κwmax). Setting γℓ= 0 initializes each module to
+the identity, as with zero-initialized cross-attention gates in
+Flamingo [3] and SteerViT [34]. Rotated in place, each fea-
+ture changes its content but keeps its grid position.
+Allocating steering across regions. The steering weight
+wℓa determines where the bounded feature rotations are
+concentrated. We use instruction attention as the allocation
+signal trained by the relevance supervision below. Specifi-
+3
+
+
+(a) Steering Context
+(b) Instruction-Conditioned Steering
+Instruction
+“Put the...”
+Text
+Enc.
+Observation
+Region descriptors
+Steering module 
+feature 
+context 
+relevance 
+World-Action Model
+Frozen
+Frozen
+Frozen
+Steering 
+Steering 
+visual prompts
+ steered
+WAM
+video expert
+action expert
+Future
+Action
+robot state
+(c) Action-Aware Relevance Supervision
+change 
+target 
+instruction 
+Encoder 
+target 
+Deployment Stage
+Training Stage
+relevance 
+Query
+rotated 
+prompts 
+top-
+Key
+zoom in
+(d) Future Loss
+KL
+KL
+Encoder 
+Figure 2. RARE’s architecture. (a) Instruction embeddings and superpixel descriptors condition frozen-encoder steering. (b) Steering
+modules apply norm-preserving bounded rotations and propagate visual prompts, while shared attention allocates updates and predicts
+relevance ˆp. (c) Observed-change and action-sensitivity targets supervise ˆp via Lrel, optimized jointly with the action loss Lact and (d) the
+future loss Lfut. At deployment, steering uses only current observations and instructions, preserving token counts and denoising schedules.
+cally, wℓa is derived from mℓa ∈[0, 1], the head-averaged
+attention mass on instruction tokens in the joint softmax
+over Cℓ. We normalize this mass over the valid positions
+Iℓas αℓa = mℓa/ P
+a′∈Iℓmℓa′. For a ∈Iℓ, the over-
+lap πℓar is the fraction of its valid area covered by re-
+gion r, with P
+r∈R πℓar = 1. It defines the region area
+nℓr = P
+a∈Iℓπℓar and the camera area Nℓv = P
+r∈Rv nℓr
+on this grid. Overlaps and areas are fixed with respect to
+learning, and only positive-area regions enter the allocation.
+We aggregate instruction attention within superpixels to
+assign spatially coherent steering weights across each lo-
+cal region.
+For r ∈Rv, we pool attention as TFℓr =
+P
+a∈Iℓπℓarαℓa and use the inverse-area factor IDFℓr =
+min{cIDF, log(1 + Nℓv/nℓr)}. The pooled mass depends
+on both regional attention and region area. As in TF–IDF
+weighting [35], the factor down-weights regions that oc-
+cupy a large share of the view, and the cap cIDF > 0 pre-
+vents over-amplifying very small regions. For r ∈Rv, the
+positive region score is ωℓr = (TFℓr + ϵnℓr/Nℓv)IDFℓr,
+where ϵ > 0 prevents zero scores. We convert these scores
+to relative region densities δℓr and then to steering weights:
+δℓr =
+Nℓvωℓr
+nℓr
+P
+r′∈Rv ωℓr′ ,
+wℓa = clip
+ 
+1 −β + β
+X
+r∈R
+πℓarδℓr, wmin, wmax
+!
+.
+(2)
+Region scores proportional to area, ωℓr ∝nℓr within each
+camera, give δℓr = 1. In Eq. (2), β ∈[0, 1] blends the rel-
+ative density with the uniform steering weight of one. The
+operator clip clamps its first argument to [wmin, wmax].
+Visual prompts. To let later modules build on what ear-
+lier modules found relevant, we pass the most instruction-
+attended features forward as visual prompts.
+After each
+module ℓ< L, we select up to kp valid positions with the
+largest mass mℓa, where kp is the maximum prompt count,
+and project their updated features x′
+ℓa to width DC. These
+vectors form the visual prompts Pℓ, and the next module
+uses Cℓ+1 = [C; Pℓ]. The prompts serve only as cross-
+attention context inside the encoder.
+Relevance prediction. To supervise spatial allocation, we
+derive a relevance distribution from the instruction atten-
+tion that allocates steering.
+Let M ⊆{1, . . . , L} con-
+tain the modules at the final latent resolution. Their mean
+mass at current latent cell c is ¯mc = |M|−1 P
+ℓ∈M mℓc,
+with mℓc denoting the same attention mass indexed on this
+shared grid.
+For the valid cells Gi of token i, the log-
+score is ξi = log P
+c∈Gi ¯mν
+c, where the learned exponent
+ν > 0 controls the sharpness of the prediction. A camera-
+wise softmax yields ˆpvi = exp(ξi)/ P
+i′∈Nv exp(ξi′) for
+i ∈Nv, with positive floors protecting the logarithms. We
+write ˆpv = (ˆpvi)i∈Nv for the distribution within camera v
+and ˆp = (ˆpv)v∈V for all cameras. Because ˆpv and wℓa share
+attention, supervising ˆpv also trains the update allocation.
+3.2. Action-aware relevance supervision
+We train the relevance prediction with two signals from
+demonstrated interactions: observed visual change and the
+current policy’s action-loss sensitivity. They provide differ-
+ent, imperfect spatial targets, available only during training.
+Observed-change
+target.
+Observed
+demonstration
+changes provide spatial interaction cues. Let X and ZF =
+(ZF,1, . . . , ZF,J) be the unsteered current and future latents
+from the same causal encoding, where j = 1, . . . , J in-
+4
+
+
+dexes future latent times and ZF is also the future-loss tar-
+get. Each latent has DE channels per cell. Our encoder E
+is a causal video VAE: the current frame and eight recorded
+future frames form one nine-frame clip, yielding X and two
+future temporal latents (J = 2). Let k ∈K index cells
+on the latent grid of X and ZF (the target grid), distinct
+from the current-grid index c used for relevance prediction.
+The channel vectors Xk, ZF,jk ∈RDE define the cellwise
+change ejk = D−1
+E ∥ZF,jk −Xk∥1.
+Averaging squared
+changes gives the score for token i:
+bchg
+i
+= 1
+J
+J
+X
+j=1
+Ai(e2
+j).
+(3)
+Here e2
+j = (e2
+jk)k∈K is the squared-change field, and Ai av-
+erages that field over the target-grid area covered by current
+token i, using fractional overlap when resolutions differ.
+Squaring before spatial and temporal averaging emphasizes
+large changes over small fluctuations. We use fixed image
+coordinates, without object tracking or region alignment
+across frames.
+To retain coverage beyond the strongest
+changes, we normalize non-negative scores b = (bi)i∈N
+within each camera and mix in a uniform distribution:
+Πρ(b)vi = (1 −ρ)
+bi
+P
+i′∈Nv bi′ +
+ρ
+|Nv|,
+(4)
+where ρ ∈(0, 1) sets the uniform fraction. A zero de-
+nominator returns the uniform distribution. This gives the
+observed-change target pchg = Πρ(bchg), with pchg
+v
+its dis-
+tribution over Nv. It captures robot and object motion over
+the action horizon, but also camera and appearance changes.
+Action-sensitivity target. Observed change can miss sta-
+tionary destinations or static control cues. Action-loss sen-
+sitivity provides a complementary signal: where prediction
+error relies on input features, which need not coincide with
+where the scene changes. To capture these local dependen-
+cies, we compute the detached gradient g = sg(∇zLact) on
+every fourth micro-batch and score each token as
+si = D−1
+z ∥sg(zi) ⊙gi∥1,
+(5)
+where gi is the gradient slice for packed token zi, ∇z dif-
+ferentiates with respect to z, ⊙multiplies elementwise, and
+sg stops gradients. Applying Πρ to s = (si)i∈N yields
+pact = Πρ(s), with pact
+v
+its distribution over Nv.
+This
+score adapts gradient-times-input attribution [4] via abso-
+lute channel aggregation and camera-wise normalization,
+and adds policy-dependent sensitivity alongside observed
+change. Detaching the target avoids second-order gradients.
+Relevance loss. Task losses (Lact, Lfut) alone weakly lo-
+calize updates and face a gradient bottleneck at zero initial-
+ization of γℓ, ψℓ, updating γℓbut not the gated attention and
+connector parameters. Directly supervising the pre-gating
+relevance readout ˆpv trains both from update 0, letting task
+losses progressively shape steering as gates open:
+Lrel = 1
+|V|
+X
+v∈V
+
+KL(pchg
+v
+∥ˆpv) + χ KL(pact
+v ∥ˆpv)
+
+,
+(6)
+where KL(·∥·) denotes Kullback–Leibler divergence over
+the tokens Nv of camera v, and χ ∈{0, 1} gates action
+sensitivity. We set χ = 1 on every fourth micro-batch and
+χ = 0 otherwise (pchg
+v
+alone). Future observations and de-
+tached gradients are only targets, never model inputs.
+3.3. Training and deployment
+We optimize steering and the WAM through the loss
+L = Lact + λfLfut + λrLrel,
+(7)
+where λf, λr ≥0 weight future prediction and relevance
+supervision. Relevance controls only the steering weights
+and does not weight the future loss. In our experiments, the
+matched fine-tuning baselines use the same λf to separate
+steering from changes in the prediction objective.
+Staged adaptation. Keeping the original visual and text
+encoders frozen throughout, we adapt a pretrained WAM in
+two stages. First, for Ts updates, we train only the steering
+modules and context connectors with the predictor fixed,
+stabilizing steering before predictor adaptation. Next, we
+unfreeze the predictor with linear warmup and a learning-
+rate multiplier ηW ∈(0, 1).
+Fine-tuned baselines start
+at step Ts and are evaluated under the identical predictor
+initialization, data stream, objective, and predictor update
+count, but without RARE’s Ts steering-only updates, extra
+capacity, and longer training time (Supp. Mat.).
+Deployment. Per action chunk, we build regions and con-
+text from the current images and instruction, run the steered
+encoder once, and feed its tokens with robot state to the
+WAM. Inference needs no future frames, relevance targets,
+or backward passes, keeping base token counts and denois-
+ing schedules unchanged. With fixed context size, steer-
+ing cross-attention scales linearly with spatial positions [36]
+and runs once outside denoising to avoid per-step cost.
+4. Experiments
+4.1. Experimental setup
+We use the official RoboTwin 2.0 corpus [11], comprising
+50 manipulation tasks with 50 clean and 500 randomized
+demonstrations per task (27,500 trajectories in total). Ran-
+domized scenes vary in background appearance, lighting,
+table height, and clutter. Following the preprocessing of
+EfficientWAM [23], we discard 256 trajectories with joint
+angles beyond ±4.0 rad and train on all valid temporal win-
+dows of the remaining 27,244.
+5
+
+
+We evaluate all 50 tasks under the official clean
+(demo_clean) and randomized (demo_randomized) set-
+tings. Each evaluated configuration runs 100 closed-loop
+episodes per task and setting (5,000 per setting and 10,000
+overall). All evaluations follow the benchmark’s unseen in-
+struction split, scene-validity checks, and episode step lim-
+its. Token budgets and denoising schedules are specified
+per experiment. We report only complete suites covering
+all 100 task–setting pairs. Valid episodes vary across mod-
+els after scene filtering, so evaluations are unpaired.
+We measure success using the benchmark’s task-specific
+completion checks within the episode step limit. Clean and
+Random denote success rates (%) averaged equally over the
+50 tasks in each setting. Mean averages these two rates. All
+gains are in percentage points, computed before rounding.
+We also report GFLOPs, peak GPU memory, and latency
+per policy step. Latency covers preprocessing, region con-
+struction, steering, encoding, and denoising, measured with
+CUDA synchronization after ten warm-up calls.
+Because RARE alters what visual tokens encode rather
+than model size or token count, fair comparisons hold ca-
+pacity and token budget fixed.
+Our primary baseline is
+the 1B-parameter EfficientWAM [23], on which RARE is
+built, evaluated both as released and fine-tuned without
+steering.
+For context, we also include 5–8B WAMs on
+RoboTwin 2.0 (UWM [49], Motus [5], Fast-WAM [43],
+Rolling-WAM [48], and GigaWorld-Policy [42]), reported
+under their respective token budgets and evaluation setups.
+With frozen Wan2.2 VAE [37] and T5 [32] encoders, both
+the 60- and 240-future-token configurations use 120 current
+visual tokens across three camera views to predict eight fu-
+ture frames and 16 joint targets, retaining the original [2, 10]
+and [10, 10] schedules for [Tv, Ta] (video refreshes and ac-
+tion denoising steps), respectively. We optimize RARE with
+AdamW [27] (global batch size 128) for 80,000 updates:
+the first 10,000 train only the steering components with the
+predictor frozen, while the remaining 70,000 jointly update
+the WAM experts. We also fine-tune EfficientWAM without
+steering from the same initialization and action statistics,
+joining the identical sample stream at step 10,000 to match
+the 70,000 expert updates and denoising schedules at each
+budget. Both models use the same future loss (λf=0.1),
+while RARE adds relevance supervision (λr=0.05).
+4.2. Quantitative results
+Comparison with matched baselines. At 60 and 240 fu-
+ture tokens, RARE reaches 82.0% and 85.0% mean success,
+exceeding EfficientWAM fine-tuned without steering by ap-
+proximately 1.3 points at both budgets (Tab. 1). At 60 to-
+kens, the gain is larger in randomized scenes (1.8 points)
+than in clean scenes (0.7 points). At 240 tokens, continued
+fine-tuning alone lowers the mean success of EfficientWAM
+from 84.2% to 83.7%, unlike at 60 tokens. RARE recov-
+Table 1. RoboTwin 2.0 success (%). Main comparison: RARE
+against EfficientWAM with the same parameters and token budget.
+Upper block: published results of larger WAMs, for context. #Vis.
+tokens: future visual tokens at inference. –: not reported.
+Method
+Params #Vis. tokens Clean Rand. Mean
+Context: published results of larger WAMs
+UWM RSS’25 [49]
+5.0B
+147
+81.7
+78.6
+80.2
+Motus CVPR’26 [5]
+≈8.0B
+240
+88.7
+87.0
+87.9
+Fast-WAM arXiv’26 [43]
+6.0B
+0
+91.9
+91.8
+91.9
+Rolling-WAM arXiv’26 [48]
+≈6.0B
+–
+93.5
+93.0
+93.3
+GigaWorld-Policy arXiv’26 [42]
+5.0B
+–
+86.4
+85.0
+85.7
+Main comparison: same parameters and token budget
+EfficientWAM arXiv’26 [23]
+1.0B
+240
+84.2
+84.2
+84.2
+fine-tuned
+83.5
+83.9
+83.7
++ RARE (ours)
+84.7
+85.2
+85.0
+EfficientWAM arXiv’26 [23]
+1.0B
+60
+81.8
+77.8
+79.8
+fine-tuned
+82.7
+78.8
+80.8
++ RARE (ours)
+83.5
+80.5
+82.0
+Table 2. Fewer denoising steps at 60 future tokens. Mean: success
+(%). ms: policy-step latency on A800. EfficientWAM is fine-
+tuned without steering. ∆: RARE’s gain in points. Bold/italic:
+best/second-best mean success across both models.
+EfficientWAM
+RARE
+[Tv, Ta]
+GFLOPs
+Mean
+ms
+Mean
+ms
+∆
+[2, 10]
+1492.0
+80.8
+240.5
+82.0
+264.1
++1.3
+[1, 10]
+1063.0
+79.5
+199.8
+80.2
+222.3
++0.7
+[2, 5]
+1461.0
+80.5
+172.8
+81.6
+195.6
++1.1
+ers this loss and reaches 85.0%, 0.8 points above released
+EfficientWAM, improving success in both clean (84.7% vs.
+84.2%) and randomized scenes (85.2% vs. 84.2%). Both
+models follow one training and evaluation protocol.
+Accuracy across future-token budgets.
+Figure 3 com-
+pares matched pairs trained at 24, 60, 112 and 240 future to-
+kens, with 120 current tokens throughout. RARE improves
+success in both settings at every budget, and its gain peaks
+at the smallest budget, from 1.3–1.6 points at 60–240 to-
+kens to 4.3 points at 24. From 60 to 24 tokens, fine-tuned
+EfficientWAM loses more than 4 points of mean success,
+whereas RARE loses 1.2 and matches the 60-token base-
+line (80.8%). Likewise, RARE with 112 tokens (84.1%) ex-
+ceeds the 240-token fine-tuned baseline (83.7%) and nearly
+matches released EfficientWAM with 240 tokens (84.2%).
+Steering thus reaches the baseline’s success with less than
+half the future tokens. This is consistent with steered current
+tokens carrying more action-relevant information, which
+matters most with few future tokens.
+Results with fewer denoising steps. We next ask whether
+the gain persists with fewer denoising steps. With 60 fu-
+ture tokens and [Tv, Ta] = [2, 10], we halve either video re-
+freshes to [1, 10] or action denoising steps to [2, 5], without
+retraining (Tab. 2). The listed GFLOPs are for fine-tuned
+EfficientWAM, to which RARE adds 5.8 at each schedule.
+With five action denoising steps, RARE retains 81.6% mean
+6
+
+
+24
+60
+112
+240
+76
+78
+80
+82
+84
++4.6
++0.7
++0.7
++1.2
+∆
+Future tokens
+Success rate (%)
+Clean
+24
+60
+112
+240
+76
+78
+80
+82
+84
++4.0
++1.8
++2.5
++1.3
+∆
+Future tokens
+Random
+24
+60
+112
+240
+76
+78
+80
+82
+84
++4.3
++1.3
++1.6
++1.3
+∆
+Future tokens
+Mean
+Figure 3. Training at each future-token budget (success, %).
+EfficientWAM, fine-tuned without steering.
+RARE (ours). Panels:
+Clean, Random and Mean. ∆: RARE’s gain in percentage points.
+Table 3. Inference cost per policy step (BF16, 60 future tokens,
+[2, 10]).
+Released/Fine-tuned: EfficientWAM before/after fine-
+tuning without steering.
+Upper: controlled GB10 benchmark.
+Lower: closed-loop A800 evaluation. –: not applicable.
+Latency (ms)
+GFLOPs
+Component
+Released
+Fine-
+tuned
+RARE
+(ours) EfficientWAM
+RARE
+(ours)
+Controlled benchmark, one GB10 GPU
+Regions, context (CPU)
+–
+–
+8.5
+–
+0.2
+Steering and prompts
+–
+–
+6.9
+–
+5.7
+Current-frame encoding
+40.8
+39.6
+40.4
+571.2
+571.2
+Video-refresh steps
+83.4
+84.0
+83.2
+871.3
+871.3
+Action-only steps
+52.3
+52.5
+53.6
+49.5
+49.5
+Complete policy step
+181.4 178.9
+195.4
+1492.0 1497.8
+Peak memory (GiB)
+15.7
+15.6
+15.6
+–
+–
+Peak w/o T5 (GiB)
+5.1
+5.0
+5.0
+–
+–
+Parameters
+1.0B 1.0B +5.6M
+–
+–
+Closed loop, A800 GPUs
+Latency (ms)
+241.2 240.5
+264.1
+–
+–
+Peak memory (GiB)
+17.1
+17.1
+17.1
+–
+–
+success, a drop of 0.4 points, while latency falls by 25.9%,
+from 264.1 to 195.6 ms. Fine-tuned EfficientWAM follows
+the same pattern: a 0.3-point drop with 28.1% lower la-
+tency, from 240.5 to 172.8 ms.
+Halving video refreshes
+costs more, reducing success by 1.8 points for RARE and
+1.3 for the fine-tuned baseline. Steering stays ahead under
+both reductions, by 1.1 points at [2, 5] and 0.7 at [1, 10].
+Computational cost. At 60 future tokens, steering adds
+5.6M parameters and 5.8 GFLOPs (+0.4%) per policy step
+(for scale, current-frame encoding and video refreshes re-
+quire 571 and 871 GFLOPs, respectively).
+In our con-
+trolled GB10 benchmark (fixing hardware, tensor shapes,
+and runtime with cached T5 embeddings, see Tab. 3),
+RARE increases policy-step latency by 9.2% (+16.5 ms,
+from 178.9 to 195.4 ms) over fine-tuned EfficientWAM and
+by 14.0 ms over released EfficientWAM. Component pro-
+filing attributes 8.5 ms to CPU superpixels and context con-
+struction and 6.9 ms to steering modules and visual prompts
+(component timings need not sum to full-step latency).
+Peak memory is 15.6 GiB for both the fine-tuned baseline
+and RARE. The resident T5 encoder accounts for roughly
+10.6 of 15.6 GiB, leaving all three models near 5 GiB with-
+Table 4. Ablations of RARE at 60 future tokens. wL: RARE with
+relevance-weighted future loss (Wt.). Sup.: relevance supervision.
+Bold/italic: best/second-best result in each success column.
+Configuration
+Success (%)
+Variant
+Prompts Sup. Wt. Clean Rand. Mean
+Baseline and final method
+EfficientWAM (fine-tuned)
+82.7
+78.8
+80.8
+RARE (ours)
+✓
+✓
+83.5
+80.5
+82.0
+Weighted-loss reference and ablations
+wL
+✓
+✓
+✓
+83.2
+80.1
+81.7
+w/o supervision
+✓
+✓
+82.5
+79.8
+81.1
+w/o prompts
+✓
+✓
+83.6
+79.5
+81.5
+out T5. In closed-loop A800 evaluation (averaged over each
+complete suite), latency rises by 9.8% (240.5 to 264.1 ms),
+with both models peaking at 17.1 GiB. Because steering
+runs once per policy step outside the denoising loop, its cost
+does not grow with the schedule: across the three schedules
+in Tab. 2, it adds 22.5–23.6 ms of A800 latency, and its 5.8
+GFLOPs stay below 0.6% of the per-step total.
+4.3. Qualitative results
+Figure 4 compares rollouts in the same randomized
+place_empty_cup scene under identical instructions. With
+60 future tokens, both models reach the cup by t = 32,
+but only RARE lifts it and places it on the coaster at t = 45,
+whereas EfficientWAM leaves it on the table and reaches the
+step limit. With 240 tokens, both models succeed at t = 46.
+All rows imagine similarly blurred views at t = 32, so the
+difference lies in the executed grasp, not in the prediction.
+Figure 5 visualizes where steering acts.
+Like the
+observed-change target, the relevance predicted from the
+steering attention concentrates on the arm and the region
+into which it moves, while most of the static background
+stays below uniform. This prediction uses only the current
+frame and instruction, whereas the target requires recorded
+future frames. Supp. Mat. shows more rollouts and maps.
+4.4. Ablation study
+We ablate future-loss weighting, relevance supervision, and
+visual prompts at 60 future tokens.
+7
+
+
+Instruction: place the handheld round blue cup onto the light gray coaster
+t = 0
+t = 16
+t = 32
+t = 46
+End of episode
+Imagined at t = 16
+for t = 32
+EfficientWAM
+60 tokens
+✗Step limit at t = 499
+240 tokens
+✓Success at t = 46
+RARE (ours)
+60 tokens
+✓Success at t = 45
+240 tokens
+✓Success at t = 46
+Figure 4. A randomized place_empty_cup rollout (head view, t: recorded step index). The last column shows the t = 32 view imagined at
+t = 16. Boxes mark grasp and placement. A row that finishes before t = 46 shows its final frame there.
+Predicted ˆp
+Observed pchg
+Predicted ˆp
+Observed pchg
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+Relative to uniform
+Figure 5.
+Predicted relevance ˆp and observed change pchg on
+handover_block (left) and stack_bowls_three (right). Head view
+above wrist views. Darker cells exceed uniform mass. From the
+current frame alone, ˆp highlights the regions that later change.
+Future-loss weighting. Table 4 compares RARE with wL,
+which weights the future loss by detached predicted rel-
+evance.
+With architecture, targets, initialization, sample
+stream, and training schedule held fixed, the unweighted
+future loss outperforms relevance weighting (82.0% vs.
+81.7% mean success rate). We thus keep the future loss un-
+weighted in RARE. The component-removal ablations re-
+ported below were run on wL and use it as the reference.
+Relevance supervision.
+Removing the observed-change
+and action-sensitivity targets from wL, while retaining its
+relevance-weighted future loss, lowers mean success from
+81.7% to 81.1% (a 0.5-point drop before rounding), with
+lower success in both clean and randomized scenes. One
+possible explanation is that the targets provide complemen-
+tary spatial cues: observed change highlights where the
+demonstration changes the scene, while action sensitivity
+highlights which visual features affect action prediction.
+The relevance-weighted future loss does not fully replace
+these cues: its detached weights scale the prediction loss
+but do not teach the relevance predictor where to steer.
+Visual prompts. Removing visual prompts from wL lowers
+randomized success from 80.1% to 79.5%, while clean suc-
+cess rises slightly from 83.2% to 83.6%. Prompts thus ap-
+pear most useful in randomized scenes, where clutter, light-
+ing and background changes make objects harder to locate.
+5. Conclusion
+We introduced RARE, which steers a frozen encoder
+with bounded, instruction-conditioned feature rotations and
+learns where to steer from demonstrations, making each
+token more informative for the instructed action. Across
+all 50 RoboTwin 2.0 tasks, it improves mean success over
+matched fine-tuning at every future-token budget, with
+0.4% more FLOPs, ≈10% more latency, and unchanged
+token counts and peak memory. The gain is largest at the
+8
+
+
+tightest budget: with 24 future tokens, RARE matches the
+60-token baseline, and with 112 it exceeds the 240-token
+baseline. Steering what each token encodes thus comple-
+ments reducing how many tokens a compact WAM uses.
+Limitations and future work. Our label-free targets are
+demonstration-derived proxies rather than verified action
+relevance, and the action-sensitivity cadence is not ablated.
+Gradients through the frozen encoder make training slower
+than fine-tuning without steering. Future work will extend
+RARE to physical robots and other WAMs, and could add
+semantic priors for static scenes.
+References
+[1] Radhakrishna Achanta, Appu Shaji, Kevin Smith, Aurelien
+Lucchi, Pascal Fua, and Sabine Süsstrunk. SLIC superpix-
+els compared to state-of-the-art superpixel methods. IEEE
+TPAMI, 34(11):2274–2282, 2012.
+[2] Julius Adebayo, Justin Gilmer, Michael Muelly, Ian Good-
+fellow, Moritz Hardt, and Been Kim.
+Sanity checks for
+saliency maps. In NeurIPS, 2018.
+[3] Jean-Baptiste Alayrac, Jeff Donahue, Pauline Luc, Antoine
+Miech, Iain Barr, Yana Hasson, Karel Lenc, Arthur Mensch,
+Katie Millican, Malcolm Reynolds, et al. Flamingo: A visual
+language model for few-shot learning. In NeurIPS, 2022.
+[4] Marco Ancona, Enea Ceolini, Cengiz Öztireli, and Markus
+Gross. Towards better understanding of gradient-based attri-
+bution methods for deep neural networks. In ICLR, 2018.
+[5] Hongzhe Bi, Hengkai Tan, Shenghao Xie, Zeyuan Wang,
+Shuhe Huang, Haitian Liu, Ruowen Zhao, Yao Feng, Chen-
+dong Xiang, Yinze Rong, Hongyan Zhao, Hanyu Liu,
+Zhizhong Su, Lei Ma, Hang Su, and Jun Zhu. Motus: A
+unified latent action world model. In CVPR, 2026.
+[6] Daniel Bolya, Cheng-Yang Fu, Xiaoliang Dai, Peizhao
+Zhang, Christoph Feichtenhofer, and Judy Hoffman. Token
+merging: Your ViT but faster. In ICLR, 2023.
+[7] Anthony Brohan, Noah Brown, Justice Carbajal, Yevgen
+Chebotar, Joseph Dabis, Chelsea Finn, Keerthana Gopalakr-
+ishnan, Karol Hausman, Alex Herzog, Jasmine Hsu, et al.
+RT-1: Robotics transformer for real-world control at scale.
+In RSS, 2023.
+[8] Chi-Lam Cheang, Guangzeng Chen, Ya Jing, Tao Kong,
+Hang Li, Yifeng Li, Yuxiao Liu, Hongtao Wu, Jiafeng Xu,
+Yichu Yang, et al.
+GR-2: A generative video-language-
+action model with web-scale knowledge for robot manipu-
+lation. arXiv:2410.06158, 2024.
+[9] Liang Chen, Haozhe Zhao, Tianyu Liu, Shuai Bai, Junyang
+Lin, Chang Zhou, and Baobao Chang. An image is worth 1/2
+tokens after layer 2: Plug-and-play inference acceleration for
+large vision-language models. In ECCV, 2024.
+[10] Shoufa Chen, Chongjian Ge, Zhan Tong, Jiangliu Wang,
+Yibing Song, Jue Wang, and Ping Luo.
+AdaptFormer:
+Adapting vision transformers for scalable visual recognition.
+In NeurIPS, 2022.
+[11] Tianxing Chen, Zanxin Chen, Baijun Chen, Zijian Cai, Yibin
+Liu, Zixuan Li, Qiwei Liang, Xianliang Lin, Yiheng Ge,
+Zhenyu Gu, Weiliang Deng, Yubin Guo, Tian Nian, Xuan-
+bing Xie, Qiangyu Chen, Kailun Su, Tianling Xu, Guodong
+Liu, Mengkang Hu, Huan-ang Gao, Kaixuan Wang, Zhix-
+uan Liang, Yusen Qin, Xiaokang Yang, Ping Luo, and Yao
+Mu. RoboTwin 2.0: A scalable data generator and bench-
+mark with strong domain randomization for robust bimanual
+robotic manipulation. In ICML, 2026.
+[12] Junha Chun, Youngjoon Jeong, and Taesup Kim.
+Sparse
+imagination for efficient visual world model planning.
+In
+ICLR, 2026.
+[13] Yilun Du, Sherry Yang, Bo Dai, Hanjun Dai, Ofir Nachum,
+Joshua B. Tenenbaum, Dale Schuurmans, and Pieter Abbeel.
+Learning universal policies via text-guided video generation.
+In NeurIPS, 2023.
+[14] Chelsea Finn and Sergey Levine. Deep visual foresight for
+planning robot motion. In ICRA, 2017.
+[15] David Ha and Jürgen Schmidhuber.
+World models.
+arXiv:1803.10122, 2018.
+[16] Danijar Hafner, Timothy Lillicrap, Ian Fischer, Ruben Ville-
+gas, David Ha, Honglak Lee, and James Davidson. Learning
+latent dynamics for planning from pixels. In ICML, 2019.
+[17] Danijar Hafner, Timothy Lillicrap, Jimmy Ba, and Moham-
+mad Norouzi. Dream to control: Learning behaviors by la-
+tent imagination. In ICLR, 2020.
+[18] Danijar Hafner, Jurgis Pasukonis, Jimmy Ba, and Timothy
+Lillicrap.
+Mastering diverse control tasks through world
+models. Nature, 2025.
+[19] Nicklas Hansen, Zhecheng Yuan, Yanjie Ze, Tongzhou Mu,
+Aravind Rajeswaran, Hao Su, Huazhe Xu, and Xiaolong
+Wang. On pre-training for visuo-motor control: Revisiting
+a learning-from-scratch baseline. In ICML, 2023.
+[20] Yucheng Hu, Yanjiang Guo, Pengchao Wang, Xiaoyu Chen,
+Yen-Jen Wang, Jianke Zhang, Koushil Sreenath, Chaochao
+Lu, and Jianyu Chen. Video prediction policy: A generalist
+robot policy with predictive visual representations. In ICML,
+2025.
+[21] Varun Jampani, Deqing Sun, Ming-Yu Liu, Ming-Hsuan
+Yang, and Jan Kautz.
+Superpixel sampling networks.
+In
+ECCV, 2018.
+[22] Siddharth Karamcheti, Suraj Nair, Annie S. Chen, Thomas
+Kollar, Chelsea Finn, Dorsa Sadigh, and Percy Liang.
+Language-driven representation learning for robotics.
+In
+RSS, 2023.
+[23] Jiajun Li, Tiecheng Guo, Yifan Ye, Rongyu Zhang, Xiaowei
+Chi, Qianpu Sun, Ying Li, Yunfan Lou, Jinqiao Wang, Zhihe
+Lu, Meng Guo, and Shanghang Zhang.
+Efficient-WAM:
+A 1B-parameter world-action model with low-cost future
+imagination. arXiv:2606.10040, 2026.
+[24] Shuang Li, Yihuai Gao, Dorsa Sadigh, and Shuran Song.
+Unified video action model. In RSS, 2025.
+[25] Yaron Lipman, Ricky T. Q. Chen, Heli Ben-Hamu, Maxi-
+milian Nickel, and Matt Le. Flow matching for generative
+modeling. In ICLR, 2023.
+[26] Feng Liu, Shiwei Zhang, Xiaofeng Wang, Yujie Wei, Haonan
+Qiu, Yuzhong Zhao, Yingya Zhang, Qixiang Ye, and Fang
+Wan. Timestep embedding tells: It’s time to cache for video
+diffusion model. In CVPR, 2025.
+9
+
+
+[27] Ilya Loshchilov and Frank Hutter. Decoupled weight decay
+regularization. In ICLR, 2019.
+[28] Arjun
+Majumdar,
+Karmesh
+Yadav,
+Sergio
+Arnaud,
+Yecheng Jason Ma, Claire Chen, Sneha Silwal, Aryan
+Jain, Vincent-Pierre Berges, Pieter Abbeel, Jitendra Malik,
+Dhruv Batra, Yixin Lin, Oleksandr Maksymets, Aravind Ra-
+jeswaran, and Franziska Meier. Where are we in the search
+for an artificial visual cortex for embodied intelligence? In
+NeurIPS, 2023.
+[29] Deepak Pathak, Ross Girshick, Piotr Dollár, Trevor Darrell,
+and Bharath Hariharan. Learning features by watching ob-
+jects move. In CVPR, pages 2701–2710, 2017.
+[30] Ethan Perez, Florian Strub, Harm de Vries, Vincent Du-
+moulin, and Aaron Courville. FiLM: Visual reasoning with
+a general conditioning layer. In AAAI, 2018.
+[31] Lu Qiu, Yizhuo Li, Yi Chen, Yuying Ge, Yixiao Ge, and Xi-
+hui Liu. Making foresight actionable: Repurposing represen-
+tation alignment in world action models. arXiv:2606.12217,
+2026.
+[32] Colin Raffel, Noam Shazeer, Adam Roberts, Katherine Lee,
+Sharan Narang, Michael Matena, Yanqi Zhou, Wei Li, and
+Peter J. Liu. Exploring the limits of transfer learning with a
+unified text-to-text transformer. JMLR, 21(140):1–67, 2020.
+[33] Yongming Rao, Wenliang Zhao, Benlin Liu, Jiwen Lu, Jie
+Zhou, and Cho-Jui Hsieh.
+DynamicViT: Efficient vision
+transformers with dynamic token sparsification. In NeurIPS,
+2021.
+[34] Jona Ruthardt, Manu Gaur, Deva Ramanan, Makarand
+Tapaswi, and Yuki M. Asano. Steerable visual representa-
+tions. In ECCV, 2026.
+[35] Josef Sivic and Andrew Zisserman. Video Google: A text
+retrieval approach to object matching in videos. In ICCV,
+2003.
+[36] Ashish Vaswani, Noam Shazeer, Niki Parmar, Jakob Uszko-
+reit, Llion Jones, Aidan N. Gomez, Łukasz Kaiser, and Illia
+Polosukhin. Attention is all you need. In NeurIPS, 2017.
+[37] Wan Team. Wan: Open and advanced large-scale video gen-
+erative models. arXiv:2503.20314, 2025.
+[38] Linhan Wang, Zijian An, Mingyuan Zhang, Chen Dai,
+Yi Xu, Can Cui, Jiayan Wang, Zichong Yang, Yin-
+lin Chen, Lifeng Zhou, and Chang-Tien Lu.
+Glance-
+WAM: Sparse test-time imagination for world-action mod-
+els. arXiv:2608.23927, 2026.
+[39] Siyu Xu, Yunke Wang, Chenghao Xia, Dihao Zhu, Tao
+Huang, and Chang Xu.
+VLA-Cache:
+Efficient vision-
+language-action manipulation via adaptive token caching. In
+NeurIPS, 2025.
+[40] Yingchen Xu and Edward Grefenstette. Sparse planning in
+visual world models via cost gradients. In NeurIPS, 2026.
+[41] Yantai Yang, Yuhao Wang, Zichen Wen, Luo Zhongwei,
+Chang Zou, Zhipeng Zhang, Chuan Wen, and Linfeng
+Zhang. EfficientVLA: Training-free acceleration and com-
+pression for vision-language-action models.
+In NeurIPS,
+2025.
+[42] Angen Ye, Boyuan Wang, Chaojun Ni, Guan Huang, Gu-
+osheng Zhao, Hao Li, Hengtao Li, Jie Li, Jindi Lv, Jingyu
+Liu, Min Cao, Peng Li, Qiuping Deng, Wenjun Mei, Xi-
+aofeng Wang, Xinze Chen, Xinyu Zhou, Yang Wang, Yifan
+Chang, Yifan Li, Yukun Zhou, Yun Ye, Zhichao Liu, and
+Zheng Zhu. GigaWorld-Policy: An efficient action-centered
+world–action model. arXiv:2603.17240, 2026.
+[43] Tianyuan Yuan, Zibin Dong, Yicheng Liu, and Hang Zhao.
+Fast-WAM: Do world action models need test-time future
+imagination? arXiv:2603.16666, 2026.
+[44] Chushan Zhang, Jinguang Tong, Xuesong Li, Yikai Wang,
+and Hongdong Li. Keep the future, drop the rollout: RIFT
+for world action models. arXiv:2608.11521, 2026.
+[45] Yuan Zhang, Chun-Kai Fan, Junpeng Ma, Wenzhao Zheng,
+Tao Huang, Kuan Cheng, Denis Gudovskiy, Tomoyuki
+Okuno, Yohei Nakata, Kurt Keutzer, and Shanghang Zhang.
+SparseVLM: Visual token sparsification for efficient vision-
+language model inference. In ICML, 2025.
+[46] Weiheng Zhao, Haoyi Jiang, Xin Shi, Liu Liu, Fan Huang,
+Zhizhong Su, Wei Sui, and Xinggang Wang. Faster-WAM:
+Efficient inference-time future conditioning for robust world
+action models. arXiv:2608.04404, 2026.
+[47] Gaoyue Zhou, Hengkai Pan, Yann LeCun, and Lerrel Pinto.
+DINO-WM: World models on pre-trained visual features en-
+able zero-shot planning. In ICML, 2025.
+[48] Yinghua
+Zhou,
+Junjie
+Ye,
+Yiqi
+Zhao,
+Hao
+Dong,
+Celina Shiyu Wang, Ruohai Ge, Tingyi Yang, Basile
+Van Hoorick, Gaurav Sukhatme, Vitor Guizilini, and Yue
+Wang.
+Rolling-WAM: World action models with rolling
+imagination. arXiv:2609.30247, 2026.
+[49] Chuning Zhu, Raymond Yu, Siyuan Feng, Benjamin Burch-
+fiel, Paarth Shah, and Abhishek Gupta. Unified world mod-
+els: Coupling video and action diffusion for pretraining on
+large robotic datasets. In RSS, 2025.
+10
+
+
+Action-aware visual steering for world-action models
+Supplementary Material
+This supplement covers implementation, training, evalu-
+ation, results, design controls, diagnostics and rollouts. Pre-
+fix S marks supplementary items; other numbers refer to the
+main paper.
+Contents
+A. Method details. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .S1
+A.1. Steering pass . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . S1
+A.2. Current and future coordinate grids . . . . . . . . . . . S3
+B. Training details . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . S3
+C. Evaluation protocol and statistics . . . . . . . . . . . . . . . . . . S4
+C.1. Statistics . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . S5
+D. Additional results . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . S5
+D.1. Task-level patterns . . . . . . . . . . . . . . . . . . . . . . . . . . S6
+E. Steering design controls. . . . . . . . . . . . . . . . . . . . . . . . . . .S7
+F. Training diagnostics of encoder steering . . . . . . . . . . . . S7
+G. Qualitative rollouts. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .S9
+A. Method details
+Mathematical conventions. Tab. S1 collects the symbols
+of the method, its evaluation and the design controls. Losses
+average over the training batch, and KL denotes Kullback–
+Leibler divergence.
+A hat marks a prediction, a tilde a
+projected context token, a bar an average and superscript
+0 an unsteered feature. A prime on a feature denotes its
+updated value, and primed summation indices are distinct
+dummy indices. Fig. 2 writes the features xℓa of one mod-
+ule as x1, . . . , xN over its N positions. The operators sg,
+∇and ⊙denote stop-gradient, differentiation and element-
+wise multiplication. [ ; ] concatenates token sequences, and
+clip clamps to the stated interval. ∥· ∥1 sums absolute val-
+ues, ∥· ∥2 is the Euclidean norm, and ⊤denotes transpose.
+For a finite set, |S| counts its elements.
+Terms. The main paper uses the following terms. A policy
+step is one call of the policy: it encodes the current images
+and samples one action chunk, the 16 joint-position targets
+at offsets 3, 6, . . . , 48 recorded steps (Tab. S3). GFLOPs
+and latency are reported per policy step. Recorded steps in-
+dex the demonstrations, in which consecutive actions of a
+chunk are three recorded steps apart. In closed-loop roll-
+outs, the robot step t counts executed actions, which Fig. 4
+calls the recorded step index. A policy step executes one
+16-action chunk, so t = 16 and t = 32 in the rollout fig-
+ures start the second and third policy steps. The predictor
+consists of the WAM’s two denoising networks: the video
+expert predicts the future latent tokens and the action ex-
+pert predicts the action chunk. The future-token budget is
+the number of future visual tokens that the video expert pre-
+dicts at each policy step, e.g., 2 × 6 × 5 = 60 (Tab. S2).
+Of the Ta action denoising steps in a policy step, Tv are
+video refreshes, which also denoise the future tokens and
+update the cached video features. The remaining action-
+only steps run only the action expert on the cached features,
+and [Tv, Ta] is the denoising schedule. Future frames, also
+called future observations, are the recorded frames at off-
+sets 6, 12, . . . , 48 after the current frame, and the video ex-
+pert predicts them as future tokens. Inference never sees
+them. Imagined frames are future frames predicted by the
+video expert and decoded by the frozen VAE. A causal
+video VAE encodes each frame from that frame and ear-
+lier ones only, so the first latent of a clip depends only on
+the current frame. Valid positions, cells and tokens con-
+tain image content of a camera view.
+Positions entirely
+in the black padding of the current composite (Sec. A.1)
+are invalid. Type embeddings are learned vectors, one per
+context-token type, that let cross-attention distinguish in-
+struction tokens from region tokens. Attention masses are
+averaged over attention heads, which are unrelated to the
+head camera.
+The relevance readout turns the attention
+masses of the modules in M into ˆp through the exponent
+ν and the camera-wise softmax. It acts before the gates, so
+it is trained even while ψℓ= 0. A micro-batch is the four
+samples that one GPU processes in one forward and back-
+ward pass. The action-sensitivity cadence is the computa-
+tion of pact on every fourth micro-batch. The sample stream
+is the ordered sequence of training samples, which matched
+models share. A temporal window is one training sample: a
+current frame with the recorded future frames and the action
+chunk of the next 48 recorded steps. It is valid when these
+steps lie within the demonstration. The unseen instruction
+split evaluates with the benchmark’s held-out instructions,
+and the step limit is its per-task maximum episode length
+in executed actions. GB10 is the NVIDIA GB10 superchip
+of a DGX Spark, used for the controlled benchmark, and
+A800 GPUs run the closed-loop evaluation. Uniform mass
+is 1/|Nv|, the probability that the uniform distribution as-
+signs to each token of camera v (Figs. S3 and 5). In Tab. 1,
+same parameters means the same EfficientWAM backbone,
+to which RARE adds 5.6M steering parameters (Tab. S3).
+A.1. Steering pass
+Alg. S1 gives the encoder pass, run once per action chunk,
+and the additional training steps. Here H is the working
+feature tensor, and Uℓ, mℓ, wℓand πℓcollect the updates
+Uℓa, masses mℓa, steering weights wℓa and region overlaps
+πℓar of Sec. 3.1 on the grid of module ℓ.
+Regions. The current composite is one 384×320 image: the
+head view above the two wrist views, centered with black
+S1
+
+
+Table S1. Notation. Encoder positions, latent cells and WAM tokens use distinct grids.
+Symbol
+Definition
+Base WAM and observation grids
+t; ot, u, qt
+Robot step; current multi-camera images, instruction-token embeddings, robot state.
+V; v; Rv, R; r
+Camera set and index; sets of current-region indices per camera and their union; region index.
+E, Eθ; θ
+Frozen visual encoder, encoder augmented by steering; added trainable parameters. The operator pack concatenates
+latent cells into fixed spatial patches.
+Nv, N; i; z0, z; z0
+i , zi; Dz
+Current-token index sets, token index; unsteered/steered packed sequences and token vectors; dimension.
+YF , ZF ; A; ˆZF , ˆ
+A
+Recorded future images and their frozen latent targets; normalized demonstration action chunk; predicted future
+latents and action chunk (Fig. 2), trained through flow velocities built from ZF and A.
+X, ZF,j; j, J, DE; K, k
+Unsteered current and j-th future latents; future-time index, count and channel width; target-grid cells and index.
+Instruction-conditioned encoder steering
+fr, ζr; ˜u, ˜rr; DC
+Region appearance and geometry; projected instruction and region tokens; context width.
+ϕtext, ϕrgb, ϕgeom; C, Cℓ
+Context connectors for instruction, appearance and geometry; base context and context at module ℓ.
+Sℓ; ℓ, L; Iℓ, a; Dℓ
+Steering module; module index and count; its valid-position set and spatial index; feature width.
+xℓa, Uℓa, dℓa, hℓa, x′
+ℓa
+Incoming feature (also x), cross-attention update, tangent component, proposal, norm-restored output.
+γℓ, ψℓ, κ; ϑℓa
+Learned gate parameter, bounded effective gate, gate bound; signed local rotation angle.
+mℓa, αℓa; πℓar
+Instruction-attention mass and spatially normalized mass; valid-area fraction overlapping region r.
+nℓr, Nℓv
+Region area and total camera area on the module’s feature grid.
+TFℓr, IDFℓr, ωℓr, δℓr
+Pooled attention mass, inverse-area factor, positive region score, relative region density.
+cIDF, ϵ, β; wℓa, wmin, wmax
+Inverse-area cap, score floor, uniform/density mixing coefficient; steering weight and bounds.
+kp, Pℓ
+Maximum prompt count and projected prompt sequence passed from module ℓto module ℓ+ 1.
+H; Uℓ, mℓ, wℓ, πℓ
+Working feature tensor in Alg. S1; updates, masses, steering weights and overlaps on the grid of module ℓ.
+W o
+ℓ; attn, RMS
+Conventional-adapter output projection (Sec. E) with gate parameter γℓ; cross-attention and root-mean-square
+operators.
+Relevance prediction and supervision
+M, c, Gi, ¯mc
+Relevance-readout module set, current-grid cell index, valid current cells of token i, mean attention mass.
+ν, ξi; ˆpvi, ˆpv, ˆp
+Learned exponent and token log-score; token probability, camera distribution and collection across cameras.
+ejk, ej, e2
+j; Ai, bchg
+i
+Channel-mean absolute change at target cell k and its (squared) field at time j; area averaging, token change score.
+b = (bi), s = (si); ρ, Πρ
+Nonnegative scores passed to target normalization and the sensitivity-score vector; uniform-mixture coefficient and
+camera-wise normalization operator.
+g, gi
+Detached action-loss gradient with respect to packed latents and its vector for token i.
+pchg, pact; χ ∈{0, 1}
+Detached targets; subscript v restricts each to camera v. The indicator is one when sensitivity is computed.
+Objectives, training, inference and evaluation
+Lact, Lfut, Lrel, L
+Action loss, future loss (both flow matching in our instantiation), relevance loss, total objective.
+λf, λr; Ts, ηW
+Loss coefficients; steering-only updates and WAM predictor learning-rate multiplier.
+Tv, Ta; NF
+Video refreshes and action denoising steps; future-token count at which a 60-token model is evaluated without
+retraining.
+yτ,σ,e; τ, σ, e; SRσ, Mean
+Success outcome; task, setting and episode indices; success rate in setting σ and its two-setting mean.
+pA,σ, pB,σ, n; SE, p
+Success proportions of models A and B over n episodes; standard error of their difference; sign-test p-value.
+∆, ∆
+Success difference in points: gain of RARE over the fine-tuned baseline; a control’s difference from RARE.
+padding. Camera-local SLIC (simple linear iterative clus-
+tering) superpixel segmentation [1] operates on a 96 × 80
+area-downsampled copy of the composite, in CIELAB color
+with compactness 10 and at most five iterations, and pro-
+duces at most ten regions for the head camera and three for
+each wrist camera, 16 region slots in total. Unused slots
+are masked, and fractional overlap projects valid region ge-
+ometry to the feature grid of each steering module. Padding
+positions receive steering weight one and are excluded from
+region and relevance normalization. Allocation denomina-
+tors use positive numerical floors.
+Modules, prompts and relevance prediction.
+The five
+steering modules sit at five sites of the VAE encoder: sites
+1–4 follow its four stages, and site 5 precedes its middle
+self-attention. Three of the five steering modules operate on
+the 24 × 20 current latent grid and form the set M used for
+relevance prediction. Their mean instruction-attention mass
+is raised to the positive learned exponent ν and summed
+over each 2 × 2 current token patch, which is equivalent to
+a log-sum-exp of the cell log-scores ν log ¯mc. Normaliza-
+tion then produces a distribution over the 80 head-camera
+tokens and over the 20 tokens of each wrist camera. The
+visual prompts consist of the 16 valid features with highest
+instruction attention in the preceding module, projected to
+the common context width. Every module retains the base
+context, and visual prompts remain inside the encoder.
+Gradient paths and numerical safeguards. The Wan2.2
+VAE and T5 text encoders are frozen, while the steering
+modules, context connectors and, after the steering-only
+stage, the WAM’s video and action experts are trainable.
+Frozen layers on the steering path remain differentiable with
+respect to their inputs. The relevance targets are detached,
+but attention remains differentiable through the relevance
+loss and, once the gates open, through the task losses. If the
+change scores bi or sensitivity scores si of a camera sum
+to zero, the target normalization Πρ in Eq. (4) returns the
+uniform distribution over its tokens. If the tangent direc-
+tion dℓa is zero, Eq. (1) leaves the input feature xℓa un-
+S2
+
+
+changed. Local norm restoration is applied at each steering
+site, not as a constraint on the final latent. Numerical floors
+stabilize small denominators, and near-zero input features
+remain unchanged. Projection and normalization use FP32
+before casting back to the feature dtype, with norm preser-
+vation subject to numerical rounding.
+Rotation geometry.
+In Eq. (1), the incoming feature
+x = xℓa at position a of module ℓmoves along the tan-
+gent direction dℓa (the component of the cross-attention
+update Uℓa orthogonal to x), scaled by the bounded gate
+ψℓand steering weight wℓa. For nonzero x and dℓa, let
+ϑℓa = arctan(ψℓwℓa) be the signed rotation angle in their
+spanned plane. By orthogonality, Eq. (1) is equivalent to
+x′
+ℓa = cos(ϑℓa)x + sin(ϑℓa)∥x∥2
+dℓa
+∥dℓa∥2
+,
+(S1)
+where x′
+ℓa is the norm-restored output.
+Thus ∥x′
+ℓa∥2 =
+∥x∥2, and because the gate stays below its bound, |ψℓ| <
+κ, and wℓa
+≤
+wmax, the angle satisfies |ϑℓa|
+≤
+arctan(κwmax) in exact arithmetic. The plane and angle
+depend on the feature and context, so the module does not
+apply one shared orthogonal matrix to all positions.
+A.2. Current and future coordinate grids
+Tab. S2 lists the grids involved. The VAE downsamples by
+16 in space and 4 in time, with DE = 48 channels per latent
+cell. Packing 2 × 2 latent cells gives Dz = 192 values per
+packed current token zi before projection. Each current to-
+ken covers a 32 × 32 area of the current composite. Future
+frames serve only as training targets: they are resized by an-
+tialiased bilinear interpolation before frozen VAE encoding,
+Algorithm S1 Steering for training and deployment.
+Require: observation ot, instruction embedding u, robot state qt
+1: SLIC superpixels Rv, overlaps πℓar, region/camera areas nℓr, Nℓv
+2: H ←early frozen encoder layers on ot, region appearance fr
+3: context C1 = C ←[˜u; ˜r1; . . . ; ˜r|R|] of instruction, region tokens
+4: for ℓ= 1, . . . , L do
+5:
+advance H through the frozen blocks preceding Sℓ
+6:
+updates Uℓ, masses mℓ←cross-attention from H to Cℓ
+7:
+weights wℓ←region allocation from mℓand πℓ
+▷Eq. (2)
+8:
+rotate each feature of H by Uℓ, gate ψℓand weights wℓ▷Eq. (1)
+9:
+if ℓ< L then
+10:
+prompts Pℓ←top-kp features of H by mℓ, projected
+11:
+Cℓ+1 ←[C; Pℓ]
+12:
+end if
+13: end for
+14: z ←remaining frozen layers on H, followed by fixed patch packing
+15: relevance ˆp ←readout from the masses mℓ, ℓ∈M
+▷Sec. 3.1
+16: run the WAM conditioned on (z, u, qt): sample at deployment, pre-
+dict flow velocities during training
+Training only
+17: observed-change target pchg ←Πρ(bchg) from X, ZF
+▷Eqs. (3)
+and (4)
+18: every fourth micro-batch: action-sensitivity target pact ←Πρ(s)
+▷
+Eq. (5)
+19: minimize Lact + λfLfut + λrLrel
+▷Eq. (7)
+Table S2. Current and future token grids. X: unsteered current
+latent for the observed-change target.
+Dimensions list time (if
+present), height and width. –: not packed.
+WAM tokens
+Grid
+Input
+Latent
+Grid
+Count
+Current observation and target latents
+Current (steered)
+384 × 320
+24 × 20
+12 × 10
+120
+X, 24 tokens
+128 × 96
+8 × 6
+–
+–
+X, 60 tokens
+192 × 160
+12 × 10
+–
+–
+X, 112 tokens
+256 × 224
+16 × 14
+–
+–
+X, 240 tokens
+384 × 320
+24 × 20
+–
+–
+Future visual prediction
+Future, 24 tokens
+8 × 128 × 96
+2 × 8 × 6
+2 × 4 × 3
+24
+Future, 60 tokens
+8 × 192 × 160 2 × 12 × 10
+2 × 6 × 5
+60
+Future, 112 tokens 8 × 256 × 224 2 × 16 × 14
+2 × 8 × 7
+112
+Future, 240 tokens 8 × 384 × 320 2 × 24 × 20 2 × 12 × 10
+240
+and the resulting target latents are never pooled. Inference
+encodes only the current frame. For the observed-change
+target at 60 future tokens, the current frame and eight fu-
+ture frames are encoded as one causal clip at 192 × 160 by
+the frozen, unsteered VAE. The first latent depends only on
+the current frame and supplies the unsteered current latent
+X, and the two remaining temporal latents form the future
+latents ZF = (ZF,1, ZF,2), the same tensor that the future
+loss uses as its target. A cell of their 12 × 10 grid cov-
+ers the same image-coordinate area as one current token,
+although it need not contain the same object after motion.
+Thus the area average Ai over the footprint of current token
+i in Eq. (3) selects one target cell. At 240 future tokens,
+the same nine-frame clip is encoded at the full 384 × 320
+resolution: X and ZF have a 24 × 20 grid, and Ai averages
+squared cell changes over the 2 × 2 cells of current token i.
+At 24 and 112 future tokens, the clip is encoded at 128×96
+and 256 × 224, and Ai weights the squared changes of the
+8 × 6 and 16 × 14 cells by their exact overlap with cur-
+rent token i. All variants compare fixed image coordinates
+without temporal correspondence between superpixels. The
+WAM’s video expert groups 2×2 cells into one token: each
+future latent has 30 tokens and 120 spatial loss locations at
+the 60-token resolution, or 120 tokens and 480 locations at
+full resolution. In RARE, relevance neither weights their
+loss nor reorders their noise or positional encoding.
+B. Training details
+Configuration. Tab. S3 lists the training and model set-
+tings, with steering entries specific to RARE. Training
+starts from EfficientWAM [23] and its action-normalization
+statistics.
+For fair comparison, each fine-tuned baseline
+joins the same sample stream at update 10,000. Both mod-
+els receive 70,000 expert updates, while RARE trains steer-
+ing throughout all 80,000 updates.
+Training cost. Tab. S4 reports the cost of RARE and its
+fine-tuned baselines. Steering adds 0.35 s/update at 60 to-
+kens and 0.34 s at 240, with nearly unchanged memory.
+S3
+
+
+Table S3. Training and model settings.
+Setting
+Value
+Optimization
+Optimizer
+AdamW, weight decay 1.0 × 10−3, cosine decay
+Precision
+BF16 compute, FP32 trainable weights
+Batch and updates
+global batch 128 (32 GPUs × 4), 80,000 updates
+Base learning rates
+(5.0, 1.0, 10.0)×10−5 (action, video, steering)
+Steering-only stage
+Ts = 10,000 updates
+Predictor
+rate multiplier ηW = 0.1, warm-up 1,000
+Steering
+Modules
+L = 5, relevance set |M| = 3 at 24 × 20
+Regions
+16 slots: head 10, each wrist 3
+Visual prompts
+kp = 16
+Gate bound
+κ = 0.1
+Steering weights
+[wmin, wmax] = [0.5, 2.0]
+Allocation
+mixing β = 0.5, IDF cap cIDF = 2.0
+Score floor
+ϵ = 1.0 × 10−8
+Added parameters
+5.6M
+Objective
+Future loss
+flow matching, weight λf = 0.1
+Relevance
+weight λr = 5.0 × 10−2, uniform mix ρ = 0.2
+Action sensitivity
+every fourth micro-batch
+Prediction and inference
+Future
+8 frames at offsets 6, 12, . . . , 48
+Actions
+16 joint targets at offsets 3, 6, . . . , 48
+Video refreshes Tv
+2 (60 tokens), 10 (240 tokens)
+Action steps Ta
+10 denoising steps
+Table S4. Training cost on 32 A800 GPUs. EfficientWAM is
+fine-tuned without steering. Memory: peak per GPU. Schedule:
+[Tv, Ta], video refreshes and action denoising steps.
+Training schedule and time
+Memory
+Model
+Updates
+s/update
+Wall-clock
+(GiB)
+60 future tokens, schedule [2, 10]
+EfficientWAM
+70,000
+0.553
+10.7 h
+24.3
++ RARE (ours)
+80,000
+0.905
+20.1 h
+24.4
+240 future tokens, schedule [10, 10]
+EfficientWAM
+70,000
+0.756
+14.7 h
+24.3
++ RARE (ours)
+80,000
+1.092
+24.3 h
+24.7
+Compared configurations. Tab. 4 compares four steered
+configurations with the same initialization, sample stream,
+and training schedule. The weighted-loss variant (wL) ex-
+tends RARE with relevance-weighted future flow-matching
+loss, while the other three variants each ablate a single com-
+ponent from wL: loss weighting (recovering RARE), rele-
+vance supervision, or visual prompts. Consequently, wL
+serves as a matched reference to isolate each component’s
+effect. In wL, each future cell’s loss weight is computed
+from the detached relevance ˆp of its spatially corresponding
+current-frame token, capped at 4× the uniform weight, nor-
+malized to unit mean, and averaged with a uniform weight
+of 1. Ablating this weighting assigns equal weight to ev-
+ery future cell, as in RARE. RARE achieves the highest
+mean success overall, outperforming wL by 0.4 percentage
+points, a margin within one standard error (Tab. S5). Given
+no clear gain from relevance weighting, we adopt the sim-
+pler unweighted formulation (Sec. C.1).
+Scope of component attribution. Relevance supervision
+trains the attention masses of the modules in M from the
+first update, while zero-initialized gates still block task-
+loss gradients. Removing it therefore alters both the spatial
+training signal and early optimization dynamics. Moreover,
+because relevance supervision jointly optimizes two targets
+(pchg and pact), ablating it removes both simultaneously
+and leaves their individual contributions unresolved.
+In
+Sec. E, we include an unsupervised control built directly on
+RARE. Sec. E further compares a conventional instruction-
+conditioned adapter (matched in encoder sites, condition-
+ing inputs, steering-only stage, and predictor updates) and
+a gated-residual variant of RARE, and tests RARE under a
+steering-only instruction swap.
+C. Evaluation protocol and statistics
+Episodes.
+Each of the 50 tasks is evaluated in
+both demo_clean and demo_randomized, using the
+benchmark’s unseen instruction split and task-specific
+success checker and step limit. The official configurations
+disable these randomizations in clean scenes and enable
+them in randomized scenes: background, clutter, lighting
+and table height.
+The evaluator advances through can-
+didate scenes, rejecting those that fail its scene-validity
+checks (scene setup and a successful run of the benchmark’s
+scripted expert), until 100 policy episodes have been eval-
+uated. Ablations use the same count, compared with 20
+episodes per task in the ablations of EfficientWAM [23].
+Policy failures on accepted scenes count in the denomina-
+tor, whereas scene rejection occurs before policy evaluation.
+Scene rejection can produce different episode sets across
+models, so we apply no episode-level paired tests.
+Success and aggregation. Let yτ,σ,e ∈{0, 1} denote the
+benchmark success outcome for task τ, setting σ and eval-
+uated episode e. We report success percentages
+SRσ =
+100
+50 · 100
+50
+X
+τ=1
+100
+X
+e=1
+yτ,σ,e,
+Mean = SRclean + SRrandomized
+2
+.
+Each setting therefore weights every task equally, and Mean
+weights the two settings equally. Tables abbreviate random-
+ized as Rand. and write the denoising schedule as [Tv, Ta]:
+video refreshes and action denoising steps.
+A complete
+suite covers all 100 task–setting pairs with 100 episodes
+each, and every reported suite uses one method, episode
+procedure, denoising schedule and future-token budget. All
+success differences use percentage-point units.
+Reproducing EfficientWAM. Released EfficientWAM
+reaches 81.8% clean and 77.8% randomized success with
+60 future tokens and 84.2% and 84.2% with 240, below
+the published 83.1% and 82.0% and 86.7% and 85.7% [23].
+The gap remains unexplained, so our comparisons use one
+evaluation protocol for every EfficientWAM variant.
+S4
+
+
+Official evaluation code.
+To check our evaluation
+path, we ran the authors’ released EfficientWAM code
+with their 240-token configuration, ten video refreshes
+and full-resolution futures,
+on two clean tasks with
+unseen instructions and 100 episodes each.
+It suc-
+ceeds in 92 and 68 episodes on adjust_bottle and
+move_stapler_pad, compared with 93 and 69 in our
+evaluation. This checks agreement on two tasks only. Sim-
+ulator and library versions are possible explanations for the
+published-rate gap, but these checks do not isolate its cause.
+Evaluation hardware. All main-comparison suites run on
+NVIDIA A800 GPUs, including EfficientWAM at both bud-
+gets.
+A complete suite takes 110–116 GPU-hours, with
+most time spent in single-threaded physics simulation.
+Future-token counts of published baselines. Fast-WAM
+uses no future tokens because it removes future generation
+at inference [43]. Motus’s released RoboTwin configuration
+gives 240 future tokens [5]. UWM’s released setup uses
+two 224×224 frames per camera and an SDXL VAE with
+2×4×4 latent patches [49]. Each of the three views yields
+49 next-observation tokens, giving 147 in total.
+C.1. Statistics
+Scope and configuration selection. All models are eval-
+uated at the end of training. Our final configuration was
+selected at 60 future tokens among four steered variants
+sharing identical initialization, sample stream, and train-
+ing schedule: wL, wL without relevance supervision, wL
+without visual prompts, and RARE (Tab. 4).
+Because
+RoboTwin 2.0 provides no separate validation split, this
+selection, along with earlier development rounds explor-
+ing alternative steering objectives, was performed on the
+full benchmark suites reported here.
+Once chosen, the
+recipe was frozen and used to train the matched pairs at 24,
+112, and 240 future tokens without further selection. The
+matched pairs at 24, 60, 112, and 240 future tokens con-
+stitute four independently trained comparisons, and in each
+RARE exceeds its fine-tuned baseline by more than twice
+the approximate episode standard error of 0.5–0.6 points
+(Tab. S6). Neither these error estimates nor the task-level
+sign tests below account for configuration selection.
+Episode noise. Let pA,σ and pB,σ be the empirical success
+proportions of models A and B over n = 5000 episodes in
+setting σ ∈{clean, randomized}. The approximate stan-
+dard error of their mean-success difference is
+SE = 1
+2
+P
+σ
+
+pA,σ(1 −pA,σ) + pB,σ(1 −pB,σ)
+
+/n
+1/2
+.
+SE denotes standard error in proportion units, and multi-
+plying by 100 gives percentage points. This pooled bino-
+mial approximation treats episodes as independent and ig-
+nores task-dependent success probabilities and cross-model
+covariance. It describes episode sampling only.
+Sign test. We count the task–setting pairs in which one
+model succeeds more often than the other, drop ties, and
+apply an exact two-sided binomial test with probability one
+half. The reference binomial distribution assumes indepen-
+dent, exchangeable signs under the null. Pooling settings
+can violate independence because each task occurs twice.
+The reported p-values are therefore exploratory, unadjusted
+for multiple comparisons or configuration selection, and are
+not confirmatory evidence of a method effect.
+All comparisons. Tab. S5 applies these measures to the
+model, schedule and single-component ablation compar-
+isons. Under the reduced schedules [1, 10] and [2, 5], RARE
+still exceeds its fine-tuned baseline in mean success, with
+exploratory pooled p ≥1.8 × 10−1. These values should
+not be treated as pass/fail decisions. For RARE versus fine-
+tuned EfficientWAM at 60 tokens, the sign tests give ran-
+domized p = 7.6 × 10−3 and clean p = 9.9 × 10−2.
+D. Additional results
+Tab. S6 groups EfficientWAM and the matched fine-tuning
+comparisons by future-token budget. All models use the
+1.0B-parameter EfficientWAM backbone and our complete-
+suite protocol: 50 tasks, two settings and 100 episodes
+per task and setting.
+Fine-tuned EfficientWAM matches
+RARE in initialization, data, denoising schedule and ex-
+pert updates, and both models are trained at each bud-
+get, including 24 and 112 tokens. The 60- and 240-token
+rows repeat Tab. 1. At 240 tokens, both models start from
+EfficientWAM with 240 tokens and use schedule [10, 10].
+Latency. Fewer future tokens barely shorten a policy step:
+fine-tuned EfficientWAM takes 239.9 ms at 24 tokens and
+240.5 ms at 60 (Tab. S6), whereas steering adds 23.1–
+24.1 ms at every budget, 9.8% of a policy step at 60 tokens
+and 4.8% at 240. RARE at 24 tokens therefore matches the
+success of fine-tuned EfficientWAM at 60 tokens with 8.1%
+fewer GFLOPs but 22.5 ms more latency. On the GB10
+(Tab. 3), CPU superpixels and context construction take 8.5
+of the 16.5 ms that steering adds.
+Steering and continued adaptation. At 60 future tokens,
+fine-tuning EfficientWAM without steering improves upon
+the released model by 1.0 point, and RARE adds another 1.3
+points. This decomposition is descriptive, however, because
+fine-tuning also alters the future-loss coefficient relative to
+the released model. At 240 future tokens, the fine-tuned
+baseline falls 0.5 points below the released EfficientWAM,
+whereas RARE exceeds EfficientWAM by approximately
+0.8 points. Thus RARE achieves a matched gain of about
+1.3 points over the fine-tuned baseline at both budgets.
+Success by setting. Tab. S7 lists the success in each setting
+and the policy-step time of the complete 60- and 240-token
+suites. At 60 future tokens, the gain of RARE over its fine-
+tuned baseline is larger in randomized than in clean scenes:
+1.8 against 0.7 points. At 240 tokens, the gains are similar
+S5
+
+
+Table S5. Success differences and uncertainty (points). Purple: RARE minus unsteered EfficientWAM at the same budget and schedule.
+SE: standard error. ±: task wins/losses. p: exploratory pooled sign test. wL: RARE with relevance-weighted future loss. w/o sup./prompts:
+without relevance supervision/visual prompts. [Tv, Ta]: video refreshes and action denoising steps.
+Difference and SE (points)
+Task-level sign test
+Comparison
+Clean
+Rand.
+Mean
+SE
+± clean
+± rand.
+p
+60 future tokens
+RARE (ours) −EfficientWAM (fine-tuned)
++0.7
++1.8
++1.3
+0.5
+24/13
+27/10
+1.5 × 10−3
+RARE (ours) −EfficientWAM (released)
++1.7
++2.8
++2.2
+0.6
+27/11
+34/8
+< 1.0 × 10−3
+EfficientWAM (fine-tuned) −EfficientWAM (released)
++1.0
++1.0
++1.0
+0.6
+22/18
+25/17
+2.2 × 10−1
+RARE (ours) −wL w/o sup.
++1.0
++0.8
++0.9
+0.5
+26/11
+25/16
+8.8 × 10−3
+wL w/o sup. −EfficientWAM (fine-tuned)
+−0.3
++1.0
++0.4
+0.6
+19/19
+21/18
+8.2 × 10−1
+wL −wL w/o sup.
++0.7
++0.4
++0.5
+0.6
+23/18
+26/16
+1.2 × 10−1
+wL −wL w/o prompts
+−0.4
++0.7
++0.1
+0.5
+20/21
+24/13
+3.1 × 10−1
+RARE (ours) −wL
++0.3
++0.4
++0.4
+0.5
+23/15
+21/18
+2.5 × 10−1
+Released configurations
+EfficientWAM (240 tokens) −EfficientWAM (60 tokens)
++2.4
++6.4
++4.4
+0.5
+26/20
+35/10
+1.5 × 10−3
+RARE (ours) (60 tokens) −EfficientWAM (240 tokens)
+−0.7
+−3.6
+−2.2
+0.5
+23/21
+13/30
+1.3 × 10−1
+Reduced schedules (60 future tokens)
+RARE (ours) −EfficientWAM (fine-tuned) at [1, 10]
++1.3
++0.2
++0.7
+0.6
+22/18
+18/19
+8.2 × 10−1
+RARE (ours) −EfficientWAM (fine-tuned) at [2, 5]
++0.8
++1.5
++1.1
+0.6
+21/22
+27/13
+1.9 × 10−1
+RARE (ours): [1, 10] −[2, 10]
+−1.3
+−2.2
+−1.8
+0.6
+12/28
+14/30
+< 1.0 × 10−3
+RARE (ours): [2, 5] −[2, 10]
+−0.2
+−0.6
+−0.4
+0.5
+15/19
+17/24
+2.5 × 10−1
+EfficientWAM (fine-tuned): [1, 10] −[2, 10]
+−1.9
+−0.6
+−1.3
+0.6
+13/24
+20/21
+2.1 × 10−1
+EfficientWAM (fine-tuned): [2, 5] −[2, 10]
+−0.3
+−0.3
+−0.3
+0.6
+20/21
+18/22
+6.6 × 10−1
+Table S6. Matched success and computation by future-token bud-
+get (success, %). GFLOPs and mean latency (ms, A800): per pol-
+icy step. + RARE: trained with RARE steering. ∆: mean-success
+gain over fine-tuned EfficientWAM. Bold: best per budget.
+Model
+GFLOPs
+ms Clean Rand. Mean
+∆
+240 future tokens, schedule [10, 10]
+EfficientWAM [23]
+7407.0 498.9
+84.2
+84.2
+84.2
+EfficientWAM
+(fine-tuned)
+7407.0 498.8
+83.5
+83.9
+83.7
++ RARE (ours)
+7412.8 522.9
+84.7
+85.2
+85.0
++1.3
+112 future tokens, schedule [2, 10]
+EfficientWAM
+(fine-tuned)
+1677.0 241.4
+83.4
+81.6
+82.5
++ RARE (ours)
+1682.8 264.6
+84.1
+84.1
+84.1
++1.6
+60 future tokens, schedule [2, 10]
+EfficientWAM [23]
+1492.0 241.2
+81.8
+77.8
+79.8
+EfficientWAM
+(fine-tuned)
+1492.0 240.5
+82.7
+78.8
+80.8
++ RARE (ours)
+1497.8 264.1
+83.5
+80.5
+82.0
++1.3
+24 future tokens, schedule [2, 10]
+EfficientWAM
+(fine-tuned)
+1365.0 239.9
+77.3
+75.7
+76.5
++ RARE (ours)
+1370.8 263.0
+81.9
+79.7
+80.8
++4.3
+across settings: 1.3 points in randomized and 1.2 in clean
+scenes. Halving action denoising steps costs each method
+at most 0.6 points per setting. Halving video refreshes costs
+2.2 points for RARE in randomized scenes and 1.9 for fine-
+tuned EfficientWAM in clean scenes.
+One model for several budgets. Tab. S8 compares two
+ways to obtain a model for each future-token budget.
+Trained at 60 evaluates the 60-token models at other bud-
+gets by mapping the rotary positions of NF future tokens
+onto the trained 6 × 5 grid and adding log(60/NF) to the
+attention logits of the future-token keys. Per budget trains a
+Table S7. Complete evaluation suites (success, %). ms: mean
+policy-step latency on A800. Unmarked EfficientWAM rows are
+not fine-tuned. Bold/italic: best/second-best per group.
+Success (%)
+Latency
+Model
+[Tv, Ta] Clean Rand. Mean
+(ms)
+60 future tokens, default schedule [2, 10]
+EfficientWAM
+[2, 10]
+81.8
+77.8
+79.8
+241.2
+fine-tuned
+82.7
+78.8
+80.8
+240.5
+wL
+83.2
+80.1
+81.7
+265.0
+w/o supervision
+82.5
+79.8
+81.1
+263.1
+w/o prompts
+83.6
+79.5
+81.5
+262.2
+RARE (ours)
+83.5
+80.5
+82.0
+264.1
+60 future tokens, reduced schedules (evaluation only)
+EfficientWAM (fine-tuned)
+[1, 10]
+80.9
+78.1
+79.5
+199.8
++ RARE (ours)
+82.2
+78.3
+80.2
+222.3
+EfficientWAM (fine-tuned)
+[2, 5]
+82.5
+78.4
+80.5
+172.8
++ RARE (ours)
+83.2
+79.9
+81.6
+195.6
+240 future tokens, schedule [10, 10]
+EfficientWAM
+[10, 10]
+84.2
+84.2
+84.2
+498.9
+fine-tuned
+83.5
+83.9
+83.7
+498.8
++ RARE (ours)
+84.7
+85.2
+85.0
+522.9
+separate model at each budget, as in Tab. S6, so at 60 tokens
+both groups contain the same models. As in the original
+EfficientWAM, the per-budget models at 240 tokens start
+from its 240-token model with [10, 10], and all other mod-
+els from its 60-token model with [2, 10]. Without retraining,
+success collapses at 24 tokens and drops by about 6 points at
+112 tokens. RARE improves over fine-tuned EfficientWAM
+in every entry, by 0.9–4.3 points.
+D.1. Task-level patterns
+Fig. S1 reports all 50 per-task changes at 60 fu-
+ture tokens.
+The largest randomized gains occur on
+rotate_qrcode (+19), handover_block (+11),
+S6
+
+
+Table S8. Two ways to serve several future-token budgets (mean
+success, %). FT: fine-tuned EfficientWAM. ∆: RARE −FT.
+Trained at 60
+Per budget
+Tokens
+FT
+RARE
+∆
+FT
+RARE
+∆
+24
+26.2
+27.2
++0.9
+76.5
+80.8
++4.3
+60
+80.8
+82.0
++1.3
+80.8
+82.0
++1.3
+112
+74.3
+75.6
++1.3
+82.5
+84.1
++1.6
+240
+78.0
+79.8
++1.8
+83.7
+85.0
++1.3
+−20
+−10
+0
+10
+20
+handover_block
+move_stapler_pad, blocks_ranking_size
+Clean: 24 higher, 13 lower, mean +0.7
+Tasks, sorted by difference
+−20
+−10
+0
+10
+20
+rotate_qrcode
+move_playingcard_away
+Randomized: 27 higher, 10 lower, mean +1.8
+Difference (successes / 100)
+Figure S1. Per-task gains at 60 future tokens (successes out of
+100). RARE −fine-tuned EfficientWAM, sorted per setting. Gray
+band: twice the median binomial standard error.
+Table S9. Steering design controls at 60 future tokens (success,
+%). ∆: mean-success difference from RARE (SE 0.55).
+Model
+Clean
+Rand.
+Mean
+∆
+EfficientWAM (fine-tuned)
+82.7
+78.8
+80.8
+−1.3
+RARE (ours)
+83.5
+80.5
+82.0
+–
+Trained controls
+Conventional adapter
+83.0
+79.0
+81.0
+−1.0
+RARE w/o supervision
+83.1
+78.9
+81.0
+−1.0
+RARE w/ gated residual
+83.4
+79.8
+81.6
+−0.4
+Inference-time intervention on RARE
+Instruction swap
+83.4
+79.9
+81.7
+−0.3
+and place_bread_basket (+9), whereas the largest
+drop occurs on move_playingcard_away (−8). Be-
+cause twice the binomial standard error of a single-task dif-
+ference is about 10 points, these post-hoc extremes are diag-
+nostic cases for inspection, not reliable task-specific effects.
+Per-task results. Tab. S11 lists the successes of every row
+in each task and setting with 60 future tokens. With 100
+episodes, the binomial standard error of a single task rate is
+up to five points, so these differences should be judged in
+aggregate rather than task by task.
+E. Steering design controls
+This section isolates individual components of the steer-
+ing design at 60 future tokens under the default schedule
+[Tv, Ta] = [2, 10] (Tab. S9).
+Trained controls. Each control is trained once from the
+released EfficientWAM checkpoint with the same sample
+stream, steering-only stage, and predictor updates as RARE.
+The conventional adapter replaces the bounded rotation
+with a gated residual cross-attention update,
+x′
+ℓa = xℓa + tanh(γℓ) RMS(xℓa) W o
+ℓattn(xℓa, C),
+where attn(xℓa, C) is multi-head cross-attention from the
+incoming feature xℓa to the same instruction and region
+context C, W o
+ℓis its output projection, RMS(xℓa) is the
+root-mean-square of the feature’s channels and γℓis a zero-
+initialized gate parameter. It uses the same five encoder sites
+and follows gated cross-attention in frozen encoders [34].
+It has no steering weights wℓa, visual prompts or relevance
+readout, and trains with the action and future losses only. It
+has 5.2M trainable parameters and uses the same optimizer,
+learning rates and 256-dimensional context connectors.
+RARE w/o supervision removes both relevance targets, pchg
+and pact, from RARE itself and, unlike wL w/o supervi-
+sion in Tab. 4, keeps the unweighted future loss. RARE w/
+gated residual keeps the steering weights, visual prompts,
+relevance supervision and unweighted future loss of RARE,
+but replaces the bounded rotation of Eq. (1) with the gated
+residual update x′
+ℓa = xℓa + tanh(γℓ) wℓa RMS(xℓa) Uℓa,
+where Uℓa is the cross-attention update from which Eq. (1)
+takes its tangent direction dℓa. This update changes the fea-
+ture norm, and its gate tanh(γℓ) replaces the bounded gate
+ψℓ. It has the same 5.6M trainable parameters as RARE.
+Inference-time intervention. Unlike the trained controls,
+instruction swap modifies the evaluated RARE model with-
+out retraining. Its steering modules receive the RoboTwin
+task description of another task, the one 25 places later in
+the alphabetically sorted list of the 50 tasks, counting cycli-
+cally, while the WAM keeps the episode’s instruction.
+Results. RARE is the best configuration in Tab. S9: every
+control lowers mean success, by 0.3–1.0 points, and does
+so in both settings. Without relevance supervision, RARE
+falls back to 81.0, in line with Tab. 4, so most of the gain de-
+pends on supervision. The conventional adapter, which also
+lacks steering weights and prompts, gains only 0.3 points
+over fine-tuned EfficientWAM against 1.3 for RARE, so
+cross-attention alone does not give the gain. The other two
+changes cost less, mostly in randomized scenes: replacing
+the bounded rotation with a gated residual update loses 0.4
+points and norm preservation, and swapping the steering in-
+struction costs 0.3 points but keeps most of the gain.
+F. Training diagnostics of encoder steering
+Early gradient paths. At exactly zero gates, task losses
+cannot train the steering attention through the gated update,
+whereas the relevance loss can train the attention masses of
+the modules in M. Tab. S10 reports update 1, after the ini-
+tial gate update, rather than a measurement at exactly zero
+S7
+
+
+0
+20
+40
+60
+80
+training updates (thousands)
+2.0
+5.0
+10.0
+20.0
+40.0
+KL divergence (×10−2)
+to pchg
+to pact
+(a) Relevance divergence
+0
+20
+40
+60
+80
+training updates (thousands)
+0
+4
+8
+12
+displacement (%)
+site 1
+site 2
+site 3
+site 4
+site 5 (mid-attn.)
+(b) Relative feature displacement
+0.5
+1.0
+2.0
+site 1
+site 2
+0
+40
+80
+0.5
+1.0
+2.0
+site 3
+0
+40
+80
+site 4
+(c) Steering weights wℓa (range per logged sample)
+w
+training updates (thousands)
+Figure S2. Training dynamics of RARE. (a) Relevance divergence (KL) to pchg and pact, (b) relative feature displacement and (c) steering-
+weight ranges at sites 1–4. Dotted lines: weight bounds and end of the steering-only stage.
+Table S10. Early gradient norms and relevance KL at update 1.
+Steering gates: γℓ. Steering modules: their other parameters.
+Variant
+Parameter group / diagnostic
+RARE
+(ours)
+wL w/o
+supervision
+Parameter-group gradient norms
+Steering modules
+3.9 × 10−3
+1.9 × 10−5
+Steering gates
+4.6 × 10−3
+5.0 × 10−3
+Instruction connector ϕtext
+1.1 × 10−3
+8.9 × 10−6
+Appearance connector ϕrgb
+5.0 × 10−4
+2.0 × 10−6
+Geometry connector ϕgeom
+7.2 × 10−4
+1.8 × 10−6
+Relevance divergence
+Relevance KL to pchg
+5.1 × 10−2
+5.1 × 10−2
+gates. The wL ablation without relevance supervision logs
+the relevance KL but does not optimize it. The supervised
+variant has much larger attention and connector gradients at
+this early point. The unsupervised variant’s small nonzero
+gradients are compatible with gates having opened, while
+detached future-loss weights do not themselves create a gra-
+dient path to attention. These diagnostics do not establish
+the source of the success gain.
+Relevance during training. Fig. S2 plots the relevance
+divergence, feature displacement, and steering weights
+throughout training. Sites 1–4 follow the encoder stages,
+and site 5 precedes middle self-attention. Panel (a) shows
+five-point running medians, while the dotted lines in panel
+(c) mark the steering-weight bounds wmin and wmax. Be-
+cause one training batch is logged every 1,000 updates,
+consecutive points reflect both batch variation and learning
+progress. The KL divergence to the observed-change target
+pchg is recorded at every logged point, whereas the diver-
+gence to the action-sensitivity target pact is recorded only
+when pact is computed. At site ℓ, the relative feature dis-
+placement is
+ P
+a ∥x′
+ℓa−xℓa∥2
+2
+P
+a ∥xℓa∥2
+2
+1/2
+. Here, xℓa and x′
+ℓa de-
+note the features at position a before and after steering, and
+the sums span all positions of the logged tensor with a pos-
+itive floor in the denominator. Reported values average this
+ratio across sites and logged points. The divergence to the
+hanging
+mug
+handover
+block
+stack bowls
+three
+beat block
+hammer
+Predicted
+relevance ˆp
+Observed
+change pchg
+Recorded
+frame t+48
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+Per-token mass relative to uniform within each camera
+Figure S3. Predicted relevance and observed change. Columns
+correspond to tasks, with the head view shown above the wrist
+views in each panel. Colors depict per-token mass relative to a
+uniform baseline within each camera on a shared scale.
+observed-change target decreases from 4.3 × 10−2 during
+the steering-only stage to 3.1 × 10−2 in the second half of
+training. Similarly, the divergence to the action-sensitivity
+target, computed on every fourth micro-batch, drops from
+3.1 × 10−1 at the first update to an average of 1.6 × 10−1
+over the final 20,000 updates. Steering opens gradually: av-
+eraged across the five sites, the relative feature displacement
+grows from 1.2% in the steering-only stage to 6.7% by the
+end of training. At that point, four sites exhibit relative
+displacements of 7% to 11%. At the most active site, the
+gate approaches its bound κ, and the steering weights span
+nearly the full range [wmin, wmax]. Specifically, this site’s
+weights reach wmax within the first 1,000 updates and touch
+S8
+
+
+Instruction: “Pick the block-shaped seal with angled edges and press on Indigo.”
+t = 0
+t = 16
+t = 32
+t = 46
+End of episode
+Imagined at t = 16
+for t = 32
+EfficientWAM
+60 tokens
+✗Step limit at t = 399
+240 tokens
+✓Success at t = 46
+RARE (ours)
+60 tokens
+✓Success at t = 44
+240 tokens
+✓Success at t = 46
+Figure S4. A randomized stamp_seal rollout. Columns: robot steps t, outcome and imagined future. Rows ending before t = 46
+show their final frame there. At 60 future tokens, only RARE succeeds.
+a bound on 44 of the 81 logged points, whereas each of the
+other sites does so on at most two. In contrast, the fifth site
+(preceding middle self-attention) maintains a near-zero gate
+throughout training and yields negligible displacement, yet
+its attention still contributes to relevance prediction as one
+of the three modules in the relevance set M.
+Predicted relevance. Fig. S3 visualizes RARE across four
+valid temporal windows from the training corpus. The rele-
+vance prediction ˆp uses only the current frame and instruc-
+tion, whereas the observed-change target pchg and recorded
+frame at t + 48 serve as references. Like the observed-
+change target, ˆp concentrates around the arm and its motion
+region, while most of the static background remains below
+uniform relevance. However, ˆp is broader than the target
+and misses several peak-response cells, e.g., on the right
+side of the hanging_mug head view. As in Fig. 5, Fig. S3
+depicts ˆp rather than the applied feature rotation, which also
+depends on the steering weights wℓa and gates ψℓ.
+Scope of the diagnostics. These records come from sam-
+pled training batches, not from a held-out evaluation of fea-
+tures or relevance. They show that four sites modify fea-
+tures, but they do not measure how well ˆp agrees with its
+targets in aggregate, and they include no runs with mis-
+matched instructions. They therefore support no quantita-
+tive claim about relevance accuracy, instruction dependence
+or the contribution of the learned steering weights to suc-
+cess. For instruction dependence, Sec. E gives a direct test
+with an intervention on the trained policy. Two limits re-
+main: the fifth site’s role in the shared relevance prediction
+has not been isolated by removal, and the visual agreement
+in Fig. S3 does not validate ˆp as a saliency map [2].
+G. Qualitative rollouts
+Figs. S4–S8 compare five selected randomized scenes
+across models and future-token budgets. Candidate scenes
+were chosen from the outcomes of EfficientWAM in the
+complete evaluation. For each of the eight tasks other than
+place_empty_cup with the largest success gap between
+EfficientWAM with 240 and 60 tokens, we selected the first
+evaluation episode in which it fails with 60 tokens and suc-
+ceeds with 240, with this contrast preserved when re-run
+using one fixed instruction.
+We show five candidates in
+which RARE matches or exceeds the corresponding base-
+line’s success outcome at both token budgets. RARE suc-
+ceeds with both budgets in the first two displayed scenes
+and with 240 tokens only in the other three.
+Each roll-
+out is re-run with one fixed instruction, so its outcome can
+differ from the same episode in the complete evaluation.
+Fig. 4 was selected from a separate, earlier evaluation of
+12 episodes. On the same episode in the complete evalu-
+ation, the outcomes were reversed: EfficientWAM with 60
+tokens succeeded and RARE with 60 tokens failed.
+S9
+
+
+Table S11. Per-task success at 60 future tokens (out of 100). Released/Fine-tuned: unsteered EfficientWAM before/after fine-tuning. wL:
+RARE with relevance-weighted future loss. wL−s/wL−p: wL without relevance supervision/visual prompts. In task rows, italics mark
+second-best results, including ties. In the Mean row, bold and italics with shading mark the best and second-best.
+Clean
+Randomized
+Task
+Released Fine-tuned
+wL
+wL−s
+wL−p
+RARE
+(ours)
+Released Fine-tuned
+wL
+wL−s
+wL−p
+RARE
+(ours)
+adjust_bottle
+99
+99
+99
+99
+97
+99
+89
+90
+90
+88
+92
+94
+beat_block_hammer
+79
+85
+82
+83
+79
+85
+74
+77
+67
+77
+71
+77
+blocks_ranking_rgb
+87
+81
+84
+77
+87
+85
+76
+77
+74
+74
+77
+72
+blocks_ranking_size
+41
+49
+43
+40
+45
+43
+33
+35
+45
+37
+42
+43
+click_alarmclock
+100
+100
+100
+100
+100
+100
+98
+98
+98
+98
+98
+98
+click_bell
+100
+100
+100
+100
+100
+100
+100
+100
+100
+100
+100
+100
+dump_bin_bigbin
+89
+92
+89
+84
+87
+91
+87
+83
+83
+89
+87
+84
+grab_roller
+100
+100
+100
+100
+100
+100
+100
+100
+100
+100
+100
+100
+handover_block
+75
+71
+73
+75
+76
+79
+59
+58
+70
+63
+68
+69
+handover_mic
+79
+84
+86
+82
+87
+88
+66
+65
+75
+66
+68
+67
+hanging_mug
+20
+23
+21
+20
+26
+22
+17
+24
+22
+18
+14
+22
+lift_pot
+95
+95
+96
+95
+97
+95
+89
+87
+91
+90
+92
+91
+move_can_pot
+85
+83
+83
+84
+81
+84
+85
+83
+85
+83
+81
+83
+move_pillbottle_pad
+84
+84
+85
+85
+86
+87
+78
+78
+79
+76
+72
+84
+move_playingcard_away
+93
+98
+99
+94
+98
+96
+84
+86
+85
+90
+91
+78
+move_stapler_pad
+77
+83
+81
+83
+77
+77
+66
+73
+74
+72
+71
+75
+open_laptop
+90
+92
+94
+93
+90
+92
+95
+97
+97
+96
+95
+96
+open_microwave
+94
+98
+96
+97
+95
+97
+87
+85
+91
+92
+87
+91
+pick_diverse_bottles
+71
+72
+75
+72
+78
+77
+65
+71
+73
+71
+70
+73
+pick_dual_bottles
+78
+82
+81
+82
+82
+83
+82
+82
+83
+82
+82
+82
+place_a2b_left
+89
+87
+89
+88
+88
+91
+87
+86
+88
+86
+86
+87
+place_a2b_right
+89
+89
+90
+90
+88
+88
+85
+85
+86
+90
+85
+87
+place_bread_basket
+82
+82
+84
+84
+86
+84
+77
+76
+80
+80
+84
+85
+place_bread_skillet
+90
+91
+85
+86
+93
+93
+82
+77
+82
+81
+81
+84
+place_burger_fries
+98
+96
+96
+97
+98
+98
+97
+96
+98
+95
+92
+98
+place_can_basket
+77
+82
+83
+87
+91
+83
+82
+85
+87
+84
+90
+83
+place_cans_plasticbox
+99
+99
+99
+98
+98
+99
+97
+97
+97
+96
+97
+99
+place_container_plate
+96
+98
+97
+95
+99
+98
+99
+98
+100
+99
+100
+98
+place_dual_shoes
+77
+72
+77
+75
+82
+75
+83
+84
+86
+88
+86
+85
+place_empty_cup
+81
+84
+93
+88
+89
+91
+69
+69
+75
+76
+68
+76
+place_fan
+87
+85
+89
+91
+92
+89
+85
+92
+91
+87
+91
+93
+place_mouse_pad
+91
+89
+92
+89
+91
+91
+78
+80
+78
+80
+78
+81
+place_object_basket
+85
+82
+84
+84
+85
+86
+88
+86
+83
+91
+85
+88
+place_object_scale
+90
+94
+90
+91
+97
+94
+85
+88
+87
+88
+89
+87
+place_object_stand
+95
+94
+93
+96
+96
+96
+90
+87
+91
+92
+90
+89
+place_phone_stand
+74
+78
+76
+77
+75
+73
+64
+70
+68
+67
+68
+70
+place_shoe
+90
+89
+90
+89
+90
+90
+90
+92
+94
+91
+89
+90
+press_stapler
+99
+97
+97
+97
+96
+96
+99
+97
+98
+98
+96
+97
+put_bottles_dustbin
+26
+32
+32
+31
+32
+36
+40
+46
+46
+45
+44
+48
+put_object_cabinet
+56
+66
+64
+62
+59
+63
+57
+54
+50
+59
+56
+57
+rotate_qrcode
+75
+74
+72
+76
+72
+73
+66
+60
+73
+72
+73
+79
+scan_object
+75
+70
+70
+67
+72
+67
+61
+68
+64
+65
+63
+67
+shake_bottle
+100
+99
+99
+100
+98
+99
+96
+98
+96
+96
+96
+97
+shake_bottle_horizontally
+100
+100
+99
+100
+99
+100
+97
+98
+98
+98
+97
+98
+stack_blocks_three
+68
+74
+77
+79
+77
+75
+58
+62
+63
+64
+63
+61
+stack_blocks_two
+95
+92
+92
+93
+95
+93
+89
+91
+91
+90
+90
+91
+stack_bowls_three
+58
+56
+63
+54
+58
+58
+50
+51
+59
+54
+56
+56
+stack_bowls_two
+83
+86
+88
+87
+84
+89
+86
+93
+91
+92
+94
+93
+stamp_seal
+84
+83
+85
+82
+85
+80
+63
+66
+69
+65
+69
+67
+turn_switch
+44
+46
+46
+45
+45
+46
+58
+57
+56
+58
+60
+57
+Mean
+81.8
+82.7
+83.2
+82.5
+83.6
+83.5
+77.8
+78.8
+80.1
+79.8
+79.5
+80.5
+Rollout
+outcomes.
+In
+stamp_seal
+(Fig.
+S4),
+EfficientWAM with 60 tokens reaches the step limit,
+whereas RARE completes the task at t = 44, close to both
+240-token models (t = 46). In blocks_ranking_size
+(Fig. S5), RARE with 60 tokens also succeeds, but only
+at t
+=
+707, much later than both 240-token models
+(t = 195), and EfficientWAM with 60 tokens reaches
+the step limit. In scan_object, handover_mic and
+put_bottles_dustbin (Figs. S6–S8), both models
+fail with 60 tokens and succeed with 240 tokens at nearly
+the same step. These three scenes therefore show the limits
+of the 60-token budget rather than a steering gain.
+S10
+
+
+Instruction: “Place large block, medium block, and small block at the table center.”
+t = 0
+t = 64
+t = 128
+t = 195
+End of episode
+Imagined at t = 16
+for t = 32
+EfficientWAM
+60 tokens
+✗Step limit at t = 1199
+240 tokens
+✓Success at t = 195
+RARE (ours)
+60 tokens
+✓Success at t = 707
+240 tokens
+✓Success at t = 195
+Figure S5. A randomized blocks_ranking_size rollout. Columns: robot steps t, outcome and imagined future. At 60 future tokens,
+RARE finishes at t = 707, after the last shown step.
+Instruction: “Grab the handheld scanner with one arm, take the box with green leafy pat-
+terns with the other, then scan the box with green leafy patterns using the handheld scanner”
+t = 0
+t = 16
+t = 32
+t = 57
+End of episode
+Imagined at t = 16
+for t = 32
+EfficientWAM
+60 tokens
+✗Step limit at t = 499
+240 tokens
+✓Success at t = 57
+RARE (ours)
+60 tokens
+✗Step limit at t = 499
+240 tokens
+✓Success at t = 56
+Figure S6. A randomized scan_object rollout. Columns: robot steps t, outcome and imagined future. Early finishes repeat the final
+frame at later shown steps. Both models fail with 60 and succeed with 240 future tokens.
+S11
+
+
+Instruction: “Take hold of the black and white plastic microphone and hand it over.”
+t = 0
+t = 32
+t = 48
+t = 80
+End of episode
+Imagined at t = 16
+for t = 32
+EfficientWAM
+60 tokens
+✗Step limit at t = 599
+240 tokens
+✓Success at t = 80
+RARE (ours)
+60 tokens
+✗Step limit at t = 599
+240 tokens
+✓Success at t = 79
+Figure S7. A randomized handover_mic rollout. Columns: robot steps t, outcome and imagined future. Early finishes repeat the
+final frame at later shown steps. Both models fail with 60 and succeed with 240 future tokens.
+Instruction: “Use arms to grab the yellow plastic bottle, the bottle with blue high-
+lights, and the medium black bottle and drop them into the simple black garbage bin.”
+t = 0
+t = 48
+t = 112
+t = 159
+End of episode
+Imagined at t = 16
+for t = 32
+EfficientWAM
+60 tokens
+✗Step limit at t = 1699
+240 tokens
+✓Success at t = 159
+RARE (ours)
+60 tokens
+✗Step limit at t = 1699
+240 tokens
+✓Success at t = 159
+Figure S8. A randomized put_bottles_dustbin rollout. Columns: robot steps t, outcome and imagined future. Early finishes
+repeat the final frame at later shown steps. Both models fail with 60 and succeed with 240 future tokens.
+S12

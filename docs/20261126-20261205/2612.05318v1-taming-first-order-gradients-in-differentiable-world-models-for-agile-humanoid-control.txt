@@ -1,0 +1,1025 @@
+Taming First-Order Gradients in Differentiable
+World Models for Agile Humanoid Control
+Han Yu1 and Yubiao Ma2
+Abstract—Unlike model-free reinforcement learning, which
+relies on scalar returns, differentiable world-model control learns
+exclusively via first-order pathwise gradients through imagined
+dynamics. While systems such as SUPERMIMIC enable fast
+whole-body humanoid tracking, scaling to agile skills exposes
+three coupled sources of gradient distortion: pathwise rollout
+gradients truncated by short horizons and corrupted by contact
+spikes; terminal value derivatives left unconstrained by scalar
+regression, confounded across survival and tracking timescales,
+and biased away from rigid-body physics; and gradient support
+misaligned with hard transitions and model errors. We present a
+unified gradient-fidelity algorithm addressing all three factors
+jointly via median-capped long-horizon backpropagation with
+cosine annealing, a factored survival–tracking critic grounded
+in real trajectories with single-pass Sobolev derivative alignment,
+and error-aware prioritized rollouts bootstrapped by a vanishing
+residual inverse-dynamics prior. Across three seeds on a 29-DoF
+Unitree G1 (440 motions), our method matches SUPERMIMIC’s
+converged accuracy in 2.7× and 3.1× fewer GPU-hours under
+generalized and maximal coordinates without retuning, lowers
+final kinematic errors by 23–34%, surpasses SUPERMIMIC’s con-
+verged agile accuracy within 30% of training updates, preserves
+15–25% lower errors under unseen friction, payload, and push
+perturbations, and is validated by 3-seed leave-one-out ablations.
+I. INTRODUCTION
+Enabling humanoid robots to track hundreds of expressive
+and highly dynamic human behaviors—from rapid locomotion
+and high kicks to floor-to-air kip-ups and airborne flips—
+under physical domain randomization (DR) remains a central
+challenge in legged robotics [13, 1, 6, 7, 10]. Model-free
+reinforcement learning (RL) has achieved impressive hardware
+transfer, yet scaling it across broad motion libraries demands
+billions of simulator steps or costly specialist distillation. Dif-
+ferentiable world-model backpropagation through time (WM-
+BPTT), pioneered by Liao et al. [11] (SUPERMIMIC), offers
+an appealing alternative: by fitting a neural dynamics model
+online from rigid-body simulator transitions and differentiating
+analytic rewards through imagined rollouts, a single GPU can
+learn a unified tracker in hours.
+Despite this promise, baseline WM-BPTT hits a sharp ac-
+curacy ceiling on agile, high-impulse skills. Unlike model-free
+RL, which only requires accurate scalar return estimates, dif-
+ferentiable WM-BPTT updates the policy exclusively through
+first-order pathwise gradients. Consequently, its performance
+is governed not by policy capacity, but by three coupled
+sources of gradient distortion: (i) short imagined horizons
+1Humanoid Robotics (Shanghai) Co., Ltd., Shanghai 201203, China.
+2Beijing Institute of Technology, Beijing, China.
+truncate credit across takeoff, flight, and landing, whereas
+extending horizons or step sizes amplifies rare gradient spikes
+at stiff ground contacts; (ii) fitting a monolithic scalar critic
+solely to imagined rollouts conflates tracking fidelity with
+long-horizon survival, leaves terminal state derivatives com-
+pletely unconstrained even though policy updates depend
+solely on those derivatives, and allows model error to bias
+values away from real physics; and (iii) uniform rollout starts
+and return-only resets misallocate gradient computation toward
+easy clips while neglecting high-error transitions.
+In this paper, we argue that restoring first-order gradient
+fidelity across all three factors unlocks differentiable world-
+model control. We hypothesize that (i) jointly stabilizing path-
+wise rollouts, aligning and grounding terminal critic deriva-
+tives in real trajectories, and prioritizing rollout support lowers
+tracking errors across all kinematic dimensions while reducing
+wall-clock GPU-hours to SUPERMIMIC’s converged accuracy
+by over 2×; (ii) grounding critic and failure estimation in
+physical rollouts while decaying an early kinematic prior to
+zero yields stable standalone convergence under DR; and
+(iii) because these remedies repair coordinate-agnostic WM-
+BPTT optimization geometry, the identical algorithm trans-
+fers without retuning between generalized (GenCoord) and
+maximal (MaxCoord) coordinates, with largest gains on agile
+skills.
+Experiments on the 29-DoF Unitree G1 across 440 motions
+and 81 agile skills confirm all three hypotheses over three
+seeds against original SUPERMIMIC, delivering faster wall-
+clock convergence, uniformly lower kinematic errors and
+cross-seed variance, stronger robustness under unseen friction,
+payload, and push perturbations, and verified leave-one-out
+ablations.
+II. RELATED WORK
+Whole-body humanoid tracking has progressed rapidly
+from physics-based character animation [13, 12] to real-
+world humanoid controllers. Model-free systems such as Ex-
+Body [1], DWL [3], OmniH2O [6], ASAP [7], and Beyond-
+Mimic [10] achieve impressive agility via tracking rewards,
+denoising world-model state estimation, delta-action dynamics
+alignment, or guided diffusion, but rely on high-variance
+model-free policy gradients that demand heavy simulation
+budgets across large libraries. Model-based policy optimiza-
+tion improves sample efficiency by differentiating through
+physics engines (SHAC [17]) or learned forward models (Con-
+trolVAE [18], SVG [8], DreamerV3 [4], TD-MPC2 [5], SU-
+PERMIMIC [11]). Staying within SUPERMIMIC’s feed-forward
+arXiv:2612.05318v1  [cs.RO]  3 Dec 2026
+
+
+Real Simulation & Dual-Use Replay
+Unrolled Imagined BPTT (H = 48) & Start Prioritization
+Dual-Use Grounding & Single-Trunk Factored Sobolev Critic
+Forward
+Grad
+Real Grounding
+MuJoCo-Warp
+E = 4096 envs (GC / MC)
+Reset
+(1−ρ)pret
++ρ perr
+Replay Buffer  (shared 8-frame real windows)
+s0
+s1
+s2
+s3
+s8
+⋯
+(st, at, rt, dt, csim)
+Policy πθ
+(feed-forward)
+Vanishing IDM (hω)
+α(k)
+at (rollout action)
+Prio. Starts
+qb ∝ℓb̃gb, IS wi
+πθ
+Cap
+c = 8
+fϕ
+⋯
+Vψ(̂sH)
+R(s0)
+∑
+t
+γtSt̂rt  (grad-ckpt)
+Path A: Fit fϕ
+8-fr. Bryson MSE →̄ eb
+Path B: Real Targets
+8-st. TD ̂R
+real, 16-st. ̂F
+Norm MLP
+(512, 512, 256)
+s
+Valive = softplus(ψ0)
+(γ = 0.98)
+Fψ = σ(ψ1)
+(γf = 0.995)
+1−F
+Vψ(s)
+sob
+(∇sVψ)
+GAE
++real
+F (16-step real BCE)
++
+α ≡0
+k ≥2k
+s0̂
+s1̂
+sH
+∇θπ (cosine LR ηk)
+adjoints ∂π/∂st
+perr
+×
+Fig. 1.
+Overview of our gradient-fidelity WM-BPTT training loop built upon SUPERMIMIC. We repair all three factors of Eq. (2): stabilized H=48
+pathwise rollouts (top right), a factored Sobolev critic grounded in real 8-frame windows via Path B (bottom right), and aligned gradient support via Path A
+error-aware resets, prioritized starts, and a vanishing early IDM prior (left). All auxiliary modules operate only during training.
+WM-BPTT paradigm—avoiding test-time planning [5]—we
+unite Sobolev derivative supervision [2], generalized advan-
+tage estimation (GAE) [15], prioritized sampling [14], and
+vanishing residual scaffolding [16] to stabilize long-horizon
+BPTT gradients, align terminal critic derivatives, and ground
+imagined values directly in rigid-body physics.
+III. PRELIMINARIES
+We adopt the 29-DoF Unitree G1 formulation, reward,
+and soft termination of Liao et al. [11]. At each iteration,
+E=4096 parallel MuJoCo-Warp environments collect real
+transitions (st, at, rt, dt, csim) into a cyclic buffer B, where
+csim encodes per-environment physical parameters (foot fric-
+tion, torso COM offset, encoder bias). A neural forward model
+fϕ(srep, at, csim) predicts frame-local velocity increments in-
+tegrated into (ˆst+1, ˆrt, ˆpt), trained on 8-frame autoregressive
+real windows via Bryson-weighted MSE. We consider both
+native representations:
+1) GenCoord: generalized root and joint state srep=[z, gb,
+vb, ωb, qj, ˙qj] ∈R68, recovering poses via differentiable
+forward kinematics (FK).
+2) MaxCoord: per-body root-relative positions, 6D orien-
+tations, and twists plus root height and projected gravity
+gb [18], recovering joint states via analytic inverse
+kinematics (AnalyticIK).
+With fϕ fixed, πθ maximizes survival-masked H-step imag-
+ined returns (S0=1, St+1=St(1−ˆpt)),
+R(s0) =
+H−1
+X
+t=0
+γtStˆrt + γHSHVψ(ˆsH),
+(1)
+by minimizing Lπ(θ)=Es0∼q[w(s0)(−R(s0)+Laux)].
+IV. METHOD
+Differentiating Eq. (1) exposes the three coupled factors
+governing every first-order WM-BPTT policy update:
+∇θLπ = −Es0∼q
+|{z}
+§IV-C
+h
+w(s0)
+
+∇θ
+PH−1
+t=0 γtStˆrt
+|
+{z
+}
+Pathwise Rollout (§IV-A)
++ γHSH
+∇ˆsHVψ
+| {z }
+Jacobian (§IV-B)
+∇θˆsH
+i
++ ∇θLaux.
+(2)
+Baseline SUPERMIMIC suffers distortion in all three factors;
+we restore first-order gradient fidelity jointly inside one unified
+training loop (Fig. 1, Algorithm 1).
+A. Stabilizing Pathwise Rollout Gradients
+High-impulse skills such as flips and kip-ups require an-
+ticipating landing dynamics well past 32 steps. We extend
+imagined rollouts to H=48 via non-reentrant actor activation
+checkpointing (omitting RNG-state saving for CUDA-graph
+compatibility). Because discontinuous ground contacts trigger
+rare backward spikes on a few parallel trajectories, a custom
+autograd operator acts as identity forward and caps each
+trajectory’s action gradient gt,i=∂Lπ/∂at,i at c=8.0 times the
+batch median norm:
+κt = c · medianj∥gt,j∥2,
+˜gt,i = min
+
+1,
+κt
+∥gt,i∥2 + ϵ
+
+gt,i.
+(3)
+Unlike global clipping, Eq. (3) suppresses contact outliers
+without shrinking nominal gradients. Bounding the tail en-
+ables a larger initial rate η0=4×10−4 for fast early learning,
+followed by in-place cosine annealing over [ks, ke]=[8k, 20k]
+to ηmin=10−4 across Muon [9] (hidden linear weights) and
+fused Adam:
+ηk = ηmin + 1
+2(η0 −ηmin)
+
+1 + cos π(k −ks)
+ke −ks
+
+.
+(4)
+B. Derivative-Aligned, Sim-Grounded Critic
+In Eq. (2), the critic enters policy updates solely via ∇ˆsHVψ,
+which we decouple, align, and ground in real physics:
+Factored survival–tracking value. Accurate kinematic
+tracking favors a shorter reward discount (γ=0.98), whereas
+fall avoidance requires a longer horizon (γf=0.995). We
+replace SUPERMIMIC’s scalar critic with an empirically nor-
+malized (512, 512, 256) MLP branching into alive-return and
+failure-probability heads (ψ0, ψ1):
+Vψ(s) =
+ 1 −Fψ(s)
+
+Valive,ψ(s),
+Valive,ψ(s) = softplus(ψ0(s)),
+Fψ(s) = σ(ψ1(s)).
+(5)
+The failure head trains on 16-step real windows from re-
+cent 192-step history (masking truncations) via binary cross-
+
+
+0.0
+0.5
+1.0
+1.5
+2.0
+Wall-Clock Compute (1× RTX 4090 GPU-h)
+20
+40
+60
+80
+Nominal MPJPE-L (mm) ↓
+2.7× faster
+(0.45 vs 1.23h)
+29.0 mm
+(a) GenCoord Convergence (n=3)
+SuperMimic (GC)
+Ours (GC)
+0.0
+0.5
+1.0
+1.5
+2.0
+Wall-Clock Compute (1× RTX 4090 GPU-h)
+20
+40
+60
+80
+3.1× faster
+(0.37 vs 1.15h)
+28.0 mm
+(b) MaxCoord Convergence (n=3)
+SuperMimic (MC)
+Ours (MC)
+2
+6
+10
+15
+20
+Training Updates (×10³)
+6
+8
+Task Return (Ret.) ↑
+IDM α→0
+(standalone)
+Cos. LR
+starts
+(c) Post-Prior Task Return (n=3)
+GC Orig
+GC Ours
+MC Orig
+MC Ours
+Fig. 2. Wall-clock efficiency and standalone post-prior return (n=3, 1× RTX 4090). Ours matches converged SUPERMIMIC 2.7× faster on (a) GenCoord
+(0.45 vs. 1.23 h) and 3.1× faster on (b) MaxCoord (0.37 vs. 1.15 h); (c) composite task return (Ret.) rises monotonically after prior handover (α≡0).
+entropy (wf=0.5),
+LF = wf BCE
+ ψ1(z0), ˆF0
+
+,
+ˆFj = dj + (1−dj)γf ˆFj+1,
+(6)
+bootstrapped from an EMA target critic ¯ψ (τ=0.05, synced
+normalizer). By the product rule,
+∇sVψ = (1−Fψ)∇sValive −Valive∇sFψ,
+(7)
+so rising fall risk automatically injects a reward-scaled stabiliz-
+ing gradient into BPTT. Imagined GAE(λ=0.95) [15] targets
+fit over 4 epochs from a 4-slot FIFO replay.
+Single-pass BPTT Sobolev alignment. Because scalar
+value MSE leaves ∇srepVψ unconstrained, we harvest in-
+termediate state adjoints {∂Lπ/∂st}H−1
+t=1
+during the policy’s
+single backward pass and apply a survival-masked Sobolev
+loss (Smin=0.1, wsob=0.03, state std σs) on one minibatch
+per critic epoch (cap 16,384):
+gtgt
+t,i = sg
+
+−
+B
+γtSt,iwi
+∂Lπ
+∂st,i
+
+,
+Lsob = wsob ES≥0.1
+σs ⊙(∇srepVψ −gtgt)
+2
+2 .
+(8)
+Dual-use real-value TD grounding. Reusing the 8-frame
+real windows already sampled for fϕ at zero extra simulator
+steps, we compute physical TD targets over non-truncated
+Lv=8-step windows from recent 96-step buffer history using
+real rewards rj and EMA bootstrap V ¯
+ψ(zLv),
+ˆRreal
+0
+=
+Lv−1
+X
+j=0
+γj
+
+Y
+m<j
+(1−dm)
+
+rj
++ γLv
+ Y
+m<Lv
+(1−dm)
+!
+V ¯
+ψ(zLv),
+Lreal = wrv E
+
+(Vψ(z0) −ˆRreal
+0
+)2
+,
+(9)
+with wrv=0.5 per critic minibatch to ground values.
+C. Aligning Gradient Support and Early Rollouts
+Even accurate gradients waste compute on easy clips or
+model errors; we align rollout support along three axes:
+Error-aware resets. Per-trajectory 8-frame Bryson world-
+model errors e(τ) maintain a per-bin EMA ¯eb blended into
+return-based resets pret (ρ=0.2):
+perr(b) ∝clip
+
+¯eb
+medianb′¯eb′ , 0.2, 5.0
+
+,
+preset = (1−ρ) pret + ρ perr.
+(10)
+Prioritized imagined starts. We partition a 4B can-
+didate pool into K=32 critic-value quantiles weighted by
+ℓb=1.5−b/31 and median-normalized EMA rollout gradient
+norm ˜gb (Eq. (3), clipped to [ 1
+6, 6]), sampling B starts without
+replacement after 100 warmup steps (u=0.25, β=0.5):
+qb = clip
+
+(1−u)
+ℓb˜gb
+mean(ℓ˜g) + u, 1
+6, 6
+
+,
+wi =
+q−β
+b(si)
+meanj(q−β
+b(sj))
+.
+(11)
+Vanishing residual IDM prior. To stabilize early rollouts
+under error-aware resets, actions for k<2000 add a detached
+kinematic-plus-residual prior scaled by α(k):
+at = πθ(ot) + α(k) sg
+h
+acl
+ref(qt, qref
+t+1)
++ hω(gb,t, qt, ˙qt, qtgt
+t+1, ˙qref
+t+1, csim)
+i
+,
+qtgt
+t+1 = qt + clip(qref
+t+1−qt, ±0.35),
+α(k) = 1
+2
+
+1 + cos πk
+2000
+
+1k<2000,
+(12)
+where (gb,t, qt, ˙qt) use state-agnostic extractors (slices on
+GenCoord, AnalyticIK on MaxCoord), and hω is a zero-init
+normalized (512, 256) MLP fitted to 1-step real transitions (LR
+10−3, window 192, clip ±2.0), stabilizing contacts until α≡0
+(k≥2000) when πθ runs standalone without auxiliary modules
+(Alg. 1).
+V. EXPERIMENTS
+A. Experimental Protocol and Metrics
+We compare Ours against original SUPERMIMIC on the 29-
+DoF Unitree G1 (33.3 kg, E=4096 MuJoCo-Warp environ-
+ments, 1× RTX 4090) across 440 motions and an 81-clip agile
+Algorithm 1 Gradient-Fidelity WM-BPTT
+Require: H=48, c=8, (γ, γf )=(0.98, 0.995),
+(wf , wsob, wrv)=(0.5, 0.03, 0.5), ρ=0.2, β=0.5, schedules ηk, α(k)
+Ensure: Trained policy πθ
+1: Init fϕ, πθ, factored critic Vψ with EMA ¯
+ψ, zero-init IDM hω
+2: for k = 0, . . . , K−1 do
+3:
+Collect real MuJoCo rollouts via Eq. (12) + noise; append to B
+4:
+Path A: Fit fϕ on 8-frame windows; update ¯eb, preset (Eq. (10))
+5:
+Path B: Refresh 16-step ˆ
+F and 8-step ˆ
+Rreal (Eqs. (6), (9))
+6:
+Sample prioritized starts with IS weights w via Eq. (11)
+7:
+Unroll fϕ (H=48); apply cap Eq. (3) in one backward pass for ∇θLπ,
+adjoints {∂Lπ/∂st}, ¯gb; step πθ at ηk (Eq. (4))
+8:
+Fit Vψ on 4-slot FIFO GAE + LF + Lreal + Lsob; update ¯
+ψ
+9:
+if α(k)>0 then Fit hω on recent 1-step real transitions
+10:
+end if
+11: end for
+
+
+TABLE I
+THREE-SEED (n=3) KINEMATIC COMPARISON OF OURS VS. SUPERMIMIC ACROSS REPRESENTATIONS, REPORTING SUPERMIMIC (ORIG), OURS, AND
+RELATIVE ERROR REDUCTION (∆) AT EARLY (30% UPDATES), FINAL (CONVERGED), AND ZERO-SHOT PHYSICAL PERTURBATIONS.
+MPJPE-L (mm) ↓
+EE Pos (mm) ↓
+Body Rot (rad) ↓
+Joint Pos (rad) ↓
+Rep.
+Milestone / Regime
+Orig
+Ours
+∆
+Orig
+Ours
+∆
+Orig
+Ours
+∆
+Orig
+Ours
+∆
+GenCoord
+Full Lib. (Early, 30%)
+53.57
+35.41
+−33.9%
+81.15
+52.53
+−35.3%
+0.217
+0.128
+−41.1%
+0.945
+0.544
+−42.5%
+81 Agile (Early, 30%)∗
+78.65
+49.10
+−37.6%
+125.88
+78.47
+−37.7%
+0.333
+0.197
+−40.8%
+1.346
+0.814
+−39.5%
+Full Lib. (Final)
+38.76
+29.00
+−25.2%
+57.25
+42.40
+−25.9%
+0.142
+0.099
+−30.3%
+0.635
+0.421
+−33.8%
+81 Agile (Final)
+52.38
+37.89
+−27.7%
+83.57
+60.53
+−27.6%
+0.210
+0.143
+−31.8%
+0.881
+0.571
+−35.2%
+Low Friction (µ=0.3)
+44.41
+33.78
+−23.9%
+65.85
+49.27
+−25.2%
+0.159
+0.112
+−29.4%
+0.680
+0.460
+−32.4%
+Payload (∆m=+6 kg)
+47.43
+36.85
+−22.3%
+66.78
+50.53
+−24.3%
+0.163
+0.120
+−26.7%
+0.691
+0.478
+−30.9%
+Push (F=100 N)
+46.26
+37.78
+−18.3%
+68.33
+55.45
+−18.8%
+0.166
+0.127
+−23.8%
+0.706
+0.514
+−27.2%
+MaxCoord
+Full Lib. (Early, 30%)
+47.81
+33.57
+−29.8%
+72.97
+50.54
+−30.7%
+0.187
+0.118
+−36.7%
+0.799
+0.492
+−38.4%
+81 Agile (Early, 30%)∗
+70.70
+45.38
+−35.8%
+114.27
+72.86
+−36.2%
+0.305
+0.179
+−41.2%
+1.249
+0.737
+−41.0%
+Full Lib. (Final)
+36.29
+28.00
+−22.8%
+54.61
+41.13
+−24.7%
+0.131
+0.091
+−30.4%
+0.557
+0.373
+−33.1%
+81 Agile (Final)
+50.07
+35.73
+−28.6%
+80.15
+56.90
+−29.0%
+0.203
+0.132
+−35.1%
+0.839
+0.523
+−37.7%
+Low Friction (µ=0.3)
+41.62
+32.89
+−21.0%
+62.50
+48.12
+−23.0%
+0.145
+0.104
+−28.1%
+0.600
+0.421
+−29.9%
+Payload (∆m=+6 kg)
+45.91
+36.93
+−19.6%
+64.97
+50.24
+−22.7%
+0.153
+0.112
+−26.7%
+0.622
+0.440
+−29.2%
+Push (F=100 N)
+44.82
+37.32
+−16.7%
+66.68
+55.10
+−17.4%
+0.155
+0.120
+−22.5%
+0.643
+0.480
+−25.4%
+3-seed means (n=3); final nominal std: ±0.14 vs. ±0.85 mm (GC), ±0.07 vs. ±0.55 mm (MC); GPU-h (Early/Final): 0.61/2.02 vs. 0.37/1.23 (GC), 0.58/1.94 vs. 0.35/1.15
+(MC). ∗At 30% updates, Ours surpasses converged SUPERMIMIC on 81 agile skills and lowers early agile falls by 52.7% / 27.5%.
+0.2
+(icy)
+0.3
+(low)
+Nom.
+[0.3,1.2]
+1.75
+(high)
+Foot–Floor Friction Coefficient μ
+40
+60
+MPJPE-L (mm) ↓
+OOD
+−19.5% (GC) / −17.9% (MC)
+on icy OOD floor (μ=0.2)
+Unperturbed
+GC Orig
+(a) Surface Friction μ (n=3)
+0
++3
++6
++9
+Added Torso Payload Mass Δm (kg)
+Ours @ +6 kg (36.9 mm)
+< unperturbed Orig (39.0)
+(b) Unseen Torso Payload Δm (n=3)
+0
+50
+100
+150
+Torso Push Force F (N, 0.2s / 2s)
+Ours @ 100 N (37.8 mm)
+< unperturbed Orig (39.0)
+(c) Unseen Horizontal Push F (n=3)
+SuperMimic (GenCoord)
+Ours (GenCoord)
+SuperMimic (MaxCoord)
+Ours (MaxCoord)
+Fig. 3.
+Zero-shot physical perturbation robustness (n=3, converged, 440 motions). Across (a) surface friction µ, (b) unseen torso payloads ∆m, and
+(c) unseen horizontal pushes F, Ours retains 15–25% lower MPJPE-L, outperforming unperturbed SUPERMIMIC (dotted) even at +6 kg or 100 N.
+subset using SUPERMIMIC’s exact actor, world model, reward,
+and simulator. All runs execute K=20,000 updates (equal
+simulator steps per update), evaluated at an early milestone
+(30% updates, k=6,000) and at convergence (k=20,000),
+with GPU-hours tracked separately. Each entry averages three
+seeds (n=3) over 4.096M-step deterministic rollouts on five
+metrics: MPJPE-L (mm, root-relative link position error),
+EE Pos (mm, hands/feet position error), Body Rot (rad, link
+geodesic orientation error), Joint Pos (rad, 29-DoF joint-angle
+error), and Ret. (¯r×100 ↑, mean per-step composite SUPER-
+MIMIC tracking–survival reward). Because under-tracking can
+artificially lower resets, raw falls/1k (early terminations per
+1,000 steps) is cited only alongside tracking error (converged
+nominal survival exceeds 99.996%/step for both methods),
+while Fig. 2c and Table II report Ret. directly. Beyond train-
+ing DR (µ∈[0.3, 1.2], COM offset, encoder bias), zero-shot
+stress tests span friction µ∈{0.2 (icy OOD), 0.3, 1.75}, unseen
+torso payloads ∆m∈{+3, +6, +9} kg, and unseen pushes
+F∈{50, 100, 150} N (0.2 s every 2.0 s, random azimuths).
+B. Convergence Efficiency and Representation Transfer
+Fig. 2 and Table I evaluate wall-clock efficiency, cross-
+representation transfer, and standalone stability. Although
+H=48 rollouts and real-trajectory critic updates raise per-
+update cost by 1.65×, higher gradient fidelity reaches con-
+verged SUPERMIMIC accuracy 2.7× faster in GPU-hours on
+GenCoord and 3.1× faster on MaxCoord without retuning
+(Fig. 2a–b), lowering MPJPE-L by 17.5% and 15.5% at equal
+GPU-hours. Inter-seed std at convergence contracts by 6.1–
+7.9×, confirming repeatable optimization. Removing the IDM
+prior (α≡0 at k=2,000, Fig. 2c) causes no instability: Ours
+already leads SUPERMIMIC in Ret. by +45.6% (GenCoord)
+and +19.4% (MaxCoord) at handover, rising monotonically
+to 8.90/8.96 vs. 8.49/8.60.
+C. High-Dynamic Agile Skills and Qualitative Behavior
+Table I shows larger relative gains on the 81 agile skills
+than on the full library, where contact spikes and short-horizon
+truncation are most acute. Within 30% updates (≈0.6 GPU-h),
+Ours surpasses converged SUPERMIMIC on both representa-
+tions while lowering early agile falls by 52.7% and 27.5%.
+Mid-training per-clip evaluation (50% updates, GenCoord)
+confirms broad progress across 80 of 81 clips (median 42.8
+vs. 57.4 mm; p90 55.2 vs. 75.4 mm). Fig. 4a–f visualizes these
+gains directly: at 30% updates Ours executes clean aerial
+inversions, kip-ups, and spinning kicks where SUPERMIMIC
+drifts or collapses into reset, and at convergence sharpens
+single-leg high-kick posture by over 3×.
+
+
+SuperMimic
+419 mm
+Mid-Air (3.7s)
+Ours
+100 mm
+167 mm
+Landing (4.2s)
+46 mm
+348 mm
+Roll (3.0s)
+141 mm
+328 mm (Fall)
+Kick-Up (3.1s)
+66 mm
+133 mm
+Back Kick (8.4s)
+36 mm
+311 mm
+Pivot (10.1s)
+48 mm
+SuperMimic
+280 mm
+Inverted (3.5s)
+Ours
+146 mm
+Fall (reset)
+Landing (4.0s)
+43 mm
+408 mm
+Peak Tuck (4.2s)
+104 mm
+Fall (reset)
+Landing (4.5s)
+129 mm
+62 mm
+Peak Kick (8.1s)
+13 mm
+155 mm
+Follow (8.4s)
+20 mm
+(a) Aerial Side-Flip (MaxCoord, Early)
+(b) Kip-Up (MaxCoord, Early)
+(c) Spinning Kick (MaxCoord, Early)
+(d) Aerial Front-Flip (GenCoord, Early)
+(e) Aerial Back-Tuck (GenCoord, Early)
+(f) High Kick (GenCoord, Final)
+Fig. 4.
+Qualitative comparison across six agile skills on MaxCoord (top) and GenCoord (bottom); green ghost denotes reference. Relative
+to SUPERMIMIC, Ours achieves clean mid-air inversion, kicking, and landing recovery on (a) early aerial side-flips, (b) early floor-to-air kip-ups where
+SUPERMIMIC collapses, (c) early spinning kick combos, (d) early aerial front-flips and (e) back-tucks where SUPERMIMIC falls and resets, and (f) converged
+single-leg high kicks.
+D. Zero-Shot Physical Perturbation Robustness
+Fig. 3 sweeps all 10 zero-shot physical perturbation regimes
+(n=3). On unseen icy floors (µ=0.2, Fig. 3a), Ours re-
+tains 19.5% (GenCoord) and 17.9% (MaxCoord) lower
+MPJPE-L, while high-friction (µ=1.75) gains match nominal
+(25.4%/22.9%). Across unseen payloads (+3 to +9 kg) and
+pushes (50 to 150 N, Fig. 3b–c), Ours preserves 15–24% lower
+error, surpasses unperturbed SUPERMIMIC even at +6 kg or
+100 N, and improves Ret. by +3.3–7.3% across all ten regimes.
+Under the harshest unseen 100–150 N pushes and µ=0.2 ice,
+tighter reference commitment incurs slightly more resets than
+under-tracking SUPERMIMIC, motivating payload and push
+DR in future work.
+E. Early-Stage Leave-One-Out Component Ablation
+Table II isolates each component via 3-seed LOO ablations
+on GenCoord at 30% updates (cosine LR begins at k=8,000,
+outside this early window). Ours attains the highest Ret. across
+all eight variants on both full and agile suites, confirming
+complementarity across pillars: (A) H=48 and median cap-
+ping jointly stabilize pathwise credit; (B) the factored critic
+yields the largest accuracy and return gain, Sobolev alignment
+tightens agile cross-seed std by 1.7× (±2.45 vs. ±1.41 mm),
+and real-value TD averts a +22% agile fall rise at matched
+error; and (C) prioritized starts avert a +26%/+27% full/agile
+fall surge at matched MPJPE, while error-aware resets and the
+vanishing IDM prior jointly improve tracking and return.
+TABLE II
+EARLY 3-SEED LOO ABLATION ON GE NCO O R D (30% UPDATES, n=3).
+A–C = §IV-A–§IV-C; GREEN = BEST, RED = DROP (BOLD = WORST).
+P. Variant
+Full (mm / ∆) Ret. ↑Agile (mm / ∆) Ret. ↑
+–
+Ours (Full)
+35.41
+8.53
+49.10
+7.67
+A w/o H=48 (H=32)
+37.42 (+2.01)
+8.39
+51.91 (+2.81)
+7.54
+A w/o Median Cap
+37.13 (+1.72)
+8.44
+51.55 (+2.46)
+7.57
+B w/o Factored Critic
+40.66 (+5.25)
+8.36
+53.83 (+4.73)
+7.51
+B w/o BPTT Sobolev
+36.28 (+0.87)
+8.48
+49.50 (+0.40)
+7.62
+B w/o Real-Value TD
+34.96 (−0.45)
+8.51
+48.72 (−0.38)
+7.66
+C w/o Error Reset
+35.97 (+0.56)
+8.47
+49.51 (+0.41)
+7.61
+C w/o Prio. Starts
+35.40 (−0.01)
+8.51
+48.60 (−0.50)
+7.66
+C w/o Vanishing IDM
+37.04 (+1.63)
+8.45
+52.46 (+3.36)
+7.51
+–
+SUPERMIMIC (Baseline) 53.57 (+18.15)
+7.61
+78.65 (+29.56)
+6.43
+VI. LIMITATIONS
+Our current evaluation is conducted in simulation and
+incurs a 1.65× higher per-update cost (2.7–3.1× net GPU-
+hour speedup). Extending ablations through full convergence,
+validating zero-shot transfer on physical Unitree G1 hardware
+with payload and push DR, and testing additional policy
+architectures and motion datasets remain important directions
+for future work.
+VII. CONCLUSION
+Scaling WM-BPTT to agile humanoid control hinges on
+first-order gradient fidelity across pathwise rollouts, terminal
+critic Jacobians, and support allocation. Jointly repairing all
+three yields 2.7–3.1× faster convergence, 23–34% lower er-
+rors, 6–8× tighter variance, and strong zero-shot perturbation
+robustness across both representations without retuning.
+ACKNOWLEDGMENT
+We thank Qiayuan Liao, the author of SUPERMIMIC [11],
+for his generous assistance in conducting comparative verifi-
+cation experiments.
+
+
+REFERENCES
+[1] Xuxin Cheng, Yandong Ji, Junming Chen, Ruihan Yang, Ge Yang, and
+Xiaolong Wang. Expressive Whole-Body Control for Humanoid Robots.
+In Proceedings of Robotics: Science and Systems (RSS), 2024.
+[2] Wojciech Marian Czarnecki, Simon Osindero, Max Jaderberg, Grzegorz
+´Swirszcz, and Razvan Pascanu. Sobolev Training for Neural Networks.
+In Advances in Neural Information Processing Systems (NeurIPS), 2017.
+[3] Xinyang Gu, Yen-Jen Wang, Xiang Zhu, Chengming Shi, Yanjiang
+Guo, Yichen Liu, and Jianyu Chen. Advancing Humanoid Locomotion:
+Mastering Challenging Terrains with Denoising World Model Learning.
+In Proceedings of Robotics: Science and Systems (RSS), 2024.
+[4] Danijar Hafner, Jurgis Pasukonis, Jimmy Ba, and Timothy Lillicrap.
+Mastering Diverse Control Tasks through World Models. Nature, 640:
+647–653, 2025.
+[5] Nicklas Hansen, Hao Su, and Xiaolong Wang. TD-MPC2: Scalable, Ro-
+bust World Models for Continuous Control. In International Conference
+on Learning Representations (ICLR), 2024.
+[6] Tairan He, Zhengyi Luo, Xialin He, Wenli Xiao, Chong Zhang, Weinan
+Xiao, Kris Kitani, Changliu Liu, and Guanya Shi. OmniH2O: Universal
+and Dexterous Human-to-Humanoid Whole-Body Teleoperation and
+Learning. In Conference on Robot Learning (CoRL), 2024.
+[7] Tairan He, Jiawei Gao, Wenli Xiao, Yuanhang Zhang, Zi Wang, Jiashun
+Wang, Zhengyi Luo, Guanqi He, Nikhil Sobanbabu, Chaoyi Pan, Zeji
+Yi, Guannan Qu, Kris Kitani, Jessica Hodgins, Linxi Fan, Yuke Zhu,
+Changliu Liu, and Guanya Shi. ASAP: Aligning Simulation and Real-
+World Physics for Learning Agile Humanoid Whole-Body Skills. In
+Proceedings of Robotics: Science and Systems (RSS), 2025.
+[8] Nicolas Heess, Gregory Wayne, David Silver, Timothy Lillicrap, Tom
+Erez, and Yuval Tassa.
+Learning Continuous Control Policies by
+Stochastic Value Gradients. In Advances in Neural Information Pro-
+cessing Systems (NeurIPS), 2015.
+[9] Keller Jordan, Yuchen Jin, Vlado Boza, Jiacheng You, Franz Cesista,
+Laker Newhouse, and Jeremy Bernstein.
+Muon: An Optimizer for
+Hidden Layers in Neural Networks, 2024.
+[10] Qiayuan Liao, Takara E. Truong, Xiaoyu Huang, Yuman Gao, Guy
+Tevet, Koushil Sreenath, and C. Karen Liu. BeyondMimic: From Motion
+Tracking to Versatile Humanoid Control via Guided Diffusion. arXiv
+preprint arXiv:2508.08241, 2025.
+[11] Qiayuan Liao, Yiyang Shao, Junfeng Long, Kevin Zakka, Roberto
+Horowitz, Pieter Abbeel, and Koushil Sreenath. SuperMimic: Scaling
+Humanoid Whole-Body Control with One Differentiable World Model.
+arXiv preprint arXiv:2610.28480, 2026.
+[12] Zhengyi Luo, Jinkun Cao, Alexander Winkler, Kris Kitani, and Weipeng
+Xu. Perpetual Humanoid Control for Real-Time Simulated Avatars. In
+IEEE/CVF International Conference on Computer Vision (ICCV), 2023.
+[13] Xue Bin Peng, Pieter Abbeel, Sergey Levine, and Michiel van de Panne.
+DeepMimic: Example-Guided Deep Reinforcement Learning of Physics-
+Based Character Skills. ACM Transactions on Graphics (TOG), 37(4):
+1–14, 2018.
+[14] Tom Schaul, John Quan, Ioannis Antonoglou, and David Silver. Pri-
+oritized Experience Replay. In International Conference on Learning
+Representations (ICLR), 2016.
+[15] John Schulman, Philipp Moritz, Sergey Levine, Michael Jordan, and
+Pieter Abbeel. High-Dimensional Continuous Control Using General-
+ized Advantage Estimation. In International Conference on Learning
+Representations (ICLR), 2016.
+[16] Tom Silver, Kelsey Allen, Josh Tenenbaum, and Leslie Kaelbling.
+Residual Policy Learning. arXiv preprint arXiv:1812.06298, 2018.
+[17] Jie Xu, Viktor Makoviychuk, Yashraj Narang, Fabio Ramos, Wojciech
+Matusik, Animesh Garg, and Miles Macklin. Accelerated Policy Learn-
+ing with Parallel Differentiable Simulation. In International Conference
+on Learning Representations (ICLR), 2022.
+[18] Heyuan Yao, Zhenhua Song, Baoquan Chen, and Libin Liu.
+Con-
+trolVAE: Model-Based Learning of Generative Controllers for Physics-
+Based Characters. ACM Transactions on Graphics (TOG), 41(6):1–16,
+2022.

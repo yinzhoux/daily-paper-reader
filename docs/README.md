@@ -48,17 +48,17 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-11-25 ~ 2026-12-04</span>
+      <span class="dpr-home-dashboard-kicker">2026-11-26 ~ 2026-12-05</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">共 17 篇</strong>
+    <strong class="dpr-home-dashboard-count">共 15 篇</strong>
   </div>
   <dl class="dpr-home-dashboard-stats">
     <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>1 次</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>6</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>4</dd></div>
     <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>11</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-04 04:03:36 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-05 01:56:53 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,9 +69,7 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>本期盘点 17 篇机器人论文，精读 6 篇、速读 11 篇，聚焦人形机器人与操作控制前沿。</p>
-<p>最值得关注的是满分 10.0 的 DexIC：用世界模型做人形灵巧物体交互与技能组合；其次是 9.0 的 DQ-Flow：用深度监督查询流匹配做全身移动操作。</p>
-<p>普通读者可先读这两篇精读，再按兴趣扫一眼 GSWAM、Relate2Act 等 8 分速读工作，快速建立方向感。</p>
+<p>2026-11-26至12-05共筛选15篇机器人学习文献，精读4篇、速读11篇，重点聚焦人形机器人的世界模型控制与真实操作后训练。最值得关注的是《Taming First-Order Gradients in Differentiable World Models for Agile Humanoid Control》（9.0/10）如何利用一阶梯度提升人形敏捷控制，以及《RAPID: Architecture-Agnostic Post-Training for Real-World Humanoid Manipulation》（8.0/10）提出的与架构无关的真实人形操作后训练方案。普通读者可先精读这两篇的高分文章，再结合LoGo、Sight、DFM-WAM等速读文献，把握主动感知与执行意图方向。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -80,12 +78,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">精读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">6 篇</strong>
+    <strong class="dpr-home-dashboard-count">4 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="DexIC: Dexterous Humanoid Agile Object Interaction Control and Skill Composition via World Models">DexIC: Dexterous Humanoid Agile Object Interaction Control and Skill Composition via World Models</span></li><li><span class="dpr-home-dashboard-paper-title" title="DQ-Flow: Depth-Supervised Query Flow Matching for Humanoid Whole-Body Loco-Manipulation">DQ-Flow: Depth-Supervised Query Flow Matching for Humanoid Whole-Body Loco-Manipulation</span></li><li><span class="dpr-home-dashboard-paper-title" title="SomaWAM: Learning How the Body Meets the World">SomaWAM: Learning How the Body Meets the World</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Taming First-Order Gradients in Differentiable World Models for Agile Humanoid Control">Taming First-Order Gradients in Differentiable World Models for Agile Humanoid Control</span></li><li><span class="dpr-home-dashboard-paper-title" title="RAPID: Architecture-Agnostic Post-Training for Real-World Humanoid Manipulation">RAPID: Architecture-Agnostic Post-Training for Real-World Humanoid Manipulation</span></li><li><span class="dpr-home-dashboard-paper-title" title="Neso: Unlocking Robot-Use Capability in LLMs Efficiently via Reinforcement Learning">Neso: Unlocking Robot-Use Capability in LLMs Efficiently via Reinforcement Learning</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid-rl <strong>6</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid-rl <strong>4</strong></span></div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -96,7 +94,7 @@
     <strong class="dpr-home-dashboard-count">11 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="GSWAM: A Unified Gaussian World Action Model for Robotic Manipulation">GSWAM: A Unified Gaussian World Action Model for Robotic Manipulation</span></li><li><span class="dpr-home-dashboard-paper-title" title="Relate2Act: A Relationship-Conditioned Policy for Long-Horizon Manipulation">Relate2Act: A Relationship-Conditioned Policy for Long-Horizon Manipulation</span></li><li><span class="dpr-home-dashboard-paper-title" title="Replay and Reinforce: Reusing One Demonstration to Learn Cross-Object Contact-Rich Manipulation">Replay and Reinforce: Reusing One Demonstration to Learn Cross-Object Contact-Rich Manipulation</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="LoGo: Look-to-Go via Task-Aware Active Perception for End-to-End Legged Mobility">LoGo: Look-to-Go via Task-Aware Active Perception for End-to-End Legged Mobility</span></li><li><span class="dpr-home-dashboard-paper-title" title="Sight: Anchoring Execution Intent in Robotic Policies">Sight: Anchoring Execution Intent in Robotic Policies</span></li><li><span class="dpr-home-dashboard-paper-title" title="DFM-WAM: Discrete Flow Matching World-Action Models from Pretraining to Post-Training">DFM-WAM: Discrete Flow Matching World-Action Models from Pretraining to Post-Training</span></li></ul>
   </div>
   <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid-rl <strong>11</strong></span></div>
 </section>

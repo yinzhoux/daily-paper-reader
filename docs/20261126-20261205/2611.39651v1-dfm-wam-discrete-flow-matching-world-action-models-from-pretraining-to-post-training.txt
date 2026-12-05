@@ -1,0 +1,3276 @@
+DFM-WAM: Discrete Flow Matching World–Action Models from Pretraining to
+Post-Training
+Yitian Liu1,3∗, Yuhao Wu2,3∗, Weijie Shen1*
+Zhixuan Liang4, Congsheng Xu1, Haotian Liang5, Wenjie Xu3, Sheng Zhang3
+Zhongshan Liu3, Yinan Mao3, Lei Xu1, Xinping Guan1, Ru Ying3‡, Ran Zheng3
+Xiaokang Yang1, Wenbo Ding2, Yao Mu1†
+1Shanghai Jiao Tong University
+2Tsinghua Shenzhen International Graduate School, Tsinghua University
+3Baidu AI Cloud
+4Princeton University
+5University of Hong Kong
+Abstract
+World-Action Models (WAMs) empower robot manipulation
+by using training-time future visual supervision to learn
+action-relevant dynamics, yet prevailing WAMs rely on con-
+tinuous formulations for both their video backbones and
+action heads. However, as discrete video generators us-
+ing iterative global refinement now rival continuous diffu-
+sion in spatiotemporal modeling, a natural question arises:
+can a pretrained discrete video backbone with discrete
+future-frame supervision equally internalize physical dy-
+namics for control?
+Meanwhile, for action generation,
+discrete representations avoid the temporal over-smoothing
+of continuous policies, enhance state reactivity, and natu-
+rally align with reinforcement learning (RL). To explore this
+unified discrete paradigm, we present DFM-WAM, a com-
+pact 2.3B model pairing a 1.7B Discrete Flow Matching
+(DFM) Video Expert with a 0.6B DFM Action Expert un-
+der joint cross-entropy training. We find that generic dis-
+crete video priors effectively transfer to visuomotor con-
+trol, achieving 95.35% on LIBERO without embodied pre-
+training, while scaling embodied pretraining boosts aver-
+age success across clean and randomized scenes on the
+50-task RoboTwin 2.0 benchmark to 91.47% (Full) and
+54.74% (Clean-to-Random). Furthermore, we derive ex-
+act path-level importance sampling ratios for multi-step
+DFM denoising via transition-kernel cancellation, enabling
+online RL that elevates LIBERO success to 99.7% and
+RoboTwin eight-task success from 83.25% to 92.97%. Fi-
+nally, we combine dense visual-change consistency rewards
+with sparse task rewards, enabling joint optimization of
+both Video and Action experts through a single PPO objec-
+tive and pushing RoboTwin eight-task success to 93.75%.
+*Equal contribution. †Corresponding author. ‡Project leader.
+1. Introduction
+Robotic manipulation requires anticipating how physical
+actions transform the world.
+While Vision-Language-
+Action (VLA) models map current observations to con-
+trol [3, 17], World-Action Models (WAMs) internalize
+physical dynamics by using training-time future visual
+supervision to learn task- and action-relevant representa-
+tions [18, 21, 48, 49]. Yet, prevailing WAMs rely on contin-
+uous formulations for both their video backbones and action
+heads [1, 18, 21, 48]. On the visual side, whereas early au-
+toregressive or masked discrete video models suffered from
+non-refinable token generation [4, 9], discrete video gen-
+erators using iterative global refinement over metric prob-
+ability paths now rival continuous diffusion in spatiotem-
+poral modeling [9].
+This raises a natural question: can
+a pretrained discrete video backbone with discrete future-
+frame supervision equally internalize physical dynamics for
+control? Meanwhile, for action generation, empirical evi-
+dence shows that discrete representations avoid the tempo-
+ral over-smoothing of continuous policies, enhance state re-
+activity [47], and naturally align with reinforcement learn-
+ing (RL) [46]. Furthermore, while single-pass and autore-
+gressive discrete policies suffer from cross-dimension fac-
+torization errors or decoding latency [4, 17, 47] and masked
+diffusion VLAs [22, 23, 27] face irreversible token com-
+mitment [5], Discrete Flow Matching (DFM) [12] miti-
+gates these bottlenecks via iterative full-sequence refine-
+ment [5, 47]—yet existing DFM policies only denoise ac-
+tions over static observations without world modeling.
+To explore this unified discrete paradigm, we present
+DFM-WAM, a compact 2.3B model pairing a 1.7B DFM
+Video Expert [9] with a 0.6B DFM Action Expert over
+Finite Scalar Quantization (FSQ) [28] visual lattices and
+quantized action bins.
+Under joint cross-entropy train-
+ing along modality-specific metric paths, DFM-WAM su-
+1
+arXiv:2611.39651v1  [cs.RO]  29 Nov 2026
+
+
+pervises key future-frame visual tokens [49] in parallel
+with action tokens [48].
+A directed attention mask al-
+lows future-frame supervision to shape the visual backbone
+during training while masking future tokens from the ac-
+tion branch, enabling fast test-time control without gener-
+ating future frames. Decoupling visual dynamics and ac-
+tion execution into jointly attended DFM experts also sup-
+ports scalable pretraining across action-free human egocen-
+tric videos [14, 32] and multi-embodiment robot data.
+Beyond
+supervised
+learning,
+DFM-WAM
+unlocks
+tractable online RL for policy calibration and joint ex-
+pert optimization.
+Because supervised fine-tuning (SFT)
+supervises single-step denoising at random noise levels
+whereas during inference the policy iteratively refines self-
+generated states from uniform noise over a fixed sched-
+ule, online RL is critical for calibrating test-time de-
+noising trajectories [34, 46].
+Unlike masked diffusion
+RL [46]—which omits model-dependent Gumbel-TopK
+token-selection probabilities and only updates newly un-
+masked subsets—or endpoint-reconstruction methods [40],
+metric DFM updates the full sequence via a parameter-
+independent metric transition kernel conditioned on clean
+proposals. Formulating inference on a proposal-augmented
+stochastic path that records both noisy states and sam-
+pled clean proposals allows the transition kernels to can-
+cel out exactly in the PPO [35] importance ratio. Finally,
+to move beyond sparse task rewards, we predict latent vi-
+sual changes strictly from current context [29] and reward
+consistency between predicted and observed transitions af-
+ter each action chunk to jointly optimize both experts.
+In summary, our main contributions are threefold:
+• We show that a unified discrete WAM architecture
+and training paradigm can match or surpass much
+larger continuous WAMs.
+With only 2.3B param-
+eters, DFM-WAM achieves 95.35% on LIBERO [25]
+without embodied pretraining, and scales with embod-
+ied pretraining to 91.47% (Full) and 54.74% (Clean-to-
+Random, C2R) average success across clean and random-
+ized scenes on 50-task RoboTwin 2.0 [6], matching or
+surpassing 5B–8B continuous WAMs [1, 21, 48].
+• We propose an RL method that derives exact path-
+level importance sampling ratios for multi-step DFM
+denoising. This enables PPO [35] to directly calibrate the
+policy under the test-time denoising schedule, elevating
+LIBERO [25] average success from 95.35% to 99.7% and
+RoboTwin eight-task success from 83.25% to 92.97%.
+• We introduce a mixed-reward RL method combin-
+ing dense visual-change rewards with sparse task re-
+wards.
+Rewarding consistency between predicted and
+observed visual changes alongside sparse task rewards al-
+lows a single PPO loss to jointly optimize both Video and
+Action experts without explicit future-frame generation,
+pushing RoboTwin eight-task success to 93.75%.
+2. Related Work
+World-action modeling from generative priors.
+Gen-
+erative policies effectively capture multimodal action dis-
+tributions for closed-loop control, as pioneered by Diffu-
+sion Policy [7] and flow-based VLA models such as π0 [3],
+π0.5 [2]. Beyond encoding current observations, WAMs in-
+ternalize physical dynamics by predicting future visual ob-
+servations [11, 24, 26]. Recent studies further clarify how
+visual generation benefits control and efficiency [20]: Fast-
+WAM [48] and Simple-WAM [52] decouple training-time
+future supervision from test-time imagination, while Im-
+ageWAM [49] and PatchWAM [41] demonstrate that su-
+pervising single-frame or patch-level future observations
+provides rich dynamics priors without multi-frame roll-
+out overhead.
+However, these high-performing WAMs
+predominantly rely on continuous diffusion or flow back-
+bones [1, 18, 21, 48, 49]. DFM-WAM demonstrates that a
+compact 2.3B discrete WAM built on a pretrained discrete
+video backbone and trained with parallel future-frame and
+action DFM rivals 5B–8B continuous WAMs across em-
+bodied pretraining and downstream control.
+Discrete world and action generation. Discrete rep-
+resentations offer a unified token space for multimodal
+modeling [17, 31, 42] and exhibit strong state reactivity
+without the temporal over-smoothing of continuous regres-
+sion [47]. For world modeling, VPDD [13] transfers ac-
+tionless discrete video pretraining to guide a separate action
+denoiser, while WorldVLA [4] autoregressively decodes vi-
+sual and action tokens at the cost of high inference la-
+tency. To enable parallel decoding, MMaDA-VLA [27],
+SUAVE [37], MM-ACT [22], and DD-VLA [23] adopt
+masked discrete diffusion (DD). However, masked DD suf-
+fers from an irreversible commitment problem—under stan-
+dard monotonic unmasking schedules, generated tokens re-
+main fixed in subsequent steps [5].
+While recent stud-
+ies [5, 47] show that DFM [12] mitigates both irreversible
+commitment and cross-dimension factorization errors via
+iterative full-sequence action refinement, they condition
+solely on static current observations without modeling fu-
+ture visual transitions. Building upon metric-path discrete
+video generation in URSA [9] over FSQ [28] lattices, DFM-
+WAM unifies both future-frame prediction and iterative ac-
+tion refinement under metric-path DFM.
+Reinforcement learning over discrete generation
+paths. Calibrating iterative generative policies under fixed
+few-step test-time denoising motivates online RL across in-
+ternal generation trajectories [34, 35, 46]. In masked DD,
+dVLA-RL [46] optimizes action-denoising trajectories in
+MM-ACT [22] by factorizing transitions into confidence-
+driven Gumbel-TopK token selection (Punmask) and token
+generation over newly unmasked subsets; however, because
+evaluating Punmask is intractable, it omits model-dependent
+token-selection factors in the policy ratio and only updates
+2
+
+
+Text
+Prompt
+Current 
+Frame
+Noisy 
+Future 
+Clean 
+Future 
+Robot
+State
+Noisy 
+Action 
+Clean 
+Action 
+Soft
+Prompt
+ℒ!"
+Video Expert
+Action Expert
+Attn.
+(a) Dual Discrete Flow Matching Experts
+Sample Endpoint Χ"!
+Video Expert
+Action Expert
+95
+12
+67
+54
+11
+25
+66
+15
+45
+86
+32
+14
+68
+15
+67
+80
+32
+25
+Metric-based Transition
+Current State Χ!
+Next State Χ!"∆!
+Repeat
+(b) One DFM Step
+Figure 1. Base DFM-WAM architecture and discrete generation. (a) The Video and Action Experts predict future head-frame tokens
+and an action chunk, with actions conditioned on the state and current-context keys and values; future-frame prediction is used only during
+training, while inference reuses cached context for action-only denoising. (b) One intermediate stochastic DFM step for both modalities. A
+sampled clean endpoint guides a modality-specific metric transition that either changes a token or retains its current value. The next state
+need not equal the sampled endpoint.
+unmasked subsets at each step. For DFM, DoMinO [36]
+formulates inference as an internal Markov decision pro-
+cess using jump and stay probabilities, whereas UDM-
+GRPO [40] reconstructs noisy states from generated end-
+points to bypass instability with naive intermediate propos-
+als. DFM-WAM highlights a key probabilistic advantage of
+metric DFM over masked DD: because state transitions are
+governed by a parameter-independent metric kernel condi-
+tioned on full-sequence clean proposals, formulating infer-
+ence on a proposal-augmented path allows transition ker-
+nels to cancel out exactly in the PPO [35] ratio—enabling
+exact path-level likelihood ratios across the full sequence
+without omitting selection factors or relying on endpoint re-
+construction approximations.
+Visual feedback for world and policy improvement.
+Visual rewards provide dense supervision for post-training
+world models and policies. RLVR-World [44] and Future-
+Worlds [43] refine action-conditioned world predictors us-
+ing perceptual or motion-aware rewards without updating
+the control policy, whereas VLA-RFT [19] freezes an au-
+toregressive world simulator to reward a continuous ac-
+tion head. Closer to joint adaptation, WAM-RL [33] com-
+bines prediction-execution reconstruction rewards with sep-
+arate online video SFT passes, and GigaBrain-0.5M* [38]
+couples world-value learning with advantage-conditioned
+policy fitting.
+Rather than relying solely on sparse
+task rewards [34, 46] or requiring separate world-model
+SFT objectives and explicit future-frame generation during
+RL [33], DFM-WAM adapts the Causal Imprint mechanism
+from InternW0-∆[29] into Visual Change Queries (VCQs)
+to construct a dense latent visual-change consistency re-
+ward, enabling a single PPO [35] objective to jointly update
+both experts via action-proposal gradients.
+3. Method
+DFM-WAM unifies future visual modeling and visuomo-
+tor control within a dual-expert DFM [12] paradigm. By
+decoupling dynamics representation from test-time execu-
+tion via an asymmetric dual-expert architecture (Sec. 3.1),
+we supervise parallel future-frame and action generation
+along ordinal-preserving metric paths during pretraining
+and SFT without incurring inference-time visual rollout la-
+tency (Sec. 3.2). Crucially, because multi-step DFM transi-
+tions are governed by a parameter-independent metric ker-
+nel conditioned on clean endpoint proposals, this genera-
+tive formulation naturally enables policy optimization with
+exact path-level ratios and dense visual-change credit as-
+signment to jointly optimize both experts during online RL
+(Sec. 3.3).
+3.1. Overall Architecture
+At control step t, given a language instruction l, cur-
+rent visual observations ot,
+and proprioceptive robot
+state st, DFM-WAM predicts an action chunk at
+=
+(at, . . . , at+H−1) of horizon H alongside a future head-
+camera observation ohead
+t+H. As illustrated in Fig. 1(a), DFM-
+WAM pairs a 1.7B Video Expert initialized from URSA-
+1.7B [9] with a 0.6B Action Expert whose transformer
+blocks are initialized from URSA-0.6B with newly ini-
+3
+
+
+tialized control interfaces, forming a compact 2.3B model
+that transfers discrete video-generation priors to visuomo-
+tor control.
+Visual observations are encoded into discrete tokens via
+a frozen FSQ image tokenizer [30], which replaces URSA’s
+original video tokenizer to provide a compact spatial repre-
+sentation for sparse current and future frames. Continuous
+robot states and actions are uniformly quantized into dis-
+crete bins. The two experts maintain separate parameters
+and interact through directed joint self-attention. Following
+the efficient conditioning design of Fast-WAM [48], action
+tokens attend to the current visual-language context, robot
+state, and optional task/embodiment soft prompts, while fu-
+ture visual tokens form a parallel prediction branch strictly
+masked from the causal path of action generation.
+This
+directed attention design allows training-time future-frame
+supervision to shape the visual backbone while enabling
+fast, action-only test-time inference using cached context
+keys and values.
+Both modalities generate sequences by iteratively refin-
+ing categorical noise over discrete steps (Fig. 1(b)). At each
+intermediate stochastic step, each expert predicts a cate-
+gorical distribution over clean target tokens and samples a
+clean endpoint proposal. A modality-specific metric tran-
+sition kernel then determines token updates, allowing each
+token to either jump toward the sampled endpoint or retain
+its current state [9]. Detailed tokenization, attention masks,
+and benchmark interfaces are provided in Appendix A.
+3.2. Pretraining and Supervised Fine-Tuning
+Both experts are trained to denoise corrupted discrete se-
+quences along a metric probability path [9]. For modal-
+ity m ∈{v, a}, let xm
+1 denote a clean target token and
+τ ∈[0, 1) denote the flow time. The conditional corrup-
+tion distribution is defined as:
+pm
+τ (x | xm
+1 ) =
+exp[−βm(τ)dm(x, xm
+1 )]
+P
+u exp[−βm(τ)dm(u, xm
+1 )],
+(1)
+where βm(τ) = cm(τ/(1−τ))αm monotonically increases
+from 0 to ∞. Starting from a uniform prior at τ = 0, in-
+creasing τ concentrates probability mass on tokens closer
+to xm
+1 under the modality-specific distance dm(·, ·). Cru-
+cially, dv measures the squared Euclidean distance between
+normalized FSQ lattice coordinates, while da measures the
+squared difference between normalized action bin indices,
+preserving ordinal structure in both spaces. During training,
+we independently sample flow times for vision and action,
+corrupt the clean targets via Eq. (1), and optimize the joint
+cross-entropy objective over clean token predictions:
+Lsup = λvLvid + λaLact,
+(2)
+where Lvid and Lact are computed over future head-frame
+tokens and valid action tokens, respectively, with λv =
+557.9M
+training
+windows
+InternData-A1
+36.13%
+AgiBot World
+Alpha
+5.92%
+RoboMIND
+2.38%
+DROID
+2.29%
+Bridge
+0.13%
+EgoDex
+7.99%
+EgoVerse
+45.16%
+Figure 2. Pretraining corpus composition over 557.9M windows
+spanning human egocentric videos and simulated/real robot data.
+λa = 1 during joint training. Because action tokens at-
+tend to the Video Expert’s context representations, Lact also
+backpropagates gradients into the Video Expert.
+Large-scale embodied pretraining. To investigate how
+discrete flow world-action modeling scales with hetero-
+geneous data, we curate a pretraining corpus of 557.9M
+training windows combining action-free human egocentric
+videos (EgoVerse [32], EgoDex [14]) with simulated and
+real-world robot demonstrations (InternData-A1 [39], Agi-
+Bot World Alpha [8], RoboMIND [45], DROID [15], and
+Bridge [10]; see Fig. 2).
+Human videos provide future-
+visual supervision (Lvid), while robot trajectories super-
+vise both modalities (Lvid + Lact).
+To accommodate di-
+verse robots, we equip the Action Expert with embodiment-
+specific state/action projection tables, output heads, and
+learnable embodiment soft-prompt [51] tokens (Fig. 1(a)).
+Pretraining proceeds in a three-stage curriculum: (1) warm-
+ing up the Video Expert for 80k steps on visual dynamics;
+(2) adapting the Action Expert for 40k steps with the Video
+Expert frozen; and (3) jointly optimizing both experts for
+200k steps. Downstream SFT then adapts either the generic
+URSA initialization or this embodied-pretrained checkpoint
+to target benchmarks.
+3.3. Reinforcement Learning over DFM Paths
+While SFT supervises single-step denoising across ran-
+domly sampled flow times τ
+∈
+[0, 1) corrupted from
+ground-truth actions, test-time inference omits the future-
+frame branch and iteratively refines self-generated action
+states from uniform noise along a fixed J-step schedule.
+Calibrating the policy under this test-time denoising regime
+via online RL poses a fundamental credit-assignment chal-
+lenge: an executed action chunk xJ is the marginal result of
+J sequential stochastic transitions, making exact marginal
+likelihood evaluation intractable. We resolve this by for-
+mulating policy optimization over a proposal-augmented
+stochastic path (Fig. 3).
+4
+
+
+Mixed Reward RL
+GAE + PPO
+𝐴"! = 𝐺𝐴𝐸
+𝑟"#$, 𝑉%
+𝜃→𝜃′
+0/1 Sparse Task Reward
+AE
+(1) Enable Visual Change Prediction
+Policy
+Dense Visual Change 
+Prediction Reward
+Denoising
+Observation
+Current 
+Frame
+Robot
+State
+Next
+Frame
+Predicted
+VC
+VC
+𝑟!"#$
+𝑟%&' = 𝑟!"#$ + 𝛽𝑟()
+VE
+Visual Change
+Queries
+Predicted
+Visual Change
+Future GT
+Predicted
+Future
+Visual Change
+GT
+ℒ!"#
+𝑟()
+(2) Mixed Reward RL Update 
+𝑥" " ∼𝜋# ⋅∣𝑥 ", 𝑐$
+𝑥 "%& ∼𝑞" ⋅∣𝑥 ", 𝑥" "
+ℓ# 𝜁∣𝑐$ = - 𝑙𝑜𝑔𝜋#
+'(&
+")*
+𝑥" " ∣𝑥 ", 𝑐$
+𝑥 *
+𝑥 &
+𝑥 +
+𝑥 ' = 𝑎,
+Figure 3. Overview of reinforcement learning over DFM paths. The Action Expert iteratively generates action proposals through multi-
+step DFM denoising. The parameter-independent metric transition kernels cancel in the PPO importance ratio, leaving proposal likelihoods
+for policy optimization. The rollout-derived visual-change consistency reward is combined with the sparse task reward and used for the
+PPO update.
+Proposal-augmented trace and exact kernel cancel-
+lation.
+At chunk decision step k with context ck
+=
+(l, otk, stk), the Action Expert generates an action chunk
+of horizon H over J denoising steps without generating
+future-frame tokens. At denoising step j ∈{0, . . . , J −1}
+with current discrete action state xj, the policy πθ(· |
+xj, ck) predicts factorized categorical distributions πθ,hd
+across horizon positions h and valid action dimensions d,
+from which a clean endpoint proposal ˆxj is sampled; the
+metric scheduler then draws the next state xj+1 ∼qj(· |
+xj, ˆxj). Recording both intermediate states and sampled
+proposals yields the augmented trace ζ = (x0:J, ˆx0:J−1)
+with joint probability:
+Pθ(ζ | ck) = p(x0)
+J−1
+Y
+j=0
+
+πθ(ˆxj | xj, ck) · qj(xj+1 | xj, ˆxj)
+
+.
+(3)
+Under a fixed metric scheduler, both the initial noise prior
+p(x0) and the transition kernels qj(xj+1 | xj, ˆxj) are in-
+dependent of θ and cancel exactly in the augmented-path
+importance ratio:
+Pθ(ζ | ck)
+Pθold(ζ | ck) =
+J−1
+Y
+j=0
+πθ(ˆxj | xj, ck)
+πθold(ˆxj | xj, ck).
+(4)
+Locally clipped policy optimization. Rather than di-
+rectly clipping the full-path product in Eq. (4) across all
+J denoising steps and H horizon steps—which can suffer
+from high variance and ratio explosion—we decompose the
+update into locally clipped ratios at each denoising step j
+and chunk position h by summing log-probability differ-
+ences across valid dimensions D:
+δkjh =
+X
+d∈D
+log πθ,hd(ˆxj
+hd | xj, ck)
+πold,hd(ˆxj
+hd | xj, ck)
+,
+ρkjh = exp(clip(δkjh, −δmax, δmax)).
+(5)
+Broadcasting the chunk-level Generalized Advantage Es-
+timate (GAE) ˜Ak across all (j, h) pairs yields our locally
+clipped PPO-style [35] objective:
+Lactor = −
+D
+min
+
+ρkjh ˜Ak, clip(ρkjh, 1 −ϵ, 1 + ϵ) ˜Ak
+E
+w ,
+(6)
+where ⟨·⟩w denotes averaging over valid chunks with in-
+verse trajectory-length weighting, and δmax and ϵ are the
+log-ratio and PPO clipping thresholds (Appendix C).
+Dense visual-change consistency reward via VCQ. To
+move beyond sparse task rewards, we seek dense predic-
+tive feedback to guide joint expert optimization. However,
+explicitly generating future frames during RL rollouts re-
+quires costly multi-step Video Expert denoising. Instead,
+5
+
+
+we incorporate learnable VCQs (adapted from Causal Im-
+print in InternW0-∆[29]) to predict compact latent visual
+changes in a single pass. Under our directed attention mask,
+neither VCQs nor the Action Expert access future-frame to-
+kens: VCQs attend only to the current visual-language con-
+text, while the Action Expert attends to the current context,
+robot state, and VCQs. During SFT, VCQs are trained via
+an auxiliary MSE loss to predict the pre-quantization head-
+camera latent displacement ˆ
+∆zk, where ∆zk = zk+1 −zk
+is the observed latent change after executing chunk k. Dur-
+ing Mixed reward RL, we remove the auxiliary MSE loss
+and formulate a dense visual-change consistency reward gk
+measuring the relative predictive gain over a zero-change
+baseline:
+gk = MSE(0, ∆zk) −MSE( ˆ
+∆zk, ∆zk)
+max(MSE(0, ∆zk), ϵ0)
+,
+rk = rtask
+k
++ λVCQ mVCQ
+k
+clip(gk, −gmax, gmax),
+(7)
+where ϵ0
+> 0 is a small numerical stability constant,
+rtask
+k
+∈{0, 1} is the sparse task-completion reward, λVCQ
+weights the dense visual reward clipped to [−gmax, gmax],
+and mVCQ
+k
+masks out terminal or truncated chunks (hyper-
+parameter values are detailed in Appendix C). This com-
+bined return drives joint expert optimization solely through
+the single PPO objective in Eq. (6): the Action Expert is
+rewarded for executing actions that realize the anticipated
+visual transition, while the Video Expert and VCQs re-
+ceive direct policy gradients through the conditioning keys
+and values that parameterize the action proposals. In our
+Sparse reward RL variant, we optimize the policy using
+only sparse task rewards (setting λVCQ = 0), optionally
+freezing the Video Expert for rapid action-only adaptation.
+We apply this VCQ formulation on RoboTwin eight-task
+RL, whereas pretraining, LIBERO, and 50-task RoboTwin
+SFT omit VCQ tokens.
+4. Experiments
+4.1. Experimental Setup
+Benchmarks and training protocols. We evaluate DFM-
+WAM on two comprehensive manipulation benchmarks:
+LIBERO [25] and RoboTwin 2.0 [6]. LIBERO comprises
+four task suites (Spatial, Object, Goal, and Long) with 10
+tasks each; we train a single shared SFT policy directly from
+generic URSA initialization across all 40 tasks, followed
+by suite-specific Sparse reward RL. RoboTwin 2.0 evalu-
+ates bimanual manipulation across both a 50-task bench-
+mark and an eight-task RL benchmark following the task
+split of dVLA-RL [46]. The 50-task Full setting provides
+50 clean and 500 domain-randomized demonstrations per
+task, whereas the C2R setting fine-tunes solely on the 50
+clean demonstrations to test zero-shot robustness to ran-
+domized scenes; we evaluate both generic URSA initializa-
+tion and our embodied-pretrained checkpoint on the 50-task
+benchmark (Sec. 4.4). The eight-task RL setting incorpo-
+rates VCQs and initializes from a shared SFT checkpoint
+trained from generic URSA weights on 1,000 randomized
+demonstrations per task.
+Evaluation metrics. We report mean task success rates
+(SR, %) with uniform task weighting. LIBERO SFT poli-
+cies are evaluated over 50 episodes per task (2,000 total),
+and 50-task RoboTwin SFT policies use 100 evaluation
+episodes per task.
+For online RL, we follow the online
+evaluation protocol of dVLA-RL [46]: on LIBERO, each
+suite collects 512 rollout trajectories per update across its
+10 tasks, and we report the peak suite-level online rollout
+success rate; on RoboTwin eight-task RL, we record on-
+line rollout success across 64 episodes per task (512 to-
+tal per update) over 4-step stochastic DFM generation and
+report the peak eight-task mean performance. Following
+prior works [46, 48], external baselines are reported under
+their official published protocols, while internal ablations
+are conducted under strictly matched settings. Complete
+hyperparameter, protocol, ablation, and baseline-source de-
+tails are provided in Appendices A–G.
+4.2. Supervised Control from Discrete Video Priors
+Table 1 benchmarks DFM-WAM against leading contin-
+uous and discrete VLAs and WAMs prior to RL post-
+training.
+Across both benchmarks, DFM-WAM demon-
+strates strong parameter efficiency and control accuracy:
+• Parameter efficiency among discrete baselines: With
+only 2.3B total parameters, DFM-WAM achieves 95.35%
+average success on LIBERO, outperforming the 7B au-
+toregressive discrete world model WorldVLA [4] by
++13.55% (and by +30.6% on long-horizon tasks) as well
+as the 3B discrete policy π0-FAST [31] by +9.85%. It
+is also comparable to much larger 7B–8.5B discrete dif-
+fusion VLAs such as DFM-VLA (95.65%) [5], DD-VLA
+(96.40%) [23], and MM-ACT (96.25%) [22] at less than
+one-third of their parameter count.
+• Competitiveness against larger continuous WAMs: On
+the challenging 50-task bimanual RoboTwin Full bench-
+mark, DFM-WAM achieves 91.92% in clean scenes
+and 91.02% in highly randomized scenes.
+This sub-
+stantially surpasses the 3.3B continuous flow mod-
+els π0 (65.92%/58.40%) and π0.5 (82.74%/76.76%),
+outperforms the 8B continuous world model Mo-
+tus (88.66%/87.02%) [1], and matches the 6B Fast-
+WAM (91.88%/91.78%) [48] and 5.3B LingBot-VA
+(92.93%/91.55%) [21] while using under half the param-
+eters.
+Controlled ablations in Appendix F.1 further confirm the
+roles of discrete video priors and future-frame supervision:
+under identical URSA initialization of both experts, joint
+video–action supervision improves RoboTwin eight-task
+6
+
+
+Table 1. SFT SR (%). LIBERO Avg. is the mean of four suites. C2R gives clean- and randomized-scene SR after clean-only SFT. Baseline
+variants and source tables are detailed in Appendix G.
+LIBERO
+RoboTwin Full RoboTwin C2R
+Method
+Continuous/
+Discrete
+Params.
+(B)
+Spat.
+Obj.
+Goal Long Avg. Clean Random Clean Random
+VLA
+π0 [3]
+Continuous
+3.3
+96.8
+98.8
+95.8
+85.2 94.15 65.92
+58.40
+46.42
+16.34
+π0.5 [2]
+Continuous
+3.3
+98.8
+98.2
+98.0
+92.4 96.85 82.74
+76.76
+70.66
+46.00
+OpenVLA-OFT [16] Continuous
+7
+97.6
+98.4
+97.9
+94.5 97.10
+—
+—
+—
+—
+π0-FAST [31]
+Discrete
+3
+96.4
+96.8
+88.6
+60.2 85.50
+—
+—
+—
+—
+OpenVLA [17]
+Discrete
+7
+84.7
+88.4
+79.2
+53.7 76.50
+—
+—
+—
+—
+DFM-VLA [5]
+Discrete
+8.5
+96.8
+98.8
+94.4
+92.6 95.65
+—
+—
+—
+—
+DD-VLA [23]
+Discrete
+7
+97.2
+99.4
+96.8
+92.2 96.40
+—
+—
+—
+—
+MM-ACT [22]
+Discrete
+8
+97.8
+99.4
+94.8
+93.0 96.25
+—
+—
+—
+—
+WAM
+Fast-WAM [48]
+Continuous
+6
+98.2 100.0 97.0
+95.2 97.60 91.88
+91.78
+77.76
+1.92
+Cosmos Policy [18]
+Continuous
+2
+98.1 100.0 98.2
+97.6 98.48
+—
+—
+—
+—
+LingBot-VA [21]
+Continuous
+5.3
+98.5
+99.6
+97.2
+98.5 98.45 92.93
+91.55
+—
+—
+Motus [1]
+Continuous
+8
+96.8
+99.8
+96.6
+97.6 97.70 88.66
+87.02
+—
+—
+ImageWAM [49]
+Continuous
+4.6
+97.2
+99.2
+98.8
+98.4 98.40 93.20
+93.56
+—
+—
+WorldVLA [4]
+Discrete
+7
+87.6
+96.2
+83.4
+60.0 81.80
+—
+—
+—
+—
+MMaDA-VLA [27]
+Discrete
+8
+98.8
+99.8
+98.0
+95.2 97.95
+—
+—
+—
+—
+DFM-WAM
+Discrete
+2.3
+96.8
+98.2
+95.8
+90.6 95.35 91.92
+91.02
+77.84
+31.64
+SFT success from 53.3% to 86.4% at 15k steps (Fig. S7).
+4.3. Reinforcement Learning over DFM Paths
+We next evaluate how our proposal-augmented RL frame-
+work calibrates DFM-WAM under the test-time denoising
+schedule across two paradigms: Sparse reward RL (R1),
+which optimizes the policy using sparse task rewards alone,
+and Mixed reward RL (R2), which jointly updates both
+Video and Action experts (along with VCQs) under a sin-
+gle PPO loss using sparse task rewards augmented with our
+dense VCQ visual-change consistency reward (Eq. (7)).
+Near-saturated performance on LIBERO. As shown
+in Table 2, starting from our 95.35% SFT checkpoint,
+Sparse reward RL consistently improves all four LIBERO
+suites, elevating average success to 99.7%. Notably, DFM-
+WAM boosts the challenging LIBERO-Long suite by +8.8%
+(from 90.6% to 99.4%).
+Overall, DFM-WAM surpasses
+SimpleVLA-RL (99.1%) and matches the state-of-the-art
+8B dVLA-RL (99.7%) [46] with a significantly more com-
+pact 2.3B model.
+Joint RL with dense visual feedback on RoboTwin.
+Table 3 and Fig. 4 present results on the eight-task random-
+ized RoboTwin benchmark. Even before RL, our SFT base-
+line (R0: 83.25%) substantially outperforms continuous
+SFT references π0.5 (74.9%) and OpenVLA-OFT (34.2%),
+as well as SimpleVLA-RL (68.7%). Applying action-only
+Table 2. LIBERO SFT and RL SR (%). Baseline results are from
+dVLA-RL Table 1 [46].
+Policy
+Spat.
+Obj.
+Goal Long Avg.
+SimpleVLA-RL
+99.4
+99.1
+99.2
+98.5
+99.1
+dVLA-RL
+99.8
+100.0 99.6
+99.2
+99.7
+DFM-WAM
+SFT
+96.8
+98.2
+95.8
+90.6 95.35
+Sparse reward RL 100.0 100.0 99.2
+99.4
+99.7
+Sparse reward RL (R1, with the Video Expert frozen) over
+our proposal-augmented path calibrates the policy under the
+test-time denoising schedule and lifts online rollout success
+from an initial stochastic baseline of 73.24% to 92.97%,
+outperforming the 8B dVLA-RL baseline (92.0%).
+Fur-
+thermore, unfreezing the Video Expert and incorporating
+the dense latent visual-change reward in Mixed reward RL
+(R2) pushes peak performance further to 93.75% without
+requiring explicit future-frame generation or separate video
+SFT passes. As shown in Table 3 and Fig. 4, R2 reaches a
+higher observed peak success rate than R1 earlier in train-
+ing (93.75% at update 183 versus 92.97% at update 215 for
+R1). Within the common 183-update window, adding the
+dense visual-change reward improves the observed peak un-
+der both action-only and joint expert updates (Fig. S5).
+7
+
+
+Table 3. RoboTwin eight-task SFT and RL SR (%). Baselines are
+from dVLA-RL Table 2 [46]; π0.5 and OpenVLA-OFT are SFT
+references. Task-level results are in Table S8.
+Policy
+Task setting Avg.
+π0.5
+Multitask
+74.9
+OpenVLA-OFT
+Single-task
+34.2
+SimpleVLA-RL
+Single-task
+68.7
+dVLA-RL
+Multitask
+92.0
+DFM-WAM
+R0: SFT
+Multitask
+83.25
+R1: Sparse reward RL
+Multitask
+92.97
+R2: Mixed reward RL
+Multitask
+93.75
+0
+20
+40
+60
+80
+100
+120
+140
+160
+180
+Training Steps
+0.70
+0.75
+0.80
+0.85
+0.90
+0.95
+1.00
+Success Rate
+RoboTwin DFM-WAM RL: Sparse vs Mixed Reward
+Sparse Reward
+Mixed Reward
+Sparse Reward Peak: 0.914
+Mixed Reward Peak: 0.938
+Figure 4.
+RoboTwin DFM-WAM RL success rate compari-
+son under sparse and mixed rewards. The purple curve rep-
+resents action-only training with the sparse task reward, whereas
+the blue curve represents jointly training both Video and Action
+experts with a mixed reward that combines the sparse task re-
+ward with the dense visual-change consistency reward via VCQs.
+Shaded regions indicate exponential moving average (EMA) ± ex-
+ponentially weighted temporal dispersion computed from histori-
+cal training steps. The curves are plotted up to step 183, where the
+mixed-reward run reaches its peak of 93.75% (the sparse-reward
+run reaches its full-run peak of 92.97% at step 215).
+4.4. Scaling with Heterogeneous Embodied Pre-
+training
+To assess how our unified discrete WAM benefits from
+large-scale cross-embodiment data,
+Table 4 compares
+50-task RoboTwin SFT models initialized directly from
+generic URSA video weights against those initialized from
+our checkpoint pretrained on the 557.9M-window corpus.
+Across all 50 bimanual tasks in the Full setting, large-scale
+embodied pretraining improves average evaluation success
+from 88.46% to 91.92% in clean environments and from
+88.26% to 91.02% under domain randomization. More-
+over, in the C2R setting, embodied pretraining boosts per-
+formance from 57.68% to 77.84% (clean) and from 2.52%
+to 31.64% (randomized), demonstrating that heterogeneous
+Table 4. Pretraining transfer on 50 RoboTwin tasks (SR, %). Em-
+bodied PT marks initialization from embodied pretraining on our
+557.9M-window corpus (versus direct URSA initialization).
+SFT data
+Embodied PT
+Clean
+Random
+Full
+×
+88.46
+88.26
+Full
+✓
+91.92
+91.02
+C2R
+×
+57.68
+2.52
+C2R
+✓
+77.84
+31.64
+Table 5. Real-world performance (%) on ALOHA. Avg. is the
+average cumulative stage success rate across the three Organize
+Table stages. Column-best results are bold.
+Method
+Organize Table
+Avg.
+PnP Carrot
+Lift Pot
+Place Empty Cup
+π0.5
+88.0
+70.0
+68.0
+75.3
+DFM-WAM
+94.0
+80.0
+74.0
+82.7
+embodied pretraining improves both downstream control
+and robustness to scene randomization (see Appendix F for
+per-task breakdowns, additional ablations, and qualitative
+future-frame generations).
+4.5. Real-World Experiments
+We evaluate DFM-WAM on the dual-arm ALOHA plat-
+form [50] using a long-horizon task, Organize Table. The
+task comprises three sequential stages: transferring a carrot
+from a plate into a pot (PnP Carrot), lifting and moving the
+pot with both arms to reveal a coaster underneath (Lift Pot),
+and placing a cup onto the coaster (Place Empty Cup). We
+collect 150 demonstrations and fine-tune DFM-WAM and
+the π0.5 baseline on them. We evaluate each policy over 50
+trials. Further details are provided in Appendix E.
+As shown in Table 5, DFM-WAM consistently outper-
+forms π0.5 across all three stages of the real-world Orga-
+nize Table task, increasing the average stage success rate
+from 75.3% to 82.7%. The largest improvement is observed
+on Lift Pot, which requires coordinated dual-arm manipula-
+tion. These results demonstrate the effectiveness of DFM-
+WAM in the real world across multiple stages of a long-
+horizon manipulation task, including object transfer, biman-
+ual manipulation, and precise placement.
+5. Conclusion
+We introduced DFM-WAM, a compact 2.3B discrete
+world-action model unifying future-frame modeling and vi-
+suomotor control via metric-path DFM. Across pretraining,
+SFT, and online RL, our study establishes three findings:
+(1) generic discrete video priors transfer directly to control
+(95.35% on LIBERO without embodied pretraining), while
+8
+
+
+scaling parallel video-action DFM on a corpus of 557.9M
+heterogeneous windows boosts 50-task RoboTwin success
+to 91.92%/91.02% (Full) and 77.84%/31.64% (C2R)—
+matching 5B–8B continuous WAMs and outperforming
+π0.5 on real-world ALOHA (82.7% vs. 75.3% average cu-
+mulative stage SR); (2) formulating multi-step DFM infer-
+ence on a proposal-augmented path yields exact augmented-
+path importance ratios via metric-kernel cancellation, ele-
+vating LIBERO success to 99.7% and RoboTwin eight-task
+success from 83.25% to 92.97%; and (3) combining dense
+visual-change consistency rewards with sparse task rewards
+allows a single PPO objective to jointly optimize both Video
+and Action experts without explicit future-frame genera-
+tion, reaching 93.75% on RoboTwin.
+Acknowledgments
+We would like to express our sincere gratitude to the Baidu
+AI Cloud Baige Team for their exceptional technical sup-
+port and for providing access to the state-of-the-art Baidu
+AIHC platform. We specifically appreciate the platform’s
+powerful capabilities in delivering efficient training acceler-
+ation and enabling ultra-low-latency inference, which were
+instrumental in optimizing our system’s performance during
+evaluation. The advanced system optimizations and robust
+distributed infrastructure provided by this team were crucial
+in accelerating our experiments and validating the scalabil-
+ity of our proposed methods.
+References
+[1] Hongzhe Bi, Hengkai Tan, Shenghao Xie, Zeyuan Wang,
+Shuhe Huang, Haitian Liu, Ruowen Zhao, Yao Feng, Chen-
+dong Xiang, Yinze Rong, Hongyan Zhao, Hanyu Liu,
+Zhizhong Su, Lei Ma, Hang Su, and Jun Zhu.
+Motus:
+A unified latent action world model.
+In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition (CVPR), pages 35101–35113, 2026.
+[2] Kevin Black, Noah Brown, James Darpinian, Karan Dha-
+balia, Danny Driess, Adnan Esmail, Michael Robert Equi,
+Chelsea Finn, Niccolo Fusai, Manuel Y. Galliker, Dibya
+Ghosh, Lachy Groom, Karol Hausman, brian ichter, Szy-
+mon Jakubczak, Tim Jones, Liyiming Ke, Devin LeBlanc,
+Sergey Levine, Adrian Li-Bell, Mohith Mothukuri, Suraj
+Nair, Karl Pertsch, Allen Z. Ren, Lucy Xiaoyang Shi, Laura
+Smith, Jost Tobias Springenberg, Kyle Stachowicz, James
+Tanner, Quan Vuong, Homer Walke, Anna Walling, Haohuan
+Wang, Lili Yu, and Ury Zhilinsky. π0.5: a vision-language-
+action model with open-world generalization. In Proceed-
+ings of The 9th Conference on Robot Learning, pages 17–40.
+PMLR, 2025.
+[3] Kevin Black, Noah Brown, Danny Driess, Adnan Esmail,
+Michael Robert Equi, Chelsea Finn, Niccolo Fusai, Lachy
+Groom, Karol Hausman, Brian Ichter, Szymon Jakubczak,
+Tim Jones, Liyiming Ke, Sergey Levine, Adrian Li-Bell,
+Mohith Mothukuri, Suraj Nair, Karl Pertsch, Lucy Xi-
+aoyang Shi, Laura Smith, James Tanner, Quan Vuong, Anna
+Walling, Haohuan Wang, and Ury Zhilinsky. π0: A Vision-
+Language-Action Flow Model for General Robot Control. In
+Proceedings of Robotics: Science and Systems, LosAngeles,
+CA, USA, 2025.
+[4] Jun Cen, Chaohui Yu, Hangjie Yuan, Yuming Jiang, Siteng
+Huang, Jiayan Guo, Xin Li, Yibing Song, Hao Luo, Fan
+Wang, Deli Zhao, and Hao Chen. Worldvla: Towards au-
+toregressive action world model, 2025.
+[5] Jiayi Chen, Wenxuan Song, Jiaxin Fang, Ruiqing Yin, Jingbo
+Wang, Shuai Chen, Jieyuan Pei, Yikai Qin, Feifan Chen,
+Haodong Yan, Zhide Zhong, Wen Chen, Yan Wang, Yuxiang
+Gao, and Haoang Li. Dfm-vla: Iterative action refinement
+for robot manipulation via discrete flow matching, 2026.
+[6] Tianxing Chen, Zanxin Chen, Baijun Chen, Zijian Cai, Yibin
+Liu, Zixuan Li, Qiwei Liang, Xianliang Lin, Yiheng Ge,
+Zhenyu Gu, Weiliang Deng, Yubin Guo, Tian Nian, Xuan-
+bing Xie, Qiangyu Chen, Kailun Su, Tianling Xu, Guodong
+Liu, Mengkang Hu, Huan ang Gao, Kaixuan Wang, Zhix-
+uan Liang, Yusen Qin, Xiaokang Yang, Ping Luo, and Yao
+Mu. Robotwin 2.0: A scalable data generator and bench-
+mark with strong domain randomization for robust bimanual
+robotic manipulation, 2025.
+[7] Cheng Chi, Zhenjia Xu, Siyuan Feng, Eric Cousineau, Yilun
+Du, Benjamin Burchfiel, Russ Tedrake, and Shuran Song.
+Diffusion policy: Visuomotor policy learning via action dif-
+fusion. The International Journal of Robotics Research, page
+02783649241273668, 2023.
+[8] AgiBot World Colosseum contributors. Agibot world colos-
+seum.
+https://github.com/OpenDriveLab/
+AgiBot-World, 2024.
+[9] Haoge Deng, Ting Pan, Fan Zhang, Yang Liu, Zhuoyan
+Luo, Yufeng Cui, Wenxuan Wang, Chunhua Shen, Shiguang
+Shan, Zhaoxiang Zhang, and Xinlong Wang. Uniform dis-
+crete diffusion with metric path for video generation. In In-
+ternational Conference on Learning Representations, pages
+135312–135327, 2026.
+[10] Frederik Ebert, Yanlai Yang, Karl Schmeckpeper, Bernadette
+Bucher, Georgios Georgakis, Kostas Daniilidis, Chelsea
+Finn, and Sergey Levine. Bridge Data: Boosting General-
+ization of Robotic Skills with Cross-Domain Datasets. In
+Proceedings of Robotics: Science and Systems, New York
+City, NY, USA, 2022.
+[11] Yao Feng, Hengkai Tan, Xinyi Mao, Chendong Xiang,
+Guodong Liu, Shuhe Huang, Hang Su, and Jun Zhu. Vi-
+dar: Embodied video diffusion model for generalist manipu-
+lation, 2025.
+[12] Itai Gat, Tal Remez, Neta Shaul, Felix Kreuk, Ricky T. Q.
+Chen, Gabriel Synnaeve, Yossi Adi, and Yaron Lipman. Dis-
+crete flow matching. In Advances in Neural Information Pro-
+cessing Systems, pages 133345–133385. Curran Associates,
+Inc., 2024.
+[13] Haoran He, Chenjia Bai, Ling Pan, Weinan Zhang, Bin
+Zhao, and Xuelong Li. Learning an actionable discrete dif-
+fusion policy via large-scale actionless video pre-training. In
+Advances in Neural Information Processing Systems, pages
+31124–31153. Curran Associates, Inc., 2024.
+[14] Ryan Hoque, Peide Huang, David Yoon, Mouli sivapurapu,
+and Jian Zhang. Egodex: Learning dexterous manipulation
+9
+
+
+from large-scale egocentric video. In International Confer-
+ence on Learning Representations, pages 4218–4237, 2026.
+[15] Alexander Khazatsky, Karl Pertsch, Suraj Nair, Ashwin Bal-
+akrishna, Sudeep Dasari, Siddharth Karamcheti, Soroush
+Nasiriany, Mohan Kumar Srirama, Lawrence Yunliang
+Chen, Kirsty Ellis, Peter David Fagan, Joey Hejna, Masha
+Itkina, Marion Lepert, Yecheng Jason Ma, Patrick Tree
+Miller, Jimmy Wu, Suneel Belkhale, Shivin Dass, Huy Ha,
+Arhan Jain, Abraham Lee, Youngwoon Lee, Marius Mem-
+mel, Sungjae Park, Ilija Radosavovic, Kaiyuan Wang, Al-
+bert Zhan, Kevin Black, Cheng Chi, Kyle Beltran Hatch,
+Shan Lin, Jingpei Lu, Jean Mercat, Abdul Rehman, Pan-
+nag R Sanketi, Archit Sharma, Cody Simpson, Quan Vuong,
+Homer Rich Walke, Blake Wulfe, Ted Xiao, Jonathan Hee-
+won Yang, Arefeh Yavary, Tony Z. Zhao, Christopher Agia,
+Rohan Baijal, Mateo Guaman Castro, Daphne Chen, Qi-
+uyu Chen, Trinity Chung, Jaimyn Drake, Ethan Paul Foster,
+Jensen Gao, David Antonio Herrera, Minho Heo, Kyle Hsu,
+Jiaheng Hu, Donovon Jackson, Charlotte Le, Yunshuang
+Li, Roy Lin, Zehan Ma, Abhiram Maddukuri, Suvir Mir-
+chandani, Daniel Morton, Tony Nguyen, Abigail O’Neill,
+Rosario Scalise, Derick Seale, Victor Son, Stephen Tian,
+Emi Tran, Andrew E. Wang, Yilin Wu, Annie Xie, Jingyun
+Yang, Patrick Yin, Yunchu Zhang, Osbert Bastani, Glen
+Berseth, Jeannette Bohg, Ken Goldberg, Abhinav Gupta,
+Abhishek Gupta, Dinesh Jayaraman, Joseph J Lim, Jitendra
+Malik, Roberto Martín-Martín, Subramanian Ramamoorthy,
+Dorsa Sadigh, Shuran Song, Jiajun Wu, Michael C. Yip,
+Yuke Zhu, Thomas Kollar, Sergey Levine, and Chelsea Finn.
+DROID: A Large-Scale In-The-Wild Robot Manipulation
+Dataset. In Proceedings of Robotics: Science and Systems,
+Delft, Netherlands, 2024.
+[16] Moo Jin Kim, Chelsea Finn, and Percy Liang. Fine-Tuning
+Vision-Language-Action Models:
+Optimizing Speed and
+Success. In Proceedings of Robotics: Science and Systems,
+LosAngeles, CA, USA, 2025.
+[17] Moo Jin Kim, Karl Pertsch, Siddharth Karamcheti, Ted Xiao,
+Ashwin Balakrishna, Suraj Nair, Rafael Rafailov, Ethan P
+Foster, Pannag R Sanketi, Quan Vuong, Thomas Kollar,
+Benjamin Burchfiel, Russ Tedrake, Dorsa Sadigh, Sergey
+Levine, Percy Liang, and Chelsea Finn. Openvla: An open-
+source vision-language-action model.
+In Proceedings of
+The 8th Conference on Robot Learning, pages 2679–2713.
+PMLR, 2025.
+[18] Moo Jin Kim, Yihuai Gao, Tsung-Yi Lin, Yen-Chen Lin,
+Yunhao Ge, Grace Lam, Percy Liang, Shuran Song, Ming-
+Yu Liu, Chelsea Finn, and Jinwei Gu. Cosmos policy: Fine-
+tuning video models for visuomotor control and planning.
+In International Conference on Learning Representations,
+pages 71531–71552, 2026.
+[19] Hengtao Li, Pengxiang Ding, Runze Suo, Yihao Wang, Zirui
+Ge, Dongyuan Zang, Kexian Yu, Mingyang Sun, Hongyin
+Zhang, Donglin Wang, and Weihua Su.
+Vla-rft: Vision-
+language-action reinforcement fine-tuning with verified re-
+wards in world simulators, 2025.
+[20] Jiajun Li, Tiecheng Guo, Yifan Ye, Rongyu Zhang, Xiaowei
+Chi, Qianpu Sun, Ying Li, Yunfan Lou, Jinqiao Wang, Zhihe
+Lu, Meng Guo, and Shanghang Zhang. Efficient-wam: A
+1b-parameter world-action model with low-cost future imag-
+ination, 2026.
+[21] Lin Li, Qihang Zhang, Yiming Luo, Shuai Yang, Ruilin
+Wang, Luyao Zhang, Mingrui Yu, Zelin Gao, Nan Xue, Boyu
+Zhou, Xing Zhu, Mingyu Ding, Yujun Shen, and Yinghao
+Xu. Causal World Modeling for Robot Control. In Proceed-
+ings of Robotics: Science and Systems, Sydney, Australia,
+2026.
+[22] Haotian Liang, Xinyi Chen, Bin Wang, Mingkang Chen, Yi-
+tian Liu, Yuhao Zhang, Zanxin Chen, Tianshuo Yang, Yilun
+Chen, Jiangmiao Pang, Dong Liu, Xiaokang Yang, Yao Mu,
+Wenqi Shao, and Ping Luo. Mm-act: Learn from multimodal
+parallel generation to act. In Proceedings of the IEEE/CVF
+Conference on Computer Vision and Pattern Recognition
+(CVPR), pages 35080–35090, 2026.
+[23] Zhixuan Liang, Yizhuo Li, Tianshuo Yang, Chengyue Wu,
+Sitong Mao, Liuao Pei, Tian Nian, Shunbo Zhou, Xiaokang
+Yang, Jiangmiao Pang, Yao Mu, and Ping Luo.
+Discrete
+diffusion VLA: Bringing discrete diffusion to action decod-
+ing in vision-language-action policies. In Proceedings of the
+43rd International Conference on Machine Learning, pages
+73258–73274. PMLR, 2026.
+[24] Yue Liao, Pengfei Zhou, Siyuan Huang, Donglin Yang,
+Shengcong Chen, Yuxin Jiang, Yue Hu, Si Liu, Jianlan Luo,
+Liliang Chen, Shuicheng YAN, Maoqing Yao, and Guanghui
+Ren.
+Genie envisioner: A unified world foundation plat-
+form for robotic manipulation. In International Conference
+on Learning Representations, pages 88446–88463, 2026.
+[25] Bo Liu, Yifeng Zhu, Chongkai Gao, Yihao Feng, qiang
+liu, Yuke Zhu, and Peter Stone. LIBERO: Benchmarking
+knowledge transfer for lifelong robot learning.
+In Thirty-
+seventh Conference on Neural Information Processing Sys-
+tems Datasets and Benchmarks Track, 2023.
+[26] Renhang Liu, Wenzhi Zhao, Zhuo Yang, Liliang Chen,
+Pengfei Zhou, Shengcong Chen, Guanghui Ren, Youlun
+Peng, Rongjun Jin, Nan Wang, Sukai Wang, Xindong He,
+Jinyuan Feng, Ziyu Xiong, Linqing Zhong, Yifei Wei, Feng
+Han, Long Zhang, Da Huang, Nanshu Zhao, Chenghao Yin,
+Mo Wu, Zhaodong Yan, Kongtao Hu, Yuxiang Yan, Aogeli-
+jiang Niyazi, Yu Fang, Jia Zeng, Lizhu Meng, Daizhen Lv,
+Haoyu Cao, Zhiwen Hou, Lianjin Ye, Yuehan Niu, Zhikai
+Cai, Xuan Hu, Hui Min, Xiongfeng Cai, Yue Liao, Jing Wu,
+Soujanya Poria, Ye Li, Sanping Zhou, Maoqing Yao, and Ag-
+iBot Research Team. Ge-act 2.0: Pretraining and scaling a
+world-action model for robotic manipulation, 2026.
+[27] Yang Liu, Pengxiang Ding, Tengyue Jiang, Xudong Wang,
+Wenxuan Song, Minghui Lin, Han Zhao, Hongyin Zhang,
+Zifeng Zhuang, Wei Zhao, Siteng Huang, Jinkui Shi,
+and Donglin Wang.
+Mmada-vla: Large diffusion vision-
+language-action model with unified multi-modal instruction
+and generation. In Proceedings of the 34th ACM Interna-
+tional Conference on Multimedia, page 6766–6775, New
+York, NY, USA, 2026. Association for Computing Machin-
+ery.
+[28] Fabian Mentzer, David Minnen, Eirikur Agustsson, and
+Michael Tschannen. Finite scalar quantization: Vq-vae made
+simple. In International Conference on Learning Represen-
+tations, pages 51772–51783, 2024.
+10
+
+
+[29] Xingyu Miao, Zizun Li, Baole Fang, Kaiwen Song, Tenghui
+Wang, Hanxue Zhang, Yating Wang, Xudong Li, Yuping He,
+Xueyuan Wei, Chao Gao, Xijie Yang, Yingxiang Xu, Kerui
+Ren, Wenqi Guo, Jianjun Zhou, Xinzhe Wang, Weiguang
+Zhao, Ni Yang, Zetao Cai, Yufei Xue, Hengjie Li, Zeyu He,
+Yuanzhen Zhou, Rong Fu, Jianyang Zhang, Siwei Cui, Fux-
+ian Huang, Yunsong Zhou, Xing Gao, Yifei Yao, Qiaojun
+Yu, Kailin Li, Ming Zhou, Mu Huang, Xinyue Li, Wenze
+Cui, Bingqi Jiang, Xueyue Zhu, Junting Dong, Haoyu Guo,
+Tao Lu, Mulin Yu, Bowen Zhou, Bin Zhao, Tianfan Xue,
+Weinan Zhang, and Chunhua Shen. Internw0-δ: A world
+action model bridging predictive dynamics and actions with
+20k+ hours of open data, 2026.
+[30] NVIDIA, Niket Agarwal, Arslan Ali, Maciej Bala, Yogesh
+Balaji, Erik Barker, Tiffany Cai, Prithvijit Chattopadhyay,
+Yongxin Chen, Yin Cui, Yifan Ding, Daniel Dworakowski,
+Jiaojiao Fan, Michele Fenzi, Francesco Ferroni, Sanja Fidler,
+Dieter Fox, Songwei Ge, Yunhao Ge, Jinwei Gu, Siddharth
+Gururani, Ethan He, Jiahui Huang, Jacob Huffman, Pooya
+Jannaty, Jingyi Jin, Seung Wook Kim, Gergely Klár, Grace
+Lam, Shiyi Lan, Laura Leal-Taixe, Anqi Li, Zhaoshuo Li,
+Chen-Hsuan Lin, Tsung-Yi Lin, Huan Ling, Ming-Yu Liu,
+Xian Liu, Alice Luo, Qianli Ma, Hanzi Mao, Kaichun Mo,
+Arsalan Mousavian, Seungjun Nah, Sriharsha Niverty, David
+Page, Despoina Paschalidou, Zeeshan Patel, Lindsey Pavao,
+Morteza Ramezanali, Fitsum Reda, Xiaowei Ren, Vasanth
+Rao Naik Sabavat, Ed Schmerling, Stella Shi, Bartosz Ste-
+faniak, Shitao Tang, Lyne Tchapmi, Przemek Tredak, Wei-
+Cheng Tseng, Jibin Varghese, Hao Wang, Haoxiang Wang,
+Heng Wang, Ting-Chun Wang, Fangyin Wei, Xinyue Wei,
+Jay Zhangjie Wu, Jiashu Xu, Wei Yang, Lin Yen-Chen, Xi-
+aohui Zeng, Yu Zeng, Jing Zhang, Qinsheng Zhang, Yuxuan
+Zhang, Qingqing Zhao, and Artur Zolkowski. Cosmos world
+foundation model platform for physical ai. arXiv preprint
+arXiv:2501.03575, 2025.
+[31] Karl Pertsch, Kyle Stachowicz, Brian Ichter, Danny Driess,
+Suraj Nair, Quan Vuong, Oier Mees, Chelsea Finn, and
+Sergey Levine.
+FAST: Efficient Action Tokenization
+for Vision-Language-Action Models.
+In Proceedings of
+Robotics:
+Science and Systems, LosAngeles, CA, USA,
+2025.
+[32] Ryan Punamiya, Simar Kareer, Zeyi Liu, Joshua Citron, Ri-
+Zhao Qiu, Xiongyi Cai, Alexey Gavryushin, Jiaqi Chen, Da-
+vide Liconti, Lawrence Y. Zhu, Patcharapong Aphiwetsa,
+Baoyu Li, Aniketh Cheluva, Pranav Kuppili, Yangcen Liu,
+Dhruv Patel, Aidan Gao, Ryan Co, Hye-Young Chung,
+Renee Zbizika, Jinyun Liu, Xiaomeng Xu, Haoyu Xiong,
+Geng Chen, Sebastiano Oliani, Wenkai Xuan, Chenyu Yang,
+Xi Wang, James Fort, Richard Newcombe, Josh Gao, Ja-
+son Chong, Garrett Matsuda, Aseem Doriwala, Robert K.
+Katzschmann, Marc Pollefeys, Xiaolong Wang, Shuran
+Song, Judy Hoffman, and Danfei Xu. EgoVerse: An Ego-
+centric Human Dataset for Robot Learning from Around the
+World. In Proceedings of Robotics: Science and Systems,
+Sydney, Australia, 2026.
+[33] Zezhong Qian, Xiaowei Chi, Yu Qi, Haozhan Li, Zhi Yang
+Chen, and Shanghang Zhang. Wam-rl: World-action model
+reinforcement learning with reconstruction rewards and on-
+line video sft, 2026.
+[34] Allen Ren, Justin Lidard, Lars Ankile, Anthony Simeonov,
+Pulkit Agrawal, Anirudha Majumdar, Benjamin Burchfiel,
+Hongkai Dai, and Max Simchowitz. Diffusion policy pol-
+icy optimization. In International Conference on Learning
+Representations, pages 77288–77329, 2025.
+[35] John Schulman, Filip Wolski, Prafulla Dhariwal, Alec Rad-
+ford, and Oleg Klimov. Proximal policy optimization algo-
+rithms, 2017.
+[36] Maojiang Su, Po-Chung Hsieh, Weimin Wu, Mingcheng Lu,
+Jiunhau Chen, Jerry Yao-Chieh Hu, and Han Liu. Discrete
+flow matching policy optimization, 2026.
+[37] Rhythm Syed, Jean Mercat, Sedrick Keh, Kushal Arora,
+Paarth Shah, Aykut Onol, Mengchao Zhang, and Tony Dear.
+Suave: Unified video-action models via masked diffusion,
+2026.
+[38] GigaBrain Team, Boyuan Wang, Bohan Li, Chaojun Ni,
+Guan Huang, Guosheng Zhao, Hao Li, Jie Li, Jindi Lv,
+Jingyu Liu, Lv Feng, Mingming Yu, Peng Li, Qiuping Deng,
+Tianze Liu, Xinyu Zhou, Xinze Chen, Xiaofeng Wang, Yang
+Wang, Yifan Li, Yifei Nie, Yilong Li, Yukun Zhou, Yun
+Ye, Zhichao Liu, and Zheng Zhu. Gigabrain-0.5m*: a vla
+that learns from world model-based reinforcement learning,
+2026.
+[39] Yang Tian, Yuyin Yang, Yiman Xie, Zetao Cai, Xu Shi, Ning
+Gao, Hangxu Liu, Xuekun Jiang, Zherui Qiu, Feng Yuan,
+Yaping Li, Ping Wang, Junhao Cai, Jia Zeng, Hao Dong, and
+Jiangmiao Pang. Interndata-a1: Pioneering high-fidelity syn-
+thetic data for pre-training generalist policy. In Proceedings
+of the IEEE/CVF Conference on Computer Vision and Pat-
+tern Recognition (CVPR), pages 976–985, 2026.
+[40] Jiaqi Wang, Haoge Deng, Ting Pan, Yang Liu, Chengyuan
+Wang, Fan Zhang, Yonggang Qi, and Xinlong Wang. UDM-
+GRPO: Stable and efficient group relative policy optimiza-
+tion for uniform discrete diffusion models. In Proceedings
+of the 43rd International Conference on Machine Learning,
+pages 125777–125791. PMLR, 2026.
+[41] Tianheng Wang, Zhou Xie, Heng Jia, Jianhua Xu, Tong
+Zhang, and Kaicheng Yu. An action is worth one patch: Uni-
+fied world-action modeling with patchwam, 2026.
+[42] Yuqi Wang, Xinghang Li, Wenxuan Wang, Junbo Zhang,
+Yingyan Li, Yuntao Chen, Xinlong Wang, and Zhaoxiang
+Zhang.
+Unified vision-language-action model.
+In Inter-
+national Conference on Learning Representations, pages
+80929–80944, 2026.
+[43] Hao Wu, Shengju Qian, Weiyan Wang, Fan Xu, Fan Zhang,
+Yuanpeng He, Qingsong Wen, and Yuxuan Liang. Future-
+worlds: Learning robotic world models from alternative fu-
+tures, 2026.
+[44] Jialong Wu, Shaofeng Yin, Ningya Feng, and Mingsheng
+Long. Rlvr-world: Training world models with reinforce-
+ment learning. In Advances in Neural Information Process-
+ing Systems, pages 125312–125350. Curran Associates, Inc.,
+2025.
+[45] Kun Wu, Chengkai Hou, Jiaming Liu, Zhengping Che, Xi-
+aozhu Ju, Zhuqin Yang, Meng Li, Yinuo Zhao, Zhiyuan Xu,
+11
+
+
+Guang Yang, Shichao Fan, Xinhua Wang, Fei Liao, Zhen
+Zhao, Guangyu Li, Zhao Jin, Lecheng Wang, Jilei Mao, Ning
+Liu, Pei Ren, Qiang Zhang, Yaoxu Lyu, Mengzhen Liu, He
+Jingyang, Yulin Luo, Zeyu Gao, Chenxuan Li, Chenyang
+Gu, Yankai Fu, Di Wu, Xingyu Wang, Sixiang Chen, Zhenyu
+Wang, Pengju An, Siyuan Qian, Shanghang Zhang, and Jian
+Tang. RoboMIND: Benchmark on Multi-embodiment Intel-
+ligence Normative Data for Robot Manipulation. In Proceed-
+ings of Robotics: Science and Systems, LosAngeles, CA,
+USA, 2025.
+[46] Yuhao Wu, Yitian Liu, Weijie Shen, Mishuo Han, Wenjie
+Xu, Haotian Liang, Zhongshan Liu, Yinan Mao, Lei Xu,
+Xinping Guan, Ru Ying, Ran Zheng, Wei Sui, Xiaokang
+Yang, Wenbo Ding, and Yao Mu. dvla-rl: Reinforcement
+learning over denoising trajectories for discrete diffusion
+vision-language-action models, 2026.
+[47] Zeji Yi, Soham Dasgupta, Xinyang Zhang, Koushil Sreenath,
+Guannan Qu, Xi Chen, Max Simchowitz, and Guanya
+Shi. When do discrete actions make good continuous con-
+trollers?, 2026.
+[48] Tianyuan Yuan, Zibin Dong, Yicheng Liu, and Hang Zhao.
+Fast-wam: Do world action models need test-time future
+imagination?, 2026.
+[49] Yuyang Zhang, Wenyao Zhang, Zekun Qi, He Zhang, Haitao
+Lin, Jingbo Zhang, Yao Mu, Xiaokang Yang, Wenjun Zeng,
+and Xin Jin. Imagewam: Do world action models really need
+video generation, or just image editing?, 2026.
+[50] Tony Z. Zhao, Vikash Kumar, Sergey Levine, and Chelsea
+Finn. Learning Fine-Grained Bimanual Manipulation with
+Low-Cost Hardware. In Proceedings of Robotics: Science
+and Systems, Daegu, Republic of Korea, 2023.
+[51] Jinliang Zheng, Jianxiong Li, Zhihao Wang, Dongxiu Liu,
+Xirui Kang, Yuchun Feng, Yinan Zheng, Jiayin Zou, Yilun
+Chen, Jia Zeng, et al.
+X-vla: Soft-prompted transformer
+as scalable cross-embodiment vision-language-action model.
+In International Conference on Learning Representations,
+pages 60580–60606, 2026.
+[52] Renping Zhou, Zanlin Ni, Zihao Fan, Guohao Fu, Zeyu Liu,
+Hao Shi, Jie Zhang, Chi Bene Chen, Yang Yue, Xueyang Fu,
+and Gao Huang. What makes world action models general-
+ize? an empirical study of test-time future modeling, 2026.
+12
+
+
+Appendix
+A. Model Architecture and Discrete Genera-
+tion
+A.1. Expert initialization and control interface
+The Video and Action Experts have separate weights and
+share an attention-head layout (Table S1). At each layer,
+queries from each expert attend over the permitted keys
+and values from both streams.
+The Video Expert inher-
+its URSA’s visual embedding, output head, and token met-
+ric [9]. The Action Expert inherits the transformer blocks
+and final normalization of the smaller URSA model. Its
+state and action embedding tables and action output head
+are newly initialized for robot control.
+Table S1. Expert dimensions and initialization. The initialization
+row names the source URSA checkpoints.
+Video Expert
+Action Expert
+Initialization
+URSA-1.7B
+URSA-0.6B
+Layers
+28
+28
+Hidden / MLP width
+2,048 / 6,144
+1,024 / 3,072
+Query / key-value heads
+16 / 8
+16 / 8
+Dimension per head
+128
+128
+Visual representations.
+The frozen Cosmos DI16×16
+image
+tokenizer
+encodes
+frames
+independently
+in
+FP32 [30]. Its six FSQ coordinates have (8, 8, 8, 5, 5, 5)
+levels, yielding 64,000 possible codes [28]. URSA’s orig-
+inal video tokenizer compresses four frames in time and
+eight pixels along each spatial axis. The image tokenizer
+shares its code-index ordering and supports direct weight
+transfer by index.
+Its larger spatial stride reduces the
+number of tokens for a 256 × 320 head image from 1,280
+to 320.
+RoboTwin control.
+The policy observes a head image
+(256 × 320), two wrist images (128 × 160 each), the cur-
+rent joint state, and a task instruction. Together the current
+images produce 480 tokens. The eight-task instruction is
+padded to 128 tokens and specifies the embodiment, control
+representation, data rate, and task. The supervised targets
+are 16 actions and the head image 16 steps ahead. For each
+arm joint, the target at offset h is q⋆
+t+h −qt, so all 16 off-
+sets share one anchor. Gripper targets remain absolute. We
+normalize the state and action using separate per-dimension
+min–max statistics, clip to [−1, 1], and quantize to 2,048
+bins. The eight-task interface places 14 valid dimensions in
+16 slots per step and fixes the two padding slots to bin 1,024.
+Decoding inverts the normalization at the selected bin cen-
+ters and restores the anchor for arm joints. The LIBERO
+policy uses seven action dimensions and receives no robot-
+state input.
+A.2. Directed attention and cached inference
+Figure S1 shows the directed attention used in RoboTwin
+8 tasks, following Fast-WAM [48]. C groups the instruc-
+tion, visual delimiter, and current views. The other groups
+contain the noisy future head frame v, optional VCQs Q,
+robot state s, and noisy action chunk a. Within each group,
+attention is bidirectional.
+At each new observation, the Video Expert caches C and,
+when present, Q. The Action Expert reads these features to
+compute the state cache. Denoising then updates only the
+action tokens. Both experts use shared 3D rotary coordi-
+nates, with wrist views below the head view. State and ac-
+tion tokens keep their training positions when v is omitted.
+After executing up to 16 actions, the policy observes again
+and rebuilds both caches.
+A.3. Metric path and finite-step sampler
+Following Eq. (1), we adopt URSA’s metric-path corruption
+schedule and finite-step discrete flow sampler [9] (shift 4,
+αv = αa = 1, cv = 5, and ca = 3), including its nu-
+merical boundary conventions. The video distance dv is
+the squared Euclidean distance on L2-normalized FSQ lat-
+tice coordinates, and the action distance over 2,048 bins
+is da(i, l) = ((i −l)/2047)2.
+During supervised train-
+ing, each modality independently draws u ∼U(0, 1) with
+σ = 1 −0.999u and τ = 1 −4σ/(1 + 3σ). During J-step
+action inference, we use the shift-4 schedule σj = 1 −j/J
+and τj = 1 −4σj/(1 + 3σj) (j ∈{0, . . . , J −1}). Each
+valid action token is initialized uniformly over the 2,048
+bins; at each step j, a cached Action Expert forward pass
+predicts clean-endpoint logits to obtain a proposal ˆxj, fol-
+lowed by URSA’s parameter-independent metric transition
+kernel qj(xj+1 | xj, ˆxj) for j < J −1 and direct clean-
+endpoint readout xJ = ˆxJ−1 at the final step. SFT evalua-
+tion selects the final proposal greedily by argmax, whereas
+online RL rollouts sample proposals stochastically at all J
+steps to maintain full categorical support over the proposal-
+augmented path (Eq. (3)).
+B. Pretraining Data and Supervised Training
+B.1. Corpus construction
+A training window contains a current observation and a
+head-camera target 16 steps later.
+Robot windows also
+provide the current state and the intervening 16 actions.
+Overlapping windows can share frames. The corpus con-
+tains 261,397,585 robot training windows and 296,530,527
+video-only training windows. Episodes contributing win-
+13
+
+
+(a) Base SFT
+Keys
+Query
+C
+v
+s
+a
+Context
+Future
+State
+Action
+(b) SFT with VCQs
+Keys
+Query
+C
+v
+Q
+s
+a
+Context
+Future
+VCQs
+State
+Action
+Visible (Video)
+Visible (Action)
+Masked
+(c) Cached Action Inference
+Prefill once per chunk (future v omitted)
+Video Expert
+Context C (+Q)
+Action Expert
+Robot state s
+Cached K/V: C (+Q), s
+Denoise Actions a
+Execute Chunk
+Reuse during action denoising
+Figure S1. Directed attention and cached inference. (a,b) A filled cell lets the row’s query read the column’s keys, shaded by the
+querying expert (Video or Action). Only future-frame queries read v; with VCQs, state and action also read Q. (c) Action inference omits
+v, prefills context and state keys and values (K/V) once per chunk, and reuses the cached K/V during action denoising.
+dows span approximately 8,800 hours across the training
+and validation splits, counting each source recording once
+across temporal strides.
+Robot trajectories.
+We split by episode before construct-
+ing windows. We require finite state and gripper values,
+decodable camera streams, and alignment across views and
+between video and state. We remove stationary frames and
+motion outliers identified from arm velocity, acceleration,
+and jerk, discarding an episode if either fraction exceeds
+95%. Coarse motion-outlier screening thresholds are esti-
+mated per mapping and native frame rate across episodes
+passing initial integrity checks, whereas action and state
+normalization statistics are fitted strictly on training win-
+dows (using the 1st and 99th percentiles for arms and the
+minimum and maximum for grippers). Retained frames are
+compacted within each continuous segment, so windows
+never cross an episode boundary or a gap in the original
+recording.
+Temporal and camera sampling.
+For InternData-A1,
+AgiBot World Alpha, EgoDex, and EgoVerse, each training
+episode is assigned one of four effective frame rates (30, 15,
+10, or 5 Hz) in proportions of 40, 30, 20, and 10%, respec-
+tively. The corresponding strides on the retained sequence
+are 1, 2, 3, and 6. Short segments therefore contribute fewer
+windows at larger strides. RoboMIND uses 30 Hz, DROID
+15 Hz, and Bridge 5 Hz. Across pretraining stages, the head
+view measures 256 × 320 pixels and each auxiliary view
+measures 128×160 (height × width). Camera assignments
+follow the source hardware. For example, DROID places
+a second exterior view in the right auxiliary slot, while the
+video-only stream uses a head view and black-image tokens
+in both auxiliary slots.
+Video-only data.
+EgoDex uses parts 1–5 for training and
+the official test split for validation. We hold out EgoVerse
+episodes by task and embodiment. Windows in this stream
+supervise future image tokens only.
+B.2. Sampling, optimization, and transfer
+We first draw a stream and then a mapping within that
+stream. For mapping i in stream s, with Ni training win-
+dows, the probability of drawing it in stage k is
+Pk(i) = Pk(s)
+N 0.75
+i
+P
+j∈s N 0.75
+j
+.
+(S1)
+Table S2 gives the resulting probabilities for each mapping.
+Shared optimization settings.
+All pretraining and SFT
+runs in Tables S3 and S4 use AdamW with (β1, β2) =
+(0.9, 0.95), bfloat16 training precision, and cosine learning-
+rate decay after warmup. Weight decay is 0.01 for pretrain-
+ing, RoboTwin, and real-world ALOHA SFT, and 0.05 for
+LIBERO SFT. We use cross-entropy (CE) for each super-
+vised video or action token prediction.
+Three-stage curriculum.
+Table S3 lists the settings for
+each stage.
+Stage 1 adapts the URSA-1.7B Video Ex-
+pert [9]. Stage 2 freezes the Video Expert, initializes the
+Action transformer from URSA-0.6B, and restarts the robot
+data stream. For the first 5,000 steps, we train only the new
+state and action interfaces and prompts. We then unfreeze
+the Action transformer and bring its learning rate up to the
+14
+
+
+Table S2. Pretraining inventory and expected sampling probabilities. Each robot row specifies one mapping from a source robot’s state,
+actions, and cameras to model inputs and targets. Action space gives the arm coordinate system. Action dimension counts valid action
+coordinates, including grippers. Window counts are in millions. The three rightmost columns give the expected percentage of all samples
+drawn during each stage.
+Windows (M)
+Sampling probability (%)
+Source
+Mapping
+Action space
+Action dim.
+Train
+Val.
+Video only
+Action only
+Joint
+InternData-A1 [39]
+Franka
+Joint
+8
+40.648
+0.129
+7.70
+15.40
+12.32
+Genie-1
+Joint
+16
+10.220
+0.121
+2.73
+5.47
+4.38
+Lift-2
+Joint
+14
+76.724
+0.390
+12.40
+24.81
+19.85
+Split Aloha
+Joint
+14
+73.969
+0.353
+12.07
+24.14
+19.31
+AgiBot World Alpha [8]
+A2D
+Joint
+16
+33.026
+2.958
+6.59
+13.18
+10.55
+RoboMIND [45]
+AgileX
+End effector
+14
+5.633
+0.296
+1.75
+3.50
+2.80
+Dual Franka FR3
+Joint
+16
+0.322
+0.015
+0.20
+0.41
+0.33
+Franka Panda
+Joint
+8
+1.651
+0.090
+0.70
+1.39
+1.12
+Tien Kung Gello
+Joint
+16
+3.542
+0.181
+1.24
+2.47
+1.98
+Tien Kung Prod1
+Joint
+16
+1.407
+0.069
+0.62
+1.24
+0.99
+UR5e
+Joint
+7
+0.747
+0.040
+0.38
+0.77
+0.61
+DROID [15]
+Franka
+End effector
+7
+12.782
+0.655
+3.23
+6.47
+5.18
+Bridge [10]
+WidowX
+End effector
+7
+0.727
+0.039
+0.38
+0.75
+0.60
+EgoVerse [32]
+Video only
+—
+—
+251.976
+14.384
+39.29
+0
+15.71
+EgoDex [14]
+Video only
+—
+—
+44.555
+0.476
+10.71
+0
+4.29
+Total
+557.928
+20.195
+100
+100
+100
+Table S3. Embodied pretraining hyperparameters by stage. Each optimizer step uses a global batch of 1,024, with one microbatch of 32
+samples on each of 32 GPUs. Stage 1 learning rates are for the Video Expert.
+Configuration
+Stage 1 (video only)
+Stage 2 (action only)
+Stage 3 (joint)
+Action and state bins
+—
+2,048 each
+2,048 each
+Robot / video-only stream probability (%)
+50 / 50
+100 / 0
+80 / 20
+Training steps
+80,000
+40,000
+200,000
+Peak learning rate
+10−4
+10−4
+5 × 10−5
+Final learning rate
+10−5
+5 × 10−5
+10−5
+Schedule warmup (steps)
+1,000
+1,000
+2,000
+shared schedule over the next 1,000 steps. Stage 3 loads
+both experts from the end of Stage 2 and restarts the opti-
+mizer and learning-rate schedule. Sampling resumes from
+the Stage 2 position in the robot stream and the Stage 1 po-
+sition in the video-only stream. On robot windows, the joint
+objective gives equal weight to video and action losses and
+masks invalid action coordinates.
+Supervised adaptation.
+Table S4 compares the shared
+LIBERO policy, the policy used to initialize RL on
+RoboTwin 8 tasks, the two transfer runs on RoboTwin 50
+tasks, and the real-world ALOHA policy.
+RoboTwin and real-world ALOHA use per-dimension
+min–max normalization. On RoboTwin 50 tasks (Full and
+C2R) and real-world ALOHA, fine-tuning independently
+inherits the Split Aloha input embeddings and output heads
+from Stage 3 (200k) joint pretraining and restarts the opti-
+mizer.
+B.3. Validation during joint pretraining
+We evaluate Stage 3 before its first update (step 0) and every
+5k steps through 200k steps (41 checkpoints in total). Nor-
+malized action L1 uses a fixed selection of 1,485 episodes
+across 495 tasks and 13 mappings, with 16 inference steps, a
+greedy final step, and hierarchical macro-averaging. Video
+loss measures the robot catalog objective. Figure S2 plots
+all 40 positive-step evaluations against Stage 3 optimizer
+steps and cumulative seen windows (1,024 windows per
+step). From step 0 to 200k steps, normalized action L1 de-
+creases by 16.9% (from 0.1234 to 0.1026, minimum 0.0986
+at 155k) and catalog video loss decreases by 3.9% (from
+3.321 to 3.192, minimum 3.179 at 195k), showing overall
+improvement in both objectives throughout joint pretrain-
+ing.
+15
+
+
+(a) Validation Action L1
+0.100
+0.105
+0.110
+0.115
+0.120
+0.125
+0.130
+0.135
+5k
+10k
+25k
+50k
+100k
+200k
+10M
+25M
+50M
+100M
+200M
+Cumulative Stage 3 windows (log scale)
+Stage 3 training steps (log scale)
+Normalized L1
+(b) Validation Video Loss
+3.18
+3.22
+3.26
+3.30
+3.34
+3.38
+3.42
+5k
+10k
+25k
+50k
+100k
+200k
+10M
+25M
+50M
+100M
+200M
+Cumulative Stage 3 windows (log scale)
+Stage 3 training steps (log scale)
+Catalog video loss
+5k-step evaluations (n = 40)
+2× milestones (25k, 50k, 100k, 200k)
+Log-linear trend (5k–200k)
+Figure S2. Validation curves during Stage 3 joint pretraining. All 40 positive-step evaluations (5k–200k steps, corresponding to 5.1M–
+204.8M seen windows at global batch size 1,024) are plotted on a logarithmic training-step axis with linear metric axes. Faint circles show
+individual 5k-step checkpoints; highlighted markers indicate successive 2× training-budget milestones (25k, 50k, 100k, and 200k); solid
+lines show log-linear trend lines.
+Table S4. Supervised fine-tuning hyperparameters by benchmark. Step counts give the cosine decay horizon; online RL starts from the
+10k-step checkpoint trained with VCQs on RoboTwin 8 tasks. The RoboTwin 50 and Real World (ALOHA) columns report transfer from
+Stage 3 (200k) embodied pretraining.
+RoboTwin 50 tasks
+Configuration
+LIBERO
+RoboTwin 8 tasks
+Full
+C2R
+Real World
+Initial weights
+URSA
+URSA
+Stage 3 (200k)
+Stage 3 (200k)
+Stage 3 (200k)
+Proprioceptive input
+None
+Joint positions
+Joint positions
+Joint positions
+Joint positions
+Valid action dimensions
+7
+14
+14
+14
+14
+Global batch size
+128
+1,024
+1,024
+256
+256
+Training / decay steps
+40,000
+40,000
+40,000
+40,000
+4,000
+Peak learning rate
+3 × 10−5
+10−4
+10−4
+5 × 10−5
+5 × 10−5
+Final learning rate
+3 × 10−6
+10−5
+10−5
+10−5
+10−5
+Warmup steps
+200
+1,000
+1,000
+500
+500
+Inference denoising steps
+4
+4
+16
+16
+4
+C. Reinforcement Learning Formulation and
+Implementation
+C.1. Recorded paths and likelihood replay
+Equation (3) defines the joint probability of a recorded trace
+ζ = (x0:J, ˆx0:J−1), containing both noisy action states and
+sampled clean proposals. With the conditioning input, noise
+prior, and scheduler fixed, the prior and transition kernels
+are identical under the current and behavior policies and
+cancel in the path importance ratio. Importance weighting
+also requires the new policy’s support to be covered by the
+behavior policy; categorical proposals have common sup-
+port in exact arithmetic. This is a ratio for the recorded
+augmented path. Evaluating the marginal probability of a
+final action chunk would instead require summing over all
+paths ending in that chunk.
+Because every transition kernel qj in the fixed J-step
+URSA schedule—including the final deterministic endpoint
+readout xJ = ˆxJ−1 (Appendix A)—is independent of θ,
+exact kernel cancellation in Eq. (3) holds across the entire
+J-step trace, and the local PPO objective uniformly scores
+all J proposals along the recorded trace.
+C.2. VCQ reward
+Following InternW0-∆[29], the RoboTwin eight-task SFT
+checkpoint includes 80 learnable VCQs. Each query sits
+16
+
+
+Table S5. Core RL hyperparameters for the four RoboTwin eight-
+task configurations. Rollout batch size counts episodes; global
+minibatch size counts stored chunk slots.
+Setting
+Value
+Action horizon / denoising steps
+16 / 4
+Control-action budget per episode
+256
+Rollout batch size (episodes)
+512
+Global minibatch (chunk slots)
+512
+PPO epochs per rollout batch
+1
+GAE discount / trace parameter
+0.99 / 0.95
+Actor / value-head learning rate
+2 × 10−5 / 10−4
+Global gradient norm limit
+1.0
+PPO ratio clipping (1 ± ϵ)
+[0.8, 1.2]
+Log-ratio clipping (±δmax)
+[−20, 20]
+Number of VCQs
+80
+at the center of a 2 × 2 patch of the 16 × 20 head-view
+token grid. Let zt be the six bounded tokenizer coordinates
+per location, divided componentwise by the FSQ half-levels
+before rounding. Each query projects to 2 × 2 × 6 values;
+assembling the patches yields the predicted visual change
+ˆ
+∆zk from the current input. During SFT, the two clean-
+token cross-entropies have unit weights, and an auxiliary
+MSE with weight 0.5 supervises the queries against the de-
+tached target zt+16 −zt.
+During rollout, the policy predicts visual change before
+drawing an action and computes the observed latent change
+∆zk after execution. The mixed reward follows Eq. (7) with
+stability constant ϵ0 = 10−6 (and λVCQ, gmax listed in Ta-
+ble S6); its dense term measures predictive gain relative to
+a zero-change baseline. The task reward is one at first suc-
+cess and zero otherwise. The mask mVCQ
+k
+retains only active
+chunks ending before success or the time limit. Terminal
+chunks still contribute their task reward and actor loss.
+C.3. Training protocol and hyperparameters
+The four RoboTwin eight-task configurations combine
+action-only or joint expert updates with sparse or mixed
+rewards. All start from the same 10k-step VCQ-equipped
+SFT checkpoint. Tables S5 and S6 list the shared train-
+ing settings and reward and expert-update configurations,
+respectively. We use AdamW without an entropy bonus or
+reference-policy KL penalty.
+Each rollout batch contains 512 episodes, with 64
+episodes per task. We perform one PPO epoch per rollout
+batch, using a global minibatch of 512 stored chunk slots.
+1. Collect. At each chunk, cache the context, compute the
+old value, and sample all four clean proposals stochas-
+tically along a denoising trace initialized from uniform
+valid action bins.
+Save the conditioning input, noisy
+states, clean proposals, and old per-token scores.
+2. Execute. Decode the final chunk and execute up to 16
+actions. Record the next observation, first success, and
+truncation. Compute the reward for the chosen variant.
+3. Assign credit. Compute chunk-level generalized advan-
+tages with zero bootstrap at success and at the 256-action
+time limit. Standardize advantages across valid samples
+independently on each rank.
+4. Replay and update. Shuffle chunk slots within each rank.
+Rebuild condition features with gradients enabled, score
+the recorded proposals at the recorded noisy states, and
+optimize the PPO actor and value objectives. Rollout
+and replay use evaluation mode. Synchronize weights to
+the rollout workers after each epoch over the batch.
+LIBERO uses the same proposal-path factorization and
+local clipping; its suite-specific training and evaluation pro-
+tocols are given in Appendix D.
+D. Simulation Benchmarks and Evaluation
+Protocols
+We compute SR by first averaging binary episode outcomes
+within each task and then giving all tasks equal weight.
+LIBERO.
+A single SFT policy covers all 40 tasks in the
+Spatial, Object, Goal and Long suites [25], evaluated over
+50 episodes per task (2,000 episodes in total). Each suite-
+specific RL run starts from the same SFT checkpoint and
+optimizes the policy under sparse task reward, collecting
+512 online rollout trajectories per update across the 10 tasks
+in the suite and reporting the peak suite-level online rollout
+success rate. The mean across suites therefore summarizes
+one shared SFT policy or four separately adapted RL poli-
+cies. For context, dVLA-RL reports its best online rate sep-
+arately for each LIBERO task [46].
+RoboTwin 50 tasks.
+Both Full and C2R train one policy
+across all 50 tasks [6]. Full uses 50 clean and 500 ran-
+domized demonstrations per task (27,500 total), whereas
+C2R uses the 50 clean demonstrations per task (2,500 to-
+tal). Each policy is evaluated separately on clean and ran-
+domized scenes over 100 episodes per task (5,000 episodes
+per condition), and Full and C2R are independent adapta-
+tions of their respective starting weights.
+RoboTwin 8 tasks.
+The eight tasks follow the manipula-
+tion subset of dVLA-RL [46] and are listed in Table S8. One
+VCQ-equipped SFT policy learns from 1,000 randomized
+demonstrations per task (8,000 total). All four RL config-
+urations start from its 10,000-step checkpoint and use ran-
+domized scenes. At SFT evaluation (R0), action generation
+uses four denoising steps with a greedy final proposal. The
+episode budget is 400 control actions for six tasks, 300 for
+Handover Mic and 500 for Place Empty Cup. In online RL,
+17
+
+
+Table S6. Reward and expert-update configurations for the four RoboTwin eight-task RL runs. All configurations retain VCQs; sparse-
+reward runs disable the dense reward term, giving an effective dense-reward weight of zero.
+Setting
+Action-only
+Sparse
+Action-only
+Mixed
+Joint
+Sparse
+Joint
+Mixed
+Video backbone
+Frozen
+Frozen
+Trainable
+Trainable
+Effective dense-reward weight (λVCQ)
+0
+0.05
+0
+0.05
+VCQ reward-score clipping ([−gmax, gmax])
+—
+[−1, 1]
+—
+[−1, 1]
+wrist camera
+head camera
+Figure S3. Camera placement on the dual-arm ALOHA plat-
+form. The red box marks the head camera and the green boxes
+mark the two wrist cameras.
+all four proposals are sampled stochastically and the bud-
+get is 256 control actions. The policy predicts chunks of
+16 actions and replans at chunk boundaries, until success or
+timeout.
+Each online rollout batch is collected prior to the corre-
+sponding PPO update, and we report per-task scores from
+the batch achieving the largest eight-task mean (Table S8).
+E. Real-World Evaluation on ALOHA
+In Organize Table, the dual-arm ALOHA robot [50] (Fig-
+ure S3) first transfers a carrot from a plate into a pot. It
+then grasps and moves the pot with both arms to uncover a
+coaster. The final stage requires placing an empty cup on the
+exposed coaster (Figure S4). Both DFM-WAM and π0.5 [2]
+were fine-tuned on the same 150 demonstrations. Each pol-
+icy was evaluated in 50 trials of the complete three-stage
+task.
+Training and deployment setup.
+DFM-WAM is initial-
+ized from the embodied-pretrained Stage 3 (200k) check-
+point, retaining the Split Aloha input embeddings and out-
+put heads while restarting the optimizer. Fine-tuning on the
+150 Organize Table demonstrations matches the RoboTwin
+C2R configuration (Table S4): global batch size 256, 500
+Table S7.
+Trials passing each stage of Organize Table.
+Each
+row counts trials that passed the indicated stage and all preced-
+ing stages.
+Stages completed
+π0.5
+DFM-WAM
+Carrot transferred
+44/50
+47/50
+Pot moved, coaster exposed
+35/50
+40/50
+Cup placed, task complete
+34/50
+37/50
+warmup steps, and cosine learning-rate decay from 5 ×
+10−5 to 10−5 over 4,000 steps, with AdamW ((β1, β2) =
+(0.9, 0.95), weight decay 0.01), bfloat16 precision, cross-
+entropy targets, and per-dimension min–max normalization
+over the 14 dual-arm joint dimensions. At test time, the pol-
+icy observes the head and two wrist cameras (Figure S3) and
+executes action chunks generated with 4-step DFM denois-
+ing using cached context and state K/V without generating
+future frames.
+How stages are scored.
+When a stage fails, every subse-
+quent stage in that trial is scored as a failure. The denomi-
+nator is therefore 50 for every reported stage. Table S7 re-
+covers the number of trials that passed each successive stage
+from the reported percentages and this denominator. Pass-
+ing the cup stage requires having passed all three stages, so
+its rate is also the end-to-end task success rate.
+DFM-WAM completed the full task in 37 of 50 trials
+(74%), compared with 34 of 50 (68%) for π0.5. The largest
+difference in cumulative stage success was at the pot stage
+(80% versus 70%). The Avg. reported in Table 5 gives equal
+weight to the three cumulative stage rates, yielding 82.7%
+and 75.3%, respectively.
+F. Additional Results and Ablations
+Per-task results on RoboTwin 8 tasks.
+Table S8 reports
+per-task success rates for the DFM-WAM SFT starting pol-
+icy (R0) and both RL variants (R1, R2). Both RL variants
+substantially improve the average success rate over SFT
+(R0: 83.25%), outperforming R0 on seven of eight tasks
+each, with mixed-reward RL (R2) achieving the highest ob-
+served eight-task mean (93.75% versus 92.97% for R1).
+18
+
+
+Stage 1
+PnP Carrot
+Stage 2
+Lift Pot
+Stage 3
+Place Empty Cup
+Figure S4. Three sequential stages of Organize Table on ALOHA. Top to bottom: transferring the carrot into the pot (Stage 1), moving
+the pot with both arms to expose the coaster (Stage 2), and placing the empty cup on the coaster (Stage 3). Frames progress from left to
+right within each row.
+Table S8. Per-task success rates on RoboTwin 8 tasks (%). The first four columns reproduce Table 2 of dVLA-RL [46] with its published
+rounding. OpenVLA-OFT and SimpleVLA-RL use single-task policies; the remaining policies are multitask. DFM-WAM SFT (R0) uses
+the SFT evaluation protocol (100 randomized episodes per task, four denoising steps with greedy final proposal and bin-center decoding).
+Each DFM-WAM online RL column (R1, R2) is taken from the single online rollout batch that maximizes its eight-task mean (64 stochastic
+rollouts per task).
+Reported SFT
+Reported RL
+DFM-WAM (Ours)
+Task
+π0.5
+OpenVLA-OFT
+SimpleVLA-RL
+dVLA-RL
+SFT (R0)
+Sparse (R1)
+Mixed (R2)
+Beat Block Hammer
+88.0
+28.1
+87.5
+95.3
+74.00
+98.44
+95.31
+Place Phone Stand
+73.0
+17.1
+39.6
+96.9
+79.00
+95.31
+98.44
+Pick Dual Bottles
+98.0
+29.7
+68.3
+95.3
+90.00
+90.62
+95.31
+Lift Pot
+88.0
+10.1
+64.1
+89.1
+96.00
+98.44
+95.31
+Move Can Pot
+72.0
+28.1
+61.2
+87.5
+91.00
+85.94
+95.31
+Place A2B Left
+74.0
+37.5
+45.3
+79.7
+73.00
+95.31
+90.62
+Place Empty Cup
+74.0
+77.3
+94.2
+95.3
+92.00
+93.75
+95.31
+Handover Mic
+32.0
+45.3
+89.2
+96.9
+71.00
+85.94
+84.38
+Avg.
+74.9
+34.2
+68.7
+92.0
+83.25
+92.97
+93.75
+Reward design and update scope.
+Figure S5 crosses
+sparse or mixed rewards with action-only or joint expert
+updates on RoboTwin eight tasks (Appendix C). Tables S5
+and S6 report the shared training settings and reward and
+expert-update configurations. For a common comparison
+window, all curves are truncated at the observed peak of the
+joint mixed-reward run, the 183rd rollout batch. Within this
+window, mixed rewards yield higher observed peak rollout
+success under both update scopes: 92.19% versus 91.41%
+for action-only updates, and 93.75% versus 91.80% for joint
+updates, corresponding to gains of 0.78 and 1.95 percentage
+points, respectively. Continuing beyond this shared win-
+dow, the action-only sparse run (R1) reaches its full-run
+peak of 92.97% at rollout batch 215 (Table S8).
+Transfer across scene conditions.
+Under the Full proto-
+col on RoboTwin 50 tasks, embodied-pretrained adaptation
+improves SR by 3.46 points on clean scenes and 2.76 on
+randomized scenes. After clean-only SFT, the correspond-
+ing differences are 20.16 and 29.12 points. Even with em-
+bodied pretraining, C2R success falls from 77.84% on clean
+scenes to 31.64% under randomization.
+Table S9 gives the task-level breakdown for the Full
+setting.
+For LingBot-VA, the integer per-task scores re-
+produced from Fast-WAM [48] (v2, Table 3) average to
+92.90% (clean) and 91.50% (randomized), whereas Table 1
+quotes 92.93% and 91.55% from the original LingBot-VA
+report [21].
+19
+
+
+Table S9. Success rates on RoboTwin 50 tasks under the Full protocol (%). Full training uses 50 clean and 500 randomized demonstrations
+per task. The task order and four baseline results follow Fast-WAM [48] (v2, Table 3). The average weights all 50 tasks equally.
+DFM-WAM (Ours)
+Fast-WAM
+π0.5
+LingBot-VA
+Motus
+Task
+Clean
+Rand.
+Clean
+Rand.
+Clean
+Rand.
+Clean
+Rand.
+Clean
+Rand.
+Adjust Bottle
+100
+98
+100
+100
+100
+99
+90
+94
+89
+93
+Beat Block Hammer
+80
+88
+99
+97
+96
+93
+96
+98
+95
+88
+Blocks Ranking RGB
+98
+99
+100
+100
+92
+85
+99
+98
+99
+97
+Blocks Ranking Size
+89
+82
+94
+98
+49
+26
+94
+96
+75
+63
+Click Alarmclock
+99
+100
+100
+100
+98
+89
+99
+100
+100
+100
+Click Bell
+100
+100
+100
+100
+99
+66
+100
+100
+100
+100
+Dump Bin Bigbin
+95
+100
+97
+96
+92
+97
+89
+96
+95
+91
+Grab Roller
+100
+100
+100
+100
+100
+100
+100
+100
+100
+100
+Handover Block
+86
+80
+95
+81
+66
+57
+99
+78
+86
+73
+Handover Mic
+93
+95
+99
+100
+98
+97
+94
+96
+78
+63
+Hanging Mug
+70
+63
+58
+62
+18
+17
+40
+28
+38
+38
+Lift Pot
+100
+99
+100
+100
+96
+85
+100
+99
+96
+99
+Move Can Pot
+95
+99
+90
+88
+51
+55
+94
+97
+34
+74
+Move Pillbottle Pad
+100
+98
+100
+99
+84
+61
+99
+99
+93
+96
+Move Playingcard Away
+100
+99
+100
+100
+96
+84
+100
+99
+100
+96
+Move Stapler Pad
+72
+68
+77
+64
+56
+42
+91
+79
+83
+85
+Open Laptop
+95
+100
+98
+100
+90
+96
+92
+94
+95
+91
+Open Microwave
+95
+100
+62
+45
+34
+77
+82
+86
+95
+91
+Pick Diverse Bottles
+76
+79
+80
+85
+81
+71
+89
+82
+90
+91
+Pick Dual Bottles
+83
+86
+100
+96
+93
+63
+100
+99
+96
+90
+Place A2B Left
+99
+98
+95
+93
+87
+82
+97
+93
+88
+79
+Place A2B Right
+98
+99
+93
+99
+87
+84
+97
+95
+91
+87
+Place Bread Basket
+96
+94
+91
+93
+77
+64
+97
+95
+91
+94
+Place Bread Skillet
+96
+94
+90
+93
+85
+66
+95
+90
+86
+83
+Place Burger Fries
+98
+98
+96
+99
+94
+87
+97
+95
+98
+98
+Place Can Basket
+81
+74
+71
+69
+62
+62
+81
+84
+81
+76
+Place Cans Plasticbox
+96
+97
+99
+96
+94
+84
+100
+99
+98
+94
+Place Container Plate
+99
+100
+96
+100
+99
+95
+99
+97
+98
+99
+Place Dual Shoes
+88
+78
+94
+88
+75
+75
+94
+89
+93
+87
+Place Empty Cup
+100
+100
+100
+100
+100
+99
+100
+100
+99
+98
+Place Fan
+95
+91
+96
+96
+87
+85
+99
+93
+91
+87
+Place Mouse Pad
+94
+94
+83
+89
+60
+39
+93
+96
+66
+68
+Place Object Basket
+86
+83
+89
+88
+80
+76
+91
+88
+81
+87
+Place Object Scale
+96
+96
+90
+97
+86
+80
+96
+95
+88
+85
+Place Object Stand
+100
+95
+90
+94
+91
+85
+99
+96
+98
+97
+Place Phone Stand
+64
+68
+97
+99
+81
+81
+97
+97
+87
+86
+Place Shoe
+97
+99
+96
+99
+92
+93
+98
+98
+99
+97
+Press Stapler
+99
+100
+90
+97
+87
+83
+85
+82
+93
+98
+Put Bottles Dustbin
+76
+71
+95
+90
+84
+79
+87
+91
+81
+79
+Put Object Cabinet
+90
+85
+94
+89
+80
+79
+85
+87
+88
+71
+Rotate QRcode
+88
+88
+93
+89
+89
+87
+96
+91
+89
+73
+Scan Object
+89
+88
+89
+92
+72
+65
+96
+91
+67
+66
+Shake Bottle
+99
+98
+100
+100
+99
+97
+100
+97
+100
+97
+Shake Bottle Horizontally
+99
+99
+100
+100
+99
+99
+100
+99
+100
+98
+Stack Blocks Three
+98
+90
+95
+97
+91
+76
+99
+98
+91
+95
+Stack Blocks Two
+100
+100
+100
+100
+97
+100
+100
+98
+100
+98
+Stack Bowls Three
+80
+78
+80
+81
+77
+71
+86
+83
+79
+87
+Stack Bowls Two
+99
+92
+92
+98
+95
+96
+94
+98
+98
+98
+Stamp Seal
+88
+95
+90
+94
+79
+55
+96
+97
+93
+92
+Turn Switch
+82
+76
+61
+59
+62
+54
+44
+45
+84
+78
+Avg.
+91.92
+91.02
+91.88
+91.78
+82.74
+76.76
+92.90
+91.50
+88.66
+87.02
+20
+
+
+0
+20
+40
+60
+80
+100
+120
+140
+160
+180
+Training Steps
+0.70
+0.75
+0.80
+0.85
+0.90
+0.95
+1.00
+Success Rate
+RoboTwin RL: Reward Design and Update Scope
+Joint + Mixed Reward  (peak: 93.75%)
+Action-only + Mixed Reward  (peak: 92.19%)
+Joint + Sparse Reward  (peak: 91.80%)
+Action-only + Sparse Reward  (peak: 91.41%)
+Figure S5. Reward design and expert-update scope on RoboTwin eight tasks. Each configuration is represented by a single training run.
+Points show raw online rollout success rates; solid curves show exponential moving averages with α = 0.10, using identical smoothing
+for all four configurations. All curves end at the joint mixed-reward run’s observed peak. Stars mark the highest raw success rates within
+this shared window, with values reported in the legend.
+0
+20
+40
+60
+80
+100
+1
+2
+3
+4
+5
+10
+15
+SFT steps (×103)
+Success rate (%)
+URSA (both)
+URSA (Video only)
+Random (both)
+Figure S6. Expert initialization on RoboTwin 8 tasks. All three
+runs jointly supervise future frames and actions. Each point gives
+closed-loop success over 800 episodes (100 per task).
+F.1. Expert initialization and future-frame supervi-
+sion on RoboTwin 8 tasks
+We evaluate four multitask SFT runs at seven checkpoints
+from 1k to 15k steps over equal numbers of optimizer steps.
+All runs use CE and omit VCQs. Each checkpoint is evalu-
+ated on 100 episodes per task in randomized scenes with un-
+seen instructions. At each observation, the policy caches the
+current visual context and denoises a 16-step action chunk
+in four denoising steps, taking the final proposal greedily.
+None of the policies generates future frames during evalua-
+tion.
+Expert initialization.
+Figure S6 compares three runs
+trained with the same joint video and action objective and
+pretrained visual tokenizer. With the Action Expert initial-
+ized randomly, transferring the Video Expert from URSA
+gives higher success at every measured checkpoint.
+At
+5k steps the gap is 15.4 percentage points (71.5% versus
+56.1%).
+With the Video Expert initialized from URSA
+in both runs, transferring the Action Expert as well yields
+85.5% at 5k (a further 14.0-point gain) and reaches 86.4%
+at 15k.
+Future-frame co-training.
+Figure S7 holds both experts’
+URSA initialization fixed and varies whether SFT also su-
+pervises the future frame. The Video Expert receives gra-
+dients from the action loss in both runs. Adding the future-
+frame loss improves success at every measured checkpoint.
+At 5k steps, the jointly supervised policy succeeds in 85.5%
+of episodes, compared with 51.0% for action supervision
+alone, and scores higher on seven of eight tasks.
+Han-
+dover Mic shows the largest difference (68 versus 8 suc-
+cesses in 100 episodes), while both policies nearly saturate
+Lift Pot (98 versus 99). At 15k, joint supervision retains
+a 33.1-point advantage (86.4% versus 53.3%). The benefit
+of predicting future frames during training therefore persists
+21
+
+
+0
+20
+40
+60
+80
+100
+1
+2
+3
+4
+5
+10
+15
+SFT steps (×103)
+Success rate (%)
+Video + action losses
+Action loss only
+Figure S7. Future-frame co-training on RoboTwin 8 tasks with
+both experts initialized from URSA. The video + action curve
+is the same run as URSA (both) in Figure S6. Each point gives
+closed-loop success over 800 episodes.
+when the policy executes actions using only the current con-
+text.
+F.2.
+Qualitative
+future-frame
+generation
+on
+RoboTwin 50 tasks
+Although test-time control omits the future-frame branch
+and executes cached action-only inference (Appendix A),
+the Video Expert is trained to generate future head-camera
+frames 16 steps ahead along the metric discrete flow path.
+Figure S8 visualizes future-frame predictions from the
+embodied-pretrained RoboTwin 50 tasks Full model (ini-
+tialized from Stage 3 200k) on four representative tasks
+spanning bimanual and single-arm manipulation under ran-
+domized scenes: Lift Pot, Pick Dual Bottles, Move Can Pot,
+and Place Empty Cup.
+For each task, we compare the current observation (Cur-
+rent GT), the ground-truth frame 16 steps later (Future GT),
+the frozen Cosmos DI16×16 reconstruction of Future GT
+(Cosmos Recon.), and Video Expert generations under 1, 2,
+4, 8, and 16 discrete flow denoising steps. Across these de-
+noising budgets, the Video Expert captures the major scene
+layout, manipulator motion, and object transitions, with vi-
+sual detail becoming cleaner as more denoising steps are
+used—even though future-frame generation is omitted dur-
+ing test-time control.
+G. Baseline Variants and Sources
+Sources and training scope.
+Table S10 records the se-
+lected variant and source table for each external base-
+line in Table 1.
+Training scope varies across LIBERO
+sources: OpenVLA averages three seeds of suite-specific
+fine-tuning [17] and OpenVLA-OFT likewise trains suite-
+specific policies [16], whereas DFM-WAM uses a single
+shared policy across all four suites. On RoboTwin C2R,
+Table S10.
+Baseline variants and source tables for LIBERO
+and RoboTwin Full in Table 1.
+Entries cite the arXiv revi-
+sion table used for each score (including secondary compila-
+tions [16, 48, 49]).
+†MM-ACT uses Vanilla on Spatial, Object,
+and Goal, and +Text on Long [22].
+Selected policy (variant)
+LIBERO
+RoboTwin Full
+π0 (fine-tuned)
+v2, Tab. I [16]
+v1, Tab. 1 [49]
+π0.5
+v1, Tab. 2 [49]
+v1, Tab. 1 [49]
+OpenVLA-OFT
+v2, Tab. I [16]
+—
+π0-FAST (fine-tuned)
+v2, Tab. I [16]
+—
+OpenVLA
+v3, Tab. 12 [17]
+—
+DFM-VLA (+Embed)
+v1, Tab. 2 [5]
+—
+DD-VLA
+v4, Tab. 1 [23]
+—
+MM-ACT†
+v2, Tab. 1 [22]
+—
+Fast-WAM (default)
+v1, Tab. 2 [48]
+v1, Tab. 1 [48]
+Cosmos Policy (no planning) v1, Tab. 1 [18]
+—
+LingBot-VA (pretrained)
+v2, Tab. 2 [21]
+v2, Tab. 1 [21]
+Motus (pretrained)
+v1, Tab. 2 [48]
+v2, Tab. 14 [1]
+ImageWAM (FLUX.2 4B)
+v1, Tab. 2 [49] v1, Tab. 1,12 [49]
+WorldVLA (512 × 512)
+v1, Tab. 2 [4]
+—
+MMaDA-VLA
+v3, Tab. 1 [27]
+—
+the three baseline rows (π0, π0.5, and Fast-WAM) come
+from the official RoboTwin 2.0 leaderboard [6] (snapshot
+of 15 November 2026) and were trained for C2R separately
+from the published Full models: π0 uses one policy per task,
+whereas π0.5 and Fast-WAM each share one 50-task policy.
+Parameter counts.
+Model sizes follow the convention of
+Efficient-WAM [20]. For DFM-WAM, 2.3B sums the nom-
+inal URSA checkpoints initializing the Video (1.7B) and
+Action (0.6B) Experts. Among compared WAMs, Cosmos
+Policy’s 2B counts the shared Cosmos-Predict2 denoiser ex-
+cluding the text encoder and VAE [18]; Fast-WAM counts
+5B video and 1B action parameters [48]; ImageWAM’s
+4.6B combines its 4B image branch and 642M action ex-
+pert [49]; and Motus includes its frozen VLM in 8B [1].
+22
+
+
+Reference Observations
+DFM-WAM Future-Frame Generation (Video Denoising Steps)
+Current GT
+Future GT
+Cosmos Recon.
+Step 1
+Step 2
+Step 4
+Step 8
+Step 16
+Lift Pot
+Pick Dual
+Bottles
+Move Can
+Pot
+Place Empty
+Cup
+Figure S8. Qualitative future-frame generation on RoboTwin 50 tasks. Predictions are generated by the embodied-pretrained Full
+model (transferred from Stage 3 200k). Left to right: current ground-truth head observation (Current GT), future ground-truth observation
+16 steps ahead (Future GT), Cosmos DI16×16 tokenizer reconstruction of Future GT (Cosmos Recon.), and DFM-WAM Video Expert
+generations with 1, 2, 4, 8, and 16 discrete flow denoising steps.
+23

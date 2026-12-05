@@ -1,0 +1,2814 @@
+RL2 Lab
+Dynamic Soft Embodiment Grouping for
+Cross-Embodiment Offline Reinforcement Learning
+AmirAli Fakhari Zavareha, Jianming Maa, Zhenzhe Sunb∗, Yue Gaoa†
+aShanghai Jiao Tong University
+No. 800 Dongchuan Road, Minhang District, Shanghai, 200240, China
+bZTE Corporation
+amiralifakhari@sjtu.edu.cn, nymjm11@sjtu.edu.cn
+sun.zhenzhe5@zte.com.cn, yuegao@sjtu.edu.cn
+Abstract
+Cross-embodiment offline reinforcement learning offers a potential way to address the
+limited availability of robot interaction data. It aims to learn a shared policy from datasets
+collected across robots with different physical configurations. However, these differences can
+lead to conflicting updates during shared actor training. Existing Embodiment Grouping
+(EG) uses fixed groups based on robot morphology and does not update their assignments
+as actor gradients change. We introduce Dynamic Embodiment Grouping (DEG), which pe-
+riodically combines morphology and current actor-gradient information to refresh groups and
+compute soft robot contributions to sequential group updates. Across 16 simulated robots,
+we compare 31 experimental configurations that vary grouping, gradient processing, and
+policy architecture under a common evaluation protocol. In the evaluated grouping compar-
+isons, soft assignments yield higher mean returns than hard assignments when morphology
+and gradients are combined; this ordering reverses for gradient-only grouping. Across five
+seeds on the evaluated 70% Suboptimal Forward dataset, DEG achieves a mean return of
+52.79, 4.51 points higher than static EG (48.28), and a standard deviation of 2.13, compared
+with 5.88 for static EG. However, this improvement is not consistently observed on expert
+and replay datasets, suggesting that DEG’s effectiveness depends on the data regime being
+evaluated.
+Keywords: Cross-embodiment learning ; Offline reinforcement learning ; Embodiment group-
+ing ; Gradient conflict ; Multi-task learning ; Robot locomotion
+1
+Introduction
+Robot experience is expensive to collect: trajectories require physical platforms, safe interaction,
+task-specific instrumentation, and often expert teleoperation, which can make training a separate
+effective policy for every embodiment impractical. Cross-embodiment learning addresses this by
+pooling data across platforms, as demonstrated by Open X-Embodiment and Octo (). Related
+work on generalist policies, such as RT-2, combines robot trajectories with vision-language
+pretraining to improve robotic control (Brohan et al., 2023).
+Offline reinforcement learning
+(RL) further learns from fixed datasets that include suboptimal as well as expert data ().
+Pooling heterogeneous data, however, does not guarantee that every robot benefits from
+shared training. Robots differ in their dynamics, action spaces, and data distributions; an actor
+update that improves one embodiment may hinder another, producing negative transfer (Yu
+∗ORCID: 0009-0003-8799-8079.
+†Corresponding author.
+1
+arXiv:2611.40344v1  [cs.RO]  30 Nov 2026
+
+
+et al., 2020).
+In IQL, the actor is trained through advantage-weighted behavioral cloning,
+so each dataset action’s estimated advantage determines how strongly it contributes to actor
+updates (Kostrikov et al., 2022). Although the actor parameters are shared, each embodiment’s
+contribution to the update is shaped by its dataset and learned advantage estimates. This raises
+the question of how robot-specific learning signals should be organized when updating a shared
+policy. We examine this question with particular attention to learning from datasets that include
+suboptimal behavior.
+Embodiment Grouping (EG) addresses cross-robot interference by representing robots as
+morphology graphs, assigning them to fixed hard groups based on structural similarity, and
+applying sequential group-wise actor updates (Abe et al., 2026). Abe et al. (2026, Section 5.2)
+report a positive correlation between morphological similarity and policy-gradient alignment
+(Pearson r = 0.63), indicating that morphology is informative about gradient relationships in
+their evaluated setting. However, this correlation does not establish that morphology explains
+all variation in pairwise gradient alignment, or that these relationships remain unchanged as the
+policy parameters evolve. In broader multi-task learning, training-derived task affinities have
+been used to select task groupings and to update task groups dynamically during training ().
+These methods establish relevant alternatives, but leave open a distinct empirical question in
+the cross-embodiment offline-RL setting: how should structural information and current actor-
+gradient relationships jointly determine robot contributions to group updates?
+We use the URMA shared-actor architecture (Bohlinger et al., 2025) and IQL objec-
+tives (Kostrikov et al., 2022), with static EG as the main baseline (Abe et al., 2026).
+We
+introduce Dynamic Embodiment Grouping (DEG), which periodically combines morphology
+and current actor-gradient information to compute soft contributions from robots to sequential
+group updates.
+On the primary 70% Suboptimal Forward dataset, DEG achieves a higher
+mean return than static EG (52.79 vs.
+48.28 across five seeds), with lower seed-to-seed
+variability (standard deviations 2.13 vs. 5.88). This advantage does not hold uniformly across
+the expert and replay datasets. We also evaluate two DEG ablations that separately remove
+continued regrouping and group-specific effects (Section 4.2), alongside alternative grouping,
+gradient-processing, and policy-architecture configurations.
+Section 5 describes the common
+evaluation protocol and its difference from the protocol reported in the EG work (Abe et al.,
+2026).
+Our contributions are:
+• We describe DEG, a morphology- and gradient-informed soft-contribution scheme for
+sequential group-wise actor updates in cross-embodiment offline RL.
+• We compare update configurations under a common protocol on a 16-robot simulated
+locomotion benchmark, covering grouping, gradient-processing, and architecture variants,
+and report aggregate and per-robot outcomes with variability across random seeds.
+• We compare DEG with static EG across suboptimal, expert, and replay data conditions,
+documenting how relative performance differs across data conditions, including settings
+in which DEG does not improve static EG.
+Project page https://rl2-theory.github.io/deg-project-page/
+2
+Related Work
+2.1
+Cross-Embodiment Offline RL and Embodiment Grouping
+Cross-embodiment learning has developed through shared robot datasets and policies trained
+across platforms. Open X-Embodiment provides standardized heterogeneous robot datasets and
+2
+
+
+demonstrates transfer across robots with its RT-X models (Open X-Embodiment Collaboration
+et al., 2024). Octo builds on these datasets to pretrain a generalist manipulation policy that
+can be fine-tuned to new observation and action spaces (Octo Model Team et al., 2024). These
+efforts provide data and policy infrastructure for reusing experience across embodiments.
+Offline RL offers a complementary approach to learning from recorded experience by using
+rewards to learn policies from fixed datasets, including suboptimal behavior. IQL learns value
+functions from dataset actions and extracts a policy through advantage-weighted behavioral
+cloning (Kostrikov et al., 2022). IQL supplies an actor objective but does not introduce an
+embodiment-grouping mechanism for organizing shared-policy updates across robots.
+Abe et al. (Abe et al., 2026) systematically investigate cross-embodiment offline RL on a
+16-robot locomotion benchmark. Their experiments show that offline RL can outperform be-
+havior cloning on datasets rich in suboptimal trajectories, but also identify gradient interference
+as the proportion of suboptimal data and the number of robot types increase. Embodiment
+Grouping (EG) is the direct foundation for our setting: it applies cross-embodiment offline RL
+to heterogeneous robot datasets, groups robots using distances between morphology graphs, and
+performs sequential group-wise actor updates with a fixed hard partition (Abe et al., 2026).
+A fixed partition does not adapt group assignments to current actor-gradient relationships.
+The question addressed here is whether morphology and current learning signals can jointly guide
+robot contributions as training proceeds. DEG extends this framework with periodic regrouping
+and soft robot contributions informed by current actor gradients as well as morphology.
+2.2
+Task Relationships, Grouping, and Gradient Conflict
+Several multi-task methods study how training relationships can inform task grouping. Task
+Affinity Grouping (TAG) estimates how one task’s gradient update changes other tasks’ losses,
+then uses the resulting affinities to select task groupings for separate multi-task networks (Fifty
+et al., 2021). Grad-TAG develops a gradient-based estimator of task affinity for scalable group-
+ing (Li et al., 2024). These methods establish that training-derived relationships can inform
+grouping, but TAG’s goal is selecting networks to serve tasks, rather than assigning robot con-
+tributions to sequential updates of one shared policy.
+Selective Task Group Updates (STGU) is more closely related to DEG’s update proce-
+dure (Jeong & Yoon, 2025).
+STGU tracks proximal inter-task affinity during optimization,
+adaptively forms disjoint groups, and updates these groups sequentially within training. STGU
+uses proximal task affinity to form discrete task groups, whereas DEG combines morphology and
+actor-gradient information to compute robot-to-group contributions, including soft assignments.
+DEG’s scope is this formulation in cross-embodiment offline RL.
+Gradient-conflict methods provide a complementary approach to organizing updates. PC-
+Grad projects conflicting task gradients before aggregation (Yu et al., 2020), while CAGrad
+chooses an aggregate update that balances average improvement with worst-task local improve-
+ment (Liu et al., 2021). Unlike grouping methods, these methods modify gradient aggregation
+without constructing robot groups.
+Other methods address task-update weighting and optimizer dynamics. Pascal et al. analyze
+alternating task-specific updates, show that moving-average optimizers can carry update history
+across task-specific steps, and propose separate optimizer states for each task. They also intro-
+duce random task grouping to trade off task separation and computational cost (Pascal et al.,
+2021). DB-MTL addresses task balancing by transforming losses and normalizing gradient mag-
+nitudes (Lin et al., 2026). These methods are relevant to DEG’s sequential updates, but address
+different mechanisms: separate optimizer states control how update history is retained, while
+DB-MTL balances loss scales and gradient magnitudes. DEG instead computes morphology-
+and gradient-informed robot-to-group contributions.
+3
+
+
+2.3
+Architectures for Heterogeneous Robots
+Grouping determines how training signals are combined, while architecture determines how
+parameters and representations are shared.
+URMA uses descriptor-conditioned attention to
+aggregate variable-length joint and foot observation sets into fixed-dimensional representa-
+tions (Bohlinger et al., 2025). Our shared policy uses this encoder design. MOORE uses a
+mixture-of-orthogonal-experts design for multi-task reinforcement learning (Hendawy et al.,
+2024). We include architecture variants as exploratory configuration comparisons. In particular,
+the MOORE-labelled implementation and its result should be interpreted as the implementation
+evaluated here, not as a comprehensive evaluation of the original method.
+Beyond the update framework studied here, recent cross-embodiment policy work develops
+complementary directions: CrossFormer trains a single transformer policy on 900K trajecto-
+ries collected from 20 robot embodiments (Doshi et al., 2025), and Multi-Loco combines a
+morphology-agnostic diffusion model with a lightweight residual policy optimized by reinforce-
+ment learning across legged embodiments (Yang et al., 2025). These directions modify policy
+architectures or generative priors; DEG instead organizes the updates of a shared policy within
+cross-embodiment offline RL.
+3
+Problem and Backbone
+We first define the learning setting and the shared actor loss, then describe the grouped updates
+inherited from EG. These establish the training framework within which DEG changes robot
+contributions to actor updates.
+3.1
+Learning Setting and Data
+Let T = {1, . . . , N} denote the set of N robot embodiments. Each embodiment τ has its own
+Markov decision process Mτ and a fixed offline dataset Dτ. We train a single policy πθ(a|s, τ),
+conditioned on embodiment descriptors that encode each robot’s physical and actuation prop-
+erties, such as joint limits, actuator limits, and link geometry, to maximize average return:
+max
+θ
+J(θ) =
+X
+τ∈T
+p(τ) Eπθ,Mτ
+" ∞
+X
+t=0
+γtrτ(st, at)
+#
+,
+(1)
+Here θ denotes the shared actor parameters, st and at are the state and action at environment
+timestep t, and rτ(st, at) is the reward for embodiment τ. The objective J(θ) averages discounted
+return across embodiments: γ ∈(0, 1) is the discount factor, and p(τ) = 1/N in our experiments.
+Training uses only the fixed datasets. The formal MDP and transition-record definitions are
+provided in Appendix A.
+The EG locomotion dataset suite (Abe et al., 2026) includes Forward and Backward variants
+across 16 simulated robots: nine quadrupeds, six bipeds, and one hexapod. Our experiments
+use its three Forward variants. The evaluated task is to track a forward velocity of 1 m/s on flat
+terrain in MuJoCo, using the locomotion reward from URMA (). The evaluated datasets are:
+• Expert Forward: expert PPO data.
+• Replay Forward: uniformly sampled PPO training data covering the course of training.
+• 70% Suboptimal Forward: 70% early suboptimal PPO data and 30% later expert-like
+PPO data.
+The locally available Suboptimal and Replay variants each contain 1M transitions per robot. We
+use 70% Suboptimal Forward as the primary evaluation set and the Expert and Replay variants
+for cross-dataset analysis. Collection and split construction follow Abe et al. (2026); the reward
+components and naming correspondence with the EG paper are documented in Appendix A.
+The released datasets are available at:
+https://huggingface.co/datasets/haruki-abe/cross embodiment offline rl
+4
+
+
+3.2
+Shared Policy and Actor Objective
+The main configuration uses URMA observation encoders to map general observations and
+variable-length joint and foot inputs into a shared representation (Bohlinger et al., 2025). The
+actor, value function, and each Q-function have separate parameter sets, with each set shared
+across robots. Embodiment descriptors and robot-specific observations condition their outputs.
+Shared actor output projections operate on joint-specific features to produce the action distribu-
+tions for each robot’s valid action coordinates. Thus robots with different observation and action
+dimensions can train the same actor. The encoder decomposition is given in Appendix A.2, and
+network widths and training settings are listed in Appendix H.
+We train this backbone with Implicit Q-Learning (IQL) (Kostrikov et al., 2022). The value
+and Q-functions learn from dataset transitions, while the actor uses advantage-weighted behav-
+ioral cloning. The actor loss is central to our method because its gradient supplies each robot’s
+contribution to the shared update. For embodiment τ, it is
+Lπ
+τ (θ) = −E(s,a)∼Dτ [w(s, a, τ) ℓθ(a|s, τ)] ,
+(2)
+ℓθ(a|s, τ) = 1
+nτ
+nτ
+X
+k=1
+log πθ,k(ak|s, τ),
+(3)
+w(s, a, τ) = min (exp (βA(s, a, τ)) , cA) ,
+(4)
+A(s, a, τ) = min(Qϕ1, Qϕ2)(s, a, τ) −Vψ(s, τ).
+The policy is a factorized Gaussian.
+Its log-likelihood ℓθ averages over the nτ valid action
+coordinates; πθ,k is the density for coordinate k, and padded coordinates are excluded. The
+advantage A is the minimum of the two online critic estimates, Qϕ1 and Qϕ2, minus the value
+baseline Vψ; ϕ1, ϕ2 and ψ denote their respective parameter sets. The positive coefficient β
+controls how strongly advantage differences affect the action weight w(s, a, τ), and cA caps that
+weight. Their experimental values are listed in Table H.2. The expectile-value and twin-Q losses
+are given in Appendix A.2; the target-network updates are specified in Algorithm 2.
+3.3
+Grouped Actor Updates in EG
+Static EG is the main baseline (Abe et al., 2026). It represents robots as morphology graphs,
+computes fused Gromov–Wasserstein (FGW) dissimilarities between these graphs (Vayer et al.,
+2019), and clusters the robots into a fixed partition before training. At each training itera-
+tion, one minibatch is sampled per robot. The value and Q losses are averaged across these
+minibatches, while the actor receives a sequence of group updates. Each group update uses the
+unweighted mean of the actor gradients of its members.
+These actor updates share one Adam optimizer (Kingma & Ba, 2015), whose state carries
+between group steps. Groups are visited in the same pseudorandom order at every iteration. This
+grouped actor-update framework is the starting point for DEG: the shared backbone and global
+critic losses are retained, while group formation and robot contributions change. The full static-
+EG equations, graph construction, and clustering qualifications are provided in Appendix A.
+4
+Dynamic Soft Embodiment Grouping
+DEG changes two parts of static EG: it refreshes the groups during training and replaces exclu-
+sive group membership with soft contributions. A refresh first measures relationships between
+current actor gradients, combines this information with morphology, and clusters the resulting
+robot distances. The clusters then define the neighborhoods used to calculate robot-to-group
+weights. Each group update combines all robot gradients according to these weights.
+There are two timescales. Actor gradients are computed at every training iteration, while
+the groups and contribution weights are refreshed periodically and held fixed between refreshes.
+5
+
+
+We describe the main FGW configuration below, followed by the comparison configurations and
+ablations.
+4.1
+Dynamic Embodiment Grouping (DEG)
+Distances and Group Formation
+For the remaining description, i and j index embodiments in T ; they play the same role as τ in
+Section 3. At a refresh, we compute the actor gradient gi = ∇θLπ
+i (θ) from one minibatch per
+robot, evaluating all gradients at the same current actor parameters. Their cosine similarity is
+Sij =
+g⊤
+i gj
+∥gi∥2∥gj∥2 + ϵcos
+,
+(5)
+where the Euclidean norms are computed on flattened parameter gradients, the positive constant
+ϵcos prevents division by zero, and the diagonal is explicitly set to Sii = 1.
+Morphology enters through a kinematic graph Gi for each robot. Nodes carry features from
+the robot description, and the structural matrix contains geometry-weighted shortest-path dis-
+tances (Dijkstra, 1959). We augment every node with two robot-level statistics so that the graph
+comparison also reflects current learning signals:
+x′
+iv =
+h
+xiv, b1 ¯Si, b2∆¯Si
+i
+,
+¯Si = 1
+N
+N
+X
+j=1
+Sij,
+(6)
+Here xiv is the original feature vector of node v in robot i, and ¯Si averages similarity over all
+robots, including i itself. The change ∆¯Si is measured since the preceding refresh and is zero
+at the first refresh. The coefficients b1 and b2 scale the appended mean and change statistics,
+respectively.
+FGW dissimilarity compares the node features and structural matrices of two graphs (Vayer
+et al., 2019). We evaluate dFGW(Gi, Gj) using the augmented features above. Consequently,
+this graph dissimilarity contains both morphology and summary gradient information.
+We
+also include the pairwise gradient dissimilarity 1 −Sij directly. The two terms are normalized
+separately and blended:
+Dij = (1 −αg)
+dFGW(Gi, Gj)
+maxu,v dFGW(Gu, Gv) + ϵnorm
++ αg
+1 −Sij
+maxu,v(1 −Suv) + ϵnorm
+,
+(7)
+The maxima range over all robot pairs u, v. The coefficient αg ∈[0, 1] controls the balance be-
+tween graph and pairwise gradient dissimilarities, and the positive constant ϵnorm stabilizes their
+normalization. Ward hierarchical clustering (Ward, 1963) of D produces M groups {Gm}M
+m=1,
+where Gm is the set of robots in group m. The full FGW objective, graph construction, and
+Ward-linkage qualification are given in Appendix A.3 and Appendix A.4.
+From Groups to Actor Updates
+The groups determine which robot neighborhoods define each update. They do not restrict
+contributions to robots inside the group: any robot can contribute according to its affinity to
+the group members. For robot i and group Gm, we sum the pairwise affinities and normalize
+across groups:
+Aim =
+X
+j∈Gm
+exp(−Dij/κ),
+(8)
+wim =
+Aim
+PM
+m′=1 Aim′ + ϵw
+,
+(9)
+6
+
+
+Here Aim is the group affinity, and the positive temperature κ controls its sensitivity to distance.
+The positive constant ϵw stabilizes the normalization denominator. Smaller distances give larger
+affinities. The weight wim therefore expresses robot i’s contribution to group m relative to its
+contributions to the other groups. These robot-to-group weights differ from the dataset-action
+weights w(s, a, τ) in the IQL loss; likewise, Aim denotes group affinity rather than the action
+advantage A(s, a, τ).
+The resulting matrix W = [wim] ∈RN×M has one row per robot and one column per group.
+It is computed at each successful refresh and held fixed until the next one. During ordinary
+training iterations, group m uses these weights to form
+g(m) =
+PN
+i=1 wim gi
+PN
+i=1 wim + ϵg
+,
+(10)
+where the positive constant ϵg stabilizes the denominator. This denominator normalizes the
+total robot mass assigned to that update. Each g(m) is passed sequentially to the shared Adam
+optimizer. All per-robot gradients are computed once at the same actor parameters and reused
+across the M group steps; they are not recomputed after each step. Thus a robot may contribute
+to several sequential updates, with different weights in each. With weights fixed, this aggregate
+is the gradient of a normalized weighted actor loss; its explicit expression is given in Appendix A.
+Initialization and Refresh Schedule
+Training starts from the static-EG morphology partition with uniform weights wim = 1/M.
+These weights produce identical group gradients until the first successful refresh. Refreshes are
+attempted at multiples of the interval K once the warmup of W0 iterations is complete. At a
+refresh, robot gradients are recomputed at the post-update actor parameters, and the distances,
+groups, and weights are recalculated. The refresh is skipped if the largest robot-gradient norm is
+below the threshold δg; otherwise, the new groups and weights take effect in the next iteration.
+Between refreshes, W remains fixed while the actor gradients continue to change.
+The value and twin Q-functions retain the IQL losses averaged across all robots. Algorithm 1
+summarizes the update order. Gradient clipping, learning-rate scheduling, numerical safeguards,
+and the full implementation algorithm are documented in Appendix A.4; the numerical settings
+are collected in Table H.2.
+Algorithm 1 DEG overview (FGW configuration)
+Require: Robot datasets and group count M
+Require: Warmup W0, refresh interval K, gradient threshold δg
+1: Initialize static-EG groups; set wim ←1/M
+2: for each training iteration t do
+3:
+Sample one minibatch per robot; update the IQL value function
+4:
+Compute gi ←∇θLπ
+i (θ) for all robots at the same actor parameters
+5:
+for each group m in the fixed update order do
+6:
+Form g(m) using Eq. 10; apply a shared-Adam actor step
+7:
+end for
+8:
+Update the twin Q-functions and their targets
+9:
+if t ≥W0 and t mod K = 0 then
+10:
+Recompute robot gradients at the post-update actor parameters
+11:
+if the largest gradient norm is at least δg then
+12:
+Refresh D, groups, and W using Eqs. 5–9
+13:
+Use the refreshed weights from the next iteration
+14:
+end if
+15:
+end if
+16: end for
+7
+
+
+4.2
+Alternative Design Axes
+The following comparisons vary the distance construction, gradient processing, or architecture.
+Full variant equations and implementation settings are collected in Appendix A.
+Gradient-only grouping
+The Direct variant uses only gradient relationships when refreshing groups; its initial partition
+still comes from static EG. It uses smoothed gradient similarities and balanced k-medoids to
+form groups; its soft version uses a kernel based on those smoothed similarities to calculate
+group affinities.
+Geodesic distances (GeoEG)
+GeoEG replaces the unweighted shortest-path structural distances used by static EG with
+geometry-weighted shortest-path distances. We evaluate fixed groups formed from the resulting
+FGW matrix and dynamic configurations initialized with it, labelled GeoEG Initialization in
+the tables.
+Gradient processing
+We evaluate symmetric all-pairs PCGrad projections, including normalized-gradient and inter-
+group variants, within the EG update framework (Yu et al., 2020). These are implementation-
+specific variants of gradient projection.
+Architecture
+The reported architecture comparisons use per-robot output heads or an actor mixture of ex-
+perts. The tested MoE is inspired by MOORE and differs from the original implementation (Hen-
+dawy et al., 2024); its result applies to the implemented variant.
+Ablations of DEG
+Two additional variants change one mechanism of DEG. DEG-Freeze disables further regrouping
+after the first successful refresh, retaining the resulting soft weights and the sequential group
+updates. DEG-Collapse continues refreshing but applies the same mean of the group gradients
+at every sequential step, removing group-specific updates. Their exact definitions are provided
+in Appendix A.
+5
+Experimental Setup
+Training setup
+All configurations use the IQL objectives described in Section 3.
+Main
+grouped configurations use M = 4 groups; we also evaluate M = 7 in the cross-dataset compar-
+ison. The default URMA-based architecture, actor and critic variants, and numerical training
+settings are summarized in Appendix H; variant definitions are given in Appendix A.
+Evaluation protocol
+Each configuration uses five training seeds (0–4). At the final evaluation
+after 100K training iterations, we evaluate each robot for 30 episodes per seed using deterministic
+policy-mean actions. For each seed, we first average episodic return within each robot and then
+average equally across all 16 robots. We report the mean and population standard deviation
+of these five seed-level averages. A robot is considered “rescued” within a seed if its episode-
+averaged return is ≥10; reported mean rescue counts average the resulting counts across seeds.
+8
+
+
+On the primary 70% Suboptimal Forward dataset, we compare 31 configurations covering
+dynamic grouping, gradient projection, architecture, geodesic distances, soft assignments, and
+inter-group PCGrad. The two DEG ablations and comparisons of selected configurations on
+Expert and Replay data are reported separately in Section 6.
+The released EG implementation specifies different evaluation-episode counts in its IQL+EG
+experiment script (one episode) and default configuration (10 episodes).1 The EG paper does
+not identify the count used for its published results. We therefore state our protocol explicitly
+and interpret comparisons with the published returns of Abe et al. (Abe et al., 2026) in light
+of this uncertainty. All within-study method comparisons, including the static-EG baseline, use
+the 30-episode protocol above.
+6
+Results
+We report 31 configurations across 16 robots on the 70% Suboptimal Forward @100K benchmark
+(Table 1; full configuration results appear in Appendix C, Table C.1, and per-robot results
+in Appendix E). We first compare DEG with static EG, then present results for the other
+grouping, gradient-processing, and architecture configurations.
+Finally, we compare selected
+configurations across the three dataset variants.
+Method
+Mean Std
+∆
+Baselines
+Uniform (no groups)
+41.89
+2.15
+−6.39
+Group-Uniform (1 group/step)
+31.62
+7.98 −16.66
+Static grouping
+EG Static
+48.28
+5.88
+–
+Dynamic grouping
+EG Dynamic Soft (DEG)
+52.79 2.13 +4.51
+EG Dynamic Direct + Inter-PCGrad
+50.95
+2.76
++2.67
+EG Dynamic Direct
+50.92
+3.32
++2.64
+EG Dynamic (FGW)
+49.81
+5.57
++1.53
+EG Dynamic Direct Soft
+44.79
+4.81
+-3.49
+Gradient projection
+EG Dynamic Direct + PCGrad Norm 50.77
+2.23
++2.49
+EG FGW Soft + PCGrad
+50.35
+3.17
++2.07
+Architecture variants
+EG Static + Per-Robot Heads
+50.05
+1.80
++1.77
+EG Static + Per-Robot Actor Heads
+49.46
+1.75
++1.18
+EG Static + MoE
+30.66
+2.94
+-17.62
+Table 1: Main results on 70% Suboptimal Forward @100K. ∆is the difference from EG Static.
+Std across 5 seeds. Full reported comparison in Table C.1.
+6.1
+Primary-Dataset Results and Exploratory Configurations
+DEG and static EG
+The learning curves in Appendix Figure D.1 show DEG attaining higher
+mean returns than static EG late in training; DEG also has the highest final mean among the
+selected methods.
+Figure 2 separately summarizes DEG’s soft-weight entropy over training.
+DEG achieves a mean return of 52.79, compared with 48.28 for static EG, a difference of 4.51
+points. The standard deviations across five seeds are 2.13 and 5.88, respectively. Per-robot
+changes are not uniform: talos, nao v5, a1, and h1 each improve by more than 10 points, while
+other robots change less or decline (Table E.1). A possible explanation is that DEG changes
+1Released EG implementation: https://github.com/haruki-abe/cross embodiment offline rl/tree/552ea9b.
+9
+
+
+how robot gradients are combined, so the shared actor updates may align more closely with the
+learning objectives of some robots and less closely with those of others.
+Exploratory hard- and soft-grouping configurations
+We implemented FGW-based and
+gradient-only variants with both hard and soft assignments to compare these choices in the eval-
+uated setting. Under FGW regrouping, DEG (the soft configuration) reaches 52.79, compared
+with 49.81 for the hard configuration. Under gradient-only regrouping, soft assignment reaches
+44.79, compared with 50.92 for hard assignment. Thus, the two variants produce different out-
+comes. The two constructions use FGW with Ward clustering and gradient-only distances with
+balanced k-medoids, respectively. Figure 1 and the soft-weight entropy analysis in Appendix B
+report group sizes and entropy. The rescue counts and DEG group assignments over training
+are shown in Appendix G.
+1
+2
+3
+4
+Group (ordered by size)
+0
+1
+2
+3
+4
+5
+6
+7
+8
+Number of robots
+1
+3
+5
+7
+FGW + Ward
+1
+2
+3
+4
+Group (ordered by size)
+0
+1
+2
+3
+4
+5
+6
+7
+8
+4
+4
+4
+4
+Balanced k-medoids
+Figure 1: Group sizes produced by the evaluated clustering configurations.
+The displayed
+FGW+Ward partition has unequal group sizes (1, 3, 5, and 7 robots), while the gradient-
+only k-medoids partition has four robots per group (4–4–4–4).
+Geodesic-distance configurations
+GeoEG Static reaches a mean of 45.92, compared with
+48.28 for EG Static; on talos, their returns are 36.3 and 89.3, respectively.
+10
+
+
+0
+20
+40
+60
+80
+100
+Training iterations (thousands)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Normalized soft-group entropy
+DEG
+Direct Soft
+Figure 2: Normalized soft-group entropy over training. Lines show the mean across 4 groups
+and 5 seeds; shaded bands show the minimum and maximum group entropies across groups and
+seeds at each refresh. Individual group entropies range from 0.02 to 0.80 for DEG and from 0.50
+to 0.56 for EG Dynamic Direct Soft.
+6.2
+Ablation Variants of DEG
+We evaluate the DEG-Freeze and DEG-Collapse ablations defined in §4.2 on the primary dataset
+with five seeds under the protocol in §5 (Table 2).
+Variant
+Mean Std
+∆
+EG Static
+48.28
+5.88
+–
+EG Dynamic Soft (DEG) 52.79 2.13 +4.51
+DEG-Freeze
+49.81
+4.55
++1.53
+DEG-Collapse
+49.79
+2.89
++1.51
+Table 2: Ablation variants of DEG on 70% Suboptimal Forward @100K, five seeds each, evalu-
+ated under the protocol of §5; std across seeds as in Table 1. ∆is the difference from EG Static.
+Both variants share DEG’s initial grouping and first successful refresh (§4.2).
+DEG-Freeze and DEG-Collapse reach 49.81 ± 4.55 and 49.79 ± 2.89, respectively, compared
+with 52.79 ± 2.13 for DEG (mean ± population standard deviation across five seeds). Both
+ablations remain above static EG’s mean of 48.28, but their means are about 3 points below
+DEG’s. Their lowest seed returns (40.88 and 45.66) are below DEG’s lowest (50.16). DEG-Freeze
+has one seed below this minimum, and DEG-Collapse has two.
+6.3
+Other Evaluated Configurations
+In addition to the grouping variants, we tested gradient-projection and architecture configura-
+tions. Their aggregate and per-robot results are reported below and in Figure 3.
+Gradient-projection variants
+EG Dynamic Direct + PCGrad Norm and EG FGW Soft +
+PCGrad reach mean returns of 50.77 and 50.35, respectively, compared with 52.79 for DEG. For
+EG Dynamic Direct + PCGrad Norm, the per-robot table shows a 21.6-point increase for talos
+and a 7.6-point decrease for go1 relative to static EG (Table E.1). Both of these configurations
+have higher mean returns than static EG and lower mean returns than DEG.
+11
+
+
+a1
+h1
+nao_v5
+talos
+go1
+g1
+cassie hexapod
+Robot
+0
+20
+40
+60
+80
+100
+120
+Mean episodic return
+DEG
+Direct + Inter-PCGrad
+Direct
+Direct + PCGrad Norm
+FGW Soft + PCGrad
+Static EG
+Figure 3: Per-robot mean episodic return for six selected methods on 70% Suboptimal data. The
+x-axis shows eight robots: unitree a1, unitree h1, nao v5, talos, unitree go1, unitree g1, cassie,
+and hexapod; full results for all 16 robots are in Table E.1. Table C.1 reports seed standard
+deviations for the aggregate returns averaged across all 16 robots. Cassie and hexapod have
+returns below 2 for the evaluated methods.
+Architecture variants
+EG Static + Per-Robot Heads reaches 50.05, with per-robot changes
+that include increases for talos and h1 and a decrease for g1 relative to static EG (Table E.1).
+Actor-only and critic-only heads reach 49.46 and 48.47, respectively. The tested MoE variant
+reaches 30.66. Under the rescue threshold of §5, DEG averages 13.8 rescued robots and the
+tested MoE variant 9.0 (Figure G.1).
+Figure 3 shows per-robot returns for selected methods. DEG has the highest aggregate mean
+among the methods shown, while the per-robot returns vary across methods.
+6.4
+Results Across Dataset Variants
+Table 3 compares selected configurations across suboptimal, expert, and replay data to examine
+how their relative performance changes across conditions.
+Expert dataset
+On expert data, the reported means for the listed methods range from 62.40
+to 63.53; static EG reaches 63.53 ± 0.07 and DEG reaches 63.42 ± 0.09 (Table 3). DEG’s mean
+is 0.11 points below static EG’s.
+Replay dataset
+On replay data, DEG reaches 53.79 ± 1.95, compared with 54.57 ± 1.04 for
+static EG, a mean-return difference of 0.78 points; EG FGW Soft + PCGrad reaches 55.33±0.84
+(Table 3). Cassie and hexapod returns range from 72 to 82 for the reported replay configurations
+(Table F.2), compared with values below 2 on suboptimal data.
+12
+
+
+Method
+Sub70
+Expert
+Replay
+EG Dynamic Soft (DEG, M=4)
+52.79 ± 2.13 63.42 ± 0.09 53.79 ± 1.95
+EG Dynamic Soft (M=7)
+50.65 ± 4.42 63.31 ± 0.24 55.13 ± 0.89
+EG FGW Soft + PCGrad
+50.35 ± 3.17 63.50 ± 0.11 55.33 ± 0.84
+EG Dynamic Direct + PCGrad Norm 50.77 ± 2.23 63.40 ± 0.12 53.68 ± 1.17
+EG Dynamic Direct + Inter-PCGrad
+50.95 ± 2.76 62.40 ± 1.85 53.79 ± 0.89
+EG Dynamic Direct
+50.92 ± 3.32 63.47 ± 0.11 55.12 ± 1.12
+EG Static
+48.28 ± 5.88 63.53 ± 0.07 54.57 ± 1.04
+Table 3: Mean episodic return ± population standard deviation across five seeds on the three
+Forward @100K dataset variants.
+Group-count configurations
+For DEG with M=4 and M=7, the reported means are 52.79
+and 50.65 on suboptimal data, 63.42 and 63.31 on expert data, and 53.79 and 55.13 on replay
+data (Table 3). The higher-performing group-count configuration differs between the suboptimal
+and replay datasets; the expert means are similar (Figure 4).
+70% Suboptimal
+Expert
+Replay
+0
+10
+20
+30
+40
+50
+60
+70
+Mean episodic return
+M = 4
+M = 7
+Figure 4: Reported means for DEG with M=4 and M=7 across three dataset variants. The
+relative ordering differs between suboptimal and replay data; the expert means are similar.
+The higher mean return and lower seed variability on 70% Suboptimal Forward, almost
+identical Expert Forward means, and absence of improvement on Replay Forward suggest that
+DEG may be particularly useful when learning from suboptimal demonstrations. Computational
+cost is analyzed in Appendix I.
+7
+Limitations
+Only one suboptimal-data mixture was evaluated, so broader evaluation is needed to determine
+when DEG benefits learning from suboptimal data. The dataset-dependent ordering should also
+be interpreted alongside seed variability (Section 6).
+Evaluation covers one simulated locomotion task and the reported datasets, without testing
+on real robots or establishing performance on other tasks or platforms. Most configurations use
+a shared actor with a three-hidden-layer MLP following the URMA encoders, and expert-data
+results alone do not establish an architectural ceiling.
+13
+
+
+8
+Conclusion
+We presented DEG for cross-embodiment offline reinforcement learning. DEG combines mor-
+phology and current actor-gradient information to periodically refresh robot groups and compute
+soft contributions to sequential group updates. It retains the shared IQL backbone and grouped
+actor-update framework of EG. We compared 31 configurations covering grouping, gradient
+processing, and policy architecture on a benchmark of 16 simulated robots.
+On 70% Suboptimal Forward, DEG achieves a mean return of 52.79, compared with 48.28
+for static EG, an improvement of 4.51 points under the common 30-episode evaluation protocol.
+Across five seeds, its standard deviation is 2.13, compared with 5.88 for static EG. These results
+demonstrate improved learning from suboptimal data in the evaluated setting.
+CRediT authorship contribution statement
+AmirAli Fakhari Zavareh: Conceptualization, Methodology, Software, Investigation, Data
+curation, Writing – original draft, Writing – review & editing. Jianming Ma: Methodology,
+Investigation, Writing – review & editing. Zhenzhe Sun: Writing – review & editing (proposed,
+pending author confirmation). Yue Gao: Conceptualization, Supervision, Writing – review &
+editing.
+Declaration of competing interest
+The authors declare that they have no known competing financial interests or personal relation-
+ships that could have appeared to influence the work reported in this paper.
+Funding
+This research did not receive any specific grant from funding agencies in the public, commercial,
+or not-for-profit sectors.
+Data availability
+Offline locomotion data:
+https://huggingface.co/datasets/haruki-abe/cross embodiment offline rl.
+The DEG project page provides results and visualizations. The training code and experiment
+scripts are maintained in a private repository.
+14
+
+
+Appendix contents
+Appendix
+Page
+Appendix A
+Detailed Method Formulation and Implementation
+16
+Appendix A.1
+Problem Setting and Offline Data
+16
+Appendix A.2
+Shared Backbone and IQL Objectives
+16
+Appendix A.3
+Static Embodiment Grouping
+17
+Appendix A.4
+Dynamic Soft Embodiment Grouping
+19
+Appendix A.5
+Comparison Configurations
+21
+Appendix A.6
+DEG Ablations
+23
+Appendix B
+Soft-Weight Entropy Calculation
+24
+Appendix C
+Full Comparison Results
+25
+Appendix D
+Additional Learning Curves
+26
+Appendix E
+Per-Robot Results on Suboptimal Data
+29
+Appendix F
+Per-Robot Results on Expert and Replay Data
+30
+Appendix G
+Rescued Robots and Group Evolution
+33
+Appendix H
+Training and Evaluation Details
+35
+Appendix I
+Computational Cost
+39
+Appendix I.1
+Actor Parameters and Inference
+39
+Appendix I.2
+Training Operations
+40
+15
+
+
+A
+Detailed Method Formulation and Implementation
+This appendix gives the offline-data definitions, IQL losses, static-EG updates, DEG implemen-
+tation, comparisons, and ablations, in that order. It supplements Sections 3 and 4.1; numerical
+settings are collected in Table H.2.
+A.1
+Problem Setting and Offline Data
+Cross-Embodiment Offline RL
+Let T = {1, . . . , N} denote a set of robot embodiments. Each embodiment τ ∈T induces an
+MDP
+Mτ = (Sτ, Aτ, Pτ, rτ, ρτ, γ),
+(A.1)
+where Sτ and Aτ are embodiment-specific state and action spaces, Pτ(s′|s, a) is the transition
+dynamics, rτ(s, a) is the reward function, ρτ is the initial-state distribution, and γ ∈(0, 1) is the
+discount factor. The spaces differ because robots may have different numbers of joints, limbs,
+feet, and actuators. For each embodiment, we assume access only to a static offline dataset
+Dτ = {(st, at, rt, st+1, dt)}|Dτ|
+t=1 ,
+(A.2)
+with dt marking episode termination. The datasets are collected by behavior policies that are
+not queried during training.
+The shared objective in Eq. 1 uses uniform p(τ). All policy and value updates use the offline
+datasets, whose disjoint union is D = F
+τ∈T Dτ.
+Task and Offline Datasets
+Each robot is tasked with tracking a forward command of 1 m/s on flat terrain in the MuJoCo
+physics simulator (Todorov et al., 2012). The dense reward follows Bohlinger et al. (2025): it
+rewards commanded planar- and yaw-velocity tracking and provides penalties for vertical and
+angular motion, posture, joint limits, joint velocity and acceleration, torque, action rate, trunk
+height, collisions, and gait asymmetry, together with a signed airtime term. Individual terms
+are weighted by robot-specific coefficients, some of which are zero. The total reward is clipped
+below at zero.
+The dataset suite and download link are given in Section 3. The following details clarify
+data construction and the naming correspondence with Abe et al. (2026):
+• Expert Forward: 1M transitions collected by rolling out a fully converged Proximal Policy
+Optimization (PPO) policy (expert data).
+• Replay Forward (called Expert Replay by Abe et al.): 1M transitions uniformly subsampled
+from PPO training data collected from the start of training through expert-level performance
+(mixed quality).
+• 70% Suboptimal Forward (called 70% Suboptimal Replay by Abe et al.): 70% of tran-
+sitions sampled from the early, suboptimal phase of PPO training and 30% from the later,
+expert-like phase.
+For the locally available Suboptimal and Replay Forward variants, the 1M-transitions-per-robot
+counts stated in Section 3 are specified in the metadata. We use the released Expert data and
+rely on the EG paper and repository for its construction and split definitions.
+A.2
+Shared Backbone and IQL Objectives
+Backbone Architecture and Parameter Sharing
+The URMA observation decomposition (Bohlinger et al., 2025) accommodates different obser-
+vation and action dimensions. Each observation is split into a fixed-dimensional general input
+16
+
+
+og and variable-length joint and foot inputs. Let J(τ) and F(τ) be the joint and foot index sets
+of embodiment τ. For each joint j ∈J(τ) and foot f ∈F(τ), the corresponding input consists
+of its descriptor (dj or df) and state observation (oj or of). Descriptor-conditioned attention
+maps each set to a fixed-dimensional latent vector. Concatenating both latents with og gives
+the shared input representation zshared(s, τ).
+The default model has four independently parameterized online networks: actor πθ, value
+function Vψ, and twin Q-functions Qϕ1 and Qϕ2. The twin critics have identical architectures
+and separate parameters; their target copies ¯Qϕ1 and ¯Qϕ2 supply the expectile value update.
+In the default configuration, each network’s parameters are shared across all N robots;
+robot conditioning is provided by the descriptors and observation inputs, including robot-specific
+features in og, rather than by per-robot parameters. The per-robot-head and MoE variants in
+Section 4.2 add robot-indexed parameters.
+IQL Objectives
+The IQL critic losses (Kostrikov et al., 2022) use dataset actions. For embodiment τ, the value
+function minimizes the expectile loss
+LV
+τ (ψ) = E(s,a)∼Dτ
+h
+Lω
+2
+
+Q¯ϕ(s, a, τ) −Vψ(s, τ)
+i
+,
+(A.3)
+where Lω
+2 (u) = |ω −⊮(u < 0)|u2 is the asymmetric squared loss for scalar residual u, with
+expectile ω. The indicator ⊮(u < 0) is one when u < 0 and zero otherwise; Q¯ϕ denotes the
+minimum of the two target critic outputs.
+The action-value functions are trained with the
+temporal-difference objective
+LQ
+τ (ϕ1, ϕ2) = E(s,a,r,s′,d)∼Dτ
+" 2
+X
+k=1
+(Qϕk(s, a, τ) −y)2
+#
+,
+(A.4)
+with target y = r + γ(1 −d)Vψ(s′, τ). The actor objective, advantage weights, and valid-action-
+dimension convention are specified in Section 3. The critic losses are computed per embodiment
+and averaged over all robots at each iteration, while the actor update is organized at the group
+level (Section 3.3).
+A.3
+Static Embodiment Grouping
+Static EG (Abe et al., 2026) defines the fixed groups and sequential actor-update framework
+used as the baseline.
+Morphology Graphs, FGW Dissimilarities, and Fixed Groups
+Following the morphology-graph representation used by EG (Abe et al., 2026), each robot i is
+represented as an undirected kinematic graph Gi = (Vi, Ei). Nodes represent the robot’s joints
+and feet, with a trunk node where required by the kinematic tree. Each node has a feature vector
+xp ∈Rd derived from the robot description; these descriptors include physical and actuator
+attributes such as joint limits, torque and velocity limits, and link geometry. Missing descriptor
+entries are zero-padded. Edges represent parent–child connections derived from the MuJoCo
+model tree.
+EG uses Fused Gromov–Wasserstein (FGW) optimal transport to compute pairwise robot
+dissimilarities (Vayer et al., 2019). Let µi and µj be uniform probability distributions over the
+nodes of graphs Gi and Gj, respectively. For node pairs (p, r) ∈V2
+i and (q, s) ∈V2
+j , the FGW
+17
+
+
+objective is
+dFGW(Gi, Gj) ≜
+min
+T∈Π(µi,µj)
+"
+(1 −α)
+X
+p,q
+Tpq ∥xp −xq∥2
++ α
+X
+p,q,r,s
+TpqTrs (Ci(p, r) −Cj(q, s))2
+#
+,
+(A.5)
+where Π(µi, µj) is the set of nonnegative transport plans whose row and column marginals
+are µi and µj, and Tpq is the mass coupling node p to node q.
+The matrices Ci and Cj
+contain unweighted all-pairs shortest-path lengths within the respective graphs.2 The coefficient
+α ∈[0, 1] weights structural alignment relative to node-feature alignment; the implementation
+uses α = 0.5.
+We numerically optimize this objective using POT’s conditional-gradient solver with an
+Armijo line search.3
+The implementation passes epsilon=0.01, but this keyword does not
+introduce entropy regularization in the called fused gromov wasserstein solver. We use the
+final objective value returned by the solver. We call the resulting value an FGW dissimilarity,
+since the objective is not asserted here to satisfy all metric axioms.
+The resulting N × N pairwise FGW dissimilarity matrix is divided by its maximum value,
+scaling its entries to [0, 1], and is supplied to Ward hierarchical clustering (Ward, 1963) to obtain
+M groups. These groups remain fixed during training in Static EG.
+The implementation applies Ward linkage directly to the condensed FGW dissimilarities; be-
+cause FGW dissimilarities are not guaranteed to be Euclidean, the usual variance-minimization
+interpretation of Ward linkage is not guaranteed in this application. The FGW-based config-
+urations share this graph representation, FGW objective, and Ward clustering procedure; the
+dynamic FGW variants modify the node features and structural matrices before computing
+FGW (Section 4.1).
+Gradient Aggregation and Sequential Group Updates
+At each iteration, one minibatch is sampled per embodiment. Its actor gradient is gτ = ∇θLπ
+τ (θ)
+at the shared actor parameters θ. A joint update would aggregate these gradients as
+gjoint =
+X
+τ∈T
+p(τ)gτ,
+(A.6)
+where p(τ) is the weight assigned to embodiment τ (uniform across embodiments in our ex-
+periments). The implementation passes the aggregate to Adam rather than applying a plain
+stochastic-gradient-descent step. For two distinct embodiments τ and τ ′, a negative inner prod-
+uct g⊤
+τ gτ ′ < 0 indicates opposing gradient directions. Their contributions can partially cancel
+in a joint update, which can contribute to negative transfer.
+For M morphology-based groups {Gm}M
+m=1 (Abe et al., 2026), the value and twin-Q losses
+are averaged over all N embodiment minibatches. Writing ψ for the value-network parameters
+and ϕ1, ϕ2 for the two Q-network parameter sets, the two objectives are
+LQ(ϕ1, ϕ2) = 1
+N
+X
+τ∈T
+LQ
+τ (ϕ1, ϕ2),
+LV (ψ) = 1
+N
+X
+τ∈T
+LV
+τ (ψ).
+(A.7)
+Here LQ
+τ is the twin-Q loss and LV
+τ is the value loss for embodiment τ, as defined in Eqs. A.4
+and A.3. The implementation applies each objective using its corresponding optimizer.
+2Released EG distance generator: https://github.com/haruki-abe/cross embodiment offline rl/blob/552ea9b/
+experiments/create distance matrix.py.
+3https://pythonot.github.io/gen modules/ot.gromov.html#ot.gromov.fused gromov wasserstein
+18
+
+
+The actor is then updated sequentially at the group level. For each group Gm, the group
+gradient is the unweighted mean of the member embodiments’ actor gradients,
+¯gm =
+1
+|Gm|
+X
+τ∈Gm
+gτ,
+(A.8)
+where |Gm| is the number of embodiments in group m. The implementation passes each ¯gm
+to the shared Adam optimizer in sequence, carrying its optimizer state between group updates.
+The groups are visited in the same pseudorandomly generated order at every iteration. The
+policy, value, and Q networks retain their shared representations across these group steps.
+A.4
+Dynamic Soft Embodiment Grouping
+DEG replaces fixed actor grouping with periodically refreshed groups and soft contributions;
+the networks and critic losses remain as defined above.
+Gradient Information for Regrouping
+The pairwise cosine similarity is defined in Eq. 5. The gradients are evaluated on one minibatch
+per robot at common current policy parameters; the diagonal is set explicitly to Sii = 1. The
+cosine denominator uses ϵcos = 10−8. Its robot-wise mean and change supply the augmented
+graph features in Eq. 6, while pairwise dissimilarities enter the blend in Eq. 7. The corresponding
+feature scales, mixing coefficient, and numerical guards are listed in Table H.2.
+FGW-Based Regrouping
+For every dynamic FGW configuration, the implementation constructs kinematic graphs with
+geometry-weighted edges, weighting each edge (u, v) by the default-pose Euclidean distance
+wuv = max(∥pos(u) −pos(v)∥2, εmin),
+(A.9)
+where pos(u) is the default-pose position of the body associated with a joint or trunk node, or of
+the geometry associated with a foot node. All-pairs weighted Dijkstra distances (Dijkstra, 1959)
+form the per-robot structural matrices Cgeo
+i
+, with εmin = 10−6. These matrices and the base node
+descriptors are computed once and cached; gradient-dependent quantities and augmented node
+features are recomputed at each refresh. The superscript distinguishes these geometry-weighted
+matrices from the unweighted shortest-path matrices used by static EG in Appendix A.3.
+DEG evaluates Eq. A.5 with the augmented features in Eq. 6 and cached matrices Cgeo
+i
+and
+Cgeo
+j
+, then combines the result with gradient dissimilarity through Eq. 7. The FGW structural
+coefficient is α = 0.5, distinct from the gradient-mixing coefficient αg in Eq. 7. The solver,
+Armijo line search, and Ward-linkage qualification are the same as in Appendix A.3. Ward
+agglomeration (Ward, 1963) is applied to D without a group-size constraint.
+Soft Routing and Weighted Actor Losses
+For the main FGW variant, Eq. 9 defines the affinity and normalized robot-to-group weights.
+The FGW self-affinity is explicitly set to 1 as a numerical safeguard. With weights fixed during
+the actor update, the group gradient in Eq. 10 is the gradient of the normalized weighted actor
+loss:
+L(m)(θ) =
+N
+X
+i=1
+¯wimLπ
+i (θ),
+(A.10)
+¯wim =
+wim
+PN
+j=1 wjm + ϵg
+.
+(A.11)
+where ϵg = 10−8.
+19
+
+
+Initialization and Refresh Schedule
+Initial groups are formed once from the precomputed pairwise embodiment distances used by
+static EG (Ward agglomeration; §3.3), and the initial weights are uniform, wim = 1/M. With
+these weights, every group gradient is the same and equals the mean of the per-robot gradients
+up to the 10−8 denominator stabilizer; therefore the group aggregates are identical until the first
+successful refresh.
+Refresh attempts satisfy t ≥W0 and t mod K = 0; the settings in Table H.2 give a first
+attempt at step 5000. The implementation recomputes per-robot gradients at the post-update
+parameters using the current iteration’s minibatches, then recomputes groups and soft weights
+according to the selected variant; successful changes take effect in the next training iteration. A
+refresh is skipped if the largest per-robot gradient norm is below δg, leaving the previous groups
+and weights in place.
+At each scheduled monitor/refresh step, the training loop first recomputes per-robot gradi-
+ents for diagnostics; the regrouping routine then computes them again for the refresh using the
+same minibatches and updated model parameters.
+Optimization and Training Algorithm
+The value and twin action-value networks retain the IQL losses averaged over all embodiments
+(Section 3); grouping changes only the actor updates. In each iteration, the actor gradients used
+for the M sequential group steps are computed once at the same actor parameters and are not
+recomputed between those steps.
+Each weighted group gradient is clipped to global norm 5.0 and passed to the shared Adam
+optimizer (Kingma & Ba, 2015).
+Its cosine learning-rate schedule advances once per group
+update over the full T × M update horizon, where T = 100,000 is the number of training
+iterations.
+In Algorithm 2, PreDistFGW denotes the precomputed, normalized morphology-
+dissimilarity matrix used to initialize static-EG groups.
+20
+
+
+Algorithm 2 Dynamic Soft Embodiment Grouping (DEG, FGW variant)
+Require: Robots T with N = |T |, datasets {Di}, iterations T, groups M, warmup W0, refresh interval
+K
+Require: FGW coefficient α = 0.5, gradient mixing αg = 0.5, feature weights b1 = b2 = 1
+Require: Temperature κ = 0.1, gradient threshold δg = 10−6, target-update rate τtarg = 0.005
+Ensure: Trained actor θ, value network Vψ, twin Q-networks Qϕ1, Qϕ2 and target networks Q ¯ϕ1, Q¯ϕ2
+1: {Gm}M
+m=1 ←Ward(PreDistFGW);
+wim ←1/M
+▷static-EG groups (§3.3); uniform weights
+2: for t = 0 to T −1 do
+3:
+Sample one minibatch per robot; update Vψ using the mean value loss over all batches
+4:
+gi ←∇θLπ
+i (θ) for all i
+▷once, at the same actor parameters
+5:
+for m ∈perm({1, . . . , M}) do
+▷same permutation every iteration
+6:
+g(m) ←
+  PN
+i=1 wim gi
+  PN
+i=1 wim + 10−8
+▷Eq. 10
+7:
+θ ←AdamStep
+ θ, ClipByGlobalNorm(g(m), 5.0)
+
+▷shared optimizer state; cosine schedule
+over TM steps
+8:
+end for
+9:
+Update Qϕ1, Qϕ2 using the mean twin-Q loss over all batches
+10:
+¯ϕ1 ←(1 −τtarg)¯ϕ1 + τtargϕ1
+11:
+¯ϕ2 ←(1 −τtarg)¯ϕ2 + τtargϕ2
+▷target Q Polyak updates
+12:
+if t ≥W0 and t mod K = 0 then
+13:
+Recompute grefresh
+i
+= ∇θLπ
+i (θ) for all i at post-update parameters
+14:
+if maxi ∥grefresh
+i
+∥2 ≥δg then
+15:
+Update groups {Gm} and weights W from refreshed gradients and cached structures
+▷
+active from t+1
+16:
+end if
+17:
+end if
+18: end for
+A.5
+Comparison Configurations
+These configurations vary grouping, gradient processing, or architecture. The Uniform controls
+use one actor step per iteration; the DEG ablations are defined in Appendix A.6.
+Direct Gradient-Only Regrouping
+Morphology information is discarded. The cosine-similarity matrix is smoothed across refreshes
+by an exponential moving average,
+SEMA
+r
+= λSEMA
+r−1 + (1 −λ)Sr,
+λ = 0.9,
+(A.12)
+where r indexes refreshes and the first smoothed matrix is the first observed similarity matrix.
+The Direct distance is Dij = 1 −SEMA
+ij
+. The implementation uses a greedy balanced k-medoids
+variant (Kaufman & Rousseeuw, 1990) with k = M: the first medoid is arg minj D0j (normally
+robot 0 because D00 = 0), additional medoids are selected farthest-first, and nearest-medoid
+assignments are capacity-constrained before medoids are updated.
+Assignment and medoid
+updates run for at most 20 iterations. For the evaluated N = 16, M = 4 setting this gives
+four equal-sized groups. For soft routing, Direct uses the affinity exp(SEMA
+ij
+/κ) with the group-
+mass summation and row normalization of Eq. 9. Its self-affinity is explicitly set to exp(1/κ),
+matching SEMA
+ii
+= 1, as a numerical safeguard.
+Uniform Controls
+The Uniform control averages the actor gradients of all N robots and applies one actor opti-
+mizer step per training iteration, without group-specific actor updates. Group-Uniform instead
+samples one of the fixed static-EG groups uniformly at each iteration and applies one actor step
+21
+
+
+using the mean gradient of that group’s robots. Both controls sample minibatches for all robots
+and retain the value and twin-Q updates averaged over all robots. Gradient projection and
+dynamic regrouping are disabled in these reported controls. Their actor cosine schedules cover
+T optimizer steps, compared with TM for sequential grouped updates; they therefore differ from
+EG and DEG in the number of actor optimizer steps per iteration.
+Geodesic Morphology Distances (GeoEG)
+GeoEG uses geometry-weighted shortest-path distances in the precomputed morphology matrix.
+GeoEG Static forms its fixed groups from this matrix.
+The dynamic configurations labeled
+GeoEG Initialization use the matrix to form their starting groups; subsequent refreshes follow
+the selected FGW or Direct grouping procedure.
+Gradient Projection: PCGrad and PCGrad-Norm
+PCGrad (Yu et al., 2020) projects a task gradient sequentially against other conflicting task
+gradients in a randomized order. The implementation here instead uses a symmetric all-pairs
+projection: for every conflicting pair, it accumulates both projections computed from the original
+pair of gradients, then subtracts the accumulated projections before averaging. With ϵpc = 10−8
+for numerical stability, the pairwise modifications are
+if g⊤
+i gj < 0,
+mi +=
+g⊤
+i gj
+∥gj∥2
+2 + ϵpc
+gj,
+mj +=
+g⊤
+i gj
+∥gi∥2
+2 + ϵpc
+gi,
+(A.13)
+where mi and mj are initialized to zero, and the projected gradient is g′
+i = gi −mi. Here ∥· ∥2
+denotes the Euclidean norm of the flattened gradient. This implementation can be sensitive to
+unequal gradient magnitudes.
+In PCGrad-Norm, each flattened robot gradient is normalized by ri =
+q
+∥gi∥2
+2 + 10−8, giving
+ui = gi/ri. For each conflicting pair i < j with u⊤
+i uj < 0, the implementation accumulates
+both projections using the original normalized vectors; after all pairs, it rescales each projected
+vector by its original norm:
+˜ui = ui −
+X
+j̸=i
+⊮(u⊤
+i uj < 0)(u⊤
+i uj)uj,
+g′
+i = ri ˜ui.
+(A.14)
+Inter-group projection operates on the M group-level aggregates before sequential stepping, after
+any within-group projection. The Inter-PCGrad configuration uses the unnormalized all-pairs
+rule in Eq. A.13; the configuration labelled PCGrad Norm + Inter-PCGrad uses the normalized
+rule at both levels.
+Per-Robot Output Heads
+Decoupled projection heads replace the shared actor or critic output projection with robot-
+specific output parameters (one head per robot):
+µθ,τ(s) = W µ
+τ zµ(s) + bµ
+τ ,
+log σθ,τ(s) = W σ
+τ zσ(s) + bσ
+τ ,
+(A.15)
+Vψ(s, τ) = W V
+τ zV (s) + bV
+τ ,
+Qϕr(s, a, τ) = W Qr
+τ
+zQr(s, a) + bQr
+τ ,
+r ∈{1, 2}.
+(A.16)
+The matrices W and biases b are learned robot-specific output parameters.
+The vectors
+zµ, zσ, zV , zQr are features produced by the shared parts of the actor, value, and Q networks;
+the actor projections are applied to each joint’s feature vector. The actor is a diagonal Gaussian
+with mean µθ,τ and standard deviation σθ,τ; the code clips its mean and log-standard-deviation
+outputs to configured bounds.
+22
+
+
+The actor mean head uses the combined actor/action latent, while its log-standard-deviation
+head uses the joint-description latent. Each value or Q head returns a scalar. We test three
+configurations: actor-only heads, critic-only heads (both value and twin Q outputs), and both
+(full per-robot heads).
+Mixture-of-Experts Actor
+We evaluate an actor mixture-of-experts architecture adapted from MOORE (Hendawy et al.,
+2024).
+The actor replaces its shared MLP block with E = 4 parallel experts. The experts receive
+the actor’s shared encoded input z(s), rather than the raw observation.
+Each robot has a learned routing embedding eτ ∈RE, and its softmax gives the expert
+weights:
+h(s, τ) =
+E
+X
+k=1
+exp(eτ,k)
+PE
+j=1 exp(eτ,j) Expertk(z(s)).
+(A.17)
+Here h(s, τ) is the mixed actor latent, z(s) is the actor’s encoded input, and each Expertk is a
+two-layer MLP with hidden width 256. The expert networks use orthogonal kernel initialization
+with gain
+√
+2. Their dense-layer kernels are re-orthogonalized by QR-based orthogonalization
+every 10,000 training iterations. The mixture output is fed to the actor’s remaining layers; the
+value and Q networks retain their standard architecture.
+This is a MOORE-inspired actor variant, not a direct implementation of MOORE: the orig-
+inal method orthogonalizes expert representations and then combines them with task-specific
+weights, whereas this code mixes expert outputs using learned robot-specific softmax gates and
+periodically orthogonalizes expert weight matrices (Hendawy et al., 2024).
+A.6
+DEG Ablations
+The following ablations separately test continued regrouping and group-specific actor aggregates;
+they are evaluated apart from the 31-configuration comparison.
+DEG-Freeze
+Training follows DEG up to and including the first successful refresh (§4.1). After that refresh,
+all further regrouping events are skipped, retaining the group composition and soft weights for
+the rest of training. The remaining machinery, including soft routing and the M sequential
+group steps, is unchanged.
+DEG-Collapse
+The refresh schedule and the soft weights remain active as in DEG. At each iteration, after the
+M group gradients g(m) of Eq. 10 are computed, each of the M sequential steps applies the same
+collapsed gradient, the arithmetic mean
+1
+M
+PM
+m=1 g(m), instead of its group-specific aggregate,
+so that no group receives a distinct update. Under uniform weights the M group gradients are
+identical by construction, so this variant takes full effect only from the first successful refresh
+onward (§4.1).
+Both variants share the backbone, data, hyperparameters, and evaluation protocol of §5;
+their results are reported in §6. The implementation switches are freeze after first regroup
+and collapse group grads, respectively.
+23
+
+
+B
+Soft-Weight Entropy Calculation
+To measure group-mass concentration in Figure 2, we normalize columns of W ∈RN×M, the
+contributions of N robots to M group updates:
+pig =
+wig
+PN
+j=1 wjg
+,
+(B.1)
+where wig is robot i’s contribution to group g. The normalized Shannon entropy (Shannon,
+1948) is then
+Hg = −
+PN
+i=1 pig log pig
+log N
+∈[0, 1].
+(B.2)
+Here log is the natural logarithm and 0 log 0 = 0. Entropy approaches zero as mass concentrates
+on one robot.
+The main configuration has N = 16 and M = 4. Uniform mass over four robots gives the
+reference value log 4/ log 16 = 0.50, whereas uniform mass over all 16 robots gives Hg = 1.
+For numerical stability, the logger adds 10−8 to the column sum in Eq. B.1 and inside
+log(pig + 10−8) in Eq. B.2. Entropies are recorded to two decimal places.
+Across groups, seeds, and refreshes, logged DEG entropies span 0.02–0.80 under unbalanced
+FGW+Ward clustering, reflecting differentiated, changing groups. The balanced k-medoids soft
+configuration stays within 0.50–0.56, close to the four-robot reference.
+24
+
+
+C
+Full Comparison Results
+Table C.1 extends Table 1 to all 31 configurations, reporting final mean returns, population
+standard deviations across five seeds, and differences from static EG on 70% Suboptimal For-
+ward.
+Method
+Mean Std
+∆
+Baselines
+Uniform (no groups)
+41.89
+2.15
+−6.39
+Group-Uniform (1 group/step)
+31.62
+7.98 −16.66
+Static grouping
+EG Static
+48.28
+5.88
+–
+Dynamic grouping
+EG Dynamic Soft (DEG)
+52.79
+2.13
++4.51
+EG Dynamic Direct + Inter-PCGrad
+50.95
+2.76
++2.67
+EG Dynamic Direct
+50.92
+3.32
++2.64
+EG Dynamic (FGW)
+49.81
+5.57
++1.53
+EG Dynamic + PCGrad
+49.56
+2.54
++1.28
+EG Dynamic + PCGrad Norm
+48.52
+2.96
++0.24
+EG Dynamic Direct Soft
+44.79
+4.81
+−3.49
+EG with gradient projection
+EG Dynamic Direct + PCGrad Norm
+50.77
+2.23
++2.49
+EG FGW Soft + PCGrad
+50.35
+3.17
++2.07
+EG FGW Soft + PCGrad Norm
+48.91
+4.32
++0.63
+EG Dynamic Direct + PCGrad
+48.90
+5.19
++0.62
+EG Static + PCGrad
+48.71
+2.96
++0.43
+EG Static + PCGrad Norm
+47.91
+3.07
+−0.37
+EG Dynamic Direct + PCGrad Norm + Inter-PCGrad
+47.25
+3.08
+−1.03
+EG Dynamic Direct Soft + PCGrad
+44.82
+6.16
+−3.46
+Architecture variants
+EG Static + Per-Robot Heads
+50.05
+1.80
++1.77
+EG Static + Per-Robot Actor Heads
+49.46
+1.75
++1.18
+EG Static + Per-Robot Critic Heads
+48.47
+2.82
++0.19
+EG Static + MoE
+30.66
+2.94 −17.62
+GeoEG (Static)
+GeoEG Static + Per-Robot Actor Heads
+46.65
+2.10
+−1.63
+GeoEG Static + PCGrad
+46.30
+3.29
+−1.98
+GeoEG Static
+45.92
+5.14
+−2.36
+GeoEG Static + PCGrad Norm
+44.54
+2.79
+−3.74
+GeoEG Static + Per-Robot Critic Heads
+44.32
+4.28
+−3.96
+GeoEG Static + Per-Robot Heads
+42.04
+1.16
+−6.24
+GeoEG Static + MoE
+29.71
+3.00 −18.57
+Dynamic EG with GeoEG Initialization
+EG Dynamic + GeoEG Initialization
+43.20
+3.09
+−5.08
+EG Dynamic Direct + GeoEG Initialization
+42.97
+3.86
+−5.31
+Table C.1: Full reported comparison of 31 configurations on 70% Suboptimal Forward @100K.
+Methods grouped by category and sorted by mean return.
+Std across 5 seeds (population,
+ddof=0). ∆is the difference from EG Static.
+25
+
+
+D
+Additional Learning Curves
+Figures D.1, D.2, and D.3 show six selected methods across the three dataset variants. Each
+method is plotted only at checkpoints recorded for all five of its seeds. Lines connect these
+observations; shaded regions show ±1 population standard deviation across seeds.
+0
+20
+40
+60
+80
+100
+Training iterations (thousands)
+0
+10
+20
+30
+40
+50
+60
+70
+Mean episodic return
+DEG: 52.79 ± 2.13
++4.51 vs. static EG
+DEG
+Static EG
+Direct + Inter-PCGrad
+Direct
+Direct + PCGrad Norm
+FGW Soft + PCGrad
+Figure D.1: Learning curves on 70% Suboptimal Forward. DEG has the highest final mean
+among the methods shown. Inter-PCGrad has four shared checkpoints (25K–100K), and PC-
+Grad Norm begins at 64K; the other methods have 2K spacing.
+26
+
+
+0
+20
+40
+60
+80
+100
+Training iterations (thousands)
+50.0
+52.5
+55.0
+57.5
+60.0
+62.5
+65.0
+67.5
+70.0
+Mean episodic return
+DEG
+Static EG
+Direct + Inter-PCGrad
+Direct
+Direct + PCGrad Norm
+FGW Soft + PCGrad
+Figure D.2: Learning curves on Expert Forward, recorded every 2K iterations. The selected
+methods have similar final mean returns; Inter-PCGrad reaches 62.40.
+27
+
+
+0
+20
+40
+60
+80
+100
+Training iterations (thousands)
+20
+25
+30
+35
+40
+45
+50
+55
+60
+65
+Mean episodic return
+DEG
+Static EG
+Direct + Inter-PCGrad
+Direct
+Direct + PCGrad Norm
+FGW Soft + PCGrad
+Figure D.3: Learning curves on Replay Forward, recorded every 2K iterations. The relative
+ordering changes during training; EG FGW Soft+PCGrad has the highest final mean among
+the methods shown.
+28
+
+
+E
+Per-Robot Results on Suboptimal Data
+Table E.1 reports mean episodic returns for each of the 16 robots across the 31 reported configurations. Each value averages the final evaluation
+return over 5 seeds.
+Table E.1: Per-robot mean episodic return for the 31 reported configurations on 70% Suboptimal Forward @100K. Values averaged across 5 seeds.
+Method
+a1
+go1
+go2 anymal b anymal c bkv0 bkvb badger bittle
+h1
+g1 talos
+op3 nao v5 cassie hexapod Mean
+EG Dynamic Soft (DEG)
+37.7 45.1 52.4
+48.2
+43.6
+46.8
+55.0
+52.7
+45.2 53.8 62.0 109.7 101.5
+89.1
+1.3
+0.4
+52.8
+EG Dynamic + PCGrad
+30.0 37.3 52.4
+48.2
+43.6
+46.5
+55.0
+52.5
+45.4 22.2 75.7 110.4 100.2
+71.2
+1.4
+0.7
+49.6
+EG FGW Soft + PCGrad
+22.2 37.4 52.4
+48.1
+43.8
+46.6
+55.0
+52.6
+45.2 43.2 76.6 107.9 101.1
+71.9
+1.4
+0.1
+50.3
+EG Static + Per-Robot Heads
+22.2 45.0 52.3
+48.1
+43.6
+46.7
+55.0
+52.6
+44.9 54.4 32.3 110.3 102.1
+89.7
+1.3
+0.3
+50.0
+EG Dynamic (FGW)
+29.9 45.1 52.4
+48.0
+43.5
+46.3
+55.0
+52.8
+45.0 33.0 61.2 110.5 100.9
+71.7
+1.3
+0.3
+49.8
+EG Static + Per-Robot Actor Heads
+30.0 52.8 52.3
+48.2
+43.8
+46.1
+55.0
+52.6
+45.3
+2.3 77.5 111.3 100.7
+71.5
+1.4
+0.5
+49.5
+EG FGW Soft + PCGrad Norm
+22.2 22.1 52.4
+48.2
+43.8
+46.7
+55.0
+52.6
+45.0 43.5 49.0 110.3 100.8
+89.5
+1.3
+0.2
+48.9
+EG Static + PCGrad
+22.2 22.1 52.4
+48.1
+43.6
+46.8
+55.0
+52.5
+45.3 32.9 54.6 111.1 101.5
+89.3
+1.3
+0.6
+48.7
+EG Dynamic + PCGrad Norm
+22.2 37.5 52.4
+48.1
+43.5
+46.7
+55.0
+52.7
+44.8 33.0 76.2
+89.2 101.3
+72.2
+1.3
+0.3
+48.5
+EG Static + Per-Robot Critic Heads
+14.4 22.1 52.4
+48.3
+43.5
+46.5
+54.9
+52.7
+44.9 54.3 37.7 110.7 102.0
+89.4
+1.4
+0.2
+48.5
+EG Static
+22.2 37.4 52.4
+48.2
+43.5
+46.7
+55.0
+52.6
+45.2 43.6 61.4
+89.3 101.3
+71.9
+1.4
+0.5
+48.3
+EG Static + PCGrad Norm
+22.2 22.2 52.4
+48.1
+43.5
+46.8
+55.0
+52.5
+45.0 11.8 64.6 111.2 100.1
+89.0
+1.4
+0.5
+47.9
+EG Dynamic + GeoEG Initialization
+22.2 37.4 52.4
+48.0
+43.5
+46.8
+55.0
+52.6
+45.3 31.9 78.0
+21.6 101.1
+53.9
+1.5
+0.2
+43.2
+EG Dynamic Direct + GeoEG Initialization
+22.2 29.8 52.4
+48.2
+43.4
+46.9
+55.0
+52.6
+45.3 22.5 78.4
+34.7 100.8
+53.8
+1.4
+0.3
+43.0
+EG Dynamic Direct + PCGrad Norm + Inter-PCGrad 22.2 37.5 52.4
+48.1
+43.6
+46.3
+55.0
+52.7
+45.0 54.2 46.6
+95.1 101.3
+54.0
+1.4
+0.6
+47.2
+GeoEG Static + Per-Robot Actor Heads
+14.5 52.6 52.3
+48.1
+43.2
+46.3
+55.0
+52.6
+45.5 32.5 78.0
+33.3 101.5
+89.1
+1.3
+0.5
+46.6
+EG Dynamic Direct + PCGrad Norm
+22.1 29.8 52.4
+48.2
+43.6
+46.8
+55.0
+52.6
+45.0 43.4 71.0 110.9 100.7
+88.9
+1.3
+0.7
+50.8
+GeoEG Static + PCGrad
+29.9 37.5 52.4
+47.9
+43.4
+46.4
+55.0
+52.6
+45.4 21.5 78.3
+38.7 101.1
+89.2
+1.3
+0.2
+46.3
+EG Dynamic Direct + Inter-PCGrad
+22.2 29.7 52.3
+48.1
+43.6
+46.7
+55.0
+52.6
+45.0 54.4 61.9 110.8 101.6
+89.6
+1.3
+0.4
+50.9
+EG Dynamic Direct
+22.1 37.5 52.4
+48.1
+43.6
+46.6
+55.0
+52.7
+45.3 31.8 76.9 111.0 100.8
+89.3
+1.3
+0.3
+50.9
+GeoEG Static
+22.2 37.5 52.4
+48.2
+43.4
+46.4
+55.0
+52.6
+45.4 42.4 78.4
+36.3 101.3
+71.3
+1.4
+0.5
+45.9
+EG Dynamic Direct Soft + PCGrad
+30.0 37.3 52.4
+48.1
+43.6
+46.9
+55.0
+52.7
+45.4 32.5 46.4
+90.4
+81.2
+53.8
+1.3
+0.2
+44.8
+EG Dynamic Direct Soft
+37.7 37.5 52.3
+48.2
+43.6
+46.7
+55.0
+52.6
+45.3 21.7 34.0
+67.9 100.6
+71.9
+1.4
+0.2
+44.8
+GeoEG Static + PCGrad Norm
+30.0 37.5 52.4
+48.0
+43.5
+46.8
+55.0
+52.7
+45.5 22.4 77.5
+27.2 101.3
+71.2
+1.5
+0.2
+44.5
+GeoEG Static + Per-Robot Critic Heads
+22.2 29.8 52.4
+48.1
+43.5
+46.5
+55.0
+52.6
+45.3 32.4 77.7
+29.2 101.2
+71.4
+1.5
+0.2
+44.3
+EG Dynamic Direct + PCGrad
+22.2 37.5 52.4
+48.2
+43.5
+46.3
+55.0
+52.7
+45.1 54.0 61.3
+89.1 101.6
+72.0
+1.2
+0.3
+48.9
+GeoEG Static + Per-Robot Heads
+14.5 22.2 52.4
+48.0
+43.4
+46.6
+55.0
+52.7
+45.3 11.9 78.2
+10.0 101.2
+89.3
+1.5
+0.5
+42.0
+Uniform Baseline
+14.4 44.9 52.1
+47.4
+43.2
+46.2
+54.9
+37.9
+45.0 26.8 45.8
+22.2
+99.3
+88.4
+1.6
+0.1
+41.9
+Group-Uniform Baseline
+22.1 22.0 51.9
+47.2
+41.9
+43.9
+54.3
+38.0
+44.7 11.2 20.4
+18.1
+53.8
+34.7
+1.4
+0.2
+31.6
+EG Static + MoE
+45.4 52.4 52.0
+39.1
+1.3
+43.6
+54.7
+52.7
+43.5
+1.0
+3.9
+5.5
+75.6
+18.1
+1.6
+0.1
+30.7
+GeoEG Static + MoE
+37.3 52.6 52.0
+46.3
+9.6
+44.5
+54.7
+52.7
+43.8
+0.9 16.7
+3.3
+41.0
+17.9
+1.7
+0.1
+29.7
+29
+
+
+F
+Per-Robot Results on Expert and Replay Data
+Tables F.1 and F.2 report the per-robot mean episodic return for the seven methods evaluated on
+expert demonstrations and replay forward data (Section 6, Table 3). Each value is the average
+of the final evaluation return over 5 seeds.
+Figures F.1 and F.2 visualize eight selected robots for six methods on expert and replay
+data, respectively.
+a1
+h1
+nao_v5
+talos
+go1
+g1
+cassie hexapod
+Robot
+0
+20
+40
+60
+80
+100
+120
+Mean episodic return
+DEG
+Direct + Inter-PCGrad
+Direct
+Direct + PCGrad Norm
+FGW Soft + PCGrad
+Static EG
+Figure F.1: Mean episodic returns for eight selected robots and six methods on Expert Forward.
+Values average five seeds at 100K iterations.
+30
+
+
+a1
+h1
+nao_v5
+talos
+go1
+g1
+cassie hexapod
+Robot
+0
+20
+40
+60
+80
+100
+120
+Mean episodic return
+DEG
+Direct + Inter-PCGrad
+Direct
+Direct + PCGrad Norm
+FGW Soft + PCGrad
+Static EG
+Figure F.2: Mean episodic returns for eight selected robots and six methods on Replay Forward,
+averaged over five seeds at 100K iterations. Cassie and hexapod have higher returns on this
+dataset than on the suboptimal dataset.
+31
+
+
+Table F.1: Per-robot mean episodic return for all methods on Expert Forward @100K. Values averaged across 5 seeds.
+Method
+a1
+go1
+go2 anymal b anymal c bkv0 bkvb badger bittle
+h1
+g1 talos op3 nao v5 cassie hexapod Mean
+EG Dynamic Soft (DEG)
+53.7 54.0 53.5
+49.8
+44.4
+46.7
+53.3
+52.9
+37.3 53.6 78.7 108.5 88.4
+84.0
+79.1
+76.9
+63.4
+EG Dynamic Soft (M=7)
+53.7 54.0 53.5
+49.8
+44.4
+46.7
+53.4
+52.9
+37.8 53.1 78.8 108.5 88.6
+83.6
+79.1
+75.3
+63.3
+EG FGW Soft + PCGrad
+53.7 54.0 53.5
+49.8
+44.4
+46.6
+53.3
+52.9
+38.0 53.5 78.7 108.4 88.9
+84.1
+79.1
+76.9
+63.5
+EG Dynamic Direct + PCGrad Norm 53.7 54.0 53.5
+49.8
+44.4
+46.6
+53.4
+52.9
+37.3 53.8 78.7 108.4 89.1
+83.7
+79.1
+76.0
+63.4
+EG Dynamic Direct + Inter-PCGrad
+53.7 54.0 53.5
+49.8
+44.4
+46.5
+53.4
+52.9
+37.8 53.1 63.3 108.4 88.4
+83.8
+79.1
+76.3
+62.4
+EG Dynamic Direct
+53.7 54.0 53.5
+49.8
+44.5
+46.9
+53.4
+52.9
+37.3 53.7 78.9 108.5 88.9
+84.1
+79.1
+76.6
+63.5
+EG Static
+53.7 54.0 53.5
+49.8
+44.4
+46.5
+53.5
+52.9
+38.0 53.5 79.1 108.4 88.3
+84.1
+79.1
+77.6
+63.5
+Table F.2: Per-robot mean episodic return for all methods on Replay Forward @100K. Values averaged across 5 seeds.
+Method
+a1
+go1
+go2 anymal b anymal c bkv0 bkvb badger bittle
+h1
+g1 talos op3 nao v5 cassie hexapod Mean
+EG Dynamic Soft (DEG)
+14.6 29.7 33.8
+45.2
+38.9
+38.4
+53.7
+43.9
+42.3 50.1 51.6 102.4 91.2
+71.8
+72.4
+80.6
+53.8
+EG Dynamic Soft (M=7)
+14.6 44.2 42.3
+45.1
+38.8
+38.6
+53.5
+45.1
+42.1 49.6 50.4 102.2 90.5
+71.3
+72.7
+81.0
+55.1
+EG FGW Soft + PCGrad
+14.6 44.5 42.0
+45.1
+39.2
+38.3
+53.8
+45.2
+42.1 50.1 51.7 101.7 91.2
+72.3
+72.2
+81.4
+55.3
+EG Dynamic Direct + PCGrad Norm 14.6 22.4 42.3
+45.4
+39.0
+38.5
+53.8
+38.3
+42.5 50.8 52.5 102.8 91.1
+71.9
+73.5
+79.2
+53.7
+EG Dynamic Direct + Inter-PCGrad
+14.6 22.4 42.4
+45.3
+39.3
+38.5
+53.7
+41.1
+42.1 48.6 53.4 103.4 90.5
+72.4
+72.5
+80.6
+53.8
+EG Dynamic Direct
+14.7 37.0 43.5
+45.3
+39.2
+38.7
+53.6
+42.7
+42.0 50.9 54.1 102.8 92.0
+72.4
+73.5
+79.4
+55.1
+EG Static
+14.6 37.0 42.1
+45.2
+39.3
+38.6
+53.7
+39.9
+42.3 48.7 52.4 103.4 90.1
+72.0
+73.0
+80.8
+54.6
+32
+
+
+G
+Rescued Robots and Group Evolution
+Figures G.1 and G.2 show the rescue counts across five seeds and the seed-0 group assignments
+over training, respectively.
+0
+4
+8
+12
+16
+Mean number of robots with return ≥ 10
+DEG
+Direct + Inter-PCGrad
+Direct
+Direct + PCGrad Norm
+FGW Soft + PCGrad
+Static EG
+Uniform
+Group-Uniform
+Static EG + Per-Robot Heads
+Static EG + MoE
+Figure G.1: Mean number of robots rescued (return ≥10) by each method on 70% Suboptimal
+data across 5 seeds. DEG averages 13.8 rescued robots, while the adapted MoE variant averages
+9.0.
+33
+
+
+5
+15
+25
+35
+45
+55
+65
+75
+85
+95
+Training iterations (thousands)
+a1
+go1
+go2
+anymal_b
+anymal_c
+badger
+bittle
+barkour_v0
+barkour_vb
+h1
+g1
+talos
+robotis_op3
+nao_v5
+cassie
+hexapod
+DEG group assignments (seed 0)
+Figure G.2: DEG group assignments on 70% Suboptimal Forward (seed 0). Group labels are
+matched between consecutive refreshes to maximize membership overlap, so color changes indi-
+cate changes in robot membership rather than arbitrary cluster relabeling.
+34
+
+
+H
+Training and Evaluation Details
+Table H.1 gives the default network architecture and common evaluation protocol for the URMA-
+based models (Bohlinger et al., 2025) and EG update framework (Abe et al., 2026). Table H.2
+collects the training, grouping, variant, and numerical settings used with the definitions in Ap-
+pendix A. Computational cost is analyzed in Appendix I.
+Component
+Specification
+Observation encoders
+Joint descriptor networks use two 64-unit layers and 4-dimensional state
+projections; foot descriptor networks use two 32-unit layers and 4-dimensional
+state projections. Their aggregated latents have dimensions 256 and 128,
+respectively.
+Actor and value networks
+URMA joint/foot attention encoders followed by three hidden layers of widths
+512, 256, and 128; LayerNorm and ELU are used at the implementation-specified
+layers.
+Actor output features
+Two 128-unit joint-description layers and a 128-unit mean-feature layer precede
+scalar projections for each valid action coordinate.
+Q critics
+Two independently parameterized critics, each with URMA encoders followed by
+four hidden layers of widths 512, 256, 256, and 256 and a scalar output layer;
+target copies are maintained.
+Evaluation schedule
+50 scheduled evaluations, every 2K training iterations; 30 episodes per robot at
+each evaluation; deterministic policy-mean actions.
+Aggregation
+Final mean return across 16 robots; population standard deviation across seeds
+0–4. A rescued robot has mean return ≥10.
+Table H.1: Default network architecture and common evaluation protocol. Output-head and
+MoE variants are defined in Appendix A.5; numerical settings are collected in Table H.2.
+35
+
+
+Table H.2: Hyperparameters and numerical settings for the reported configurations. Shared
+settings apply unless a comparison or ablation explicitly changes the mechanism.
+Variant-
+specific settings are identified below. Adam moment/stability and FGW termination settings
+use library defaults.
+Parameter
+Role
+Value or setting
+Shared optimization and IQL
+Learning rates
+Initial actor rate; constant value and twin-Q rates
+3 × 10−4 each
+Batch size
+Transitions per robot per iteration
+1024
+T
+Training iterations
+100,000
+Adam moments
+First- and second-moment decay coefficients
+0.9, 0.999
+Adam stability
+Denominator epsilon; epsilon inside the square root
+10−8; 0
+Gradient clipping
+Maximum global gradient norm
+5.0
+Actor schedule
+Cosine decay over optimizer steps
+TM for sequential groups; T
+for Uniform controls
+ω
+Value expectile
+0.7
+β
+Exponential advantage-weight coefficient
+3.0
+cA
+Maximum dataset-action weight
+100
+γ
+Discount factor
+0.99
+τtarg
+Target-Q Polyak update rate
+0.005
+Robot weights
+Relative loss and minibatch weights
+1 for each robot
+State normalization
+Additional dataset-state normalization
+Disabled
+FGW grouping and soft routing
+M
+Main group count; cross-dataset alternative
+4; 7
+α
+FGW structural coefficient
+0.5
+αg
+Graph/gradient distance mixing coefficient
+0.5
+b1, b2
+Scales for mean similarity and its change
+1, 1
+κ
+Soft-routing temperature
+0.1
+K
+Refresh interval, in training iterations
+5000
+36
+
+
+Table H.2: Hyperparameters and numerical settings (continued).
+Parameter
+Role
+Value or setting
+FGW grouping and soft routing (continued)
+W0
+Warmup, in training iterations
+1000; first attempt at 5000
+δg
+Largest-gradient-norm threshold for refreshing
+10−6
+FGW solver
+Conditional-gradient optimization
+Armijo line search
+FGW termination
+Maximum solver iterations; relative/absolute
+tolerances
+10,000; 10−9, 10−9 (POT
+defaults)
+Comparison configurations
+λ
+Direct cosine-similarity EMA decay
+0.9
+Medoid iterations
+Maximum balanced k-medoids iterations
+20
+E
+MoE actor expert count
+4
+Expert width
+Hidden units in each of two expert layers
+256
+Kernel refresh
+MoE expert-kernel re-orthogonalization interval
+10,000 iterations
+Gate initialization
+Normal standard deviation for robot-routing
+embeddings
+0.1
+Policy bounds and numerical safeguards
+Attention
+temperature
+Learned encoder temperature: initial value; lower
+offset
+1.0; 0.015
+Policy scale
+Initial standard-deviation bias scale
+1.0
+Policy bounds
+Mean range; standard-deviation range
+[−10, 10]; [10−8, 2]
+ϵcos, ϵnorm
+Cosine denominator and blended-distance
+normalization
+10−8 each
+ϵw, ϵg
+Robot-to-group weights and group-gradient
+denominators
+10−8 each
+ϵpc
+PCGrad denominator; normalized-PCGrad norm
+guard
+10−8 each
+Encoder stability
+Attention normalizers and tanh-bound clipping offset
+10−8
+εmin
+Minimum geometry-weighted graph edge length
+10−6
+Entropy stability
+Column denominator and logarithm guards
+10−8 each
+37
+
+
+Table H.3 identifies which settings in Table H.2 apply to each method family. Grouping,
+projection, and architecture rows can be combined to describe the configurations in Table C.1;
+the two DEG ablations are included separately.
+Method family
+Applicable settings and exceptions
+Uniform controls
+Shared IQL and optimization settings; one actor step per iteration.
+Group-Uniform samples one fixed group; neither control uses projection or
+dynamic refreshes.
+Static EG
+Default backbone and fixed morphology groups; M actor steps. Refresh and
+soft-routing settings are inactive.
+Dynamic FGW
+FGW coefficient α, blend αg, feature scales b1, b2, and refresh settings
+K, W0, δg; soft versions additionally use κ.
+Dynamic Direct
+Refresh settings, EMA decay λ, and medoid-iteration limit; soft versions
+additionally use κ. FGW regrouping settings are inactive.
+PCGrad variants
+Apply the plain or normalized rule and its numerical guards; Inter-PCGrad
+additionally projects group aggregates (Appendix A.5).
+GeoEG variants
+Use the selected static or dynamic family’s settings. The geometry-weighted
+matrix defines fixed groups or initializes dynamic groups, as labelled in
+Table C.1.
+Per-robot heads
+Default backbone with robot-specific actor, critic, or both output projections.
+Shared training settings are retained.
+MoE actor
+Expert count and width, gate initialization, and kernel-refresh interval; critics
+retain the default architecture.
+DEG-Freeze
+DEG settings; refreshes stop after the first successful regrouping.
+DEG-Collapse
+DEG settings; refreshes continue, but every actor step uses the mean of the
+group aggregates.
+Table H.3: Settings applicable to the evaluated method families. Detailed definitions are given
+in Appendix A.5 and Appendix A.6.
+38
+
+
+I
+Computational Cost
+I.1
+Actor Parameters and Inference
+For the networks in Appendix H, Table I.1 counts actor encoders and output projections, ex-
+cluding value/Q networks, targets, and optimizer state. Shared and MoE counts come from
+checkpoint shapes. Replacing two shared scalar projections, each with 128 weights and one bias,
+by 16 robot-specific pairs adds (16 −1) × 2 × (128 + 1) = 3,870 actor parameters. Controls,
+grouping/projection variants, and ablations retain the shared actor unless an architecture vari-
+ant is selected. Critic-only heads leave the actor unchanged; full heads have the same actor
+count as actor-only heads.
+Configuration
+Actor parameters
+Inference path
+Shared backbone
+431,648
+One actor forward pass.
+DEG
+431,648 (+0)
+Same shared actor pass; group weights are
+not queried at test time.
+Actor or full per-robot
+heads
+435,518 (+3,870; +0.9%)
+Select that robot’s mean and
+log-standard-deviation projections.
+MoE
+769,888 (+78.4%)
+Evaluate all four experts and combine
+their outputs with dense gating.
+Table I.1: Actor parameter counts and inference computation.
+Increases are relative to the
+shared backbone.
+39
+
+
+I.2
+Training Operations
+Table I.2 lists operations by method family.
+Method or operation
+Training computation
+Hard grouped updates
+One gradient per robot; M unweighted group means and M sequential actor
+steps.
+Soft grouped updates
+One gradient per robot; M weighted aggregates and M sequential actor steps.
+Uniform controls
+All robot gradients; average all for Uniform or the selected group for
+Group-Uniform. One actor step.
+Gradient monitoring
+One additional diagnostic pass over all N = 16 robot gradients every K
+iterations, including after DEG-Freeze.
+Dynamic FGW refresh
+Additional N gradients; if the guard passes, augment cached features,
+compute pairwise FGW/blended distances, and form Ward groups. Soft
+versions refresh weights.
+Dynamic Direct refresh
+Additional N gradients; if the guard passes, update EMA similarities and
+balanced k-medoids groups. Soft versions refresh weights.
+PCGrad variants
+Project within hard groups or across all robots before soft aggregation;
+Inter-PCGrad also projects group aggregates before stepping.
+GeoEG variants
+Fixed or initial groups from the precomputed geometry-weighted matrix;
+other operations follow the selected base method.
+Per-robot heads
+Robot-specific actor and/or critic output projections.
+MoE actor
+All four experts per actor pass; periodic QR re-orthogonalization of
+dense-layer kernels.
+DEG-Freeze
+Keep monitoring and M sequential actor steps; stop regrouping after the first
+successful refresh.
+DEG-Collapse
+Keep refreshes; average the M group aggregates and apply that same
+gradient in M actor steps.
+Table I.2: Training operations by method family. Value and twin-Q updates remain global.
+Mechanism-specific rows combine with the selected hard, soft, or Uniform update rule.
+40
+
+
+Declaration of generative AI and AI-assisted technologies in the
+manuscript preparation process
+During the preparation of this work, the authors used OpenAI Codex (GPT-6) to review the
+manuscript against the implementation and saved experimental logs and to improve clarity
+and wording, and to prepare reproducible plotting scripts that derive figures from saved logs.
+After using this service, the authors reviewed and edited the content as needed and take full
+responsibility for the content of the published article.
+References
+Abe, H., Osa, T., Mukuta, Y., & Harada, T. (2026). Cross-embodiment offline reinforcement
+learning for heterogeneous robot datasets. International Conference on Learning Repre-
+sentations (ICLR). https://proceedings.iclr.cc/paper files/paper/2026/hash/24a0f5645
+2202e8433d582dbf5095c32-Abstract-Conference.html
+Bohlinger, N., Czechmanowski, G., Krupka, M. P., Kicki, P., Walas, K., Peters, J., & Tateo,
+D. (2025). One policy to run them all: An end-to-end learning approach to multi-
+embodiment locomotion. In P. Agrawal, O. Kroemer, & W. Burgard (Eds.), Proceedings
+of the 8th conference on robot learning (pp. 3356–3378, Vol. 270). PMLR. https://proce
+edings.mlr.press/v270/bohlinger25a.html
+Brohan, A., Brown, N., Carbajal, J., Chebotar, Y., Chen, X., Choromanski, K., Ding, T., Driess,
+D., Dubey, A., Finn, C., Florence, P., Fu, C., Gonzalez Arenas, M., Gopalakrishnan, K.,
+Han, K., Hausman, K., Herzog, A., Hsu, J., Ichter, B., . . . Zitkovich, B. (2023). RT-
+2: Vision-language-action models transfer web knowledge to robotic control. In J. Tan,
+M. Toussaint, & K. Darvish (Eds.), Proceedings of the 7th conference on robot learning
+(pp. 2165–2183, Vol. 229). PMLR. https://proceedings.mlr.press/v229/zitkovich23a.ht
+ml
+Dijkstra, E. W. (1959). A note on two problems in connexion with graphs. Numerische Mathe-
+matik, 1(1), 269–271. https://doi.org/10.1007/BF01386390
+Doshi, R., Walke, H. R., Mees, O., Dasari, S., & Levine, S. (2025). Scaling cross-embodied learn-
+ing: One policy for manipulation, navigation, locomotion and aviation. In P. Agrawal,
+O. Kroemer, & W. Burgard (Eds.), Proceedings of the 8th conference on robot learning
+(pp. 496–512, Vol. 270). PMLR. https://proceedings.mlr.press/v270/doshi25a.html
+Fifty, C., Amid, E., Zhao, Z., Yu, T., Anil, R., & Finn, C. (2021). Efficiently identifying task
+groupings for multi-task learning. In M. Ranzato, A. Beygelzimer, Y. Dauphin, P. S.
+Liang, & J. Wortman Vaughan (Eds.), Advances in neural information processing systems
+(pp. 27503–27516, Vol. 34). Curran Associates, Inc. https://proceedings.neurips.cc/pap
+er files/paper/2021/file/e77910ebb93b511588557806310f78f1-Paper.pdf
+Hendawy, A., Peters, J., & D’Eramo, C. (2024). Multi-task reinforcement learning with mixture
+of orthogonal experts. International Conference on Learning Representations (ICLR).
+https://proceedings.iclr.cc/paper files/paper/2024/hash/19c145aaad40927c51f4d10eaa
+339c20-Abstract-Conference.html
+Jeong, W., & Yoon, K.-J. (2025). Selective task group updates for multi-task optimization.
+International Conference on Learning Representations (ICLR). https://proceedings.iclr
+.cc/paper files/paper/2025/hash/ed3cd2520148b577039adfade82a5566-Abstract-Confe
+rence.html
+Kaufman, L., & Rousseeuw, P. J. (1990). Finding groups in data: An introduction to cluster
+analysis. John Wiley & Sons. https://doi.org/10.1002/9780470316801
+Kingma, D. P., & Ba, J. (2015). Adam: A method for stochastic optimization. International
+Conference on Learning Representations (ICLR). https://arxiv.org/abs/1412.6980
+41
+
+
+Kostrikov, I., Nair, A., & Levine, S. (2022). Offline reinforcement learning with implicit Q-
+learning. International Conference on Learning Representations (ICLR). https://arxiv
+.org/abs/2110.06169
+Li, D., Sharma, A., & Zhang, H. R. (2024). Scalable multitask learning using gradient-based esti-
+mation of task affinity. Proceedings of the 30th ACM SIGKDD Conference on Knowledge
+Discovery and Data Mining (KDD), 1542–1553. https://doi.org/10.1145/3637528.3671
+835
+Lin, B., Jiang, W., Ye, F., Zhang, Y., Chen, P., Chen, Y.-C., Liu, S., Tsang, I. W., & Kwok, J. T.
+(2026). Dual-balancing for multi-task learning. Neural Networks, 195, Article 108317. h
+ttps://doi.org/10.1016/j.neunet.2025.108317
+Liu, B., Liu, X., Jin, X., Stone, P., & Liu, Q. (2021). Conflict-averse gradient descent for multi-
+task learning. In M. Ranzato, A. Beygelzimer, Y. Dauphin, P. S. Liang, & J. Wortman
+Vaughan (Eds.), Advances in neural information processing systems (pp. 18878–18890,
+Vol. 34). Curran Associates, Inc. https://proceedings.neurips.cc/paper files/paper/202
+1/file/9d27fdf2477ffbff837d73ef7ae23db9-Paper.pdf
+Octo Model Team, Ghosh, D., Walke, H., Pertsch, K., Black, K., Mees, O., Dasari, S., Hejna, J.,
+Kreiman, T., Xu, C., Luo, J., Tan, Y. L., Chen, L. Y., Sanketi, P., Vuong, Q., Xiao, T.,
+Sadigh, D., Finn, C., & Levine, S. (2024). Octo: An open-source generalist robot policy.
+Proceedings of Robotics: Science and Systems. https://doi.org/10.15607/RSS.2024.XX
+.090
+Open X-Embodiment Collaboration, O’Neill, A., Rehman, A., Maddukuri, A., Gupta, A.,
+Padalkar, A., Lee, A., Pooley, A., Gupta, A., Mandlekar, A., Jain, A., Tung, A.,
+Bewley, A., Herzog, A., Irpan, A., Khazatsky, A., Rai, A., Gupta, A., Wang, A., . . .
+Lin, Z. (2024). Open X-Embodiment: Robotic learning datasets and RT-X models.
+2024 IEEE International Conference on Robotics and Automation (ICRA), 6892–6903.
+https://doi.org/10.1109/ICRA57147.2024.10611477
+Pascal, L., Michiardi, P., Bost, X., Huet, B., & Zuluaga, M. A. (2021). Improved optimization
+strategies for deep multi-task networks [Preprint]. arXiv. https://doi.org/10.48550/arXi
+v.2109.11678
+Shannon, C. E. (1948). A mathematical theory of communication. The Bell System Technical
+Journal, 27(3), 379–423. https://doi.org/10.1002/j.1538-7305.1948.tb01338.x
+Springenberg, J. T., Abdolmaleki, A., Zhang, J., Groth, O., Bloesch, M., Lampe, T., Brakel,
+P., Bechtle, S. M. E., Kapturowski, S., Hafner, R., Heess, N., & Riedmiller, M. (2024).
+Offline actor-critic reinforcement learning scales to large models. In R. Salakhutdinov, Z.
+Kolter, K. Heller, A. Weller, N. Oliver, J. Scarlett, & F. Berkenkamp (Eds.), Proceedings
+of the 41st international conference on machine learning (pp. 46323–46350, Vol. 235).
+PMLR. https://proceedings.mlr.press/v235/springenberg24a.html
+Todorov, E., Erez, T., & Tassa, Y. (2012). MuJoCo: A physics engine for model-based control.
+IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS), 5026–
+5033. https://doi.org/10.1109/IROS.2012.6386109
+Vayer, T., Chapel, L., Flamary, R., Tavenard, R., & Courty, N. (2019). Optimal transport
+for structured data with application on graphs. In K. Chaudhuri & R. Salakhutdinov
+(Eds.), Proceedings of the 36th international conference on machine learning (pp. 6275–
+6284, Vol. 97). PMLR. https://proceedings.mlr.press/v97/titouan19a.html
+Ward, J. H., Jr. (1963). Hierarchical grouping to optimize an objective function. Journal of the
+American Statistical Association, 58(301), 236–244. https://doi.org/10.1080/01621459
+.1963.10500845
+Yang, S., Fu, Z., Cao, Z., Guo, J., Wensing, P., Zhang, W., & Chen, H. (2025). Multi-Loco:
+Unifying multi-embodiment legged locomotion via reinforcement learning augmented
+diffusion. In J. Lim, S. Song, & H.-W. Park (Eds.), Proceedings of the 9th conference on
+42
+
+
+robot learning (pp. 1030–1048, Vol. 305). PMLR. https://proceedings.mlr.press/v305/y
+ang25a.html
+Yu, T., Kumar, S., Gupta, A., Levine, S., Hausman, K., & Finn, C. (2020). Gradient surgery
+for multi-task learning. In H. Larochelle, M. Ranzato, R. Hadsell, M. F. Balcan, & H.
+Lin (Eds.), Advances in neural information processing systems (pp. 5824–5836, Vol. 33).
+Curran Associates, Inc. https://proceedings.neurips.cc/paper files/paper/2020/file/3fe
+78a8acf5fda99de95303940a2420c-Paper.pdf
+43
