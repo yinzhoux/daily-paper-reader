@@ -1,0 +1,1015 @@
+Title: Visual In-Context Reinforcement Learning with General-Purpose Pretrained Regressors
+
+URL Source: https://arxiv.org/pdf/2612.01153v1
+
+Published Time: Wed, 02 Dec 2026 02:54:59 GMT
+
+Number of Pages: 27
+
+Markdown Content:
+# Visual In-Context Reinforcement Learning with General-Purpose Pretrained Regressors 
+
+## Heng-Zhuang Li Zhen Xu Hao-Run Cai Si-Yang Liu Jun-Peng Jiang Han-Jia Ye *
+
+School of Artificial Intelligence, Nanjing University National Key Laboratory for Novel Software Technology, Nanjing University 
+
+{lihz, yehj }@lamda.nju.edu.cn 
+
+## Abstract 
+
+Interactive visual environments such as games and em-bodied control require decisions over high-dimensional vi-sual observations and long decision horizons, making poli-cies costly to train and tune for each new task. In-context reinforcement learning avoids per-task training by con-ditioning a pretrained model on past interactions. Sev-eral methods rely on domain-specific pretraining or label historical interactions using repeated value updates or a trained teacher. We show that neither is necessary for high-dimensional visual tasks and introduce Visual In-context 
+
+Monte Carlo ( VIMC ) reinforcement learning, a simple baseline that utilizes Monte Carlo returns from completed episodes as labels. Starting with an empty first-in, first-out (FIFO) buffer, VIMC learns competitive visual policies by conditioning a general-purpose pretrained regressor on these examples as they accumulate. Analyzing the FIFO mechanism reveals that repetitive visual observations can fill the buffer and crowd out rare informative examples. We therefore propose VIMC-Pro , a prioritized context curation strategy which preserves diverse and informative historical transitions at negligible overhead from lengthy visual inter-actions, via grouping experiences by visual similarity and allocating context slots according to each group’s predic-tion bias. Our methods outperform competitive baselines across diverse visual tasks. Further analysis shows their strong generalizability and potential for scalability. Code is available at https://github.com/Fir-lat/VIMC 
+
+## 1. Introduction 
+
+In interactive visual tasks, such as games [3, 6, 9], embod-ied control [36, 67], and autonomous driving [14, 32], mod-els must interpret high-dimensional visual input to choose actions with long-term consequences [24]. Deep reinforce-               
+
+> *Corresponding author. Move Right Steer Left Move Left Observation 𝒐 𝒕
+> Choose Actions 𝒂 𝒕
+> Environment Updates & Feedbacks 𝑮 𝒕
+> Context 𝒞 𝒊#𝟏 = 𝐅𝐈𝐅𝐎 𝑲 𝐇𝐢𝐬𝐭𝐨𝐫𝐢𝐜𝐚𝐥 𝐄𝐱𝐩𝐞𝐫𝐢𝐞𝐧𝐜𝐞 = 𝐅𝐈𝐅𝐎 𝑲 𝒞 𝒊 ‖𝒙 𝒕 , 𝑮 𝒕 𝒕
+> Feature 𝒙 𝒕 =𝒐 𝒕 , 𝒂 𝒕 , 𝒕
+
+Figure 1. Illustration of interactive visual tasks. The model take actions based on historical transtions and current observation. 
+
+ment learning (RL) manage to learn decision polices by up-dating network weights from experience [26, 42, 56, 57], but adapting to a new task often requires costly retraining and hyperparameter tuning [23, 25, 53]. On the contrary, in-context reinforcement learning (ICRL) [34, 37, 55] lets a pretrained foundational model [27, 55] adapt with frozen weights. Shown in Fig. 1, the model predicts an action using its interaction history as the context and visual features of the current observation, extracted by a vision encoder [58]. Existing ICRL methods mainly have two problems. On the one hand, some methods learn to infer policies from in-teraction history by meta-training on many domain-specific episodes [15, 34, 35]. For example, DPT’s visual navi-gation experiment uses the same four goal colors during pretraining and evaluation [35]. On the other hand, some other methods construct task-specific context for a general-purpose pretrained regressor, labeling interactions with action-value estimates from iterative bootstrapping [55] or an external teacher model [37]. In our visual tasks, repeated value queries increase update latency (Fig. 3a). Bootstrap-arXiv:2612.01153v1 [cs.CV] 1 Dec 2026 ping can also carry errors in successor-action values into earlier estimates [20, 55]. We find that a frozen, general-purpose pretrained re-gressor [28] can already learn competitive visual policies from trajectories collected through direct interaction with the visual environment with high efficiency. For each vi-sual embedding-action pair, the rewards observed from that step onward provide a Monte Carlo (MC) estimate of re-turn [60]. We store these labeled examples in a first-in, first-out (FIFO) buffer. By linking past decisions to their observed long-term outcomes, these examples give the re-gressor the context to rank candidate actions by predicted return in the current visual state. The buffer is then updated with the new transition using the selected action. We term this minimalist baseline Visual In-Context Monte Carlo (VIMC ) reinforcement learning. Closer inspection of this minimalist paradigm reveals that actively curating the context unlocks substantial fur-ther gains in task performance. Longer high dimensional contexts slow inference [18, 28] as the general regressor is often implemented as a transformer model [43, 62], limiting the number of past interactions VIMC can use. In a FIFO buffer, repeated homogeneous visual experiences can crowd out rare states, especially successful ones [55], and skew Monte Carlo value estimates (Figs. 3b and 3c). Preserving diverse and informative examples gives the regressor better evidence for ranking actions within limited context budget. To retain diverse and informative visual context from his-torical interactions with negligible overhead, we introduce 
+
+VIMC-Pro , a prioritized context curation strategy which curates a fixed-size context from past interactions. It groups transitions by cosine similarity between their visual embed-dings and rotates baseline slots across groups to cover dis-tinct scenarios with less redundancy. Groups receive addi-tional slots according to how much their rollout predictions differ from observed returns on average. Within each group, VIMC-Pro balances transitions with varied returns to cap-ture diverse outcomes in similar visual states. We evaluate VIMC and VIMC-Pro using TabPFN v3.5 [28], a frozen general-purpose regressor pretrained entirely on synthetic tabular data. Our tasks span Ju-manji [6], MiniGrid [9], and first-person driving in Don-key [32], which requires complex decision making based on visual states. On the training tasks, VIMC outperforms competitive baselines. VIMC-Pro further improves, partic-ularly when the visual environment offers sparse rewards. The policies show superior generalizability to unseen lev-els, and ablation experiments further suggest potential gains from increased context and stronger pretrained regressors. • We propose a minimalist baseline, VIMC , which casts high-dimensional, long-horizon visual control as in-context regression. A frozen regressor pretrained on syn-thetic tables learns to rank actions from visual state-action pairs labeled with Monte Carlo returns. • We further introduce VIMC-Pro , which selects informa-tive experiences from long trajectories under limited con-text, prioritizing rare visual experiences and improving performance especially on sparse-reward tasks. • Experiments across various visual environments demon-strate competitive performance and generalization of the proposed methods. Ablations across various scenarios re-veals the generalization of VIMC. 
+
+## 2. Related Work 
+
+2.1. Reinforcement Learning for Visual Tasks 
+
+Interactive visual tasks range from Atari games [3], proce-durally generated levels [10], and Jumanji puzzles [6] to goal-directed navigation in MiniGrid [9] and BabyAI [8] and first-person driving in CARLA [14] and Donkey [32]. Across these settings, models act on high-dimensional ob-servations that often reveal only part of the state [8, 42]. Over long horizons, sparse or delayed rewards make it hard to trace outcomes to individual decisions [24, 60]. Deep RL can learn perception and control jointly from pixels and rewards. Both value-based methods such as DQN [42] and Rainbow [26] and policy-gradient meth-ods such as TRPO [56], PPO [57], and IMPALA [17] can train convolutional encoders end to end. R3M [44], Emb-CLIP [30], and VC-1 [39] use frozen pretrained encoders to decouple perception from control, providing compact fea-tures that can rival those learned from scratch [47]. With either representation, temporal-difference (TD) learning estimates returns by bootstrapping from predicted values [59], which can reduce target variance but slow re-ward propagation and compound approximation errors [60]. Monte Carlo (MC) returns sum observed discounted re-wards over the rest of the episode, yielding unbiased on-policy targets [60]. These returns underpin REINFORCE-style policy gradients [41, 65] and sample-efficient episodic control on Atari [4]. Finite-horizon MC targets can outper-form TD targets in visually complex 3D environments [1]. Mainstream deep RL still relies on task-specific gradient training that demands extensive interaction and careful tun-ing [25] and can generalize poorly to unseen levels when training levels lack diversity [10]. 
+
+2.2. In-Context RL for Visual Tasks 
+
+In-context reinforcement learning (ICRL) adapts a policy from interaction history while keeping model weights fixed at test time [34]. Decision Transformer [7] and Trajectory Transformer [29] train transformers [62] on offline decision sequences. ICQL trains a linear transformer critic to infer local Q-functions from retrieved transitions [66]. RL 2 [15], DPT [35], and OmniRL [63] learn to adapt from interac-tion data across tasks. In DMLab Watermaze [2], Algorithm DINOv3           
+
+> 𝝓
+> 010
+> TabPFN
+> 𝒇 𝒙 𝒂 ∣ 𝓒
+> 𝒂 𝒕  ∼ 𝝐−greedy+, 𝑸 𝒕  ⋅ )
+> !𝑸 𝒕 𝒂
+> 𝑶 𝒕
+> 𝝓 𝒐 𝒕
+> 𝟏 − 𝒕 𝑯 𝒐ne−hot 𝒂
+> 𝒙 𝒕 𝒂 𝑥 '𝐺 '5𝑄 '
+> Monte Carlo Experience
+> 𝑮 𝒕 = 𝚺 𝒌 𝜸 𝒌 𝒓 𝒕)𝒌
+> End of Episode 𝒊
+> Context 𝓒
+> FIFO  𝓒 𝒊)𝟏
+
+VIMC VIMC-Pro 
+
+Group   
+
+> 𝒢 ,
+> 𝒢 -
+> 𝒢 .
+> Threshold
+> 𝒄𝒐𝒔 𝝓, anchor ≥ 𝝉
+> Bins
+> 𝒂, 𝑯 − 𝒕 − 𝟏 /𝜟
+
+Allocate Balance       
+
+> 𝝁 𝑮 𝝁 0𝑸
+> 𝒅 𝓖 = 𝔼 𝝎 𝑮 − , 𝑸 𝑝 𝒢 ∝𝑑 𝒢
+> 𝑑 𝒢 +̅ 𝑑 𝝁 𝑮
+> Within-Group Sampling
+
+Prioritized Context Curation    
+
+> 𝓒 𝒊)𝟏
+> Frozen Base +Extra
+> 𝓓 ≫ 𝑲 𝑩 ≤ 𝑲
+> Timestep 𝒕
+> …
+
+Figure 2. Illustration of VIMC(-Pro). A query row xt(a) is formed from frozen DINOv3 features ϕ(ot) [58], the remaining timestep fraction 1 − t/H , and a one-hot encoding of action a. The frozen TabPFN 3.5 regressor f [28] uses the current context Ci to predict action values ˆQt(a) for ϵ-greedy selection. When episode i ends, each executed row is labeled with its Monte Carlo return Gt. VIMC (left) 
+
+keeps the latest K labeled rows in a FIFO buffer. VIMC-Pro (right) stores each row with its prediction ˆQt in D, where |D| ≫ K. It 
+
+groups rows by action, time bin, and visual similarity. Within B ≤ K budget, it allocates base slots and prioritizes additional slots by group prediction bias dG . It then balances sampling around each group’s mean μG , forming context Ci+1 without additional model queries. 
+
+Distillation uses learning histories collected in that environ-ment to pretrain a model that adapts across episodes to new goal locations given pixel observations [34]. Value regression offers an alternative to domain-specific decision pretraining. KNN-TD interpolates action values from nearby state prototypes [40]. ExtraTrees uses axis-aligned regression trees [21] to fit values from batches of transitions [16]. For low-dimensional control, ICR-RL con-ditions a frozen TabPFN regressor pretrained on synthetic data [27] on targets from repeated Bellman updates [55]. TabQL uses a trained DQN teacher to label context for a frozen tabular regressor [37]. Each round of fitted Q-iteration queries successor-action values, so errors in these estimates can enter earlier targets [16, 20]. VIMC pairs frozen visual features with observed Monte Carlo returns in an off-the-shelf pretrained regressor. Longer contexts with high-dimensional visual features make transformer inference more expensive [11, 28], mak-ing context management essential. Prior approaches include prioritized replay [54], episodic memory lookup [50], and retrieval [38] or compression [18] of tabular contexts. ICR-RL uses a return-quantile criterion to decide which online experiences to accept [55]. VIMC-Pro groups similar ex-periences and allocates slots according to prediction errors, maintaining a bounded context with little update time. 
+
+## 3. Preliminaries 
+
+3.1. Interactive Visual Tasks 
+
+At step t of episode i, the model observes an image oi,t ,chooses an action ai,t from the finite action set A, and re-ceives a scalar reward ri,t . The resulting trajectory τi has 
+
+Ti ≤ H steps, where H is the task horizon. The objective is to maximize episode return PTi−1 
+
+> t=0
+
+ri,t [60]. 
+
+3.2. Visual Context 
+
+A frozen vision encoder ϕ [58] accepts and encodes an im-age observation as ϕ(ot) ∈ Rd. For each candidate action 
+
+a ∈ A , we append the remaining horizon fraction [46] and the one-hot action embedding to form the input features as follows: 
+
+xi,t (a) = ϕ(oi,t ), 1 − tH , onehot( a) ∈ Rd+1+ |A| . (1) At episode end, we label the row for each executed ac-tion, xi,t = xi,t (ai,t ), with its Monte Carlo return Gi,t =
+
+PTi−1 
+
+> k=t
+
+γk−tri,k [60], where γ ∈ (0 , 1] is the discount fac-tor. The context Ci ⊆ (xt, G t)} is a bounded table of feature-return pairs from historical episodes. We fix it dur-ing τi and use the new labeled rows to construct Ci+1 .
+
+3.3. Visual In-Context Regressor 
+
+For regression-based in-context reinforcement learn-ing [55], we adopt TabPFN v3.5 [28], a frozen regressor pretrained on purely synthetic feature tables. Let f (x | C )
+
+denote its posterior predictive mean for query row x given context C. The estimated value of candidate action a is: 
+
+ˆQi,t (a) = f (xi,t (a) | C i) . (2) We write ˆQi,t = ˆQi,t (ai,t ) for the value of the executed action. With an empty initial context C0, the model sam-ples actions uniformly in the first episode. In later training 128 512 2048 8192 Context length 416 64 256 1024 State dimension 8× 32× 128× 512×             
+
+> Time Ratio
+> ICR-RL VIMC (a) Update latency comparison. 040 80 120 160 Bin index 0200 400 600 800 1,000 Context Rows
+> VIMC VIMC-Pro (b) Illustration of grouping bins. 0.0 0.2 0.4 0.6 0.8 1.0 Absolute estimation error 2.5 5.0 7.5 10.0 Probability density  VIMC MAE = 0.2521 VIMC-Pro MAE = 0.1580
+> VIMC VIMC-Pro (c) Distribution of estimation errors.
+
+Figure 3. Empirical motivation for VIMC and VIMC-Pro. (a) VIMC reduces transition-level update latency relative to ICR-RL [55], with the largest speedups for long contexts and high-dimensional visual features. The time ratio indicates relative latency. (b) VIMC-Pro samples more evenly across visual groups, yielding a more diverse context than VIMC’s FIFO buffer. (c) VIMC-Pro improves return prediction by allocating more context slots to groups with larger magnitude of mean prediction errors. 
+
+episodes, it samples uniformly with exploration probability 
+
+ϵi and otherwise chooses a highest-valued action [60]. On held-out levels, we evaluate the greedy policy with a fixed context and report episode return and task-specific success. We leave more details in the supplementary materials. 
+
+## 4. VIMC: Visual In-Context Monte Carlo RL 
+
+In this section, we introduce Visual In-Context Monte 
+
+Carlo ( VIMC ) reinforcement learning, which learns vi-sual control policies from scratch by conditioning a frozen general-purpose pretrained regressor f on historical transi-tions labelled with Monte Carlo (MC) returns. 
+
+4.1. Monte Carlo for In-Context Value Estimation 
+
+With the regressor f frozen, policy adaptation depends on how past interactions are labeled and which rows are ac-cepted into the next context. ICR-RL [55] updates labels by fitted Q-iteration (FQI) [16]. For a nonterminal transition at step t of episode j, round ℓ uses the preceding round’s value estimates to compute sequentially: 
+
+y(ℓ) 
+
+> j,t
+
+= rj,t + γ max 
+
+> a∈A
+
+ˆQ(ℓ−1)  
+
+> j,t +1
+
+(a). (3) Scoring every successor action over L rounds costs 
+
+O(L |A| |C i|) value evaluations per refit before batching or reusing duplicate queries. Fig. 3a reports the measured cost for visual features. An overestimate for a poorly rep-resented successor action can propagate to earlier targets across rounds [20, 55]. When early episodes earn the same low return, ICR-RL’s strict return-quantile filter [55] rejects further episodes tied at that return. Instead of constructing costful labels, we introduce 
+
+VIMC reinforcement learning (illustrated in Fig. 2), which labels each executed row xi,t once with its realized Monte Carlo (MC) return [60]. When an episode ends after Ti tran-sitions, it sets Gi,T i = 0 and computes in a single pass: 
+
+Gi,t = ri,t + γG i,t +1 . (4) Labeling takes constant work per row, O(Ti) work per episode, and requires zero additional model queries, even though in high-dimensional visual feature space. Fig. 3a compares the measured update times between FQI and MC, with the largest measured speedups at high feature dimen-sions and long context lengths. The FIFO buffer accepts every labeled pair (xi,t , G i,t ) to a FIFO buffer of capacity 
+
+K. The retained rows in the buffer form the next episode’s context Ci+1 .
+
+4.2. Prediction Bias under FIFO Retention 
+
+Because TabPFN inference latency grows with context length [28], practical online adaptation must operate under a bounded budget K. Yet repetitive early failure trajecto-ries can dominate a FIFO context, drowning out rare expe-riences, especially successful ones. Under FIFO , repeated visits to visually similar states can fill the K-row buffer and displace rare transitions, as shown in Fig. 3b. These counts motivate testing whether broader coverage improves action selection. In Fig. 3c, we compare the predictions ˆQi,t 
+
+recorded at action selection with the realized returns Gi,t 
+
+suggests that FIFO buffer may introduce prediction errors with homogeneous expericence. These motivate a context management strategy to mitigate the prediction bias. 
+
+## 5. VIMC-Pro: Prioritized Context Curation 
+
+In this section, we introduce VIMC-Pro (illustrated in Fig. 2), a prioritized context curation decouples reten-tion from fitting: it maintains a FIFO experience store D
+
+which accepts every new transition, with capacity much larger than K and constructs the next context from B ≤ K
+
+selected rows after each episode. For each transition (i, t ),0.00 0.25 0.50 0.75                       
+
+> MiniGrid
+> 012
+> Cleaner
+> 020 40 60 80
+> Tetris
+> 0250 500 750 1,000 2468
+> Minesweeper
+> 0250 500 750 1,000 0.0 0.2 0.4 0.6
+> Maze
+> 0500 1,000 1,500 2,000 0250 500 750 1,000
+> PacMan
+> Training episode Episode return
+> VIMC VIMC-Pro ICR-RL ExtraTrees-MC KNN-TD DQN Rainbow PPO TRPO Figure 4. Training curves on the six discrete tasks. Episode return versus training episode for VIMC, VIMC-Pro, and the baselines. Tetris and PacMan are trained for 2,000 episodes, and the other tasks for 1,000.
+
+the store retains its episode index and the prediction ˆQi,t 
+
+recorded before executing the action using Ci. These histor-ical predictions remain unchanged, so episode-end curation requires no additional model queries. 
+
+5.1. Visual-Similarity Experience Grouping 
+
+Repeated visits to similar states can monopolize a flat context, while hard deduplication or return-quantile filter-ing [55] can discard informative negative outcomes. We instead partition D into M disjoint scenario groups, each denoted by G, to balance context capacity across scenarios. Grouping uses the executed action, temporal stage, and the cosine similarity of visual embeddings. To distinguish temporal stages, we discretize the remaining steps H − t
+
+into bins of width ∆ via ⌊(H − t − 1) /∆⌋. Each group’s first transition supplies a fixed visual anchor. An incoming transition joins the group with the highest cosine similar-ity between its visual feature and the anchor among groups sharing its action and time bin, provided that similarity is at least ψ = 0.995 ; otherwise, it creates a new group. Fixed anchors prevent transitive drift across visually distinct states, and FIFO removals update group memberships and additive statistics in constant time per removed transition. Fig. 3b shows that VIMC-Pro enables sampling from more diverse visual states by grouping the historical transitions, especially in long decision horizons with a large amount of historical visual interactions. 
+
+5.2. Prioritized Experience Allocation 
+
+Uniform allocation across groups suppresses frequency im-balance but gives the same context weight to groups with different systematic prediction errors. Prioritized experi-ence replay uses per-transition TD errors as a sampling sig-nal [54]. We combine a rotating base allocation with extra slots for groups whose observed returns differ most from their recorded predictions on average, enabling the regres-sor to predict more precisely in rare visual scenarios. 
+
+Prediction-Bias Prioritization. To favor recent experience without a decay hyperparameter, each transition from tra-jectory i receives weight i+1 . Let μG be the weighted mean return of all current members of group G. Over transitions in G with recorded predictions (i.e., i ≥ 1), we define the magnitude of the weighted mean prediction bias as: 
+
+dG =
+
+P 
+
+> (i,t )∈G
+
+(i + 1)  Gi,t − ˆQi,t 
+
+P 
+
+> (i,t )∈G
+
+(i + 1) . (5) Let ¯d be the unweighted mean of dG across groups with recorded predictions. When ¯d > 0, their prioritized alloca-tion probabilities satisfy the following: 
+
+pG ∝ dG
+
+dG + ¯d . (6) The probabilities are invariant to a common positive rescal-ing of all biases and prioritize both systematic underestima-tion and overestimation. 
+
+Prioritized Quotas with Rotating Coverage. Given N
+
+stored transitions across M non-empty groups, the active fitting budget is calculates as follows: 
+
+B = min  K, M + ⌊ρ(N − M )⌋, (7) where ρ ∈ (0 , 1) controls retention beyond one row per group and permits filtering before the context cap is reached when N > M . We assign one base slot to as many distinct groups as the budget and a fixed coverage cap permit, pri-oritizing groups least recently included in the context. We allocate the remaining slots according to pG using residual-systematic resampling [5], which preserves the total budget. Each group’s total quota mG includes its base slots and pri-oritized slots, with all quotas summing to B. Base coverage rotates when not all groups can be included in one update. 
+
+5.3. Balanced Within-Group Sampling 
+
+For each group G, we select mG rows by alternating be-tween returns above and below μG , keeping the original MC Table 1. Main-experiment results. Each entry reports the mean with the sample standard deviation across 8 independent training seeds. All metrics are higher-is-better. Bold and underlining mark the best and second-best means in each column. 
+
+Method MiniGrid Cleaner Tetris Train Reward ↑
+
+Test Reward ↑ Success (%) ↑ Train Reward ↑
+
+Test Reward ↑
+
+Coverage (%) ↑ Train Reward ↑ Test Reward ↑ Lines ↑
+
+Reinforcement Learning DQN [42] 0.71 ±0.07 0.38 ±0.12 47 .27 ±11 .38 1.40 ±1.20 1.85 ±1.12 32 .03 ±1.41 23 .13 ±5.83 26 .33 ±5.41 0.64 ±0.13 
+
+Rainbow [26] 0.19 ±0.18 0.13 ±0.15 16 .02 ±19 .08 1.43 ±0.26 1.30 ±0.23 21 .86 ±2.19 11 .05 ±5.31 11 .88 ±7.73 0.29 ±0.19 
+
+PPO [57] 0.73 ±0.14 0.58 ±0.14 62 .50 ±14 .94 0.91 ±0.46 0.93 ±0.45 18 .34 ±4.30 2.07 ±5.37 1.72 ±3.47 0.04 ±0.09 
+
+TRPO [56] 0.33 ±0.21 0.21 ±0.16 23 .44 ±17 .12 0.88 ±0.63 0.80 ±0.72 19 .51 ±5.19 11 .84 ±7.60 10 .70 ±6.22 0.26 ±0.15 
+
+In-Context Reinforcement Learning KNN-TD [40] 0.16 ±0.07 0.07 ±0.04 7.42 ±4.40 0.75 ±0.78 0.70 ±1.76 25 .21 ±2.45 8.05 ±4.69 4.77 ±5.49 0.12 ±0.13 
+
+ExtraTrees [21] 0.82 ±0.04 0.23 ±0.11 27 .34 ±13 .13 2.80 ±0.15 2.11 ±0.20 29 .53 ±1.83 100 .12 ±9.00 29 .14 ±9.95 0.72 ±0.24 
+
+ICR-RL [55] 0.15 ±0.06 0.07 ±0.02 7.81 ±2.36 0.22 ±0.48 0.27 ±0.53 12 .29 ±4.95 3.05 ±4.39 1.41 ±2.05 0.04 ±0.05 
+
+VIMC (ours) 0.80 ±0.07 0.39 ±0.12 48 .44 ±12 .05 3.05 ±0.19 2.79 ±0.15 36 .13 ±1.66 104 .61 ±10 .98 29 .61 ±8.26 0.73 ±0.20 
+
+VIMC-Pro (ours) 0.76 ±0.07 0.60 ±0.10 73 .05 ±10 .95 3.14 ±0.17 2.93 ±0.10 37 .26 ±0.87 71 .29 ±14 .70 39 .53 ±7.71 0.97 ±0.18 
+
+Method Minesweeper Maze PacMan Train Reward ↑
+
+Test Reward ↑
+
+Revealed (%) 
+
+↑
+
+Train Reward ↑
+
+Test Reward ↑
+
+Success (%) 
+
+↑ Train Reward ↑ Test Reward ↑ Pellets (%) ↑
+
+Reinforcement Learning DQN 2.43 ±0.97 2.20 ±0.93 6.87 ±2.92 0.38 ±0.08 0.25 ±0.09 25 .39 ±8.91 174 .18 ±12 .31 173 .67 ±12 .65 5.46 ±0.40 
+
+Rainbow 2.19 ±0.29 2.06 ±0.26 6.43 ±0.81 0.21 ±0.04 0.27 ±0.03 26 .56 ±3.34 330 .20 ±174 .07 322 .11 ±165 .70 8.24 ±3.59 
+
+PPO 1.02 ±0.28 0.98 ±0.29 3.05 ±0.91 0.14 ±0.04 0.16 ±0.04 15 .63 ±3.74 73 .75 ±5.18 73 .75 ±5.18 2.32 ±0.16 
+
+TRPO 2.29 ±0.43 2.31 ±0.52 7.21 ±1.63 0.14 ±0.05 0.21 ±0.06 21 .48 ±6.35 141 .48 ±67 .13 140 .20 ±63 .88 4.10 ±1.53 
+
+In-Context Reinforcement Learning KNN-TD 3.09 ±0.36 2.95 ±0.24 9.20 ±0.75 0.17 ±0.06 0.12 ±0.06 11 .72 ±5.96 213 .01 ±150 .82 214 .18 ±155 .72 5.35 ±2.47 
+
+ExtraTrees 6.51 ±0.54 4.77 ±0.54 14 .92 ±1.69 0.44 ±0.05 0.18 ±0.04 17 .58 ±4.07 682 .19 ±210 .93 684 .02 ±231 .58 13 .13 ±2.17 
+
+ICR-RL 1.48 ±0.47 1.55 ±0.53 4.85 ±1.66 0.12 ±0.10 0.26 ±0.11 26 .17 ±11 .32 293 .26 ±262 .98 291 .64 ±258 .80 7.24 ±4.96 
+
+VIMC (ours) 9.37 ±0.83 5.01 ±0.45 15 .66 ±1.40 0.55 ±0.04 0.28 ±0.06 28 .13 ±6.02 1139 .86 ±168 .31 1135 .98 ±165 .40 18 .88 ±1.85 
+
+VIMC-Pro (ours) 4.38 ±0.82 4.13 ±0.37 12 .92 ±1.17 0.53 ±0.07 0.29 ±0.09 28 .91 ±8.64 465 .90 ±334 .72 447 .15 ±320 .01 9.66 ±4.59 
+
+returns as labels. This preserves both sides when they are available and the quota is at least two. If a quota exceeds the group size, sampling cycles through the group again, so the context may contain repeated rows. We also com-pare other sampling variants, including uniform sampling, nearest-to-mean sampling, and uniform sampling relabeled with the group mean. The selected feature-return rows form the B-row context used by f in the next episode. Detailed implementations are left in the supplementary materials. 
+
+## 6. Experiments 
+
+6.1. Experimental Setups 
+
+Tasks. We evaluate on MiniGrid [9], five Jumanji games [6] (Cleaner, Minesweeper, Maze, Tetris, and PacMan), and first-person driving in Donkey [32]. For each of the six dis-crete tasks, we use a fixed split of 64 training instances and 32 held-out test instances across 8 seeds. We train for 1,000 episodes per seed on these tasks, increasing the budget to 2,000 on Tetris and PacMan. On Donkey, all methods re-ceive the same 5 expert trajectories for warm-start before training online for 1,000 episodes per seed. We then evalu-ate each run on 32 held-out driving episodes. 
+
+Baselines. We compare VIMC and VIMC-Pro with two value-based RL methods (DQN [42] and Rainbow [26]) and two policy-gradient methods (PPO [57] and TRPO [56]). Among the in-context RL baselines, KNN-TD [40] uses nearest-neighbor temporal-difference learning, ExtraTrees-MC fits randomized trees [21] to Monte Carlo returns, and ICR-RL [55] uses fitted Q-iteration [16]. In the main com-parison, all methods encode images with a frozen DINOv3 ViT-S/16 [58]. ICR-RL and both VIMC variants use frozen TabPFN 3.5 [28] as the default regressor. 
+
+Metrics. After training, we freeze model parameters and contexts and act greedily. We report episodic return on all test splits and on the training splits for discrete tasks. Task-specific test metrics are success rate (MiniGrid and Maze), lines cleared (Tetris), maximum track progress per episode (Donkey), and the percentages of traversable cells cleaned (Cleaner), safe cells revealed (Minesweeper), and pellets collected (PacMan). We average over instances within each seed, then report the mean and sample standard deviation Table 2. Performance vs. latency and ablations on within-group sampling strategies, and return targets. End-to-end time and full-capacity update time are geometric means over seven environments. The 5-step estimator uses an n-step SARSA target [60] with predictions frozen at collection. 
+
+(a) Performance and cost 
+
+Method MiniGrid Time ↓
+
+Success (%) E2E (h) Update (s) ICR-RL 7.81 ±2.36 6.68 1615 VIMC 8K 48 .44 ±12 .05 3.79 9.84 VIMC 32K 52 .34 ±28 .63 5.58 28.89 VIMC-Pro 8K 73 .05 ±10 .95 3.88 9.89 
+
+(b) Within-group sampling 
+
+Sampling MiniGrid Cleaner Success (%) Coverage (%) Uniform 68 .75 ±17 .44 38 .21 ±2.08 
+
+Nearest-to-mean 62 .89 ±12 .21 39 .32 ±3.40 
+
+Mean relabeling 66 .02 ±11 .26 38 .11 ±1.75 
+
+Balanced 73 .05 ±10 .95 37 .26 ±0.87 
+
+(c) Return targets 
+
+Method Target MiniGrid Cleaner Success (%) Coverage (%) VIMC MC 48 .44 ±12 .05 36 .13 ±1.66 
+
+5-step 49 .61 ±13 .20 35 .36 ±2.34 
+
+VIMC-Pro MC 73 .05 ±10 .95 37 .26 ±0.87 
+
+5-step 76 .95 ±13 .87 38 .27 ±2.93 Random Grouping only Priority only Full Pro 40 60 80 MiniGrid success (%)  
+
+> 56.17 56.64 67.97 73.05
+
+(a) Curation component ablations. 4 8 16 32 0 2 4 6 840 60 80 MiniGrid success (%)    
+
+> 73.05 67.19 66.80 73.05
+> Context limit (K) Coverage cap (K)
+
+(b) Context and coverage ablations. TabICLv2 TabFM Kumo-Tabular TabPFN 3.5 020 40 60 80 100 MiniGrid success (%)    
+
+> 17.58 52.34 42.58 48.44 35.55 49.22 68.36 73.05
+> VIMC VIMC-Pro
+
+(c) Different pretrained regressors. DINOv3 CLIP SigLIP 2020 40 60 80 100 MiniGrid success (%)      
+
+> 48.44 58.31 53.13 73.05 73.13 74.07
+> VIMC VIMC-Pro
+
+(d) Different vision encoders. Figure 5. Ablation studies. (a) Components of VIMC-Pro’s context curation. (b) VIMC-Pro with the context limit K varied and the coverage cap held at about 0.75 K (left), or with the coverage cap varied at K = 8192 (right). (c) TabICLv2 [51], TabFM [31], Kumo-Tabular [45], and TabPFN 3.5 [28] with frozen DINOv3 [58]. (d) DINOv3, CLIP [52], and SigLIP 2 [61] with frozen TabPFN 3.5. 
+
+across available seeds. 
+
+6.2. Main Results 
+
+VIMC-Pro ranks first in both mean test return and task-specific score on MiniGrid, Tetris, Maze, and Cleaner, with smaller gains over base VIMC on Maze and Cleaner. Base VIMC leads on Minesweeper and PacMan. It outperforms every in-context baseline on all test measures and gradient-based methods on five of six tasks. PPO is the strongest baseline on MiniGrid and ExtraTrees-MC on PacMan. On MiniGrid, ExtraTrees-MC and VIMC share a frozen visual encoder, Monte Carlo targets, and FIFO budget. Their training returns are similar (0.82 and 0.80), yet test success rises from 27.34% with ExtraTrees-MC to 48.44% with VIMC’s pretrained regressor and to 73.05% with VIMC-Pro’s prioritized context. On Tetris, prioritization raises test return and lines cleared per test episode even as training return falls from 104.61 to 71.29 (Fig. 4). MiniGrid rewards only goal completion [9] and Tetris only line clears [6]. When these events are rare, prioriti-zation may improve value estimates by retaining examples from rewarding episodes beyond the FIFO window. In Pac-Man, frequent pellet rewards may already keep recent tra-jectories informative. 
+
+6.3. Ablation Studies 
+
+Context curation ablation. Visual grouping keeps re-peated failures from crowding out distinct layouts, while prediction-bias prioritization targets groups with systematic value-estimation errors (Eq. (5)). Compared with uniform sampling from the experience store, grouping alone raises MiniGrid success from 56.17% to 56.64% (Fig. 5(a)) and lines cleared per Tetris episode from 0.84 to 0.94. Prioritiz-ing individual transitions by absolute MC prediction error, a variant of prioritized replay [54], raises MiniGrid success to 67.97% and Tetris test return from 34.38 to 38.36. The full method has the highest mean scores on all three tasks and the lowest across-seed standard deviations on Cleaner and Tetris. It reaches 73.05% success on MiniGrid and clears 0.97 lines per episode on Tetris with a test return of 39.53. These results indicate that grouping and allocating together contribute to the effectiveness of our proposed VIMC-Pro. 
+
+Context budget and coverage allocation. With the cover-age cap set to three quarters of each tested budget, MiniGrid success peaks at K = 8 ,192 (Fig. 5(b), left). At that bud-get, MiniGrid succeeds more often under the default cap than when base slots are excluded or allowed to fill the en-tire context. On Tetris, mean return rises with each increase in the cap. On Cleaner, moving from zero to the default cap slightly lowers mean return but makes the fraction of traversable cells cleaned more consistent across seeds. This observation reveals that more context doesn’t always more superior performance in some visual cases. 
+
+Within-group sampling strategies. When returns fall on both sides of the group mean and the quota is at least two, balanced sampling retains an example from each Table 3. Donkey driving. Progress uses the simulator metric on Warren and the course centerline on Mini Monaco and Circuit Launch. Bold and underlining mark the best and second-best means in each column. Method Warren (ID) Unseen tracks (OOD) Return Progress (%) Return Progress (%) DQN 241 .82 ±99 .92 10 .41 ±5.64 101 .28 ±46 .31 5.69 ±4.31                                        
+
+> Rainbow 2983 .41 ±399 .18 92 .42 ±10 .07 106 .79 ±71 .53 4.06 ±2.60
+> PPO 217 .57 ±175 .65 10 .43 ±8.87 110 .95 ±89 .25 8.06 ±5.03
+> TRPO 3114 .29 ±248 .74 94 .47 ±5.94 71 .52 ±36 .65 6.46 ±1.85
+> KNN-TD 330 .07 ±0.10 15 .51 ±0.02 175 .40 ±0.01 11 .64 ±0.00
+> ExtraTrees 723 .40 ±215 .00 28 .93 ±8.56 20 .09 ±35 .11 1.62 ±1.34
+> ICR-RL 8.29 ±3.36 0.00 ±0.00 5.36 ±0.49 1.98 ±1.63
+> VIMC 2628 .89 ±281 .48 87 .12 ±7.04 179 .16 ±16 .56 10 .11 ±1.80
+> VIMC-Pro 1917 .69 ±483 .97 66 .03 ±15 .32 119 .50 ±52 .85 7.64 ±3.67 PPO VIMC VIMC-Pro 020 40 60 80 MiniGrid success (%)  62.50 48.44 73.05 35.94 22.66 42.97
+> ID OOD MiniGrid Maze Tetris PacMan 0.1 110 100 1000 Test return (log scale)
+> 0.39 0.28 29.61 1135.98
+> 0.41 0.32 36.48 1484.18 8K 32K
+
+Figure 6. Generalization and FIFO context size. Left, mean MiniGrid suc-cess on ID and OOD levels. Right, mean test return at 8K and 32K FIFO rows for four tasks, on a log scale. Results are averaged across 8 seeds. 
+
+side (Sec. 5.3). It achieves the highest MiniGrid success rate, followed by uniform sampling and then mean relabel-ing, which assigns every example its group’s mean return. Nearest-to-mean sampling favors central returns and ranks last on MiniGrid but first in Cleaner coverage. 
+
+Return targets. The full observed return gives an unbi-ased Monte Carlo (MC) estimate of the action value un-der the policy that generated the episode [60]. Our five-step SARSA target bootstraps from the successor action value recorded during collection, with MC as the fallback. Switching to SARSA slightly raises MiniGrid success but lowers Cleaner coverage for base VIMC. For VIMC-Pro, the same switch improves both metrics, with MiniGrid suc-cess rising by nearly four percentage points. 
+
+Regressor and encoder sensitivity. At K = 8 ,192 , replac-ing TabICLv2 [51] with either TabPFN 3.5 [28] or Kumo-Tabular [45] improves the reported MiniGrid and Cleaner metrics for both VIMC variants. For VIMC-Pro, the switch to TabPFN 3.5 raises MiniGrid success by 37.5 percentage points (Fig. 5(c)). With TabPFN 3.5 fixed, encoder choice makes much less difference on MiniGrid. SigLIP 2 [61] narrowly leads CLIP [52] and DINOv3 [58] in mean suc-cess across completed seeds, while DINOv3 achieves the highest coverage on Cleaner (Fig. 5(d)). 
+
+6.4. Discussions 
+
+FIFO capacity and context curation. Expanding FIFO from 8K to 32K rows improves test return on MiniGrid, Maze, Tetris, and PacMan, with identical reported means on Cleaner and Minesweeper (Fig. 6, right). PacMan re-turn rises by nearly a third, and Tetris clears more lines per episode. On MiniGrid, however, VIMC-Pro achieves sub-stantially higher success with the smaller curated context than FIFO does with the larger one. Across seven environ-ments, VIMC-Pro also cuts the geometric mean update time at full capacity by two thirds relative to the larger FIFO. 
+
+Zero-shot generalization. TRPO and Rainbow each aver-age over 90% simulator progress on Warren but less than 7% centerline progress across the unseen Mini Monaco and Circuit Launch courses. On these unseen courses, VIMC earns the highest mean return and ranks second to KNN-TD in centerline progress (Tab. 3). On harder MiniGrid levels, VIMC-Pro achieves the highest success rate, seven percent-age points ahead of PPO. Base VIMC trails PPO and nar-rowly outperforms DQN (Fig. 6, left). 
+
+Runtime and update latency. VIMC uses observed re-turns to avoid the repeated successor-action evaluations that ICR-RL [55] performs during fitted Q-iteration [16]. VIMC speeds up full-capacity updates roughly 164-fold and cuts end-to-end runtime by 43% (geometric means across seven environments). VIMC-Pro adds little overhead because it reuses rollout predictions and updates group sums in con-stant time per membership change (Secs. 5.1 and 5.2). 
+
+Reward frequency and context curation. VIMC-Pro suc-ceeds more often than base VIMC on MiniGrid and earns higher test returns on Tetris. When goal completions [9] or line clears [6] are rare, prioritization may retain examples from rewarding episodes after FIFO would discard them. Base VIMC earns higher mean test returns on PacMan and Minesweeper, where rewards for collecting pellets and re-vealing new safe cells [6] may keep transitions informative. 
+
+Comparison with ICR-RL. ICR-RL [55] evaluates context strategies such as FIFO and ND on tasks with two to six state dimensions. As new experience arrives, it uses fitted Q-iteration to recompute target labels, repeatedly evaluating successor actions. These updates are costly on our visual benchmarks. Its hard acceptance rule may also slow pol-icy adaptation when the agent must explore before finding positive rewards. VIMC labels transitions directly with ob-served Monte Carlo returns and achieves a roughly 164-fold speedup over ICR-RL in full-capacity updates (Fig. 3a). VIMC-Pro also adds context curation at little extra cost for significant performance improvements, especially in envi-ronments that offers sparse rewards. 
+
+## 7. Conclusion 
+
+VIMC learns competitive visual control policies in con-text without task-specific pretraining or iterative bootstrap-ping. It adopts off-the-shelf general-purpose pretrained re-gressor to estimate action values from frozen visual fea-tures, actions, and observed Monte Carlo returns, keeping updates highly efficient. To prevent similar transitions from dominating a finite context, VIMC-Pro groups experience around visual anchors and allocates slots using prediction errors recorded during rollouts. Curation adds little update cost and improves performance on various tasks, where re-wards can be sparse. The proposed methods can also gener-alize to OOD scenarios where traditional methods struggle. 
+
+## LLM Usage Statement 
+
+This work used GPT-6.1 Sol (accessed via Codex) for language editing and refinement of author-produced text, as well as figure preparation. The tool did not generate tech-nical content, propose ideas, or alter scientific arguments. All outputs were reviewed and approved by the au-thors, who take full responsibility for the final manuscript. 
+
+## References 
+
+[1] Artemij Amiranashvili, Alexey Dosovitskiy, Vladlen Koltun, and Thomas Brox. TD or not TD: Analyzing the role of tem-poral differencing in deep reinforcement learning. In ICLR ,2018. 2 [2] Charles Beattie, Joel Z. Leibo, Denis Teplyashin, Tom Ward, Marcus Wainwright, Heinrich K¨ uttler, Andrew Lefrancq, Simon Green, V´ ıctor Vald´ es, Amir Sadik, Julian Schrit-twieser, Keith Anderson, Sarah York, Max Cant, Adam Cain, Adrian Bolton, Stephen Gaffney, Helen King, Demis Hass-abis, Shane Legg, and Stig Petersen. DeepMind Lab. arXiv ,1612.03801, 2016. 2 [3] Marc G. Bellemare, Yavar Naddaf, Joel Veness, and Michael Bowling. The Arcade Learning Environment: An evaluation platform for general agents. Journal of Artificial Intelligence Research , 2013. 1, 2 [4] Charles Blundell, Benigno Uria, Alexander Pritzel, Yazhe Li, Avraham Ruderman, Joel Z Leibo, Jack Rae, Daan Wier-stra, and Demis Hassabis. Model-free episodic control. 
+
+arXiv , 1606.04460, 2016. 2, 12, 24 [5] Miodrag Boli´ c, Petar M. Djuri´ c, and Sangjin Hong. New resampling algorithms for particle filters. In ICASSP , 2003. 5, 14 [6] Cl´ ement Bonnet, Daniel Luo, Donal Byrne, Shikha Surana, Sasha Abramowitz, Paul Duckworth, Vincent Coyette, Lau-rence I. Midgley, Elshadai Tegegn, Tristan Kalloniatis, Omayma Mahjoub, Matthew Macfarlane, Andries P. Smit, Nathan Grinsztajn, Raphael Boige, Cemlyn N. Waters, Mo-hamed A. Mimouni, Ulrich A. Mbou Sob, Ruan de Kock, Siddarth Singh, Daniel Furelos-Blanco, Victor Le, Arnu Pre-torius, and Alexandre Laterre. Jumanji: a diverse suite of scalable reinforcement learning environments in JAX. In 
+
+ICLR , 2024. 1, 2, 6, 7, 8, 12, 16 [7] Lili Chen, Kevin Lu, Aravind Rajeswaran, Kimin Lee, Aditya Grover, Michael Laskin, Pieter Abbeel, Aravind Srinivas, and Igor Mordatch. Decision transformer: Re-inforcement learning via sequence modeling. In NeurIPS ,2021. 2 [8] Maxime Chevalier-Boisvert, Dzmitry Bahdanau, Salem Lahlou, Lucas Willems, Chitwan Saharia, Thien Huu Nguyen, and Yoshua Bengio. BabyAI: A platform to study the sample efficiency of grounded language learning. In 
+
+ICLR , 2019. 2 [9] Maxime Chevalier-Boisvert, Bolun Dai, Mark Towers, Ro-drigo de Lazcano, Lucas Willems, Salem Lahlou, Suman Pal, Pablo Samuel Castro, and Jordan Terry. Minigrid & Miniworld: Modular & customizable reinforcement learning environments for goal-oriented tasks. In NeurIPS , 2023. 1, 2, 6, 7, 8, 12, 16 [10] Karl Cobbe, Christopher Hesse, Jacob Hilton, and John Schulman. Leveraging procedural generation to benchmark reinforcement learning. In ICML , 2020. 2 [11] Tri Dao, Daniel Y. Fu, Stefano Ermon, Atri Rudra, and Christopher R´ e. FlashAttention: Fast and memory-efficient exact attention with IO-awareness. In NeurIPS , 2022. 3 [12] Juncheng Dong, Moyang Guo, Ethan X. Fang, Zhuoran Yang, and Vahid Tarokh. In-context reinforcement learning without optimal action labels. In 1st ICML Workshop on In-Context Learning , 2024. 12 [13] Juncheng Dong, Moyang Guo, Ethan X. Fang, Zhuoran Yang, and Vahid Tarokh. In-context reinforcement learning from suboptimal historical data. In ICML , 2025. 12 [14] Alexey Dosovitskiy, German Ros, Felipe Codevilla, Antonio L´ opez, and Vladlen Koltun. CARLA: An open urban driving simulator. In Conference on Robot Learning (CoRL) , 2017. 1, 2 [15] Yan Duan, John Schulman, Xi Chen, Peter L. Bartlett, Ilya Sutskever, and Pieter Abbeel. RL 2: Fast reinforcement learn-ing via slow reinforcement learning. arXiv , 1611.02779, 2016. 1, 2 [16] Damien Ernst, Pierre Geurts, and Louis Wehenkel. Tree-based batch mode reinforcement learning. Journal of Ma-chine Learning Research , 2005. 3, 4, 6, 8 [17] Lasse Espeholt, Hubert Soyer, Remi Munos, Karen Si-monyan, Volodymyr Mnih, Tom Ward, Yotam Doron, Vlad Firoiu, Tim Harley, Iain Dunning, Shane Legg, and Koray Kavukcuoglu. IMPALA: Scalable distributed deep-RL with importance weighted actor-learner architectures. In ICML ,2018. 2 [18] Benjamin Feuer, Robin Tibor Schirrmeister, Valeriia Cherepanova, Chinmay Hegde, Frank Hutter, Micah Gold-blum, Niv Cohen, and Colin White. TuneTables: Con-text optimization for scalable prior-data fitted networks. In 
+
+NeurIPS , 2024. 2, 3 [19] Philip J. Fleming and John J. Wallace. How not to lie with statistics: the correct way to summarize benchmark results. 
+
+Communications of the ACM , 1986. 22, 23 [20] Scott Fujimoto, David Meger, and Doina Precup. Off-policy deep reinforcement learning without exploration. In ICML ,2019. 2, 3, 4 [21] Pierre Geurts, Damien Ernst, and Louis Wehenkel. Ex-tremely randomized trees. Machine Learning , 2006. 3, 6, 23, 24 [22] Jake Grigsby, Linxi “Jim” Fan, and Yuke Zhu. AM-AGO: Scalable in-context reinforcement learning for adap-tive agents. In ICLR , 2024. 12 [23] Tuomas Haarnoja, Aurick Zhou, Pieter Abbeel, and Sergey Levine. Soft actor-critic: Off-policy maximum entropy deep reinforcement learning with a stochastic actor. In ICML ,2018. 1 [24] Danijar Hafner, Timothy Lillicrap, Jimmy Ba, and Moham-mad Norouzi. Dream to control: Learning behaviors by la-tent imagination. In ICLR , 2020. 1, 2 [25] Peter Henderson, Riashat Islam, Philip Bachman, Joelle Pineau, Doina Precup, and David Meger. Deep reinforce-ment learning that matters. In AAAI , 2018. 1, 2 [26] Matteo Hessel, Joseph Modayil, Hado van Hasselt, Tom Schaul, Georg Ostrovski, Will Dabney, Dan Horgan, Bilal Piot, Mohammad Azar, and David Silver. Rainbow: Com-bining improvements in deep reinforcement learning. In 
+
+AAAI , 2018. 1, 2, 6 [27] Noah Hollmann, Samuel M¨ uller, Lennart Purucker, Ar-jun Krishnakumar, Max K¨ orfer, Shi Bin Hoo, Robin Tibor Schirrmeister, and Frank Hutter. Accurate predictions on small data with a tabular foundation model. Nature , 2025. 1, 3, 13 [28] Benjamin J¨ ager, Nick Erickson, L´ eo Grinsztajn, Felix Birkel, Klemens Fl¨ oge, Oscar Key, K¨ urs ¸at Kaya, Jonas K¨ ubler, Ad` ele Frankel, Tobias Schr¨ oder, Anurag Garg, Jan Hendrik Metzen, David Salinas, Simon Bing, Kristina Collins, Tu-ana C ¸ elik, Vahid Balazadeh, Lydia Sidhoum, Tom´ as Pereda, Brendan Roof, Andrej Tschalzev, Siyuan Guo, Philipp Singer, Lennart Purucker, Jake Robertson, Marie Salmon, Philipp Jund, Jerry Chen, Diana Kriuchkova, Arthur Cahu, Eliott Kalfon, Adrian Hayler, Georg Grab, Vitor Mon-teiro, Lilly Wehrhahn, Dominik Safaric, Clara Cornu, Alan Arazi, Rylee Grace, Simone Alessi, Mihir Manium, Bern-hard Sch¨ olkopf, Yann LeCun, Madelon Hulsebos, Sauraj Gambhir, Noah Hollmann, and Frank Hutter. TabPFN-3.5: Technical report. arXiv , 2609.17895, 2026. 2, 3, 4, 6, 7, 8, 12, 13, 18, 21 [29] Michael Janner, Qiyang Li, and Sergey Levine. Offline rein-forcement learning as one big sequence modeling problem. In NeurIPS , 2021. 2 [30] Apoorv Khandelwal, Luca Weihs, Roozbeh Mottaghi, and Aniruddha Kembhavi. Simple but effective: CLIP embed-dings for embodied AI. In CVPR , 2022. 2 [31] Weihao Kong, Erez Louidor Ilan, Shuxin Nie, Taman Narayan, Rajat Sen, Yichen Zhou, Deqing Fu, Samet Oy-mak, and Abhimanyu Das. TabFM: A zero-shot foundation model for tabular data. arXiv , 2609.37959, 2026. 7, 18, 21 [32] Tawn Kramer. SdSandbox: Self driving car sandbox. 
+
+https://github.com/tawnkramer/sdsandbox/ tree/ec04c400f045 , 2025. 1, 2, 6, 12, 16, 22 [33] Minjae Kwon, Amir Moeini, Shangtong Zhang, and Lu Feng. Algorithm distillation for safe in-context reinforce-ment learning. arXiv , 2611.21524, 2026. 12 [34] Michael Laskin, Luyu Wang, Junhyuk Oh, Emilio Parisotto, Stephen Spencer, Richie Steigerwald, DJ Strouse, Steven Hansen, Angelos Filos, Ethan Brooks, Maxime Gazeau, Hi-manshu Sahni, Satinder Singh, and Volodymyr Mnih. In-context reinforcement learning with algorithm distillation. In 
+
+ICLR , 2023. 1, 2, 3, 12, 13 [35] Jonathan N. Lee, Annie Xie, Aldo Pacchiano, Yash Chandak, Chelsea Finn, Ofir Nachum, and Emma Brunskill. Super-vised pretraining can learn in-context reinforcement learn-ing. In NeurIPS , 2023. 1, 2, 13 [36] Sergey Levine, Chelsea Finn, Trevor Darrell, and Pieter Abbeel. End-to-end training of deep visuomotor policies. 
+
+Journal of Machine Learning Research , 2016. 1 [37] Qisai Liu, Zhanhong Jiang, Timilehin Ayanlade, Ashutosh Kumar Nirala, Yang Li, Aditya Balu, and Soumik Sarkar. TabQL: In-context Q-learning with tabular foundation models. arXiv , 2605.18979, 2026. 1, 3 [38] Junwei Ma, Valentin Thomas, Rasa Hosseinzadeh, Alex Labach, Hamidreza Kamkari, Jesse C. Cresswell, Keyvan Golestan, Guangwei Yu, Anthony L. Caterini, and Maksims Volkovs. TabDPT: Scaling tabular foundation models on real data. In NeurIPS , 2025. 3 [39] Arjun Majumdar, Karmesh Yadav, Sergio Arnaud, Yecheng Jason Ma, Claire Chen, Sneha Silwal, Aryan Jain, Vincent-Pierre Berges, Tingfan Wu, Jay Vakil, Pieter Abbeel, Jitendra Malik, Dhruv Batra, Yixin Lin, Oleksandr Maksymets, Aravind Rajeswaran, and Franziska Meier. Where are we in the search for an artificial visual cortex for embodied intelligence? In NeurIPS , 2023. 2 [40] Jos´ e Antonio Mart´ ın H., Javier de Lope, and Dar´ ıo Maravall. The kNN-TD reinforcement learning algorithm. In Meth-ods and Models in Artificial and Natural Computation. A Homage to Professor Mira’s Scientific Legacy , 2009. 3, 6, 23, 24 [41] Volodymyr Mnih, Nicolas Heess, Alex Graves, and Koray Kavukcuoglu. Recurrent models of visual attention. In 
+
+NeurIPS , 2014. 2 [42] Volodymyr Mnih, Koray Kavukcuoglu, David Silver, An-drei A. Rusu, Joel Veness, Marc G. Bellemare, Alex Graves, Martin Riedmiller, Andreas K. Fidjeland, Georg Ostro-vski, Stig Petersen, Charles Beattie, Amir Sadik, Ioannis Antonoglou, Helen King, Dharshan Kumaran, Daan Wier-stra, Shane Legg, and Demis Hassabis. Human-level control through deep reinforcement learning. Nature , 2015. 1, 2, 6, 12 [43] Samuel M¨ uller, Noah Hollmann, Sebastian Pineda Arango, Josif Grabocka, and Frank Hutter. Transformers can do Bayesian inference. In ICLR , 2022. 2, 13 [44] Suraj Nair, Aravind Rajeswaran, Vikash Kumar, Chelsea Finn, and Abhinav Gupta. R3M: A universal visual repre-sentation for robot manipulation. In Conference on Robot Learning (CoRL) , 2023. 2 [45] NVIDIA. Kumo Tabular. https://huggingface.co/ nvidia/Kumo-Tabular , 2026. 7, 8, 18, 21 [46] Fabio Pardo, Arash Tavakoli, Vitaly Levdik, and Petar Ko-rmushev. Time limits in reinforcement learning. In ICML ,2018. 3, 12, 15 [47] Simone Parisi, Aravind Rajeswaran, Senthil Purushwalkam, and Abhinav Gupta. The (Un)Surprising effectiveness of pre-trained vision models for control. In ICML , 2022. 2 [48] Andrei Polubarov, Nikita Lyubaykin, Alexander Derevya-gin, Ilya Zisman, Denis Tarasov, Alexander Nikulin, and Vladislav Kurenkov. Vintix: Action model via in-context reinforcement learning. In ICML , 2025. 12 [49] Andrei Polubarov, Nikita Lyubaykin, Alexander Derevya-gin, Artyom Grishin, Igor Saprygin, Aleksandr Serkov, Mark Averchenko, Daniil Tikhonov, Maksim Zhdanov, Alexander Nikulin, Ilya Zisman, Albina Klepach, Alexey Zemtsov, and Vladislav Kurenkov. Vintix II: Decision pre-trained trans-former is a scalable in-context reinforcement learner. In 
+
+ICLR , 2026. 12 [50] Alexander Pritzel, Benigno Uria, Sriram Srinivasan, Adri` a Puigdom` enech Badia, Oriol Vinyals, Demis Hassabis, Daan Wierstra, and Charles Blundell. Neural episodic con-trol. In ICML , 2017. 3 [51] Jingang Qu, David Holzm¨ uller, Ga¨ el Varoquaux, and Marine Le Morvan. TabICLv2: A better, faster, scalable, and open tabular foundation model. In ICML , 2026. 7, 8, 18, 21 [52] Alec Radford, Jong Wook Kim, Chris Hallacy, Aditya Ramesh, Gabriel Goh, Sandhini Agarwal, Girish Sastry, Amanda Askell, Pamela Mishkin, Jack Clark, Gretchen Krueger, and Ilya Sutskever. Learning transferable visual models from natural language supervision. In ICML , 2021. 7, 8, 19, 21 [53] Kate Rakelly, Aurick Zhou, Deirdre Quillen, Chelsea Finn, and Sergey Levine. Efficient off-policy meta-reinforcement learning via probabilistic context variables. In ICML , 2019. 1[54] Tom Schaul, John Quan, Ioannis Antonoglou, and David Sil-ver. Prioritized experience replay. In ICLR , 2016. 3, 5, 7, 15, 19 [55] David Schiff, Ofir Lindenbaum, and Yonathan Efroni. ICR-RL: Deep reinforcement learning via in-context regression. In ICML , 2026. 1, 2, 3, 4, 5, 6, 8, 12, 16, 20, 22, 23 [56] John Schulman, Sergey Levine, Philipp Moritz, Michael Jor-dan, and Pieter Abbeel. Trust region policy optimization. In 
+
+ICML , 2015. 1, 2, 6 [57] John Schulman, Filip Wolski, Prafulla Dhariwal, Alec Rad-ford, and Oleg Klimov. Proximal policy optimization algo-rithms. arXiv , 1707.06347, 2017. 1, 2, 6, 12 [58] Oriane Sim´ eoni, Huy V. Vo, Maximilian Seitzer, Federico Baldassarre, Maxime Oquab, Cijo Jose, Vasil Khalidov, Marc Szafraniec, Seung Eun Yi, Micha¨ el Ramamonjisoa, Francisco Massa, Daniel Haziza, Luca Wehrstedt, Jianyuan Wang, Timoth´ ee Darcet, Th´ eo Moutakanni, Leonel Sentana, Claire Roberts, Andrea Vedaldi, Jamie Tolan, John Brandt, Camille Couprie, Julien Mairal, Herv´ e J´ egou, Patrick La-batut, and Piotr Bojanowski. DINOv3. Transactions on Ma-chine Learning Research , 2026. 1, 3, 6, 7, 8, 12, 13, 16, 19, 21 [59] Richard S. Sutton. Learning to predict by the methods of temporal differences. Machine Learning , 1988. 2 [60] Richard S. Sutton and Andrew G. Barto. Reinforcement Learning: An Introduction . The MIT Press, second edition, 2018. 2, 3, 4, 7, 8, 12, 13, 18, 21 [61] Michael Tschannen, Alexey Gritsenko, Xiao Wang, Muham-mad Ferjad Naeem, Ibrahim Alabdulmohsin, Nikhil Parthasarathy, Talfan Evans, Lucas Beyer, Ye Xia, Basil Mustafa, Olivier H´ enaff, Jeremiah Harmsen, Andreas Steiner, and Xiaohua Zhai. SigLIP 2: Multilingual vision-language encoders with improved semantic understanding, localization, and dense features. arXiv , 2502.14786, 2025. 7, 8, 19, 21 [62] Ashish Vaswani, Noam Shazeer, Niki Parmar, Jakob Uszko-reit, Llion Jones, Aidan N. Gomez, Łukasz Kaiser, and Illia Polosukhin. Attention is all you need. In NeurIPS , 2017. 2 [63] Fan Wang, Pengtao Shao, Yiming Zhang, Bo Yu, Shaoshan Liu, Ning Ding, Yang Cao, Yu Kang, and Haifeng Wang. To-wards large-scale in-context reinforcement learning by meta-training in randomized worlds. In NeurIPS , 2025. 2 [64] Kun Wang, Xindi Wu, Sanghyuk Chun, Olga Russakovsky, and Esin Tureci. In-context learning can help vision-language models overcome training priors. In NeurIPS ,2026. 12 [65] Ronald J. Williams. Simple statistical gradient-following al-gorithms for connectionist reinforcement learning. Machine Learning , 1992. 2 [66] Qiushui Xu, Yuhao Huang, Yushu Jiang, Lei Song, Jinyu Wang, Wenliang Zheng, and Jiang Bian. In-context com-positional Q-learning for offline reinforcement learning. In 
+
+ICLR , 2026. 2 [67] Zhen Xu, Hao-Run Cai, Heng-Zhuang Li, Si-Yang Liu, Jun-Peng Jiang, and Han-Jia Ye. Tabular foundation models are surprisingly effective in-context robot learners. arXiv ,2611.30889, 2026. 1 [68] Wenhao Zhang, Shao Zhang, Xihuai Wang, Yang Li, and Ying Wen. Context value informed in-context reinforcement learning. In NeurIPS , 2026. 12 [69] Yucheng Zhou, Xiang Li, Qianning Wang, and Jianbing Shen. Visual in-context learning for large vision-language models. In ACL , 2024. 12 Visual In-Context Reinforcement Learning with General-Purpose Pretrained Regressors 
+
+# Supplementary Material 
+
+## A. Experiment Environment 
+
+We ran our experiments on NVIDIA A100 GPU. The experiments used Python 3.11.8 and PyTorch 2.7.1 with CUDA 12.4. We generated all training and evaluation datasets by col-lecting trajectories in the publicly available, open-source environments MiniGrid [9], Jumanji [6], and the Donkey driving simulator [32]. We adopt the official pretrained checkpoints from Hugging Face. We will publicly release our code upon publication. 
+
+## B. Additional Related Work 
+
+VIMC and VIMC-Pro formulate closed-loop visual control as direct in-context value estimation over high-dimensional visual representations, adapting entirely through context construction while keeping both the visual encoder [58] and the tabular foundation prior [28] frozen. Prior visual in-context learning frameworks such as VICL [69] and controlled visual prompting [64] retrieve demonstrations for static query answering, where actions do not alter future observations. In sequential decision making, trajectory-level transformers such as AMAGO [22], Vin-tix [48], Vintix II [49], A-Lag [33], DIT [12, 13], and CV-ICRL [68] require domain-specific trajectory pretraining or iterative value relabeling. By contrast, VIMC transfers syn-thetic tabular priors directly to closed-loop visual environ-ments without domain pretraining or gradient updates. While our approach shares high-level motivations with tabular in-context RL (ICR-RL [55]) and Model-Free Episodic Control (MFEC [4]), it differs fundamentally in both value estimation and context curation. First, un-like MFEC—which relies on state-wise maximum-return lookup and local nearest-neighbor averaging over decou-pled action buffers—VIMC performs global Bayesian con-ditional regression via a pretrained tabular transformer over joint visual–temporal–action tokens, enabling cross-action structural generalization where local non-parametric memory fails (Tab. 17). Second, whereas ICR-RL cou-ples multi-round fitted Q-iteration (FQI) with trajectory-level quantile filtering and uniform feature deduplication on low-dimensional states, applying iterative FQI to high-dimensional visual tokens incurs prohibitive query over-head and collapses under sparse rewards when quantile filtering discards early exploratory trajectories (Tab. 16). We bridge this gap along two axes: (1) establishing that synthetic structural-causal priors support direct, single-sweep Monte Carlo action-value generalization over high-dimensional visual embeddings with zero Bellman relabel-ing queries, and (2) introducing zero-query residual-guided context curation (VIMC-Pro), which replaces trajectory-level truncation and uniform deduplication with denoised group-level residual allocation and within-group contrastive outcome balancing. 
+
+## C. Additional Preliminaries 
+
+C.1. Interactive Visual Tasks 
+
+At each step t of an interactive visual task, a frozen pre-trained vision encoder ϕ [58] maps the image observation 
+
+ot to a feature vector ϕ(ot) ∈ Rd. The model uses these features to choose a discrete action at ∈ A and then re-ceives a scalar reward rt. Its goal is to maximize episode return P 
+
+> t
+
+rt, which we report alongside task-specific suc-cess metrics on held-out levels. RL [42, 57] methods train an action-value network Qθ
+
+or a policy network πθ for each new task. The gradient update θ ← θ − η∇θ L(θ) uses learning rate η and the cor-responding temporal-difference or policy-gradient loss L.In-context reinforcement learning (ICRL) [34, 55] keeps a pretrained model f fixed and adapts its policy by updating only the context C of past interactions supplied to f .
+
+C.2. Visual Context 
+
+We model the task as an episodic Markov decision pro-cess (MDP) [60] with finite horizon H, discrete action set A, and discount factor γ ∈ (0 , 1] . The policy re-ceives image observations. For i = 0, 1, . . . , trajectory 
+
+τi = {(oi,t , a i,t , r i,t )}Ti−1 
+
+> t=0
+
+records Ti ≤ H steps. At step 
+
+t, action ai,t yields reward ri,t and successor observation 
+
+oi,t +1 . The Monte Carlo (MC) return from that step is 
+
+Gi,t =
+
+> Ti−1
+
+X
+
+> k=t
+
+γk−tri,k . (8) Under the policy π that generated τi, this return is an un-biased target for the action value Qπ (o, a, t ) = Eπ [Gi,t |
+
+oi,t = o, a i,t = a] [60]. On the six discrete benchmarks, we construct the following tabular row for each candidate action a ∈ A using the frozen vision encoder ϕ.
+
+xi,t (a) = ϕ(oi,t ), 1 − t/H, onehot( a) ∈ Rd+1+ |A| .
+
+(9) The fraction 1 − t/H captures how much of the horizon remains [46]. The one-hot encoding lets a single scalar re-gressor score every candidate. For the action taken, we label the row xi,t = xi,t (ai,t ) with its realized return Gi,t .Throughout trajectory i, the model uses a fixed context drawn from labeled rows of earlier trajectories, 
+
+Ci ⊆ (xj,t , G j,t ) | 0 ≤ j < i, 0 ≤ t < T j . (10) Once τi ends, its labeled rows become available for the next context. With all model parameters frozen, policy adapta-tion depends entirely on how each method updates this ta-ble. We bound |C i| because inference cost grows with con-text length [28]. 
+
+C.3. Visual In-Context Regressor 
+
+Pretraining a domain-specific visual decision model typi-cally requires large collections of control trajectories [34, 35]. We formulate visual action-value estimation as di-rect in-context tabular regression over frozen visual fea-tures [58] using TabPFN [27, 28], a transformer pretrained on synthetic tables drawn from structural causal priors. Rather than iteratively relabeling the context via fitted Q-iteration, we pair frozen visual embeddings directly with observed Monte Carlo returns. Given a context C =
+
+{(xj , y j )} of feature vectors and scalar return labels, the frozen regressor predicts a posterior predictive bar distribu-tion [43] over the target for a query row x, whose mean we denote by f (x | C ).At step t of episode i, the query row xi,t (a) pairs the current visual features ϕ(oi,t ) with a candidate action a.The context Ci contains retained rows from earlier episodes, each labeled with the Monte Carlo (MC) return observed af-ter the recorded action under the policy that generated the trajectory. The predicted action value is 
+
+ˆQi,t (a) = f (xi,t (a) | C i) . (11) For the executed action ai,t , we write ˆQi,t = ˆQi,t (ai,t ).The main training starts with an empty context and sam-ples actions uniformly from A throughout the first episode. After each training episode i, it labels the completed tra-jectory with MC returns and uses those rows to build Ci+1 .In subsequent training episodes, it samples uniformly with probability ϵi and otherwise chooses an action maximizing 
+
+ˆQi,t (a) [60]. The exploration rate ϵi decays multiplicatively across episodes to a fixed floor. At evaluation, the agent acts greedily with both the regressor and the context fixed. Specifically, on the six discrete tasks, the agent starts with an empty context and samples actions uniformly from 
+
+A throughout its first episode. On Donkey, the agent initial-izes its context with the 980 transitions from the five expert trajectories supplied to every method before online training. 
+
+C.4. Tabular Foundation Models 
+
+Tabular foundation models, such as TabPFN 3.5 [28], are pretrained on synthetic tables drawn from a prior that in-cludes structural causal models, in which selected variables                                            
+
+> Table 4. Task layouts, decision horizons H, action counts, and test metrics reported alongside episode return. Task Layout H|A| Metric MiniGrid 19 ×19 50 7Success (%) Cleaner 6×672 4Coverage (%) Minesweeper 6×632 36 Safe cells revealed (%) Maze 6×650 4Success (%) Tetris 10 ×6128 24 Lines cleared PacMan Fixed map 256 5Pellets eaten (%) Donkey Warren 1,000 9Peak progress (%)
+
+serve as feature columns and a target column [27, 28]. In each regression task, the labeled rows form the context C.For each held-out row, the model receives its feature vector 
+
+x as a query and predicts the distribution of its scalar target 
+
+y given x and C. The target y is withheld from the input and used to compute the pretraining loss. The regression head represents the predictive density as a bar distribution [27, 43]. A softmax over its logits as-signs probability mass to intervals on the standardized tar-get scale. The density is constant within each interior in-terval and has half-normal tails in the two outer intervals. Expressed on the original target scale, let I denote these in-tervals, wI (x, C) the predicted probability mass of interval 
+
+I, and ¯yI the mean target value under the density condi-tional on I. The posterior predictive mean is: 
+
+f (x | C ) = X
+
+> I∈I
+
+wI (x, C) ¯ yI . (12) At step t of episode i, the candidate rows xi,t (a) share the same state features and differ only in the action encod-ing onehot( a). Given the same context Ci of feature–return pairs from earlier episodes, the frozen regressor scores each candidate by its predicted mean return, ˆQi,t (a) =
+
+f (xi,t (a) | C i). After the episode ends, the realized Monte Carlo return Gi,t labels only the row for the executed action, 
+
+xi,t = xi,t (ai,t ).
+
+## D. Implementation Details of VIMC-Pro 
+
+D.1. Grouping and Anchor Maintenance 
+
+We process transitions in collection order, comparing each visual feature with group anchors for the same executed ac-tion and remaining-time bin. If the highest cosine similarity between normalized vectors is at least ψ = 0 .995 , the tran-sition joins the earliest-created group attaining that score. A transition with a zero-norm feature or no qualifying match starts a new group and supplies its fixed anchor. Insertions and FIFO evictions update group membership and weighted sums. Even if the founding transition is evicted, its feature remains the anchor until the last member leaves, when we delete the group and its anchor. Table 5. Deep RL training settings. Paired entries give discrete-task and Donkey values, respectively. TRPO’s Adam rate and batch size apply to its critic.                
+
+> Method Width Adam rate Batch DQN 64 /512 5×10 −4/10 −464 /32
+> Rainbow 512 6.25 ×10 −532 PPO 64 /256 3×10 −464 TRPO 64 /256 10 −3512 /64
+
+D.2. Rollout Predictions and Priority 
+
+Before executing ai,t , we record its predicted value ˆQi,t un-der the rollout context Ci. On greedy steps, we directly reuse the action-selection score already computed across candidate actions; on exploratory steps where uniform sam-pling bypasses candidate scoring, we evaluate the single ex-ecuted action ai,t once. Thus, context curation requires zero additional episode-end model queries beyond rollout log-ging. The first episode has no recorded predictions because 
+
+C0 = ∅. At episode end, we pair each stored prediction with its realized Monte Carlo return Gi,t . For each group 
+
+G, we maintain the episode-weighted mean return: 
+
+μG =
+
+P 
+
+> (i,t )∈G
+
+(i + 1) Gi,t 
+
+P 
+
+> (i,t )∈G
+
+(i + 1) ,
+
+updating both sums on insertion and FIFO eviction. To compute the priority statistic dG , we average the signed residuals Gi,t − ˆQi,t over group members with finite recorded predictions using the same episode weights (i+1) ,and take the absolute value of that weighted average. Aggregating signed residuals across visually and tempo-rally matched transitions ( ai,t = a, shared time bin, cosine similarity ≥ 0.995 ) before taking the magnitude attenuates zero-mean trajectory realization noise and captures system-atic group-level prediction bias, while weighting by (i + 1) 
+
+emphasizes recent policy behavior without re-querying the transformer. When at least one group has dG > 0, we allocate extra slots to positive-bias groups in proportion to the bounded ra-tional score dG /(dG + ¯d), where ¯d is the unweighted mean across all defined group statistics. This saturating form preserves the ranking of dG while preventing a few high-residual groups from monopolizing the context, without in-troducing a temperature hyperparameter. For numerical sta-bility, we divide all defined dG values by their maximum before computing ¯d. If no group has dG > 0, extra slots are distributed uniformly across stored groups. All groups remain eligible for rotating base coverage, and transitions from the initial episode (which lack predictions) remain el-igible for within-group sampling with their original MC la-bels. 
+
+D.3. Integer Quotas and Coverage 
+
+We allocate the active budget B ≤ K across M stored groups. The store may retain M > K groups be-cause FIFO eviction depends only on its row capac-ity. For base coverage, we assign one slot to each of 
+
+b = min {B, M, coverage cap } distinct groups. We select groups that have never appeared in a context first, then those least recently included. We distribute the remaining E = B −b slots by residual-systematic resampling [5]. Each group first receives its pro-portional share rounded down to an integer. For a group with dG > 0, normalizing the scores gives 
+
+nG = ⌊Ep G ⌋ =
+
+(B − b) dG /(dG + ¯d)
+
+X 
+
+> H:dH>0
+
+dH/(dH + ¯d)
+
+ ,
+
+where ¯d is the mean of all defined group biases. When any bias is positive, groups with zero or undefined bias receive 
+
+pG = 0 . If no bias is positive, we use pG = 1 /M for every group. Rounding leaves R = E − P 
+
+> G
+
+nG slots to allocate. When R > 0, we partition [0 , R ) into consecutive intervals in group creation order, giving each group an interval of length Ep G − nG . We draw a single offset u uniformly from 
+
+[0 , 1) . Each of the R points u, u + 1 , . . . , u + R − 1 assigns one slot to the group whose interval contains it. The base, integer, and residual allocations give each group a quota mG , with P 
+
+> G
+
+mG = B. If a quota exceeds the group’s size, we cycle through its members to fill it. After constructing the context, we update the last inclusion time of every group with mG > 0, including groups selected solely through priority. 
+
+D.4. Within-Group Sampling 
+
+For each group G, we compute the episode-weighted mean return μG in double precision and treat returns within 
+
+max {1, max (i,t )∈G |Gi,t |} × 10 −12 of the mean as ties. On each pass, we independently shuffle the rows above and be-low this tolerance band. Starting from a uniformly chosen side, we alternate rows for as many complete pairs as pos-sible, then append a single random permutation of all un-paired rows and ties. We take the first mG rows across suc-cessive passes, reshuffling for each pass. An all-tied group yields a random permutation on each pass, and a singleton repeats to fill its quota. We pool the selected rows across groups and stably sort them by collection order. Each occurrence occupies a sepa-rate context slot and retains its original Monte Carlo (MC) return. The experience store D holds each transition once. To isolate the effects of row selection and labeling, we hold group statistics and quotas fixed across three ablations: • Uniform sampling draws a fresh random permutation of the group on each pass. Table 6. FIFO context-size ablation on the held-out test sets. VIMC uses FIFO contexts of 8,192 or 32,768 transitions; VIMC-Pro uses a prioritized context of 8,192 transitions. Method MiniGrid Cleaner Tetris Reward ↑ Success (%) ↑ Reward ↑ Coverage (%) ↑ Reward ↑ Lines ↑
+
+VIMC (8,192) 0.39 ±0.12 48 .44 ±12 .05 2.79 ±0.15 36 .13 ±1.66 29 .61 ±8.26 0.73 ±0.20 
+
+VIMC (32,768) 0.41 ±0.25 52 .34 ±28 .63 2.79 ±0.15 36 .13 ±1.66 36 .48 ±8.10 0.89 ±0.20 
+
+VIMC-Pro (8192) 0.60 ±0.10 73 .05 ±10 .95 2.93 ±0.10 37 .26 ±0.87 39 .53 ±7.71 0.97 ±0.18 
+
+Method Minesweeper Maze PacMan Reward ↑ Revealed (%) ↑ Reward ↑ Success (%) ↑ Reward ↑ Pellets (%) ↑
+
+VIMC (8,192) 5.01 ±0.45 15 .66 ±1.40 0.28 ±0.06 28 .13 ±6.02 1135 .98 ±165 .40 18 .88 ±1.85 
+
+VIMC (32,768) 5.01 ±0.45 15 .66 ±1.40 0.32 ±0.05 32 .42 ±5.27 1484 .18 ±350 .77 27 .16 ±5.02 
+
+VIMC-Pro (8192) 4.13 ±0.37 12 .92 ±1.17 0.29 ±0.09 28 .91 ±8.64 447 .15 ±320 .01 9.66 ±4.59 
+
+Table 7. Progressive component ablation of VIMC-Pro on the held-out test sets ( K = 8 , 192 , drawn from a 32 , 768 -transition store). We compare uniform random sampling, uniform visual–temporal grouping, ungrouped transition-level prioritized sampling [54], and full VIMC-Pro using the same test metrics as the main craft. Method MiniGrid Cleaner Tetris Minesweeper Reward ↑ Success (%) 
+
+↑ Reward ↑ Coverage (%) ↑ Reward ↑ Lines ↑ Reward ↑ Revealed (%) ↑
+
+Random sampling 0.45 ±0.05 56 .17 ±6.24 2.79 ±0.15 36 .13 ±1.66 34 .38 ±8.86 0.84 ±0.20 4.01 ±0.25 12 .5±1.1
+
+Grouping 0.47 ±0.16 56 .64 ±18 .78 2.79 ±0.15 36 .13 ±1.66 36 .72 ±9.89 0.94 ±0.22 5.08 ±0.35 15 .9±1.2
+
+Prioritized Curation 0.55 ±0.08 67 .97 ±7.04 2.63 ±0.22 34 .43 ±2.06 38 .36 ±9.07 0.89 ±0.22 4.07 ±0.60 12 .7±1.9
+
+VIMC-Pro (ours) 0.60 ±0.10 73 .05 ±10 .95 2.93 ±0.10 37 .26 ±0.87 39 .53 ±7.71 0.97 ±0.18 4.13 ±0.37 12 .9±1.2
+
+• Nearest-to-mean sampling orders rows by increasing 
+
+|Gi,t −μG |, breaks ties with a seeded random permutation, and cycles through that order as needed. Both variants re-tain the original MC labels. • Mean relabeling uses the uniform sampler’s random stream to select the same rows with the same multiplic-ities for a given group and quota, then assigns μG to each selected row. When a group’s historical return distribution is highly skewed—such as in sparse-reward tasks where rare goal completions co-occur with numerous zero-return trajecto-ries—uniform sub-sampling under a tight quota mG risks omitting successful realizations entirely. Alternating selec-tions above and below μG guarantees contrastive outcome representation whenever mG ≥ 2 and within-group vari-ance is non-zero, preserving both upper-tail boundary sig-nals and baseline outcomes for the in-context regressor. We evaluate uniform sampling, nearest-to-mean sampling, and mean relabeling against this default rule in Tab. 9. 
+
+D.5. Hyperparameters 
+
+All VIMC-Pro hyperparameters are specified a priori us-ing fixed structural ratios and shared compute budgets, and are applied identically across the six discrete tasks without per-task tuning or selection on held-out test sets. Specifically, we set the context capacity to K = 8 , 192 
+
+transitions—matching the standard context budget shared across all discrete-task in-context baselines to keep per-step TabPFN attention tractable on a single GPU—and size the FIFO experience store to 4K = 32 , 768 transitions. To en-sure broad scenario representation while reserving capacity for residual-driven allocation, we preset the base coverage cap to 0.75 K = 6 , 144 groups (a fixed 3:1 split between maximum base coverage and minimum priority quota at full capacity). Donkey preserves these exact 4K and 0.75 K
+
+ratios at K = 32 , 768 , using a 131 , 072 -row store and a 
+
+24 , 576 -group coverage cap over online transitions. We fix the Monte Carlo discount factor to γ = 0 .99 across all tasks. We likewise fix the grouping rule a priori because it determines which transitions share a prediction-bias esti-mate. Since action values can depend on the remaining hori-zon [46], matching requires the same executed action and a shared time bin of width ∆ = 5 decision steps. Within each bin, the cosine threshold ψ = 0 .995 bounds the Eu-clidean distance between a normalized visual embedding and its normalized anchor by 0.1. Keeping the first mem-Table 8. Sensitivity of VIMC-Pro to the group coverage cap, evaluated on the held-out test sets using the same protocol as the main craft. We vary the maximum number of groups receiving one guaranteed base slot around the preset 0.75 K default ( 6, 144 ) at K = 8 , 192 .Coverage cap MiniGrid Cleaner Tetris Reward ↑ Success (%) ↑ Reward ↑ Coverage (%) ↑ Reward ↑ Lines ↑
+
+0 0.55 ±0.08 66 .80 ±7.07 3.07 ±0.23 38 .71 ±2.20 34 .53 ±12 .25 0.93 ±0.30 
+
+2,048 0.54 ±0.13 67 .58 ±13 .56 3.01 ±0.17 38 .05 ±1.56 34 .66 ±5.26 0.93 ±0.13 
+
+4,096 0.60 ±0.12 72 .27 ±11 .86 2.95 ±0.13 37 .48 ±1.11 36 .95 ±5.79 0.91 ±0.14 
+
+6,144 (default) 0.60 ±0.10 73 .05 ±10 .95 2.93 ±0.10 37 .26 ±0.87 39 .53 ±7.71 0.97 ±0.18 
+
+8,192 0.52 ±0.17 66 .02 ±18 .41 2.92 ±0.13 37 .22 ±1.21 40 .23 ±6.71 0.99 ±0.16 
+
+ber as the anchor prevents drift through successive matches. This conservative criterion limits the risk that signed pre-diction errors from distinct situations cancel. We leave sen-sitivity to lower thresholds for future work. A fixed retention fraction ρ = 0 .5 allows the active con-text budget to grow smoothly with stored experience: for 
+
+N stored rows in M groups, the budget before applying the cap K is M + ⌊(N − M )/2⌋. Assigning base slots to the least recently included groups likewise rotates coverage deterministically without additional hyperparameters. Sen-sitivity sweeps around these preset defaults ( K and the cov-erage cap) are reported separately in Sec. F. 
+
+## E. Evaluation Details 
+
+E.1. Environments and Observations 
+
+All tasks in Tab. 4 end by H decisions. MiniGrid [9] and Ju-manji Maze [6] terminate at the goal, paying 1 − 0.9n/ 100 
+
+and 1, respectively. In MiniGrid, every action before goal completion receives zero reward. Reaching the goal ends the episode and yields 1 − 0.9n/ 100 , where the native step count n includes one zero-reward initialization step. In the final in-distribution evaluation, VIMC-Pro reached the goal in 187 of 256 episodes (32 held-out levels per training seed). Across those successful episodes, the terminal reward ar-rived after a mean of 19.18 policy actions, excluding the ini-tialization step. In Maze, reaching the goal ends the episode with a reward of 1. Cleaner’s single robot earns 1 per newly cleaned tile and pays 0.5 per step until all non-wall tiles are clean or an action is illegal. Minesweeper awards 1 per new safe cell and ends when the agent hits one of four mines or reveals all 32 safe cells. Tetris agents choose a rotation and column. Clearing 0-4 lines scores 0, 40, 100, 300, or 1,200 points. Play ends on an illegal placement or when none is legal. Pac-Man pays 10 per pellet, 50 per power pellet, and 200 per frightened ghost, ending on an active-ghost collision or the last pellet. Wall contacts in Maze and PacMan consume a decision. Donkey [32] rewards forward speed v scaled by 
+
+max(0 , 1 − | e|/3.857421875) for cross-track error e when 
+
+v ≥ 0, and pays v in reverse. Completing a lap ends the episode. A collision or track exit terminates it with reward 
+
+−1.In the main comparison, frozen DINOv3 ViT-S/16 [58] encodes 224 × 224 RGB frames. Discrete tasks append 
+
+1 − t/H to the 384-dimensional CLS embedding. Don-key’s 859 features comprise CLS, 384 mean patch features, 1 temporal feature, and 90 action-history features. Tabu-lar queries append the candidate action’s one-hot code. All policies use the full, unmasked action set and raw rewards. For Donkey, we form nine discrete actions by combining three steering values, {− 0.65 , 0, 0.65 }, with three longitu-dinal modes. The (throttle , brake) pair is (0 .35 , 0) for for-ward drive, (−0.35 , 0) for reverse, and (0 , 1) for full brak-ing. 
+
+E.2. Training Protocol and Baselines 
+
+Each discrete task uses the same 64 training and 32 held-out instances across methods and seeds. Training samples with-out replacement in shuffled cycles. Cleaner, Minesweeper, and Maze split by layout, and Tetris and PacMan by ran-dom stream. MiniGrid deduplicates maps and rooms under rotations and reflections, ignoring initial heading. Train/test counts for 3, 4, 5-action shortest paths are 22/11, 22/11, and 20/10. Each seed trains for 1,000 episodes and 2,000 on Tetris and PacMan. Discrete-task in-context policies start with a uniform-random episode, then use ϵ-greedy explo-ration decaying multiplicatively from 0.7 to a floor of 0.1.
+
+In-context methods. The standard store and context capac-ities are K = 8 , 192 rows on discrete tasks and 32 , 768 on Donkey. KNN-TD maintains FIFO prototypes with TD(0) updates and k = 5 across all environments. ExtraTrees-MC and VIMC maintain FIFO contexts labeled with observed MC returns. ICR-RL follows the reference configuration of Schiff et al. [55], retaining episodes above the 95th re-turn percentile, deduplicating rows by feature distance, and running ten rounds of fitted Q-iteration. VIMC-Pro curates an active context of K transitions from a 4K-row experi-ence store using group-level residual quotas and contrastive within-group sampling. Table 9. Ablation of within-group sampling in VIMC-Pro on the held-out test sets. The variants are defined in Sec. D.4; full VIMC-Pro uses balanced sampling across returns above and below the group mean. Sampling variant MiniGrid Cleaner Reward ↑ Success (%) ↑ Reward ↑ Coverage (%) ↑
+
+Uniform sampling 0.59 ±0.17 68 .75 ±17 .44 3.02 ±0.22 38 .21 ±2.08 
+
+Nearest-to-mean sampling 0.52 ±0.10 62 .89 ±12 .21 3.14 ±0.35 39 .32 ±3.40 
+
+Mean relabeling 0.54 ±0.13 66 .02 ±11 .26 3.01 ±0.19 38 .11 ±1.75 
+
+Alternate-side sampling (default) 0.60 ±0.10 73 .05 ±10 .95 2.93 ±0.10 37 .26 ±0.87 
+
+Table 10. Sensitivity of VIMC-Pro to the context limit K, evaluated on the held-out test sets using the same protocol as the main craft. We vary K around the shared 8, 192 -row in-context budget while holding the experience store at 32 , 768 transitions and keeping the coverage cap at 0.75 K.Context capacity K MiniGrid Cleaner Reward ↑ Success (%) ↑ Reward ↑ Coverage (%) ↑
+
+4,096 0.50 ±0.15 59 .38 ±16 .95 2.88 ±0.22 36 .76 ±2.00 
+
+8,192 (default) 0.60 ±0.10 73 .05 ±10 .95 2.93 ±0.10 37 .26 ±0.87 
+
+16,384 0.51 ±0.18 65 .23 ±18 .26 2.93 ±0.10 37 .26 ±0.87 
+
+32,768 0.53 ±0.22 67 .19 ±20 .11 2.93 ±0.10 37 .26 ±0.87 
+
+Deep RL methods. Within each task, the deep RL base-lines use the same state features as VIMC. For each base-line, we use the same exploration and update rules across the six discrete benchmarks (Tab. 5). DQN and Rainbow (Tab. 5) use 10 6-transition replay buffers and begin gradi-ent updates after 100 actual environment steps on discrete tasks (1,000 on Donkey), executing one gradient step ev-ery 1 (DQN, discrete) or 4 (Rainbow and Donkey) col-lected steps. DQN uses a two-layer ReLU MLP, uniform replay, one-step Huber loss, and target-network sync peri-ods of 500 (discrete) and 1,000 (Donkey) steps. DQN uses a linear ϵ-greedy exploration schedule from 0.95 to 0.10 on the discrete tasks and from 1.0 to 0.05 on Donkey. Rain-bow uses NoisyNets ( σ0 = 0 .5), a 1,000-step target up-date interval, three-step C51 with 51 atoms, dueling heads, and prioritized replay ( α = 0 .5, with β scheduled from 0.4
+
+to 1.0). C51 supports are [−100 , 20] (MiniGrid), [−36 , 36] 
+
+(Cleaner), [0 , 32] (Minesweeper), [0 , 1] (Maze), [0 , 25600] 
+
+(Tetris), [0 , 5000] (PacMan), and [−3000 , 3000] (Donkey). PPO and TRPO use two-layer tanh actor–critic networks (Tab. 5). Both assign zero continuation value at every episode end, including when the agent reaches the task hori-zon H. VIMC and VIMC-Pro use the same boundary con-dition in their Monte Carlo returns (Eq. (8)). Each discrete-task PPO update uses ten optimization epochs. 
+
+Donkey initialization. In-context methods permanently re-tain the 980 expert transitions to guarantee baseline driv-ing competence, allocating the remaining 31,788 context slots to online transitions curated by VIMC-Pro. VIMC-Pro groups only online rows. DQN and Rainbow retain one-and three-step demonstrations in replay, respectively, and begin gradient updates online. PPO and TRPO initialize by behavior cloning through the expert trajectories. Training and evaluation use disjoint reset seeds. Each reset starts at rest with lateral and yaw offsets drawn uniformly from 
+
+[−0.1, 0.1] and [−5◦, 5◦].
+
+E.3. Evaluation Protocol and Reporting 
+
+At evaluation, we freeze parameters and contexts, act greed-ily, and disable Rainbow’s exploration noise. Each discrete-task policy runs once on each training and test instance. Thus Train Reward evaluates the final policy on the train-ing split. Donkey uses 32 held-out resets and reports peak progress per episode, measured by the simulator on Warren and along the course centerline on unseen tracks (Sec. G.1). Reported episode return is the undiscounted sum PTi−1 
+
+> t=0
+
+ri,t (corresponding to official game score on Tetris and PacMan), whereas MC training targets use γ = 0 .99 
+
+with zero terminal continuation value. On Tetris, the re-ported Lines metric records the environment’s cumulative 
+
+full lines counter per episode; because the Jumanji Tetris implementation increments full lines prior to applying terminal action-validity masks to the step reward, episodes ending on a line-completing boundary placement can register an unrewarded line clear, allowing 40 ×E[Lines ]
+
+to slightly exceed E[Return ]. For all tables, we first average each metric across the 32 evaluation episodes within each training seed j ∈ { 0, . . . , 7}, and report the across-seed Table 11. Return estimation ablation for VIMC and VIMC-Pro on the held-out test sets. We use the n-step SARSA target [60] with n = 5 ,freezing action-value predictions at collection for the actions actually taken and using an MC fallback when the bootstrap prediction is unavailable. Method Return estimator MiniGrid Cleaner Reward ↑ Success (%) ↑ Reward ↑ Coverage (%) ↑
+
+VIMC MC 0.39 ±0.12 48 .44 ±12 .05 2.79 ±0.15 36 .13 ±1.66 
+
+Frozen 5-step SARSA 0.40 ±0.11 49 .61 ±13 .20 2.73 ±0.25 35 .36 ±2.34 
+
+VIMC-Pro MC 0.60 ±0.10 73 .05 ±10 .95 2.93 ±0.10 37 .26 ±0.87 
+
+Frozen 5-step SARSA 0.64 ±0.15 76 .95 ±13 .87 3.01 ±0.29 38 .27 ±2.93 
+
+Table 12. Foundation model ablation for VIMC and VIMC-Pro on the held-out test sets. All configurations use MC targets and a context limit of 8,192 transitions. Method Foundation model MiniGrid Cleaner Reward ↑ Success (%) ↑ Reward ↑ Coverage (%) ↑
+
+VIMC TabICLv2 [51] 0.16 ±0.11 17 .58 ±12 .60 1.74 ±0.19 26 .17 ±1.80 
+
+TabFM [31] 0.45 ±0.19 52 .34 ±20 .98 2.26 ±0.27 30 .98 ±2.54 
+
+Kumo-Tabular [45] 0.33 ±0.10 42 .58 ±11 .44 2.31 ±0.75 35 .78 ±2.90 
+
+TabPFN 3.5 [28] 0.39 ±0.12 48 .44 ±12 .05 2.79 ±0.15 36 .13 ±1.66 
+
+VIMC-Pro TabICLv2 0.30 ±0.18 35 .55 ±21 .71 1.82 ±0.28 26 .85 ±2.74 
+
+TabFM 0.41 ±0.18 49 .22 ±20 .03 2.76 ±0.18 35 .80 ±1.63 
+
+Kumo-Tabular 0.57 ±0.12 68 .36 ±11 .74 3.20 ±0.26 40 .08 ±2.84 
+
+TabPFN 3.5 0.60 ±0.10 73 .05 ±10 .95 2.93 ±0.10 37 .26 ±0.87 
+
+mean and sample standard deviation over all 8 completed seeds. 
+
+## F. Additional Ablation Results 
+
+All ablation studies in this section follow the exact training and evaluation protocol of the main results, altering one de-sign dimension at a time while holding the shared a priori configuration in Sec. D fixed. 
+
+F.1. Effect of FIFO Context Size vs. Structured Cu-ration 
+
+Tab. 6 compares scaling naive FIFO context capacity four-fold ( K = 8 , 192 → 32 , 768 ) in VIMC against curating a compact 8, 192 -row context from a 32 , 768 -row experience store in VIMC-Pro. Expanding VIMC’s raw FIFO window to 32 , 768 transitions improves mean return on four of six tasks (MiniGrid, Tetris, Maze, and PacMan), confirming that the frozen tabular prior benefits from broader historical coverage when compute allows—albeit atnearly 3× higher full-capacity update latency ( 28 .89 s vs. 9.89 s; Tab. 15). Crucially, however, brute-force context expansion can-not substitute for structured curation on sparse-reward or high-variance tasks. On MiniGrid, quadrupling the FIFO context to 32 , 768 rows raises success by only +3 .90 per-centage points ( 48 .44% to 52 .34% ) while more than dou-bling across-seed standard deviation ( 12 .05% to 28 .63% ), because rare goal-reaching transitions remain overwhelmed by uninformative exploratory steps. By contrast, VIMC-Pro with only 8, 192 active context rows reaches 73 .05 ±
+
+10 .95% success—outperforming the 4× larger FIFO con-text by +20 .71 percentage points at less than one-third of the update cost—while also surpassing 32 , 768 -row FIFO on Cleaner ( 37 .26% vs. 36 .13% ) and Tetris ( 39 .53 vs. 36 .48 
+
+return; 0.97 vs. 0.89 lines). Raw FIFO leads on tasks domi-nated by non-stationary dense-reward streams (PacMan) or combinatorial one-shot layouts (Minesweeper, and Maze at 32 , 768 rows), consistent with the regime analysis in Sec. G.6. 
+
+F.2. Effect of Grouping and Prioritized Curation 
+
+Using uniform random sampling from the 32 , 768 -transition store as a baseline, Tab. 7 isolates the roles of structural state–action grouping, transition-level error prioritization, and VIMC-Pro’s group-level residual curation under an identical context budget ( K = 8, 192 ), frozen DINOv3 backbone, TabPFN 3.5 regressor, and MC return targets: • Grouping partitions stored transitions into visual– Table 13. Frozen vision encoders on the held-out test sets. Each training seed is evaluated on 32 episodes. All configurations use MC targets and a context limit of 8,192 transitions. Method Vision encoder MiniGrid Cleaner Reward ↑ Success (%) ↑ Reward ↑ Coverage (%) ↑
+
+VIMC DINOv3 [58] 0.39 ±0.12 48 .44 ±12 .05 2.79 ±0.15 36 .13 ±1.66 
+
+CLIP [52] 0.49 ±0.12 58 .31 ±7.89 1.79 ±0.22 26 .30 ±2.08 
+
+SigLIP 2 [61] 0.47 ±0.11 53 .13 ±4.59 1.80 ±0.12 26 .67 ±1.20 
+
+VIMC-Pro DINOv3 0.60 ±0.10 73 .05 ±10 .95 2.93 ±0.10 37 .26 ±0.87 
+
+CLIP 0.62 ±0.15 73 .13 ±13 .91 2.03 ±0.06 28 .62 ±0.53 
+
+SigLIP 2 0.59 ±0.03 74 .07 ±8.23 2.05 ±0.10 29 .04 ±1.04 
+
+Table 14. In-distribution (ID) and out-of-distribution (OOD) generalization across held-out test instances. 
+
+Method MiniGrid Cleaner Reward ↑ Success (%) ↑ Reward ↑ Coverage (%) ↑
+
+ID OOD ID OOD ID OOD ID OOD Reinforcement Learning DQN 0.38 ±0.12 0.16 ±0.08 47 .27 ±11 .38 21 .09 ±10 .66 1.85 ±1.12 1.94 ±0.21 32 .03 ±1.41 17 .37 ±1.30 
+
+Rainbow 0.13 ±0.15 0.12 ±0.15 16 .02 ±19 .08 16 .80 ±20 .79 1.30 ±0.23 1.76 ±0.37 21 .86 ±2.19 16 .30 ±2.13 
+
+PPO 0.58 ±0.14 0.31 ±0.11 62 .50 ±14 .94 35 .94 ±13 .36 0.93 ±0.45 1.18 ±0.67 18 .34 ±4.30 12 .89 ±3.84 
+
+TRPO 0.21 ±0.16 0.05 ±0.08 23 .44 ±17 .12 5.86 ±8.91 0.80 ±0.72 0.18 ±0.93 19 .51 ±5.19 10 .53 ±3.14 
+
+In-Context Reinforcement Learning KNN-TD 0.07 ±0.04 0.01 ±0.02 7.42 ±4.40 1.17 ±2.33 0.70 ±1.76 1.04 ±0.74 25 .21 ±2.45 13 .58 ±3.06 
+
+ExtraTrees 0.23 ±0.11 0.08 ±0.07 27 .34 ±13 .13 10 .16 ±8.48 2.11 ±0.20 1.57 ±0.15 29 .53 ±1.83 15 .15 ±0.90 
+
+ICR-RL 0.07 ±0.02 0.00 ±0.00 7.81 ±2.36 0.00 ±0.00 0.27 ±0.53 0.34 ±0.58 12 .29 ±4.95 8.02 ±3.33 
+
+VIMC (ours) 0.39 ±0.12 0.17 ±0.08 48 .44 ±12 .05 22 .66 ±9.99 2.79 ±0.15 1.91 ±0.27 36 .13 ±1.66 17 .24 ±1.67 
+
+VIMC-Pro (ours) 0.60 ±0.10 0.32 ±0.10 73 .05 ±10 .95 42 .97 ±11 .05 2.93 ±0.10 2.08 ±0.34 37 .26 ±0.87 18 .25 ±2.10 
+
+Method Maze Donkey Reward ↑ Success (%) ↑ Reward ↑ Progress (%) ↑
+
+ID OOD ID OOD ID OOD ID OOD Reinforcement Learning DQN 0.25 ±0.09 0.00 ±0.00 25 .39 ±8.91 0.00 ±0.00 241 .82 ±99 .92 101 .28 ±46 .31 10 .41 ±5.64 5.69 ±4.31 
+
+Rainbow 0.27 ±0.03 0.00 ±0.01 26 .56 ±3.34 0.39 ±1.10 2983 .41 ±399 .18 106 .79 ±71 .53 92 .42 ±10 .07 4.06 ±2.60 
+
+PPO 0.16 ±0.04 0.00 ±0.00 15 .63 ±3.74 0.00 ±0.00 217 .57 ±175 .65 110 .95 ±89 .25 10 .43 ±8.87 8.06 ±5.03 
+
+TRPO 0.21 ±0.06 0.00 ±0.00 21 .48 ±6.35 0.00 ±0.00 3114 .29 ±248 .74 71 .52 ±36 .65 94 .47 ±5.94 6.46 ±1.85 
+
+In-Context Reinforcement Learning KNN-TD 0.12 ±0.06 0.00 ±0.00 11 .72 ±5.96 0.00 ±0.00 330 .07 ±0.10 175 .40 ±0.01 15 .51 ±0.02 11 .64 ±0.00 
+
+ExtraTrees 0.18 ±0.04 0.00 ±0.00 17 .58 ±4.07 0.00 ±0.00 723 .40 ±215 .00 20 .09 ±35 .11 28 .93 ±8.56 1.62 ±1.34 
+
+ICR-RL 0.26 ±0.11 0.01 ±0.02 26 .17 ±11 .32 1.17 ±1.62 8.29 ±3.36 5.36 ±0.49 0.00 ±0.00 1.98 ±1.63 
+
+VIMC (ours) 0.28 ±0.06 0.00 ±0.01 28 .13 ±6.02 0.39 ±1.10 2628 .89 ±281 .48 179 .16 ±16 .56 87 .12 ±7.04 10 .11 ±1.80 
+
+VIMC-Pro (ours) 0.29 ±0.09 0.00 ±0.01 28 .91 ±8.64 0.39 ±1.10 1917 .69 ±483 .97 119 .50 ±52 .85 66 .03 ±15 .32 7.64 ±3.67 
+
+temporal equivalence classes (shared action, remaining-horizon bin, and cosine similarity ψ ≥ 0.995 ) and al-locates uniform slot quotas across groups. Because this variant enforces uniform state–action coverage under the exact same 32 , 768 -row store and 8, 192 -row context bud-get, it directly serves as an invariant-matched spatial– temporal deduplication baseline. • Prioritized Curation selects individual ungrouped transi-tions in proportion to point-wise absolute return residuals 
+
+|Gi,t − ˆQi,t | [54], without group aggregation, base cover-age guarantees, or contrastive within-group outcome bal-ancing. Tab. 7 demonstrates that point-wise transition prioritiza-tion and uniform deduplication each fail in distinct regimes, whereas VIMC-Pro’s group-level signed-residual aggrega-tion and outcome balancing are essential for reliable perfor-mance across tasks: • Why transition-level prioritization is insuffi-cient—and can actively degrade control: Point-wise residuals |Gi,t − ˆQi,t | conflate epistemic value-prediction bias with stochastic trajectory realization noise, causing ungrouped prioritization to over-pack the finite con-text with noisy outlier transitions. Consequently, on dense-reward Cleaner, ungrouped Prioritized Curation 
+
+degrades coverage below uniform random sampling (34 .43 ± 2.06% vs. 36 .13 ± 1.66% ), and on multi-step Tetris it lowers line clears below uniform Grouping 
+
+(0.89 ± 0.22 vs. 0.94 ± 0.22 ). By averaging signed resid-uals within each visual–temporal group before taking the magnitude, VIMC-Pro cancels zero-mean trajectory noise to isolate systematic group-level prediction bias, while contrastive within-group sampling preserves upper-and lower-tail outcomes. This mechanism reverses the degradation of point-wise prioritization on Cleaner (37 .26 ± 0.87% coverage, +2 .83 percentage points over transition-level prioritization while reducing across-seed standard deviation by 58% ), recovers and improves line clearing on Tetris ( 0.97 ± 0.18 lines and 39 .53 ± 7.71 
+
+reward, +9 .0% in lines with lower cross-seed variance), and lifts MiniGrid success by an additional +5 .08 
+
+percentage points ( 73 .05% vs. 67 .97% ; +0 .05 mean reward). • Why uniform deduplication alone is insufficient on sparse rewards: On MiniGrid, uniform Grouping 
+
+(56 .64 ± 18 .78% ) yields virtually no mean gain over ran-dom sampling ( 56 .17 ± 6.24% ) and triples cross-seed variance because rare goal-reaching trajectories receive no priority over routine exploratory steps. Only on com-binatorial board layouts such as Minesweeper—where early exploratory mine hits create large transient resid-uals across non-recurring board states—does pure uni-form deduplication lead ( 15 .9 ± 1.2% revealed cells vs. 
+
+12 .9 ± 1.2% for VIMC-Pro and 12 .7 ± 1.9% for un-grouped prioritization). Across the full suite, combining structural grouping with group-level residual quotas and contrastive outcome sampling is crucial to achieve simul-taneous gains and variance reduction on both sparse- and dense-reward control. 
+
+F.3. Effect of the Group Coverage Cap 
+
+By design, VIMC-Pro caps guaranteed base coverage at 
+
+0.75 K (6, 144 groups at K = 8 , 192 ), reserving up to three-quarters of full-capacity context slots for rotating scenario coverage while leaving at least one-quarter ( 2, 048 slots) for priority-based allocation. To examine sensitivity across this trade-off, we sweep the coverage cap from 0 (pure prior-ity allocation) to 8, 192 (pure rotating coverage) at fixed 
+
+K = 8 , 192 (Tab. 8). Different task structures pull in opposite directions along this spectrum. Dense-reward Cleaner reaches its highest mean reward (3.07) and coverage (38.71%) at a cap of zero, whereas the preset 6, 144 cap yields slightly lower mean coverage (37.26%) with substantially lower across-seed standard deviation (0.87 vs. 2.20 percentage points). Sparse-reward MiniGrid favors intermediate caps that com-bine coverage with priority allocation, reaching 73.05% mean success at 6, 144 and 72.27% at 4, 096 (tied at 0.60 mean reward), compared with 66.80% at zero and 66.02% at 8, 192 . On Tetris, mean reward increases monotonically with broader group coverage from 34.53 (cap 0) to 40.23 (cap 8, 192 ), with the preset 6, 144 cap reaching 39.53 (0.97 vs. 0.99 lines cleared). Overall, while no single ratio is op-timal for every environment, VIMC-Pro is not overly brittle around the preset 0.75 K split, which retains at least 95% of the peak mean observed across the sweep on all six metrics without per-task tuning. 
+
+F.4. Effect of Within-Group Outcome Diversity and Sampling 
+
+To isolate how retaining examples from different return regimes affects in-context regression under identical MC targets, visual features, regressor, and memory budget (K = 8 , 192 ), Tab. 9 compares four within-group reten-tion rules (Sec. D.4) while holding group definitions, pri-ority statistics, and slot quotas mG strictly fixed. Unlike trajectory-level quantile filtering [55]—which discards en-tire low-return episodes and collapses under sparse rewards (Tab. 16)—VIMC-Pro shapes return diversity locally within each state–action equivalence class :• Bimodal, sparse-reward regimes (MiniGrid): When a recurring visual–action group contains rare goal-reaching trajectories alongside numerous zero-return rollouts, col-lapsing within-group return diversity via mode-seeking selection ( Nearest-to-mean , 62 .89 ± 12 .21% ) or tar-get averaging ( Mean relabeling , 66 .02 ± 11 .26% ) sup-presses upper-tail boundary signals, reducing success by 10 .16 and 7.03 percentage points relative to VIMC-Pro’s balanced alternate-side sampling ( 73 .05 ± 10 .95% ). Crucially, alternating realizations above and below the recency-weighted group mean μG whenever mG ≥ 2
+
+also outperforms unstratified Uniform sampling (68 .75 ±
+
+17 .44% ) by +4 .30 percentage points while reducing across-seed standard deviation by 37% (17 .44% →
+
+10 .95% ), as it guarantees that the transformer context re-tains both positive and negative outcome realizations for high-priority decision states. • Unimodal, dense-reward regimes (Cleaner): When step rewards generate concentrated, nearly symmetric return distributions, mode-seeking selection achieves slightly higher mean coverage ( 39 .32 ± 3.40% ) at the cost of high cross-seed instability. Enforcing balanced alternate-side sampling yields 37 .26 ± 0.87% coverage (consistently outperforming base VIMC’s 36 .13 ±1.66% )while reducing across-seed standard deviation by 3.9×
+
+(3.40% → 0.87% ). Together with Tabs. 7 and 16, these controlled comparisons confirm that pairing group-level deduplication with local contrastive return balancing pro-vides a markedly more reliable context-engineering prin-ciple than global quantile filtering, uniform deduplica-tion, or unstratified sub-sampling. 
+
+F.5. Effect of Context Capacity in VIMC-Pro 
+
+In our main experiments, K = 8 , 192 is fixed as the shared context budget across all discrete-task in-context methods to bound per-decision transformer inference cost. To test post hoc how VIMC-Pro behaves under tighter or looser context limits relative to a fixed experience store of N =32 , 768 transitions, we vary K from 4, 096 to 32 , 768 while keeping the coverage cap proportional at 0.75 K (Tab. 10). Tightening the budget from 8, 192 to 4, 096 reduces Min-iGrid mean reward from 0.60 to 0.50 and success from 73.05% to 59.38%, and slightly lowers Cleaner coverage from 37.26% to 36.76%. Conversely, expanding K beyond 8, 192 to 16 , 384 and 
+
+32 , 768 leaves Cleaner unchanged (37.26%) and reduces MiniGrid mean success to 65.23% and 67.19% while rais-ing across-seed standard deviation from 10.95% to 20.11%. The active budget is B = min {K, M + ⌊0.5( N − M )⌋} 
+
+for N = 32 , 768 stored transitions across M groups, and within-group sampling repeats group members when-ever a quota mG exceeds group size. Consequently, rais-ing K toward N with N held fixed does not simply ad-mit 32 , 768 unique transitions; because the coverage cap scales as 0.75 K, larger K simultaneously admits more low-priority groups via base slots and increases repetition within high-residual groups, diluting curation selectivity while in-curring the much higher update and inference costs of large contexts (cf. 28 .89 s per full-capacity update and 5.58 hend-to-end for 32 , 768 -row VIMC vs. 9.89 s and 3.88 h for 
+
+8, 192 -row VIMC-Pro). 
+
+F.6. Effect of Return Horizon Truncation 
+
+A core design principle of VIMC and VIMC-Pro is zero-query episode-end target construction: transition labels are assigned in a single backward pass without re-querying the tabular transformer across stored context rows. To test whether our framework is sensitive to the exact truncation horizon of this single-pass target, Tab. 11 compares full-trajectory Monte Carlo (MC) returns against a truncated five-step target [60] that sums five observed rewards and substitutes the collection-time prediction ˆQi,t +5 already logged during rollout for the remainder of the trajectory (reverting to full MC when t + 5 ≥ Ti or during the ini-tial episode when C0 = ∅). Because ˆQi,t +5 is cached dur-ing action selection, both variants require zero episode-end transformer queries. Across both MiniGrid and Cleaner, full-trajectory MC and truncated five-step targets yield closely aligned per-formance within one standard deviation for both VIMC (48 .44 ± 12 .05% vs. 49 .61 ± 13 .20% on MiniGrid; 36 .13 ±
+
+1.66% vs. 35 .36 ± 2.34% on Cleaner) and VIMC-Pro (73 .05 ± 10 .95% vs. 76 .95 ± 13 .87% on MiniGrid; 37 .26 ±
+
+0.87% vs. 38 .27 ± 2.93% on Cleaner). Notably, full-trajectory MC achieves substantially lower across-seed vari-ance than five-step truncation on both benchmarks (e.g., 
+
+0.87% vs. 2.93% standard deviation on Cleaner for VIMC-Pro), as it avoids injecting early-training value-prediction noise into stored targets. We therefore adopt pure MC as our default zero-query target estimator, while noting that cached short-horizon targets remain seamlessly compatible with our curation pipeline. 
+
+F.7. Effect of the Pretrained Tabular Regressor 
+
+We compare TabICLv2 [51], TabFM [31], Kumo-Tabular [45], and TabPFN 3.5 [28] using Monte Carlo tar-gets and a fixed context limit of 8,192 transitions (Tab. 12). For VIMC, TabFM leads on both MiniGrid metrics and TabPFN 3.5 leads on both Cleaner metrics. With the re-gressor held fixed, VIMC-Pro improves both metrics over VIMC in seven of eight regressor-task comparisons. The largest gains in MiniGrid success occur with Kumo-Tabular and TabPFN 3.5. TabFM on MiniGrid is the sole exception, with success declining from 52.34% to 49.22%. Within VIMC-Pro, Kumo-Tabular and TabPFN 3.5 each outperform both TabICLv2 and TabFM on all four reported metrics. MiniGrid success reaches 68.36% with Kumo-Tabular and 73.05% with TabPFN 3.5, compared with 35.55% for TabICLv2 and 49.22% for TabFM. On Cleaner, Kumo-Tabular achieves the highest coverage at 40.08%, ex-ceeding TabICLv2 by 13.23 percentage points. These gains at a fixed context budget suggest that improving the capa-bilities of general-purpose pretrained tabular regressors is a promising direction for scaling visual in-context reinforce-ment learning. 
+
+F.8. Effect of the Vision Encoder 
+
+We evaluate VIMC and VIMC-Pro with three frozen vision encoders, DINOv3 [58], CLIP [52], and SigLIP 2 [61], us-ing Monte Carlo targets and a context limit of 8,192 tran-sitions (Tab. 13). With each encoder, VIMC-Pro achieves higher mean reward on both tasks, higher MiniGrid success, and higher Cleaner coverage than VIMC. On MiniGrid, switching to VIMC-Pro raises success by 24.61 percentage points with DINOv3, 14.82 with CLIP, and 20.94 with SigLIP 2. Each gain exceeds the 9.87-point spread in mean success across encoders for VIMC. VIMC-Table 15. Computational costs, aggregated by the geometric mean [19] over MiniGrid, Cleaner, Tetris, Minesweeper, Maze, PacMan, and Donkey. Method Time ↓ Peak memory ↓
+
+End-to-end (h) Full-capacity update (s) VRAM (GiB) RAM (GiB) KNN-TD 0.57 0.076 0.72 1.45 ExtraTrees 4.14 23.85 0.72 1.52 ICR-RL 6.68 1615 8.52 3.62 VIMC (8192) 3.79 9.84 8.52 2.80 VIMC (32,768) 5.58 28.89 8.74 3.33 VIMC-Pro (8192) 3.88 9.89 8.52 3.40 Table 16. Held-out performance and end-to-end runtime on MiniGrid and Cleaner. Both ICR-RL variants use fitted Q-iteration [55]. ICR-RL w. 95% admits episodes whose returns exceed the 95th percentile, while the ICR-RL w.o. 95% variant admits every episode. VIMC and VIMC-Pro use Monte Carlo targets. Method MiniGrid Cleaner Reward ↑ Success (%) ↑ End-to-end (h) ↓ Reward ↑ Coverage (%) ↑ End-to-end (h) ↓
+
+ICR-RL w. 95% 0.07 ±0.02 7.81 ±2.36 10 .34 ±0.06 0.27 ±0.53 12 .29 ±4.95 8.67 ±0.16 
+
+ICR-RL w.o. 95% 0.51 ±0.16 66 .80 ±12 .36 953 .23 ±15 .77 2.91 ±0.2 36 .20 ±1.8 508 .92 ±18 .21 
+
+VIMC 0.39 ±0.12 48 .44 ±12 .05 5.12 ±0.11 2.79 ±0.15 36 .13 ±1.66 3.26 ±0.04 
+
+VIMC-Pro 0.60 ±0.10 73 .05 ±10 .95 5.32 ±0.08 2.93 ±0.10 37 .26 ±0.87 3.77 ±0.09 
+
+Pro is also less sensitive to encoder choice on this task. Its mean success rates span just 1.02 percentage points, from 73.05% with DINOv3 to 74.07% with SigLIP 2. On Cleaner, DINOv3 yields substantially higher mean reward and coverage for both VIMC and VIMC-Pro than CLIP or SigLIP 2, exceeding SigLIP 2 by 8.22 percentage points in VIMC-Pro coverage while remaining within 0.02 reward and 1.02 success points of the top encoder on Mini-Grid. We use DINOv3 across all methods in the main com-parison as a standard self-supervised backbone for dense spatial representations, and this check confirms that VIMC-Pro’s gains over FIFO hold across distinct vision encoders while spatial self-supervised features transfer better than language-aligned embeddings on fine-grained grid layouts. 
+
+## G. Additional Discussions 
+
+G.1. Generalizing to OOD Tasks 
+
+We evaluate each frozen policy on its held-out in-distribution (ID) test set and on 32 out-of-distribution (OOD) episodes per training seed (Tab. 14). In MiniGrid FourRooms ( H = 50 ), the ID split evaluates 3–5 action op-timal paths, whereas the OOD split evaluates longer 6–10 action horizons. Cleaner and Maze expand from 6 × 6 grids to 16 new 7 × 7 and 16 new 8 × 8 layouts (with 8–12 step shortest paths in Maze). In Donkey [32], policies trained on Warren (with 980 permanently retained expert transitions) are evaluated zero-shot on Mini Monaco and Circuit Launch under 16 reset perturbations per track. The OOD evaluations highlight strong zero-shot general-ization under horizon and local layout extrapolation, while delineating the boundary where global pixel-space rescaling alters frozen whole-image embeddings: • Horizon and grid-size extrapolation (MiniGrid and Cleaner): When test episodes require roughly twice the optimal planning horizon (6–10 step paths in Min-iGrid), VIMC-Pro achieves the highest OOD success rate ( 42 .97 ± 11 .05% ) and reward ( 0.32 ), outperform-ing base VIMC ( 22 .66 ± 9.99% ) by +20 .31 percentage points and surpassing the strongest deep RL baseline, PPO ( 35 .94 ± 13 .36% ), by +7 .03 points. Similarly, on expanded 7 × 7 and 8 × 8 Cleaner grids, VIMC-Pro at-tains the highest zero-shot coverage ( 18 .25 ± 2.10% ) and reward ( 2.08 ± 0.34 ) among all evaluated deep RL and in-context methods. • Zero-shot transfer to unseen driving tracks (Donkey): 
+
+On Mini Monaco and Circuit Launch, all methods expe-rience a substantial drop relative to in-distribution War-ren performance due to novel track geometry. Never-theless, VIMC achieves the highest OOD episode return (179 .16 ± 16 .56 , vs. 71 .52 –110 .95 for deep RL base-lines) and second-highest track progress ( 10 .11 ±1.80% ), Table 17. Held-out performance of in-context regressors on MiniGrid and Cleaner with FIFO storage. KNN-TD [40] uses TD(0) updates. KNN-MC, ExtraTrees [21], and VIMC use Monte Carlo targets. Method MiniGrid Cleaner Reward ↑ Success (%) ↑ Reward ↑ Coverage (%) ↑
+
+KNN-TD 0.07 ±0.04 7.42 ±4.40 0.70 ±1.76 25 .21 ±2.45 
+
+KNN-MC 0.10 ±0.04 10 .94 ±3.74 1.31 ±0.46 23 .73 ±1.62 
+
+ExtraTrees 0.23 ±0.11 27 .34 ±13 .13 2.11 ±0.20 29 .53 ±1.83 
+
+VIMC 0.39 ±0.12 48 .44 ±12 .05 2.79 ±0.15 36 .13 ±1.66 
+
+Table 18. MAE compares predictions with realized discounted returns on the same held-out instances, using 8,192-row contexts drawn from the same 32,768 VIMC training transitions per environment. Method MiniGrid Cleaner Tetris Minesweeper MAE ↓ Return ↑ MAE ↓ Return ↑ MAE ↓ Return ↑ MAE ↓ Return ↑
+
+VIMC 0.25 0.39 ±0.12 0.33 2.79 ±0.15 0.58 29 .61 ±8.26 0.23 5.01 ±0.45 
+
+VIMC-Pro w.o. Priority 0.23 0.45 ±0.11 0.34 2.80 ±0.12 0.49 35 .34 ±7.62 0.24 5.09 ±0.30 
+
+VIMC-Pro 0.16 0.63 ±0.13 0.30 2.92 ±0.09 0.38 39 .53 ±7.71 0.24 4.16 ±0.29 
+
+closely trailing KNN-TD in progress ( 11 .64 ± 0.00% ,
+
+175 .40 ±0.01 return) because the reward weights forward speed by centerline alignment rather than raw distance be-fore track exit. • Global topological rescaling (Maze): Rescaling Maze from 6 × 6 to 7 × 7 and 8 × 8 shifts global wall coor-dinates across the image plane, causing zero-shot trans-fer to stall across both gradient-based deep RL ( 0.00% –
+
+0.39% ) and in-context methods ( 0.39% –1.17% ). This re-flects a shared representation boundary of frozen whole-image encoders under global spatial rescaling rather than a limitation specific to in-context regression, pointing to-ward patch-local or object-centric visual tokenization for future work. 
+
+G.2. Computational Costs 
+
+Tab. 15 reports the geometric mean [19] of end-to-end training runtime, full-capacity episode-end context update time, and peak memory across the seven benchmarks (Min-iGrid, Cleaner, Tetris, Minesweeper, Maze, PacMan at K =8, 192 , and Donkey at K = 32 , 768 ) for all in-context meth-ods: • Episode-end update speedup over iterative relabeling (ICR-RL): At a context capacity of K = 8, 192 , a full-capacity episode-end context update takes 9.84 s for VIMC and 9.89 s for VIMC-Pro, compared with 1, 615 sfor ICR-RL—a 164 × reduction in update latency because single-sweep MC labeling eliminates repeated FQI trans-former queries over stored transitions. Across the seven benchmarks, VIMC ( 3.79 h) and VIMC-Pro ( 3.88 h) re-duce geometric-mean end-to-end wall-clock runtime by 
+
+43% and 42% relative to ICR-RL ( 6.68 h), and also finish faster than CPU-bound ExtraTrees-MC ( 4.14 h; 23 .85 sper full refit). • Negligible overhead of VIMC-Pro curation: Relative to base VIMC at K = 8 , 192 , VIMC-Pro’s episode-end grouping, priority calculation, and balanced within-group sampling add only +0 .05 s ( +0 .5% ) per full-capacity update, +0 .09 h ( +2 .4% ) in end-to-end runtime, and 
+
++0 .60 GiB of host RAM ( 3.40 vs. 2.80 GiB) at iden-tical peak GPU VRAM ( 8.52 GiB). By contrast, scal-ing naive FIFO capacity to 32 , 768 transitions in VIMC nearly triples full-capacity update latency to 28 .89 s and increases end-to-end time by 47% (5.58 h) while still trailing 8, 192 -row VIMC-Pro on key sparse-reward tasks (Tab. 6). • Cost profile of foundation-model ICRL: Because episode-end return accumulation and O(1) group statis-tics maintenance take negligible wall-clock time, the runtime and 8.52 GiB VRAM footprint of VIMC and VIMC-Pro reflect per-step forward attention of the 220M-parameter TabPFN 3.5 transformer over K context rows to score |A| candidate actions. Bounded context cura-tion at K = 8 , 192 is therefore directly responsible for keeping foundation-model visual control computationally tractable without gradient updates or per-task hyperpa-rameter tuning. 
+
+G.3. Target Construction and Context Admission 
+
+Tab. 16 examines how iterative Bellman relabeling in ICR-RL [55] interacts with episode admission on Mini-Grid and Cleaner. In the reference ICR-RL formulation, 95th-percentile episode filtering and multi-round fitted Q-iteration (FQI) are tightly coupled: aggressive filtering is required both to bound the size of the relabeling table and to prevent uncurated exploratory trajectories from destabiliz-ing iterative bootstrap targets. However, when rewards are sparse or initially uniform, strict quantile filtering discards early exploratory progress, confining ICR-RL to 7.81% suc-cess on MiniGrid and 12 .29% coverage on Cleaner. Removing the admission filter ( ICR-RL w.o. 95% )allows iterative FQI to utilize the full exploratory stream, recovering control performance ( 66 .80% on MiniGrid and 
+
+36 .20% on Cleaner), but exposes the severe scaling bottle-neck of iterative in-context bootstrapping over visual rep-resentations: repeated transformer queries across stored transitions require 953 .23 hours per seed on MiniGrid and 
+
+508 .92 hours on Cleaner. Crucially, even when granted this 
+
+> 150 × larger compute budget, unfiltered FQI still trails 
+
+VIMC-Pro (73 .05% on MiniGrid in 5.32 hours; 37 .26% 
+
+on Cleaner in 3.77 hours). This comparison demonstrates that structured, zero-query context curation over direct re-turn targets is not merely a fast approximation to iterative bootstrapping, but yields stronger visual policies at a frac-tion of the computational cost. 
+
+G.4. Pretrained Tabular Priors vs. Non-Parametric Episodic Control 
+
+Tab. 17 directly tests whether visual Monte Carlo control can be solved by non-parametric episodic memory (in the spirit of MFEC [4]) or classical tree ensembles, by evaluat-ing KNN-TD [40], KNN-MC, and ExtraTrees-MC [21] un-der the exact same DINOv3 visual embeddings, joint state– time–action representation, Monte Carlo return targets, and 
+
+8, 192 -row FIFO budget as VIMC. Replacing TD(0) targets with observed MC returns in k-nearest-neighbor lookup (KNN-MC vs. KNN-TD) yields only a minor gain on Min-iGrid ( 10 .94% vs. 7.42% ) and slightly lowers Cleaner cov-erage ( 23 .73% vs. 25 .21% ), demonstrating that combining visual embeddings with episode-end MC targets and local memory lookup is by itself insufficient for effective con-trol. By contrast, substituting the frozen TabPFN 3.5 prior in VIMC boosts MiniGrid success by +37 .50 percentage points over KNN-MC ( 48 .44% vs. 10 .94% ) and +21 .10 
+
+points over ExtraTrees-MC ( 27 .34% ), while lifting Cleaner coverage to 36 .13% . These controlled comparisons con-firm that our framework’s capability does not stem merely from visual episodic memorization, but from the pretrained tabular transformer’s ability to perform global, cross-row conditional regression over high-dimensional visual–action features. 
+
+G.5. Role of Episode Weighting in Off-Policy Con-texts 
+
+Because stored Monte Carlo returns reflect the historical policies that generated past trajectories, an action’s recorded return in an earlier episode can underestimate its value un-der an improved policy. Conversely, purely recency-driven FIFO eviction can prematurely discard rare successful tra-jectories before exploration rediscovers them. VIMC-Pro reconciles historical retention with policy im-provement by assigning episode weight i + 1 when aggre-gating group-level statistics (Secs. D.2 and D.4). Weighting both the group mean return μG and the signed prediction residual dG toward more recent trajectories ensures that slot allocation reflects current-policy estimation errors, while balanced within-group sampling preserves upper-tail real-izations (Gi,t > μ G ) within each visual–temporal group so that promising actions remain represented in the context. 
+
+G.6. Complementary Regimes of VIMC and VIMC-Pro 
+
+Across our seven benchmarks, VIMC and VIMC-Pro share identical frozen backbones, transition representations, and 
+
+K = 8 , 192 context budgets, addressing complementary task regimes: 1. Recurring decision states with sparse or skewed out-comes: VIMC-Pro delivers large gains on MiniGrid (73 .05% vs. 48 .44% success) and Tetris ( 39 .53 vs. 29 .61 
+
+return) and consistent improvements on Cleaner and Maze (Tabs. 6 and 18). When key visual states recur across episodes with high outcome variance (such as room navigation choices or line-clearing placements), group-level residual allocation and balanced sampling retain high-leverage outcomes that FIFO rapidly evicts. 2. Non-stationary dense-reward streams and combina-torial board coverage: Base VIMC performs strongly on long-horizon dense-reward streams such as PacMan (H = 256 ) and Donkey ( H = 1 , 000 ), where rapidly rising episode return scales favor a pure recency win-dow (FIFO) over retaining older transitions from a 4K
+
+store. On Minesweeper, visual–temporal grouping alone improves over FIFO ( 15 .9% vs. 15 .66% revealed cells; Tab. 7), indicating that uniform spatial deduplication is preferable when early exploratory errors produce large transient residuals. Because both variants operate over identical transition logs with zero gradient updates, practitioners can deploy VIMC-Pro as the primary controller on sparse-reward or recurring-state tasks and seamlessly switch to FIFO retention (or eval-uate candidate contexts offline via the shared-buffer proto-col of Tab. 18) on long-horizon dense-reward streams. t = 0 t = 1 t = 2 t = 3 
+
+Figure 7. MiniGrid. VIMC-Pro moves three cells to the left to reach the green goal in FourRooms.            
+
+> t= 0 t= 3 t= 5 t= 8 t= 10 t= 13
+
+Figure 8. Cleaner. Cleaning 13 of the 23 traversable cells, leaving a white trail behind the agent.            
+
+> t= 0 t= 5 t= 9 t= 14 t= 18 t= 23
+
+Figure 9. Tetris. VIMC-Pro clears nine lines and scores 400 points over 23 actions.            
+
+> t= 0 t= 4 t= 8 t= 13 t= 17 t= 21
+
+Figure 10. Minesweeper. VIMC reveals 20 of the 32 safe cells. The number on each revealed cell gives the count of adjacent mines. t = 0 t = 9 t = 18 t = 28 t = 37 t = 46                              
+
+> Figure 11. Maze. VIMC-Pro (green) follows the corridor and reaches the red goal at t= 46 .
+> t= 0 t= 39 t= 77 t= 116 t= 154 t= 193
+> Figure 12. PacMan. VIMC collects 99 pellets and eats four ghosts over the course of the episode.
+> t= 0 t= 39 t= 78
+> t= 117 t= 156 t= 195
+> Figure 13. Donkey. First-person views of completing a lap of the Warren track in 195 actions.
+
+G.7. Return Prediction Comparison 
+
+To isolate context selection from data collection, we take the same 32 , 768 -transition historical buffer collected by VIMC in each environment and construct three fixed 8, 192 -row contexts: FIFO ( VIMC ), uniform group sampling without priority ( VIMC-Pro w.o. Priority ), and full VIMC-Pro .We evaluate both closed-loop control performance and offline return-prediction accuracy across the 32 held-out test instances per environment (Tab. 18). Each of the three frozen controllers rolls out one greedy trajectory on each of the 32 held-out instances, yielding 96 trajectories in to-tal. Control Return reports each controller’s mean undis-counted return across its own 32 trajectories. To evaluate return prediction, we compare each predictor’s action-value estimate ˆQi,t for the executed action against the realized discounted return Gi,t on the held-out rollouts across the common pooled set of all 96 trajectories so that every pre-dictor is scored on an identical state–action query distribu-tion. On MiniGrid, Cleaner, and Tetris, lower cross-trajectory MAE coincides with higher control return: grouping alone improves both metrics over FIFO on MiniGrid and Tetris, and full VIMC-Pro achieves the lowest MAE and highest control return on all three tasks. On Minesweeper, however, cross-trajectory MAE and control return diverge: FIFO achieves the lowest MAE ( 0.23 ), grouping alone achieves the highest control return ( 5.09 at 0.24 MAE), and adding priority lowers control return to 4.16 while leaving MAE at 
+
+0.24 . This distinction arises because global MAE weights all visited states equally, whereas closed-loop action selec-tion depends on local relative action-value margins at recur-ring decision bottlenecks. On sparse-reward and multi-step tasks (MiniGrid, Cleaner, Tetris), residual-driven curation simultaneously lowers prediction MAE and improves con-trol return; on combinatorial layouts (Minesweeper), uni-form group coverage preserves broad state representation without concentrating slots on early exploratory errors. 
+
+## H. Case Studies 
+
+Figs. 7 to 13 show one episode per environment. Each row runs from reset to the final observation, with t giving the number of actions since reset. We show evenly spaced frames from each longer episode.

@@ -48,7 +48,7 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-11-26 ~ 2026-12-05</span>
+      <span class="dpr-home-dashboard-kicker">2026-11-28 ~ 2026-12-07</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
     <strong class="dpr-home-dashboard-count">共 15 篇</strong>
@@ -58,7 +58,7 @@
     <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>4</dd></div>
     <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>11</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-05 01:56:53 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-07 11:54:37 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,7 +69,7 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>2026-11-26至12-05共筛选15篇机器人学习文献，精读4篇、速读11篇，重点聚焦人形机器人的世界模型控制与真实操作后训练。最值得关注的是《Taming First-Order Gradients in Differentiable World Models for Agile Humanoid Control》（9.0/10）如何利用一阶梯度提升人形敏捷控制，以及《RAPID: Architecture-Agnostic Post-Training for Real-World Humanoid Manipulation》（8.0/10）提出的与架构无关的真实人形操作后训练方案。普通读者可先精读这两篇的高分文章，再结合LoGo、Sight、DFM-WAM等速读文献，把握主动感知与执行意图方向。</p>
+<p>本期共筛读 15 篇，其中精读 4 篇、速读 11 篇；内容聚焦于以自我为中心到物体中心的协同搬运，以及将关键点作为统一接口的数据生成与策略学习。最值得关注的是《EgoCo》（9.0/10），以及《UniKey》中“关键点即接口”的思路（8.0/10）；这两项工作都指向如何将多模态感知转化为可复用的操作表征。普通读者可先读《EgoCo》的方法与实验，再带着“关键点能否跨任务迁移”的问题，继续关注后续工作。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -81,7 +81,7 @@
     <strong class="dpr-home-dashboard-count">4 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Taming First-Order Gradients in Differentiable World Models for Agile Humanoid Control">Taming First-Order Gradients in Differentiable World Models for Agile Humanoid Control</span></li><li><span class="dpr-home-dashboard-paper-title" title="RAPID: Architecture-Agnostic Post-Training for Real-World Humanoid Manipulation">RAPID: Architecture-Agnostic Post-Training for Real-World Humanoid Manipulation</span></li><li><span class="dpr-home-dashboard-paper-title" title="Neso: Unlocking Robot-Use Capability in LLMs Efficiently via Reinforcement Learning">Neso: Unlocking Robot-Use Capability in LLMs Efficiently via Reinforcement Learning</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="EgoCo: From Egocentric Perception to Object-Centric Collaborative Carrying">EgoCo: From Egocentric Perception to Object-Centric Collaborative Carrying</span></li><li><span class="dpr-home-dashboard-paper-title" title="UniKey: Keypoints as a Unified Interface for Scalable Data Generation and Policy Learning">UniKey: Keypoints as a Unified Interface for Scalable Data Generation and Policy Learning</span></li><li><span class="dpr-home-dashboard-paper-title" title="DexTacHIL-RL: Task-Constrained Human Intervention for Visuo-Tactile Dexterous Reinforcement Learning">DexTacHIL-RL: Task-Constrained Human Intervention for Visuo-Tactile Dexterous Reinforcement Learning</span></li></ul>
   </div>
   <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid-rl <strong>4</strong></span></div>
 </section>
@@ -94,7 +94,7 @@
     <strong class="dpr-home-dashboard-count">11 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="LoGo: Look-to-Go via Task-Aware Active Perception for End-to-End Legged Mobility">LoGo: Look-to-Go via Task-Aware Active Perception for End-to-End Legged Mobility</span></li><li><span class="dpr-home-dashboard-paper-title" title="Sight: Anchoring Execution Intent in Robotic Policies">Sight: Anchoring Execution Intent in Robotic Policies</span></li><li><span class="dpr-home-dashboard-paper-title" title="DFM-WAM: Discrete Flow Matching World-Action Models from Pretraining to Post-Training">DFM-WAM: Discrete Flow Matching World-Action Models from Pretraining to Post-Training</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Contact-WAM: Unifying Geometry and Touch in World Action Models">Contact-WAM: Unifying Geometry and Touch in World Action Models</span></li><li><span class="dpr-home-dashboard-paper-title" title="Visual In-Context Reinforcement Learning with General-Purpose Pretrained Regressors">Visual In-Context Reinforcement Learning with General-Purpose Pretrained Regressors</span></li><li><span class="dpr-home-dashboard-paper-title" title="CUE-VLA: Adaptive Reuse and Grounded Refinement for Efficient and Reliable Manipulation">CUE-VLA: Adaptive Reuse and Grounded Refinement for Efficient and Reliable Manipulation</span></li></ul>
   </div>
   <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid-rl <strong>11</strong></span></div>
 </section>

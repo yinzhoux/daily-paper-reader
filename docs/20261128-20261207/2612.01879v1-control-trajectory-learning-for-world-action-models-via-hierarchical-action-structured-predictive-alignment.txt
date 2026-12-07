@@ -1,0 +1,3261 @@
+Control Trajectory Learning for World Action Models via
+Hierarchical Action-Structured Predictive Alignment
+Yuxuan Yan1,2, Na Lu1, Zexing Wu1,2, Zhuohao Li2,3, Ruofan Yan1,4, Zhilin Zhao2,3
+1Xi’an Jiaotong University
+2Shenzhen Loop Area Institute
+3Sun Yat-sen University
+4Hong Kong Polytechnic University
+Abstract
+A common design in world action models feeds action
+chunks into a video generation model for joint denoising,
+with each action token encoding all control channels at a sin-
+gle timestep. However, this layout mixes control channels
+within token vectors and spreads their waveforms across the
+time sequence, leaving channel-specific motion patterns and
+cross-channel dependencies implicit in mixed timestep rep-
+resentations. We introduce AsPa, a world action model that
+learns a trajectory-level policy through hierarchical Action-
+structured Predictive alignment. AsPa structures the action
+chunk by control channel, encoding each channel’s wave-
+form over the full prediction horizon as a single action to-
+ken. We extend this trajectory structure across multiple lev-
+els of temporal detail and use auxiliary inverse dynamics
+models to provide hierarchical supervision for visual learn-
+ing. The auxiliary networks predict discrete cosine trans-
+form coefficients of structured action trajectories from inter-
+mediate video features at multiple layers. Increasing the co-
+efficient budget with network depth provides nested supervi-
+sion targets, from broad motion trends to finer temporal vari-
+ations. By combining trajectory-level context within action
+tokens with coarse-to-fine supervision, AsPa introduces an
+inductive bias for learning coordinated motion across chan-
+nels and capturing control-relevant visual dynamics. Ex-
+periments show that AsPa achieves an average success rate
+of 94.17% on RoboTwin and improves manipulation perfor-
+mance on real-world tasks.
+1
+Introduction
+Generalist robot manipulation policies [6, 10, 44] learn to
+control robots by mapping multimodal inputs to actions.
+Vision–language–action (VLA) models, for example, gen-
+erate robot actions conditioned on visual observations and
+language instructions [4, 11, 14]. Pretrained video genera-
+tion models such as WAN [33] and Cosmos 3 [26] capture
+spatiotemporal regularities in object motion and interaction.
+These priors are relevant to robot control, where anticipat-
+ing how an action may change the scene can inform action
+selection. World action models (WAMs) bring this predic-
+tive perspective into policy learning by coupling future vi-
+sual prediction with robot action generation [34, 39, 41].
+Timestep action tokens
+Structured action tokens
+𝐜ଵ
+Time
+𝐜ଶ
+𝐜ଷ
+DoF Channel
+Time Steps
+Channels
+𝐚௧ାଵ
+Time
+𝐚௧ାு
+𝐚௧ାଶ⋯
+DoF Channel
+Full horizon 
+trajectory wave
+1-step control vector
+H Timestep Tokens
+D Trajectory Tokens 
+ℝ஽×ு
+Action Chunk
+𝐚௧ାଵ:୲ାୌ∈ℝ஽×ு
+Token Inputs
+Waveform
+Action Chunk 
+Formulation：
+ℝ஽×ଵ
+ℝு×ଵ
+𝐚௧ାଵ:୲ାୌ= [𝐜ଵ, …, 𝐜஽]்
+𝐚௧ାଵ:୲ାୌ= [𝐚௧ାଵ, …, 𝐚௧ାு]
+Figure 1: Action token organization. Timestep tokens group
+control variables in a single vector, spreading each channel’s tra-
+jectory across the token sequence. AsPa encodes each channel’s
+full-horizon waveform as a single token, providing richer temporal
+context within action tokens for learning correspondences between
+actions and visual dynamics.
+On the policy side, the action stream of a WAM incorpo-
+rates action chunking [45] into flow matching. A common
+timestep-based tokenization encodes the full control vector
+at each future timestep as a single token and uses bidirec-
+tional attention to model dependencies within the chunk. As
+illustrated in Figure 1, timestep-based tokenization encodes
+the control vector at each time step as a unit of action, dis-
+tributing trajectories across the sequence. For example, grip-
+per commands occupy one coordinate in each action vector,
+so an opening or closing trajectory spans multiple timestep
+tokens. Consequently, each token’s input embedding rep-
+resents an instantaneous control vector without explicitly
+capturing an individual channel’s temporal evolution. The
+limited temporal context of each timestep token may hinder
+action series forecasting in WAMs [25]. This raises a rep-
+resentation question: can organizing attention around com-
+plete channel trajectories provide a useful inductive bias for
+policy learning?
+On the visual side, WAMs predict future observations
+through video generation objectives that supervise both mo-
+1
+arXiv:2612.01879v1  [cs.RO]  1 Dec 2026
+
+
+tion and appearance details, such as textures and back-
+grounds [20, 29]. These objectives shape intermediate video
+features indirectly, without explicitly specifying how they
+should represent information relevant to action prediction.
+In visual generation, REPA [40] demonstrates the benefits of
+supervising intermediate diffusion representations through
+alignment with pretrained visual features. For WAMs, a key
+challenge is therefore to guide intermediate video features
+toward motion information that supports action prediction,
+from broad motion trends to fine temporal variations.
+In this paper, we propose AsPa, a world action model
+that learns visuomotor policy through Hierarchical Action-
+Structured Predictive Alignment. AsPa uses each control
+channel’s full-horizon trajectory as the basic unit for con-
+necting action prediction with visual dynamics. As illus-
+trated in Figure 1, we reorganize each action chunk by con-
+trol channel and encode each channel’s complete temporal
+waveform as a single token. Each token therefore captures
+the temporal evolution of one control variable, allowing at-
+tention to compare motion patterns across channels. This
+organization introduces a temporal inductive bias into flow-
+based policy learning, encouraging the model to learn coor-
+dinated motion and associate it with visual dynamics. Fur-
+thermore, we use these structured control trajectories to su-
+pervise video features at multiple depths. We extract inter-
+mediate future video features at multiple depths and use in-
+verse dynamics models (IDMs) to predict the discrete cosine
+transform (DCT) coefficients of action trajectories. By re-
+taining progressively more coefficients at deeper layers, the
+auxiliary targets extend from low-frequency motion struc-
+ture to finer temporal details. DCT truncation is used only
+to construct these auxiliary targets and the action stream re-
+mains supervised on the original action trajectories. The re-
+sulting hierarchical prediction task provides direct action-
+related supervision for video representation learning, com-
+plementing the joint WAM objective. Experiments on simu-
+lation benchmarks and real-world tasks demonstrate the ef-
+fectiveness of AsPa. On LIBERO and RoboTwin, it achieves
+average success rates of 98.8% and 94.17%, respectively.
+Our analysis shows that action structuring increases the mu-
+tual information between action queries and visual keys in
+different frameworks.
+Overall, our contributions can be
+summarized as follows:
+• We adapt trajectory action structuring to action flow
+matching, encoding each control channel’s waveform
+as a single token to expose temporal patterns and cross-
+channel dependencies.
+• We propose hierarchical predictive alignment that su-
+pervises intermediate video features, guiding the learn-
+ing of action-relevant visual representations.
+• Extensive experiments demonstrate the effectiveness of
+AsPa across simulation and real-world tasks.
+2
+Related Work
+2.1
+Video World Modeling
+World models support robot control by connecting future
+visual prediction with action generation. Sampling-based
+planning methods evaluate candidate action sequences us-
+ing predicted future outcomes [1, 15]. Another approach
+generates visual plans and converts them into executable ac-
+tions using an inverse dynamics model [7, 8]. This design
+draws on video generation priors but requires visual genera-
+tion followed by action decoding at inference. Joint predic-
+tion methods model future video and actions within a shared
+architecture [39]. Fast-WAM [41] further shows that joint
+training with video prediction can benefit policy learning,
+highlighting the value of visual supervision during training.
+However, joint supervision at the output level does not ex-
+plicitly use action information at multiple frequency scales
+to guide alignment between the modalities.
+2.2
+Time Series Action Modeling
+Action chunking predicts future command sequences [45],
+while tokenization organizes their timestep and control di-
+mensions. Early methods discretize individual control val-
+ues at each timestep [14]. FAST [27] compresses action tra-
+jectories by applying DCT along the time axis, followed by
+coefficient quantization and byte-pair encoding. FreqPol-
+icy [47] further models hierarchical DCT frequency com-
+ponents autoregressively with continuous latent tokens. For
+flow-based policies [2, 4, 24], timestep token organization
+remains a mainstream design choice.
+These tokens mix
+control variables and distribute channel trajectories across
+the sequence. An alternative comes from time series fore-
+casting [25], where variable tokenization [22] captures each
+channel’s temporal evolution within a token and uses atten-
+tion to model cross-channel dependencies.
+3
+Preliminaries
+3.1
+Problem Formulation
+At control step t, we have a composite visual observation
+vt, a proprioceptive state st, and a task instruction I. The
+visuomotor policy predicts an action chunk:
+at+1:t+H = [at+1, . . . , at+H] ∈RD×H,
+(1)
+where at+h ∈RD is the action vector at step t + h for
+h = 1, . . . , H, H is the prediction horizon, and D is the
+number of control channels. Each action vector at+h is em-
+bedded as a single action token, which combines robot chan-
+nels at each timestep while distributing each channel’s tra-
+jectory across multiple tokens. Let vt+1:t+H denote the cor-
+responding future video clip. A world action model learns
+the conditional joint distribution:
+pθ
+ at+1:t+H, vt+1:t+H | vt, st, I
+
+.
+(2)
+2
+
+
+Action Chunk
+…
+Shallow Video DiT Layer
+× 𝑁
+Middle Video DiT Layer
+Final Video DiT Layer
+𝐳୲
+IDM 1
+IDM k
+IDM K
+𝐳௧ାு
+𝐳௧ାଵ
+𝐜ଵ
+𝐜஽
+𝐜ଶ
+𝐪ଵ
+(ଵ)
+𝐪஽
+(ଵ)
+𝐪ଵ
+(௞)
+𝐪஽
+(௞)
+𝐪ଵ
+(௄)
+𝐪஽
+(௄)
+DCT
+Language & 
+Proprioception
+Video DiT Tower
+𝐿ଵ
+𝐿ଵ
+𝐿ଵ
+Target Coefficients Transform
+Coarse trajectory
+More motion detail
+Detailed trajectory
+…
+…
+…
+EEF-x
+Gripper
+EEF-y
+…
+ℒୟ୪୧୥୬
+Current 
+𝐟ଵ:ெ
+ℓ಼
+…
+Increasing coefficient budget
+𝐲ௗ
+(ଵ)
+𝐲ௗ
+(௞)
+𝐲ௗ
+(௄)
+𝑅ଵ< ⋯< 𝑅௄≤𝐻
+𝑅ଵ
+𝑅௞
+𝑅௄
+Learnable Query
+Future 
+𝐳௧ାு
+𝐳௧ାଵ…
+Clean Data
+Noisy Data
+𝐜ଵ
+𝐜஽
+𝐜ଶ
+𝐳௧ାு
+𝐳௧ାଵ
+…
+…
+…
+…
+…
+Channel Queries 
+Joint Attention QKV
+Action DiT 
+Video DiT
+Training loss：ℒ஺௦௉௔= ℒ୵ୟ୫+ ℒୟ୪୧୥୬
+ℒ୊୑(𝐜ଵ:஽)
+𝐚௧ାଵ
+𝐚௧ାு
+𝐚௧ାଶ
+Timestep
+𝐟ଵ:ெ
+ℓೖ
+𝐟ଵ:ெ
+ℓభ
+𝐜ଵ
+𝐜஽
+𝐜ଶ
+ℒ୊୑(𝐳௧ାଵ:௧ାு)
+…
+…
+Trajectory
+Action Structuring
+𝐲ௗ
+(௞)
+𝐲ௗ
+(௄)
+𝐲ௗ
+(ଵ)
+𝐜ଵ
+𝐜஽
+Future 
+Tokens
+Learning action relevant features 
+through hierarchical supervision 
+VAE
+…
+…
+Figure 2: Overview of AsPa. AsPa organizes action tokens over full-horizon control channel trajectories. Training-only IDMs directly
+predict trajectory DCT coefficients from video features at multiple depths, with one query per control channel. Each query outputs Rk DCT
+coefficients at depth ℓk. Increasing the coefficient budget at deeper layers provides coarse-to-fine action supervision.
+This joint formulation allows the model to learn dependen-
+cies between control trajectories and visual dynamics.
+3.2
+World Action Model
+Let Ct = (vt, st, I) denote the conditioning context. In
+WAMs built on pretrained video generators [33], a varia-
+tional autoencoder (VAE) encodes [vt, vt+1:t+H], yielding
+future video latents zt+1:t+H and an observed frame latent
+zt. A Diffusion Transformer (DiT) fθ with N layers jointly
+predicts velocity fields for actions and video latents. For
+either modality, the interpolation path of flow matching is
+defined as:
+xτ = (1 −τ)x + τϵ,
+(3)
+where x denotes clean data, τ ∈[0, 1] is the noise level, and
+ϵ is standard Gaussian noise with matching dimensions. We
+use τa and τv to denote the noise levels for actions and video
+latents, respectively. The flow matching objective for x is:
+LFM(x, ϵ, τ) = Ex,ϵ,τ∥fθ(xτ, τ; Ct) −(ϵ −x)∥2,
+(4)
+where ˆuτ = fθ(·) is the predicted velocity field. Applying
+this objective to both modalities gives:
+Lwam = Lvideo + Laction
+= LFM(zt+1:t+H, ϵv, τv) + LFM(at+1:t+H, ϵa, τa). (5)
+These flow matching objectives supervise video and action
+generation but do not explicitly require intermediate video
+features to encode information predictive of control trajec-
+tories. This motivates a hierarchical pyramid of trajectory
+supervision that guides intermediate visual features to learn
+action dynamics at different levels of temporal detail.
+4
+Method
+The overall framework of AsPa is shown in Figure 2. AsPa
+combines trajectory-structured action tokens with hierarchi-
+cal predictive alignment. Action structuring exposes tempo-
+ral patterns within each trajectory channel, while alignment
+guides video features to capture action-relevant dynamics.
+4.1
+Trajectory-Structured Action Tokens
+We revisit timestep-based tokenization for time series,
+where adjacent time points share little semantic struc-
+ture. We adapt the variable-centric formulation of iTrans-
+former [22] to flow-based action denoising by encoding
+each control channel’s full-horizon trajectory as a noisy to-
+ken.
+Each token preserves the temporal order of motion
+over the prediction horizon, providing a temporal induc-
+tive bias that helps attention identify dependencies across
+control channels.
+Given the action chunk at+1:t+H
+=
+
+at+1, . . . , at+H
+
+, we define the full-horizon trajectory of
+control channel d ∈{1, . . . , D} as:
+cd =
+
+at+1,d, . . . , at+H,d
+⊤∈RH,
+(6)
+where at+1,d denotes the component of at+1 correspond-
+ing to channel d. Control channel d corresponds to an ac-
+tuated quantity, such as a joint angle, an end-effector coor-
+dinate, or a gripper command. Stacking channel trajectories
+as columns gives c1:D = [c1, . . . , cD] ∈RH×D. Thus,
+at+1:t+H = c⊤
+1:D, whose rows are control channel trajecto-
+ries. The transposition preserves all control values and the
+temporal order within each channel waveform. Applying the
+flow matching objective in Eq. (4) to the temporal structure
+of control trajectories gives the action loss:
+Laction = LFM(c1:D, ϵa, τa).
+(7)
+Each action token can attend to other visible action tokens
+and video tokens, allowing the model to relate control chan-
+nel trajectories to visual information. This reorganization
+introduces an inductive bias toward modeling the temporal
+3
+
+
+waveform of each control channel. Moreover, action struc-
+turing reduces the action token count from H to D (typically
+H > D), which is particularly useful for long-horizon con-
+trol. We further investigate its effects on visual attention and
+control performance across both VLA and WAM policies in
+Section 5.8.
+4.2
+Hierarchical Predictive Alignment
+We introduce hierarchical predictive supervision at multiple
+DiT depths to connect intermediate video representations
+with structured action trajectories. As shown on the right-
+hand side of Figure 2, each selected layer is equipped with
+an auxiliary inverse dynamics model (IDM) implemented
+with a Q-Former architecture [17]. We transform trajectories
+into the DCT domain and vary the truncation level across
+depths to construct coarse-to-fine alignment targets.
+Let K denote the number of auxiliary IDMs and ℓ1 <
+· · · < ℓK their associated depths.
+Let f (ℓk)
+1:M denote the
+future-video token representations at depth ℓk, where M
+is the number of tokens corresponding to the video over
+the H-step prediction horizon. We assign a set of learned
+queries corresponding to D control channels, giving q(k)
+1:D =
+[q(k)
+1 , . . . , q(k)
+D ]. The IDM uses self-attention among these
+queries and cross-attention to f (ℓk)
+1:M . An output projection
+maps each query to Rk DCT coefficients, giving the direct
+prediction:
+ˆy(k)
+1:D = IDMk
+ q(k)
+1:D, f (ℓk)
+1:M
+
+,
+(8)
+where ˆy(k)
+1:D ∈RRk×D contains one coefficient vector per
+control channel, with 1 ≤R1 ≤· · · ≤RK ≤H. The
+per-query output dimension Rk increases with depth. The
+IDMs provide auxiliary supervision by predicting these ac-
+tion coefficients from future video representations. These
+training-only modules are removed at inference.
+For each IDM output, the corresponding target y(k)
+d
+∈
+RRk contains the first Rk DCT coefficients [27] of the
+recorded trajectory for channel d, with entries:
+y(k)
+d,r = βr
+H
+X
+h=1
+at+h,d cos
+πr
+H
+
+h −1
+2
+
+,
+r = 0, . . . , Rk −1,
+(9)
+where β0 = 1/
+√
+H and βr =
+p
+2/H for r > 0 ensure
+orthonormality. Each learned query predicts one channel’s
+retained DCT coefficients from visual features, preserving
+the channel-wise organization in the frequency domain. We
+sum the per-IDM mean absolute errors to obtain the align-
+ment loss:
+Lalign =
+K
+X
+k=1
+1
+DRk
+D
+X
+d=1
+ˆy(k)
+d
+−y(k)
+d
+
+1 .
+(10)
+We use an L1 loss to maintain sensitivity to small prediction
+errors in high-frequency coefficients. Gradients through the
+IDMs update the video features and preceding DiT layers to
+learn action patterns at multiple frequency scales.
+The coefficient budgets define nested targets over the full
+prediction horizon. We increase Rk with network depth,
+progressively expanding the supervised frequency range.
+Shallow IDMs predict low-frequency components that de-
+scribe the overall trajectory shape, while deeper IDMs ad-
+ditionally capture higher-frequency components associated
+with finer and more rapid motion variations [30]. This de-
+sign imposes an explicit prior on the action information
+learned at different depths, rather than applying the same tar-
+get throughout the network. Matching these targets through
+Eq. (10) provides direct action-related supervision to inter-
+mediate video features, encouraging them to capture hierar-
+chical motion dynamics.
+4.3
+Training Objectives
+We replace the action term in the joint flow matching ob-
+jective in Eq. (5) with the structured action loss in Eq. (7),
+and then combine the resulting objective with the predictive
+alignment loss in Eq. (10). The total objective is:
+LAsPa = Lwam + Lalign.
+(11)
+Algorithm 1 summarizes the training procedure of AsPa, in-
+cluding action structuring, joint flow matching, and hierar-
+chical action supervision.
+Algorithm 1 AsPa Training Step
+Require: context Ct, future video vt+1:t+H, actions at+1:t+H
+1: Encode [vt, vt+1:t+H] with the VAE; retain future latents zt+1:t+H
+2: Sample Gaussian noise ϵa, ϵv and noise levels τa, τv ∈[0, 1]
+3: cd ←[at+1,d, . . . , at+H,d]⊤, d = 1, . . . , D
+▷Eq. (6)
+4: Lwam ←LFM(zt+1:t+H, ϵv, τv)
++ LFM(c1:D, ϵa, τa)
+▷Eqs. (5), (7)
+5: Lalign ←0
+6: for k = 1, . . . , K do
+▷Coarse-to-fine: R1 ≤· · · ≤RK ≤H
+7:
+ˆy(k)
+1:D ←IDMk(q(k)
+1:D, f (ℓk)
+1:M )
+▷Eq. (8)
+8:
+for d = 1, . . . , D do
+9:
+yd ←DCT(cd)
+10:
+y(k)
+d
+←[yd,0, . . . , yd,Rk−1]⊤
+▷Eq. (9)
+11:
+end for
+12:
+Lalign ←Lalign +
+1
+DRk
+PD
+d=1 ∥ˆy(k)
+d
+−y(k)
+d
+∥1
+13: end for
+14: LAsPa ←Lwam + Lalign
+▷Eq. (11)
+15: Update the whole model with ∇LAsPa
+5
+Experiments
+5.1
+Experimental Setup
+AsPa combines the Wan2.2 TI2V 5B video backbone [32,
+33] with a randomly initialized 1B action expert in a
+mixture-of-transformers (MoT) architecture [19]. We attach
+auxiliary IDMs at layers 8, 16, and 24 of the video stream
+and at its output layer with coefficient budgets of 8, 12,
+16, and 24, respectively. Each IDM uses two Transformer
+4
+
+
+Table 1: Closed-loop success rates (%) on RoboTwin and LIBERO. P.T. indicates prior training on robot data before target task training.
+Method
+P.T.
+RoboTwin
+LIBERO
+Clean
+Rand.
+Avg.
+Spatial
+Object
+Goal
+Long
+Avg.
+VLA policies
+Diffusion Policy [6]
+×
+28.04
+0.64
+14.34
+78.3
+92.5
+68.3
+50.5
+72.4
+OpenVLA-OFT [13]
+✓
+–
+–
+–
+97.6
+98.4
+97.9
+94.5
+97.1
+π0.5 [3]
+✓
+82.74
+76.76
+79.75
+98.8
+98.2
+98.0
+92.4
+96.9
+X-VLA [46]
+✓
+72.80
+72.84
+72.82
+98.2
+98.6
+97.8
+97.6
+98.1
+ABot-M0 [37]
+✓
+86.06
+85.08
+85.57
+98.8
+99.8
+99.0
+96.6
+98.6
+StarVLA-α [38]
+×
+88.20
+88.30
+88.25
+99.0
+99.8
+98.5
+94.1
+97.9
+WAM policies
+Motus [2]
+✓
+88.66
+87.02
+87.84
+96.8
+99.8
+96.6
+97.6
+97.7
+Cosmos Policy [15]
+×
+–
+–
+–
+98.1
+100.0
+98.2
+97.6
+98.5
+LingBot-VA [18]
+✓
+92.93
+91.55
+92.24
+98.5
+99.6
+97.2
+98.5
+98.5
+Fast-WAM [41]
+×
+91.88
+91.78
+91.83
+98.2
+100.0
+97.0
+95.2
+97.6
+LingBot-VA 2.0 [42]
+✓
+93.80
+93.40
+93.60
+–
+–
+–
+–
+–
+4D-WAM [36]
+×
+91.92
+90.76
+91.34
+98.8
+99.5
+98.6
+97.4
+98.6
+Streaming-WAM [12]
+×
+91.68
+91.80
+91.74
+98.8
+100.0
+97.8
+96.8
+98.4
+1Step-WAM [31]
+×
+91.10
+90.68
+90.89
+97.4
+99.2
+95.4
+94.2
+96.6
+AsPa (ours)
+×
+94.36
+93.98
+94.17
+99.2
+99.2
+99.2
+97.6
+98.8
+blocks with a hidden dimension of 1,024 and contains ap-
+proximately 40M parameters. These auxiliary modules are
+used only during training and are removed at inference. The
+robot clips contain the current frame and 32 future frames,
+covering the 32-step action horizon. We train AsPa on 8
+NVIDIA H100 GPUs with a global batch size of 256. We
+optimize all parameters with a peak learning rate of 10−4
+and a weight decay of 10−2.
+We evaluate AsPa on LIBERO [21], LIBERO-Plus [9],
+RoboTwin 2.0 [5], RoboCasa [23], and real-world tasks to
+assess its closed-loop control performance. LIBERO-Plus
+tests robustness to perturbations of the original LIBERO en-
+vironments. On RoboTwin 2.0, we use all 50 tasks and the
+full training datasets under both the Clean and Randomized
+protocols. On RoboCasa, we evaluate all methods on a sub-
+set of kitchen manipulation tasks [15]. Detailed training and
+inference settings for each benchmark are provided in the
+supplementary material.
+5.2
+Main Results
+Table 1 compares the success rates on LIBERO [21] and
+RoboTwin [5], two widely used benchmarks for robotic
+manipulation.
+LIBERO comprises spatial, object, goal,
+and long-horizon task suites, while RoboTwin covers 50
+bimanual tasks under Clean and Randomized conditions.
+We include reported results from VLA policies, includ-
+ing OpenVLA-OFT [13], π0.5 [3], and StarVLA-α [38],
+alongside WAMs such as Cosmos Policy [15], LingBot-
+VA [18], and Fast-WAM [41].
+AsPa achieves the high-
+est average success rates among the compared methods on
+both benchmarks, reaching 98.8% on LIBERO and 94.17%
+on RoboTwin. On RoboTwin, AsPa achieves performance
+comparable to the strong LingBot-VA 2.0 [42] baseline, with
+Table 2: More results on additional simulation benchmarks.
+We report average results on LIBERO-Plus and RoboCasa.
+Method
+P.T.
+LIBERO-Plus
+RoboCasa
+Cosmos Policy [15]
+×
+68.4
+67.1
+DreamZero [39]
+×
+66.3
+62.4
+Fast-WAM [41]
+×
+51.5
+44.1
+OpenWAM-α [35]
+✓
+69.2
+54.1
+AsPa (ours)
+×
+73.2
+63.6
+a 0.57 percentage-point advantage. These results demon-
+strate strong performance across single-arm and bimanual
+tasks under varied temporal and environmental demands.
+Notably, AsPa achieves these results without additional
+robot data pretraining.
+Table 2 reports performance on LIBERO-Plus [9] and
+kitchen manipulation tasks on RoboCasa [23].
+AsPa
+achieves the highest LIBERO-Plus success rate among
+the compared methods, reaching 73.2% and exceeding
+OpenWAM-α [35] by 4.0 percentage points.
+On Robo-
+Casa, AsPa achieves 63.6% with only 1,200 training demon-
+strations, ranking second to Cosmos Policy [15].
+Fast-
+WAM [41] has a similar architecture to AsPa but achieves
+only 51.5% on LIBERO-Plus and 44.1% on RoboCasa,
+trailing AsPa by 21.7 and 19.5 percentage points, respec-
+tively. Together, these results suggest that AsPa performs
+robustly under visual perturbations across diverse manip-
+ulation tasks, consistent with our goal of learning action-
+relevant visual representations.
+5
+
+
+Table 3: Component configurations. We use checkmarks to in-
+dicate enabled components.
+Method
+AS
+HPA
+LIBERO
+RoboTwin
+AsPa variants
+×
+×
+97.7
+90.38
+✓
+×
+98.5
+92.81
+✓
+✓
+98.8
+94.17
+Table 4: IDM target ablation. Success rates (%) on LIBERO for
+different IDM prediction targets. G.T. Action denotes direct super-
+vision using ground-truth actions without hierarchical structure.
+Target y(k)
+d
+G.T. Action
+Embedding
+Fixed DCT
+Hierarchical DCT
+Success rate
+98.3
+98.4
+98.4
+98.8
+5.3
+Ablation Study
+5.3.1
+Component Analysis
+Table 3 evaluates action structuring (AS) and hierarchi-
+cal predictive alignment loss (HPA). AS improves success
+rates by 0.8 and 2.43 percentage points on LIBERO and
+RoboTwin, respectively. Adding HPA on top of AS yields
+further gains of 0.3 and 1.36 percentage points. The modest
+gains on LIBERO may reflect its relatively simple tasks and
+a baseline success rate of 97.7%, which is already close to
+saturation and leaves limited room for improvement. On the
+larger-scale RoboTwin benchmark, AS provides the larger
+incremental improvement, while HPA further raises the suc-
+cess rate from 92.81% to 94.17%. These results support the
+complementary benefits of exposing trajectory-level context
+through AS and directly aligning intermediate video features
+with action trajectories through HPA.
+5.3.2
+Alignment Target Analysis
+We compare direct action regression, action expert embed-
+ding prediction, and DCT coefficient prediction with fixed
+or hierarchical budgets. The fixed setting uses the same co-
+efficient budget Rk = 16 at all supervised depths, whereas
+the hierarchical setting increases it with depth. As shown in
+Table 4, hierarchical DCT achieves 98.8%, compared with
+98.3% for direct actions and 98.4% for both embeddings and
+fixed DCT. This improvement over fixed DCT supports our
+coarse-to-fine supervision, which progressively expands the
+range of motion frequencies decoded from video features
+across network depths.
+5.4
+World Model Prediction Quality
+We evaluate the gap between prediction and execution for
+AsPa, Fast-WAM, and DreamZero on LIBERO-10 by com-
+paring the predicted frame with the simulator observation
+obtained after executing the full 32-step action horizon. Our
+DreamZero implementation uses the 5B version provided in
+the official codebase. We report MSE, LPIPS, SSIM, and
+PSNR [43] on successful rollouts to assess agreement at the
+Table 5: Visual prediction quality. All models are based on the
+Wan2.2 TI2V 5B model. F.S. denotes flow steps, counted as video
+denoiser forward evaluations.
+Method
+F.S.
+MSE ↓
+LPIPS ↓
+SSIM ↑
+PSNR ↑
+Fast-WAM [41]
+10
+0.00262
+0.0333
+0.9195
+27.06
+DreamZero [39]
+8
+0.00367
+0.0767
+0.8592
+25.05
+AsPa w/o AS & HPA
+2
+0.00398
+0.0416
+0.9016
+25.29
+AsPa (ours)
+2
+0.00257
+0.0333
+0.9210
+27.21
+Table 6:
+Inference efficiency.
+Latency per action planning
+for AsPa and other methods under different inference modes on
+LIBERO.
+Method
+Mode
+Video steps Action steps
+Latency
+LingBot-VA [18]
+Sequential
+20
+50
+2955.34 ms
+DreamZero [39]
+Synchronous
+8
+8
+536.66 ms
+AsPa (ours)
+Sequential
+2
+10
+183.52 ms
+Asynchronous
+2
+10
+142.56 ms
+pixel, perceptual, and structural levels. Table 5 shows that
+AsPa matches or outperforms the other methods across all
+four metrics, suggesting a smaller gap between visual pre-
+diction and action execution.
+5.5
+Efficiency Analysis
+We use 2 video flow steps and 10 action flow steps for AsPa
+in all experiments.
+We compare latency across methods
+and their inference configurations: sequential, synchronous
+joint, and asynchronous joint. Sequential inference com-
+pletes video denoising before generating actions, while syn-
+chronous joint inference updates both streams at each step.
+Asynchronous joint inference allows independent denoising
+schedules. We use sequential inference on RoboTwin for
+better control performance, and asynchronous joint infer-
+ence for all remaining benchmarks. Latency is measured
+on an NVIDIA GeForce RTX 5090 GPU with an Intel 6530
+CPU (14 cores, 2.1 GHz) and 64 GB of RAM. Table 6 shows
+that sequential inference also achieves low latency, although
+asynchronous joint inference remains the fastest among the
+evaluated configurations.
+5.6
+Real-World Experiments
+We evaluate AsPa on two real-world platforms: a dual-arm
+AgileX Piper and a single-arm Franka Research 3. Piper
+uses 14-dimensional joint-angle actions and three camera
+views: one overhead and two wrist views. Franka uses six-
+dimensional end-effector (EEF) pose commands and one
+gripper command, with two camera views: one overhead
+and one wrist view. Figure 4 illustrates the four tasks in
+our experiments.
+Piper performs towel folding and jam
+spreading. For towel folding, the two arms coordinate to
+grasp and fold the deformable towel. For jam spreading, the
+robot places toast on a plate, collects jam with a utensil, and
+6
+
+
+0.0
+0.5
+−0.5
+0.0
+−1
+0
+1
+−0.50
+−0.25
+−0.4
+0.0
+0.4
+−0.08
+0.00
+−1
+0
+1
+0.0
+0.5
+−0.5
+0.0
+−1
+0
+1
+−0.50
+−0.25
+−0.4
+0.0
+0.4
+−0.08
+0.00
+−1
+0
+1
+0
+15
+30
+0.0
+0.5
+0
+15
+30
+−0.5
+0.0
+0
+15
+30
+−1
+0
+1
+0
+15
+30
+−0.50
+−0.25
+0
+15
+30
+−0.4
+0.0
+0.4
+0
+15
+30
+−0.08
+0.00
+0
+15
+30
+−1
+0
+1
+AsPa
+Truncated DCT target
+∆x
+∆y
+∆z
+∆roll
+∆pitch
+∆yaw
+Gripper
+Figure 3: Action trajectory reconstructions on LIBERO. We visualize the action waveforms over the prediction horizon starting from
+the LIBERO frame shown in Figure 5. Blue solid curves show reconstructions from predicted DCT coefficients, while orange dashed curves
+show ground-truth actions reconstructed using the same coefficient truncation. Rows correspond to layers 8, 16, and 24 with 8, 12, and 16
+retained coefficients, respectively.
+(1) Fold towel
+(2) Spread jam
+(3) Insert toast
+(4) Wipe board
+Figure 4: Example real-world tasks. Piper performs (1) towel
+folding and (2) jam spreading; Franka performs (3) toast insertion
+and (4) whiteboard wiping. These tasks cover bimanual coordina-
+tion, tool use, precise placement, and contact-rich manipulation.
+spreads it over the toast. Franka performs toast insertion and
+whiteboard wiping. For toast insertion, it picks up a slice of
+toast and places it into the toaster slot. For whiteboard wip-
+ing, it grasps an eraser and moves it over the markings to
+remove them.
+We collect about 100 demonstration episodes per task and
+compare AsPa with DreamZero and Fast-WAM. For each
+method, we run 20 trials per task, varying the lighting condi-
+tions and initial states across trials to estimate success rates.
+Table 7 shows that AsPa achieves competitive performance
+with limited demonstrations.
+DreamZero achieves lower
+success rates than AsPa on all four tasks. On the biman-
+ual tasks, AsPa outperforms both baselines, suggesting that
+modeling cross-channel relationships may benefit coordina-
+tion between the two arms. On Franka, AsPa also performs
+consistently across both tasks, showing that it remains effec-
+tive with fewer control channels.
+5.7
+Hierarchical Alignment Analysis
+For visualization, we reconstruct action trajectories from
+each
+IDM’s
+predicted
+coefficients
+using
+the
+inverse
+DCT [30]. We compare these trajectories with reference re-
+constructions from ground-truth actions using the same co-
+Table 7: Real-world performance. Success rates (%) over 20
+trials per task under varying lighting conditions and initial states.
+Method
+Piper
+Franka
+Fold towel Spread jam Insert toast Wipe board Avg.
+DreamZero [39]
+0
+0
+10
+30
+10.0
+Fast-WAM [41]
+20
+30
+65
+100
+53.8
+AsPa (ours)
+30
+40
+90
+100
+65.0
+efficient truncation. Figure 3 illustrates the resulting hier-
+archy: shallow targets capture overall motion trends, while
+deeper targets incorporate finer temporal variations through
+additional DCT coefficients. The blue curves show recon-
+structions from the directly predicted coefficients and track
+the target waveforms as additional frequency components
+are included. This hierarchy assigns different levels of mo-
+tion detail to different network depths, encouraging shallow
+features to capture broad trajectory structure and deeper fea-
+tures to resolve finer variations. Figure 5 visualizes cross-
+attention between IDM action queries and main-view visual
+keys on LIBERO, jam spreading on Piper, and toast insertion
+on Franka. Attention shifts across layers under coarse-to-
+fine trajectory supervision, revealing depth-dependent spa-
+tial patterns. Real-world examples also show attention sinks
+near image boundaries, which may be related to noise and
+background clutter.
+5.8
+Analysis and Generality of Action Struc-
+turing
+We examine how action structuring affects visual atten-
+tion through normalized mutual information (NMI). On
+LIBERO [21], we measure layer-wise NMI between action
+queries and visual keys [16] for AsPa and π0.5 [3], with and
+without AS. Higher NMI indicates more query-dependent
+7
+
+
+LIBERO
+Spread jam
+Insert toast
+(a) Layer 8
+(b) Layer 16
+(c) Layer 24
+Figure 5: IDM cross-attention maps. Main-view IDM cross-
+attention maps for LIBERO, jam spreading, and toast insertion.
+Columns correspond to video-stream layers 8, 16, and 24.
+Table 8: Generality of action structuring. LIBERO success rates
+(%) with and without AS. Both π0.5 variants use a reinitialized
+action expert with a frozen VLM backbone.
+Method
+Spatial
+Object
+Goal
+Long
+Avg.
+Gain
+π0.5 [3]
+89.2
+91.2
+88.2
+60.0
+82.15
++8.40
+w/ AS
+94.2
+98.4
+92.2
+77.4
+90.55
+Fast-WAM [41]
+98.2
+100.0
+97.0
+95.2
+97.60
++0.30
+w/ AS
+98.2
+98.8
+97.2
+97.4
+97.90
+DreamZero [39]
+97.4
+96.8
+86.2
+85.2
+91.40
++3.45
+w/ AS
+97.2
+96.2
+94.2
+91.8
+94.85
+visual attention. To remove the influence of pretrained ac-
+tion weights, we reinitialize the action expert in both π0.5
+variants and freeze the VLM backbone. Figure 6 shows that
+action structuring yields higher NMI for π0.5 across all plot-
+ted layers. For AsPa, the gap between variants changes with
+depth. These scores describe how attention patterns vary
+across action queries, suggesting that action structuring en-
+courages individual control trajectories to attend to different
+visual information. We then evaluate whether action struc-
+turing improves control performance across different archi-
+tectures.
+We compare π0.5, Fast-WAM, and DreamZero
+with and without action structuring on LIBERO, using their
+official codebases.
+Within each backbone, both variants
+are trained and evaluated under identical settings, differing
+only in action token organization. As shown in Table 8,
+action structuring improves average success rates by 8.40,
+0.30, and 3.45 percentage points for π0.5, Fast-WAM, and
+DreamZero, respectively. The smaller gain on Fast-WAM
+0.00
+0.25
+0.50
+0.75
+1.00
+Normalized depth
+0.00
+0.05
+0.10
+0.15
+0.20
+NMI
+AsPa
+AsPa w/o AS
+π0.5
+π0.5 w/ AS
+Figure 6: Action-to-visual NMI. We compute layer-wise NMI
+between action queries and visual keys for AsPa and π0.5, with
+and without action structuring. Network depth is normalized to
+account for different numbers of layers.
+should be considered alongside its already high baseline suc-
+cess rate. These improvements across all three backbones
+support the applicability of structured action tokens to both
+VLA and WAM policies.
+6
+Conclusion
+We presented AsPa, a world action model combining
+trajectory-structured action tokens with hierarchical predic-
+tive alignment. Unlike timestep tokenization, which mixes
+channels at each step, AsPa encodes each channel’s full-
+horizon waveform as a single token for cross-channel atten-
+tion. Auxiliary inverse dynamics models decode DCT co-
+efficients from intermediate video features, with increasing
+budgets extending supervision from broad motion trends to
+finer temporal variations. Across simulation and real-world
+tasks, AsPa achieves 98.8% on LIBERO and 94.17% on
+RoboTwin while improving robustness and real-robot per-
+formance. Future work will explore hybrid time-frequency
+supervision with tactile feedback for contact manipulation.
+LLM Usage Statement
+We used OpenAI (ChatGPT / GPT) for reviewer-style feed-
+back on the full manuscript or major portions of it. We report
+Assist for writing and editing, related work and citations,
+experimental design, execution and analysis, and visual ma-
+terials; Generate for code and implementation reviewed,
+edited, or approved by the authors; and None for synthetic
+data, dataset creation, annotation, or research ideas, hy-
+potheses, claims, and conclusions. The authors take full re-
+sponsibility for all submitted content.
+References
+[1] Mahmoud Assran, Adrien Bardes, David Fan, Quentin Gar-
+rido, Russell Howes, et al. V-JEPA 2: Self-supervised video
+models enable understanding, prediction and planning. arXiv
+preprint arXiv:2506.09985, 2025.
+8
+
+
+[2] Hongzhe Bi, Hengkai Tan, Shenghao Xie, Zeyuan Wang,
+Shuhe Huang, et al. Motus: A unified latent action world
+model. In Proceedings of the IEEE/CVF Conference on Com-
+puter Vision and Pattern Recognition (CVPR), pages 35101–
+35113, 2026.
+[3] Kevin Black, Noah Brown, James Darpinian, Karan Dha-
+balia, Danny Driess, et al.
+π0.5: a vision-language-action
+model with open-world generalization.
+In Proceedings of
+the 9th Conference on Robot Learning (CoRL), pages 17–40.
+PMLR, 2025.
+[4] Kevin Black, Noah Brown, Danny Driess, Adnan Esmail,
+Michael Robert Equi, et al. π0: A vision-language-action
+flow model for general robot control.
+In Proceedings of
+Robotics: Science and Systems (RSS), Los Angeles, CA,
+USA, 2025.
+[5] Tianxing Chen, Zanxin Chen, Baijun Chen, Zijian Cai,
+Yibin Liu, et al.
+RoboTwin 2.0:
+A scalable data gen-
+erator and benchmark with strong domain randomization
+for robust bimanual robotic manipulation.
+arXiv preprint
+arXiv:2506.18088, 2025.
+[6] Cheng Chi, Zhenjia Xu, Siyuan Feng, Eric Cousineau, Yilun
+Du, et al. Diffusion policy: Visuomotor policy learning via
+action diffusion. The International Journal of Robotics Re-
+search, 44(10–11):1684–1704, 2025.
+[7] Xiaowei Chi, Peidong Jia, Chun-Kai Fan, Xiaozhu Ju,
+Weishi Mi, et al.
+WoW: Towards a world omniscient
+world model through embodied interaction. arXiv preprint
+arXiv:2509.22642, 2025.
+[8] Yilun Du, Sherry Yang, Bo Dai, Hanjun Dai, Ofir Nachum,
+et al. Learning universal policies via text-guided video gener-
+ation. In Advances in Neural Information Processing Systems
+(NeurIPS), pages 9156–9172, 2023.
+[9] Senyu Fei, Siyin Wang, Junhao Shi, Zihao Dai, Jikun Cai,
+et al.
+LIBERO-Plus:
+A progressive robustness bench-
+mark for visual-language-action models. In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition (CVPR), pages 38574–38583, 2026.
+[10] Roya Firoozi, Johnathan Tucker, Stephen Tian, Anirudha
+Majumdar, Jiankai Sun, et al. Foundation models in robotics:
+Applications, challenges, and the future. The International
+Journal of Robotics Research, 44(5):701–739, 2025.
+[11] Bear Häon, Kaylene Caswell Stocking, Ian Chuang, and
+Claire Tomlin.
+Mechanistic interpretability for steering
+vision-language-action models.
+In Proceedings of the 9th
+Conference on Robot Learning (CoRL), pages 2743–2762.
+PMLR, 2025.
+[12] Xuyao Huang, Yixuan Wang, Zengyao Ye, Boyuan Zhao,
+Chenyang Yu, et al. Streaming-WAM: Action-conditioned
+world-action model for asynchronous robot manipulation.
+arXiv preprint arXiv:2609.28927, 2026.
+[13] Moo Jin Kim, Chelsea Finn, and Percy Liang. Fine-tuning
+vision-language-action models: Optimizing speed and suc-
+cess. In Proceedings of Robotics: Science and Systems (RSS),
+Los Angeles, CA, USA, 2025.
+[14] Moo Jin Kim, Karl Pertsch, Siddharth Karamcheti, Ted Xiao,
+Ashwin Balakrishna, et al.
+OpenVLA: An open-source
+vision-language-action model.
+In Proceedings of the 8th
+Conference on Robot Learning (CoRL), pages 2679–2713.
+PMLR, 2025.
+[15] Moo Jin Kim, Yihuai Gao, Tsung-Yi Lin, Yen-Chen Lin,
+Yunhao Ge, et al. Cosmos Policy: Fine-tuning video mod-
+els for visuomotor control and planning.
+arXiv preprint
+arXiv:2601.16163, 2026.
+[16] Tarald O. Kvålseth.
+On normalized mutual information:
+Measure derivations and properties.
+Entropy, 19(11):631,
+2017.
+[17] Junnan Li, Dongxu Li, Silvio Savarese, and Steven Hoi.
+BLIP-2:
+Bootstrapping language-image pre-training with
+frozen image encoders and large language models. In Pro-
+ceedings of the 40th International Conference on Machine
+Learning (ICML), pages 19730–19742. PMLR, 2023.
+[18] Lin Li, Qihang Zhang, Yiming Luo, Shuai Yang, Ruilin
+Wang, et al. Causal world modeling for robot control. arXiv
+preprint arXiv:2601.21998, 2026.
+[19] Weixin Liang, Lili Yu, Liang Luo, Srinivasan Iyer, Ning
+Dong, et al. Mixture-of-Transformers: A sparse and scal-
+able architecture for multi-modal foundation models. Trans-
+actions on Machine Learning Research, 2025.
+[20] Yaron Lipman, Ricky T. Q. Chen, Heli Ben-Hamu, Maxim-
+ilian Nickel, and Matthew Le. Flow matching for generative
+modeling. In International Conference on Learning Repre-
+sentations (ICLR), 2023.
+[21] Bo Liu, Yifeng Zhu, Chongkai Gao, Yihao Feng, Qiang Liu,
+et al. LIBERO: Benchmarking knowledge transfer for life-
+long robot learning.
+In Advances in Neural Information
+Processing Systems (NeurIPS), pages 44776–44791, 2023.
+Datasets and Benchmarks Track.
+[22] Yong Liu, Tengge Hu, Haoran Zhang, Haixu Wu, Shiyu
+Wang, et al. iTransformer: Inverted transformers are effec-
+tive for time series forecasting. In International Conference
+on Learning Representations (ICLR), 2024.
+[23] Soroush Nasiriany, Abhiram Maddukuri, Lance Zhang,
+Adeet Parikh, Aaron Lo, et al. RoboCasa: Large-scale sim-
+ulation of household tasks for generalist robots. In Proceed-
+ings of Robotics: Science and Systems (RSS), Delft, Nether-
+lands, 2024.
+[24] Fei Ni, Zhuo Chen, Yifu Yuan, Zibin Dong, Xianze Yao,
+et al. SemanticVLA: Towards semantic reasoning over ac-
+tion memorization via synergistic explicit trace and latent ac-
+tion planning. In Proceedings of the IEEE/CVF Conference
+on Computer Vision and Pattern Recognition (CVPR), pages
+12237–12247, 2026.
+[25] Yuqi Nie, Nam H. Nguyen, Phanwadee Sinthong, and Jayant
+Kalagnanam. A time series is worth 64 words: Long-term
+forecasting with transformers. In International Conference
+on Learning Representations (ICLR), 2023.
+[26] NVIDIA. Cosmos 3: Omnimodal world models for physical
+AI. arXiv preprint arXiv:2606.02800, 2026.
+[27] Karl Pertsch, Kyle Stachowicz, Brian Ichter, Danny Driess,
+Suraj Nair, et al.
+FAST: Efficient action tokenization for
+vision-language-action models. In Proceedings of Robotics:
+Science and Systems (RSS), Los Angeles, CA, USA, 2025.
+[28] RoboSeed Team.
+RoboSeed: Openwam robotwin task re-
+sults. github.com/PrimitiveX/RoboSeed, 2026.
+[29] Robin Rombach, Andreas Blattmann, Dominik Lorenz,
+Patrick Esser, and Björn Ommer.
+High-resolution image
+synthesis with latent diffusion models.
+In Proceedings of
+9
+
+
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition (CVPR), pages 10684–10695, 2022.
+[30] Gilbert Strang. The discrete cosine transform. SIAM Review,
+41(1):135–147, 1999.
+[31] Rundong Su, Pengtao Chen, Haohan Geng, Sha Zhang, Zhi-
+hang Yuan, et al.
+1Step-WAM: Your world action model
+but faster using 1-step action generation.
+arXiv preprint
+arXiv:2610.15625, 2026.
+[32] Wan Team.
+Wan2.2:
+Official model and code reposi-
+tory. GitHub repository. https://github.com/Wan-
+Video/Wan2.2, 2025. Accessed November 10, 2026.
+[33] Wan Team, Ang Wang, Baole Ai, Bin Wen, Chaojie Mao,
+et al. Wan: Open and advanced large-scale video generative
+models. arXiv preprint arXiv:2503.20314, 2025.
+[34] Ruixiang Wang, Qingming Liu, Yueci Deng, Guiliang Liu,
+Zhen Liu, et al.
+EVA: Aligning video world models with
+executable robot actions via inverse dynamics rewards. arXiv
+preprint arXiv:2603.17808, 2026.
+[35] Yuran Wang, Siqiao Huang, Mingleyang Li, Chenhao Zhang,
+Jiaqi Liang, et al. OpenWAM: An open, modular exploration
+towards systematic world-action model pretraining.
+arXiv
+preprint arXiv:2609.07398, 2026.
+[36] Lishan Yang, Wenxuan Song, Xi Wang, Pingyue Sheng,
+Zheng Fang, et al. 4D-WAM: Infusing spatiotemporal aware-
+ness into world action models through trajectory fields. arXiv
+preprint arXiv:2608.08023, 2026.
+[37] Yandan Yang, Shuang Zeng, Tong Lin, Xinyuan Chang,
+Dekang Qi, et al.
+ABot-M0: VLA foundation model for
+robotic manipulation with action manifold learning. arXiv
+preprint arXiv:2602.11236, 2026.
+[38] Jinhui Ye, Ning Gao, Senqiao Yang, Jinliang Zheng, Zixuan
+Wang, et al. StarVLA-α: Reducing complexity in vision-
+language-action systems. arXiv preprint arXiv:2604.11757,
+2026.
+[39] Seonghyeon Ye, Yunhao Ge, Kaiyuan Zheng, Shenyuan Gao,
+Sihyun Yu, et al. World action models are zero-shot policies.
+arXiv preprint arXiv:2602.15922, 2026.
+[40] Sihyun Yu, Sangkyung Kwak, Huiwon Jang, Jongheon
+Jeong, Jonathan Huang, et al. Representation alignment for
+generation: Training diffusion transformers is easier than you
+think. In International Conference on Learning Representa-
+tions (ICLR), 2025.
+[41] Tianyuan Yuan, Zibin Dong, Yicheng Liu, and Hang Zhao.
+Fast-WAM: Do world action models need test-time future
+imagination? arXiv preprint arXiv:2603.16666, 2026.
+[42] Qihang Zhang, Lin Li, Luyao Zhang, Shuai Yang, Yiming
+Luo, et al. Native video-action pretraining for generalizable
+robot control. arXiv preprint arXiv:2607.08639, 2026.
+[43] Richard Zhang, Phillip Isola, Alexei A. Efros, Eli Shecht-
+man, and Oliver Wang. The unreasonable effectiveness of
+deep features as a perceptual metric. In Proceedings of the
+IEEE Conference on Computer Vision and Pattern Recogni-
+tion (CVPR), pages 586–595, 2018.
+[44] Yixian Zhang, Huanming Zhang, Feng Gao, Xiao Li, Zhihao
+Liu, et al. Harness VLA: Steering frozen VLAs into reliable
+manipulation primitives via memory-guided agents.
+arXiv
+preprint arXiv:2607.08448, 2026.
+[45] Tony Z. Zhao, Vikash Kumar, Sergey Levine, and Chelsea
+Finn. Learning fine-grained bimanual manipulation with low-
+cost hardware. In Proceedings of Robotics: Science and Sys-
+tems (RSS), Daegu, Republic of Korea, 2023.
+[46] Jinliang Zheng, Jianxiong Li, Zhihao Wang, Dongxiu Liu,
+Xirui Kang, et al.
+X-VLA: Soft-prompted transformer
+as scalable cross-embodiment vision-language-action model.
+In International Conference on Learning Representations
+(ICLR), 2026.
+[47] Yiming Zhong, Yumeng Liu, Chuyang Xiao, Zemin Yang,
+Youzhuo Wang, et al. FreqPolicy: Frequency autoregressive
+visuomotor policy with continuous tokens. In Advances in
+Neural Information Processing Systems (NeurIPS), 2025.
+10
+
+
+Appendix
+Section A defines the notation. Section B analyzes the ac-
+tion structuring and hierarchical predictive alignment. Sec-
+tion C describes training and evaluation. Section D reports
+supplementary experiments, and Section E examines trajec-
+tory reconstruction and attention. Section F illustrates suc-
+cesses and failures on the real-world tasks.
+A
+Notation
+Table S1 summarizes the notation used in the main paper. It
+covers policy inputs, flow-matching variables, and the tra-
+jectory targets for predictive alignment.
+Table S1: Notation for AsPa. Hats denote predictions.
+Symbol
+Meaning
+t, H, D
+Control step, prediction horizon, and number of control
+channels.
+vt, vt+1:t+H
+Current observation and future video.
+st, I, Ct
+Proprioceptive state, task instruction, and conditioning
+context.
+at+1:t+H
+Action chunk of size D × H.
+cd, c1:D
+The H-step trajectory for channel d and the matrix of all
+D trajectories.
+z, zτv
+Clean and noisy latents for future video.
+x, xτ, ϵ
+Clean target, noisy sample, and Gaussian noise.
+ϵa, ϵv
+Gaussian noise for the action and video streams.
+τa, τv
+Action and video noise levels.
+fθ, ˆuτ
+Joint predictor and predicted velocity.
+N
+Number of backbone layers.
+K, ℓk
+Number of auxiliary IDMs and depth of IDM k.
+M, f (ℓk)
+1:M
+Number of future tokens and their features at depth ℓk.
+Rk
+Number of DCT coefficients retained by IDM k.
+y(k)
+d
+, ˆy(k)
+d
+DCT target and prediction in RRk.
+B
+Analysis of AsPa
+AsPa uses each channel’s H-step trajectory to form an ac-
+tion token and supervise the video model.
+We examine
+which control values interact in a self-attention score un-
+der action structuring, then show how the discrete cosine
+transform budget sets the range of motion frequencies each
+auxiliary IDM must predict.
+B.1
+How Action Structuring Shapes Atten-
+tion
+Each column at+h of the action chunk at+1:t+H contains all
+control commands at step t + h. Each row c⊤
+d contains the
+trajectory of channel d over all H steps. Consider a clean
+chunk and one head in the first action self-attention layer.
+With biases and normalization omitted, Wt ∈RD×D and
+Wc ∈RH×H are the effective bilinear attention matrices
+for timestep and trajectory tokens, respectively. The pre-
+softmax scores are:
+stime
+hj
+= a⊤
+t+hWt at+j =
+D
+X
+d,e=1
+(Wt)de at+h,d at+j,e,
+straj
+de
+= c⊤
+d Wc ce =
+H
+X
+h,j=1
+(Wc)hj at+h,d at+j,e.
+(S1)
+A timestep score fixes a pair of steps (h, j) and sums over
+channel pairs. A trajectory score fixes a pair of channels
+(d, e) and sums over step pairs. With trajectory tokens, a
+single attention score can link changes in different control
+channels even when they occur at different times.
+With
+timestep tokens, the same interaction is distributed across
+scores for different pairs of timesteps.
+B.2
+Coarse-to-Fine Frequency Supervision
+Let b0, . . . , bH−1 be the orthonormal basis vectors of DCT,
+ordered by increasing frequency [30]. The coefficient of
+mode r for channel d is yd,r = b⊤
+r cd. At depth ℓk, the
+auxiliary IDM uses a learned query for channel d to predict
+y(k)
+d
+= [yd,0, . . . , yd,Rk−1]⊤from the future video features
+f (ℓk)
+1:M . Increasing Rk preserves the lower-frequency targets
+and adds higher frequencies up to (Rk −1)/(2H) cycles
+per action step.
+What each depth must distinguish.
+Consider two trajec-
+tories for channel d with c′
+d −cd = δbm. Coefficient r
+changes by δ b⊤
+r bm, so by orthonormality only coefficient
+m changes. At depth ℓk, the corresponding targets y and y′
+therefore satisfy:
+∥y′ −y∥1 =
+(
+0,
+m ≥Rk,
+|δ|,
+m < Rk.
+(S2)
+For example, changing mode m = 10 leaves an eight-
+coefficient target unchanged and shifts one entry of a twelve-
+coefficient target by δ.
+To relate this target difference to prediction error, let ˆy
+and ˆy′ denote the corresponding predictions. The triangle
+inequality gives:
+∥ˆy′ −ˆy∥1 ≥∥y′ −y∥1 −∥ˆy −y∥1 −∥ˆy′ −y′∥1.
+(S3)
+With fixed queries, identical video features yield identical
+predictions. For m < Rk, Eqs. (S2) and (S3) then give
+an ℓ1 error of at least |δ|/2 for one of the two trajectories.
+To reduce both errors below this bound, the features must
+distinguish the trajectories using motion cues in the sampled
+frames.
+11
+
+
+Choosing and interpreting the budgets.
+To interpret a
+coefficient budget Rk, we apply the same truncated inverse
+DCT to the predicted and ground-truth coefficients. This
+yields the predicted trajectory and the corresponding refer-
+ence reconstruction:
+ˆc(k)
+d
+=
+Rk−1
+X
+r=0
+ˆy(k)
+d,rbr,
+˜c[Rk]
+d
+=
+Rk−1
+X
+r=0
+yd,rbr.
+(S4)
+The two reconstructions differ only through prediction error
+in the retained modes. The reference reconstruction differs
+from the full trajectory only through truncation error, which
+guides the choice of budgets in Section E.1.
+C
+Implementation
+and
+Evaluation
+Details
+C.1
+Data and Preprocessing
+Training window.
+At step t, each training window pairs
+the current observation, state, and instruction with the next
+H = 32 actions. Over that window, we sample the cur-
+rent frame and every fourth future frame. The VAE encodes
+these frames into one current latent zt and future latents
+zt+1:t+H. Table S2 gives the resulting token counts.
+Table S2: AsPa tokens per training window. Resolution is given
+as height by width. Each action token represents one valid control
+channel over a chunk.
+Source
+Resolution (px) Current tokens Future tokens Action tokens
+LIBERO
+224 × 448
+98
+196
+7
+RoboTwin
+384 × 320
+120
+240
+14
+RoboCasa
+224 × 672
+147
+294
+7
+Franka
+224 × 448
+98
+196
+7
+Piper
+384 × 320
+120
+240
+14
+LIBERO.
+After removing no-op actions, we retain 1,712
+demonstrations and 277,713 frames across 40 tasks in the
+four LIBERO suites (Spatial, Object, Goal, and Long) [21].
+We place the third-person and wrist views side by side and
+train on all four suites for 10,000 steps.
+RoboTwin.
+We use 50 Clean and 500 Randomized
+demonstrations.
+This gives a total of 27,500 demonstra-
+tions and 6,075,103 frames [5]. We place the overhead view
+above the two wrist views to form a T-shaped mosaic and
+train for 120,000 steps.
+RoboCasa.
+We use 24 kitchen tasks following the Cosmos
+Policy protocol [15, 23]. We arrange the three 224 × 224
+camera views side by side and train for 10,000 steps on ap-
+proximately 1,200 demonstrations.
+Real-world tasks.
+Across the four tasks, we collect 100
+demonstrations per task, totaling about four hours of video.
+The dual-arm AgileX Piper uses joint-angle actions and
+RoboTwin’s three-view layout. The single-arm Franka Re-
+search 3 uses six end-effector (EEF) pose components, one
+gripper command, and LIBERO’s two-view layout. We train
+each policy for 30,000 steps.
+C.2
+Architecture and Optimization
+The auxiliary IDMs use the architecture in Table S3. We
+train the entire network with AdamW using (β1, β2) =
+(0.9, 0.95) and a weight decay of 10−2. We warm up the
+shared learning rate linearly to 10−4 over the first 5% of up-
+dates, then use cosine decay to reach 10−6.
+Table S3: Auxiliary IDM architecture.
+Setting
+Value
+Video layer ℓk
+8, 16, 24, 30
+DCT coefficients Rk
+8, 12, 16, 24
+Transformer blocks / width
+2 / 1,024
+Attention heads / head width
+16 / 64
+Normalization
+RMSNorm
+Q/K normalization
+RMSNorm
+FFN activation
+SwiGLU
+FFN ratio / gated width
+4.0 / 2,730
+Attention / projection dropout
+0 / 0
+C.3
+Evaluation Details
+Inference and replanning.
+In evaluation, AsPa predicts
+a 32-step chunk using 2 video and 10 action flow denois-
+ing steps. We use sequential inference on RoboTwin and
+asynchronous joint inference elsewhere. The controller re-
+plans after the first 10 actions on LIBERO or the first 24 on
+RoboTwin, RoboCasa, and the real-world tasks. Section D.4
+compares the latency of these schedules.
+Visual prediction metrics.
+For the LIBERO visual pre-
+diction evaluation in Sec. 5.4, we execute all H actions in
+each predicted chunk.
+For a chunk starting at step t of
+episode e, we can then compare the final predicted frame
+ˆv(e)
+t+H|t with the simulator frame v(e)
+t+H at the same time
+point. Let PH contain the pairs (e, t) for all complete chunks
+in successful rollouts, including chunks from intermediate
+planning cycles. We compute each metric m (RGB MSE,
+LPIPS [43], SSIM, or PSNR) for each pair of main-camera
+frames and report the mean over pairs:
+¯m =
+1
+|PH|
+X
+(e,t)∈PH
+m
+
+ˆv(e)
+t+H|t, v(e)
+t+H
+
+.
+(S5)
+12
+
+
+AgileX Piper
+Overhead camera
+Wrist camera
+Wrist camera
+Robot arm
+Robot arm
+(1) Fold towel
+Bimanual deformable-object manipulation
+(2) Spread jam
+Bimanual tool use and controlled contact
+Franka Research 3
+Wrist camera
+Robot arm
+(3) Insert toast
+Precise placement into the toaster slot
+(4) Wipe board
+Surface coverage and contact-rich wiping
+Figure S1: Real-world platforms and tasks. White outlines on the left mark the robot arms and visible cameras. The Franka overhead
+camera is outside the frame. Each task panel shows three overhead frames in chronological order from a single demonstration. Figures S4
+and S5 show successful and failed evaluation trials.
+Table S4: Auxiliary IDM depth. LIBERO success rates (%) for
+different numbers of Transformer blocks per IDM.
+Blocks
+Spatial
+Object
+Goal
+Long
+Avg.
+1
+98.8
+99.4
+99.4
+97.0
+98.7
+2
+99.2
+99.2
+99.2
+97.6
+98.8
+5
+99.0
+100.0
+98.8
+98.0
+99.0
+Table S5: Auxiliary IDM count. LIBERO success rates (%) for
+each set of supervised video layers.
+IDMs
+Layers
+Spatial
+Object
+Goal
+Long
+Avg.
+0
+–
+99.2
+100.0
+98.6
+96.2
+98.5
+2
+15, 30
+98.8
+99.6
+98.6
+97.8
+98.7
+4
+8, 16, 24, 30
+99.2
+99.2
+99.2
+97.6
+98.8
+C.4
+Real-World Platforms and Evaluation
+Protocol
+Figure S1 shows both camera setups and demonstrations of
+all four tasks.
+On each robot, an overhead camera cap-
+tures the workspace and a camera on each wrist records
+close-up views of gripper–object interactions.
+We evalu-
+ate AsPa, DreamZero, and Fast-WAM in 20 trials per task,
+varying the lighting and initial states.
+We report SR =
+(Nsuccess/20)×100%, where Nsuccess is the number of suc-
+cessful trials. Timeouts count as failures. Section F illus-
+trates the case study for real-world experiments.
+D
+Supplementary Experiments
+D.1
+Auxiliary IDM Depth
+Table S4 compares IDMs with one, two, or five Transformer
+blocks on LIBERO. Two blocks reach a mean success rate of
+Table S6: Effect of DCT truncation order. Success rates (%) on
+LIBERO.
+DCT schedule
+Spatial
+Object
+Goal
+Long
+Avg.
+Coarse to fine
+99.20
+99.20
+99.20
+97.60
+98.80
+Reversed
+98.20
+99.40
+99.20
+96.00
+98.20
+98.8%, close to the 99.0% achieved with five. We therefore
+use two blocks to balance training cost and performance.
+D.2
+Number of Auxiliary IDMs
+We vary the number of auxiliary IDMs with action structur-
+ing enabled. We selected the supervised layers empirically,
+finding that performance varied little with their exact posi-
+tions as long as the IDMs were distributed across the depth
+of the video backbone. Mean LIBERO success rises from
+98.5% without IDMs to 98.7% with two and 98.8% with
+four (Table S5).
+D.3
+DCT Truncation Order
+To test whether the order of supervision matters, we assign
+the same DCT coefficient budgets to the auxiliary IDMs in
+two orders. The coarse-to-fine schedule increases the bud-
+get with depth, and the reversed schedule decreases it. Rela-
+tive to the reversed schedule, coarse-to-fine supervision im-
+proves mean LIBERO success by 0.60 percentage points,
+with the largest gain on the Long suite (1.60 points, Ta-
+ble S6). These results favor adding higher-frequency targets
+at greater depths.
+13
+
+
+(a) Retrieving a bowl from the top drawer
+(b) Placing a wine bottle on the rack
+(c) Turning on the stove and placing the moka pot
+Figure S3: Auxiliary IDM cross-attention on LIBERO. The three pairs correspond to layers 8, 16, and 24 from left to right. Each pair
+shows the main and wrist views in that order.
+Table S7: Action planning latency. Vid. F.S. and Act. F.S. denote
+the numbers of video and action flow steps, respectively. We report
+mean latency ± standard deviation in milliseconds, measured on
+the same hardware.
+Mode
+Vid. F.S. Act. F.S.
+Original (ms)
+Optimized (ms)
+Sequential
+10
+10
+571.63 ± 5.74
+410.22 ± 0.56
+Sequential
+2
+10
+318.93 ± 1.91
+183.52 ± 0.14
+Synchronous
+10
+10
+474.10 ± 1.01
+358.96 ± 0.65
+Asynchronous
+2
+10
+302.61 ± 11.90 142.56 ± 0.55
+D.4
+Inference Schedules and Runtime
+The three inference schedules differ in when they update the
+video and action streams. Sequential inference denoises the
+video before the actions. Synchronous joint inference up-
+dates both streams at every step, while asynchronous joint
+inference lets each stream follow its own schedule.
+We
+compare latency on LIBERO using an NVIDIA GeForce
+RTX 5090 GPU after removing the auxiliary IDMs. For
+the optimized runs, we precompute instruction embeddings
+and compile the denoising blocks with torch.compile.
+The asynchronous implementation also uses separate CUDA
+streams and replays CUDA graphs for fixed tensor shapes.
+All timings measure steady-state latency after model loading
+and compilation. Table S7 shows that reducing the number
+of video denoising steps from 10 to 2 cuts the latency of
+optimized sequential inference by more than half when the
+action schedule is fixed. With the same 2 video and 10 action
+steps, the optimized asynchronous implementation reduces
+latency per action chunk by a further 22%. We use asyn-
+chronous inference on LIBERO and sequential inference on
+RoboTwin, where sequential inference yields better control
+performance.
+D.5
+Detailed LIBERO-Plus Results
+LIBERO-Plus [9] contains 10,030 variants of 40 LIBERO
+tasks. Each variant preserves the task goal and changes the
+camera viewpoint, robot starting pose, instruction wording,
+lighting, background texture, sensor noise, or object layout.
+We evaluate AsPa once per variant.
+AsPa has the highest overall success rate in Table S8 at
+73.2%. Across perturbation types, its highest success rate
+occurs under lighting changes.
+D.6
+RoboTwin Task-Level Results
+We evaluate all 50 RoboTwin tasks with unseen instructions,
+running 100 trials per task in each condition. Among the
+methods in Table S9, AsPa has the highest mean success
+rate under both Clean and Randomized conditions. Action
+structuring alone yields its largest gain on Open Microwave
+under both conditions. On Turn Switch, action structuring
+raises the success rate, and adding hierarchical predictive
+alignment raises it further.
+14
+
+
+Table S8: LIBERO-Plus results by perturbation type. Values
+are success rates in percent. We evaluate DreamZero, Cosmos Pol-
+icy, and AsPa.
+Method
+Type
+Camera
+Robot
+Language
+Light
+π0 [4]
+VLA
+13.8
+6.0
+58.8
+85.0
+OpenVLA-OFT [13]
+VLA
+56.4
+31.9
+79.5
+88.7
+Fast-WAM [41]
+WAM
+16.4
+44.5
+68.9
+78.2
+OpenWAM-α [35]
+WAM
+33.8
+76.1
+88.0
+97.0
+DreamZero [39]
+WAM
+47.3
+46.0
+79.8
+86.2
+Cosmos Policy [15]
+WAM
+74.8
+43.5
+10.5
+97.8
+AsPa
+WAM
+56.7
+58.0
+92.7
+93.4
+Method
+Background
+Noise
+Layout
+Overall
+π0
+81.4
+79.0
+68.9
+53.6
+OpenVLA-OFT
+93.3
+75.8
+74.2
+69.6
+Fast-WAM
+53.7
+37.7
+60.7
+51.5
+OpenWAM-α
+87.1
+39.8
+77.5
+69.2
+DreamZero
+63.0
+71.4
+75.7
+66.3
+Cosmos Policy
+90.0
+93.0
+82.5
+68.4
+AsPa
+62.3
+70.2
+82.1
+73.2
+E
+Trajectory and Attention Analysis
+E.1
+Empirical Choice of DCT Coefficient
+Budgets
+To choose the DCT budgets, we reconstruct each recorded
+action channel from its first R coefficients using Eq. (S4).
+We use complete 32-step windows. Because the DCT basis
+is orthonormal, the energy in the omitted modes equals the
+sum of squared reconstruction errors. In each of the four
+datasets, the first eight coefficients capture more than 99%
+of the pooled dynamic energy in the arm channels. These
+channels encode joint angles on RoboTwin and Piper and
+EEF pose on LIBERO and Franka.
+Figure S2 shows that, for active gripper windows on
+LIBERO and Franka, the 90th percentile of relative RMSE
+falls from about 51% at R = 8 to 32–33% at R = 12, 28%
+at R = 16, and 18% at R = 24. We therefore start with
+eight coefficients to capture overall arm motion and increase
+the budget Rk with depth to include the higher-frequency
+components of gripper transitions (Table S3).
+E.2
+Auxiliary
+IDM
+Cross-Attention
+on
+LIBERO
+Figure S3 shows main- and wrist-view attention maps from
+the IDMs for three LIBERO tasks. Across the layers shown,
+attention patterns vary, but main-view attention generally
+peaks on or near the arm and gripper.
+E.3
+NMI of Action-to-Visual Attention
+For the LIBERO attention analysis in Sec. 5.8 of the main
+paper, we retrain AsPa and π0.5, each with and without ac-
+tion structuring, using seven-step action chunks (H = 7).
+Each action query represents one of the D = 7 control chan-
+nels under action structuring or one of the H timesteps un-
+der standard tokenization. All four variants therefore have
+Na = 7 action queries per chunk.
+Let αij denote the probability that action query i assigns
+to visual key j after softmax over the valid visual keys.
+We sample the query index Q uniformly and the key index
+V from that query’s attention distribution. Their joint and
+marginal probabilities are
+P(i, j) = αij/Na,
+PQ(i) =
+X
+j
+P(i, j),
+PV (j) =
+X
+i
+P(i, j).
+(S6)
+Their mutual information is
+I(Q; V ) =
+X
+i,j
+P(i, j) log
+P(i, j)
+PQ(i)PV (j).
+(S7)
+Terms with zero joint probability contribute zero.
+With
+H(Q) = log Na and H(V ) = −P
+j PV (j) log PV (j), the
+normalized mutual information [16] is
+NMI =
+2I(Q; V )
+H(Q) + H(V ).
+(S8)
+We compute NMI for each head at each denoising step,
+then average within planning cycles, across cycles, and fi-
+nally across tasks with equal task weights. Each curve in
+Figure 6 of the main paper thus summarizes how attention
+varies across queries on the observations visited by that vari-
+ant.
+F
+Real-World Success and Failure
+Cases
+On Piper, AsPa folds the towel in 6 of 20 attempts (30%) and
+spreads jam on the toast in 8 of 20 (40%). It succeeds more
+often than both baselines on each task. Figure S4 shows one
+successful and one failed attempt at each task.
+On Franka, AsPa puts the toast into the toaster in 18 of
+20 attempts (90%), the highest success rate among the three
+methods. It wipes the board clean in all 20 attempts (100%),
+matching Fast-WAM. The failed wipe in Figure S5 is from
+DreamZero.
+15
+
+
+Table S9: RoboTwin 2.0 results for baselines and AsPa variants. Each column pair gives the percentage of successful trials under Clean
+and Randomized conditions. For AsPa variants, ✓denotes an enabled component and × a disabled one. AS denotes action structuring, and
+HPA denotes hierarchical predictive alignment. Bold marks the highest rate for each task and condition, including ties.
+Task
+Baselines
+AsPa variants
+Fast-WAM [41]
+LingBot-VA [18]
+OpenWAM-α [28]
+AS ×, HPA ×
+AS ✓, HPA ×
+AS ✓, HPA ✓
+Clean
+Rand.
+Clean
+Rand.
+Clean
+Rand.
+Clean
+Rand.
+Clean
+Rand.
+Clean
+Rand.
+Adjust Bottle
+100
+100
+90
+94
+100
+99
+100
+100
+100
+100
+99
+100
+Beat Block Hammer
+99
+97
+96
+98
+98
+99
+96
+95
+99
+97
+99
+99
+Blocks Ranking RGB
+100
+100
+99
+98
+100
+96
+100
+98
+100
+98
+100
+99
+Blocks Ranking Size
+94
+98
+94
+96
+78
+77
+90
+89
+77
+93
+80
+81
+Click Alarm Clock
+100
+100
+99
+100
+97
+100
+100
+100
+100
+100
+100
+100
+Click Bell
+100
+100
+100
+100
+100
+100
+100
+100
+100
+100
+100
+100
+Dump Bin Big Bin
+97
+96
+89
+96
+97
+97
+99
+99
+97
+99
+97
+98
+Grab Roller
+100
+100
+100
+100
+100
+99
+100
+100
+100
+100
+100
+100
+Handover Block
+95
+81
+99
+78
+96
+97
+88
+66
+96
+93
+99
+96
+Handover Mic
+99
+100
+94
+96
+89
+95
+100
+100
+98
+100
+100
+100
+Hanging Mug
+58
+62
+40
+28
+43
+54
+66
+66
+39
+45
+67
+63
+Lift Pot
+100
+100
+100
+99
+100
+100
+100
+99
+100
+100
+100
+99
+Move Can Pot
+90
+88
+94
+97
+99
+99
+86
+85
+99
+100
+99
+98
+Move Pill Bottle Pad
+100
+99
+99
+99
+99
+99
+100
+100
+100
+100
+99
+100
+Move Playing Card Away
+100
+100
+100
+99
+100
+100
+100
+100
+100
+100
+100
+100
+Move Stapler Pad
+77
+64
+91
+79
+98
+98
+70
+58
+96
+93
+94
+95
+Open Laptop
+98
+100
+92
+94
+99
+99
+99
+99
+95
+100
+95
+100
+Open Microwave
+62
+45
+82
+86
+96
+73
+23
+26
+94
+92
+92
+93
+Pick Diverse Bottles
+80
+85
+89
+82
+83
+84
+89
+81
+83
+87
+87
+94
+Pick Dual Bottles
+100
+96
+100
+99
+95
+98
+93
+91
+97
+95
+100
+100
+Place A2B Left
+95
+93
+97
+93
+97
+98
+99
+98
+100
+97
+98
+98
+Place A2B Right
+93
+99
+97
+95
+100
+96
+96
+95
+98
+96
+100
+95
+Place Bread Basket
+91
+93
+97
+95
+94
+97
+97
+95
+92
+94
+94
+98
+Place Bread Skillet
+90
+93
+95
+90
+90
+88
+92
+91
+91
+94
+94
+87
+Place Burger Fries
+96
+99
+97
+95
+97
+99
+100
+95
+95
+97
+96
+96
+Place Can Basket
+71
+69
+81
+84
+78
+76
+74
+76
+62
+47
+60
+63
+Place Cans Plastic Box
+99
+96
+100
+99
+99
+100
+99
+98
+100
+96
+99
+99
+Place Container Plate
+96
+100
+99
+97
+100
+97
+98
+100
+98
+98
+97
+97
+Place Dual Shoes
+94
+88
+94
+89
+96
+91
+83
+90
+91
+88
+99
+90
+Place Empty Cup
+100
+100
+100
+100
+100
+100
+99
+99
+100
+100
+100
+99
+Place Fan
+96
+96
+99
+93
+97
+95
+93
+93
+98
+98
+98
+95
+Place Mouse Pad
+83
+89
+93
+96
+99
+99
+89
+86
+98
+93
+96
+92
+Place Object Basket
+89
+88
+91
+88
+93
+89
+81
+73
+80
+79
+84
+79
+Place Object Scale
+90
+97
+96
+95
+95
+99
+95
+94
+100
+97
+96
+95
+Place Object Stand
+90
+94
+99
+96
+97
+97
+95
+96
+99
+92
+99
+99
+Place Phone Stand
+97
+99
+97
+97
+93
+95
+93
+96
+99
+100
+99
+94
+Place Shoe
+96
+99
+98
+98
+100
+100
+94
+93
+96
+95
+96
+95
+Press Stapler
+90
+97
+85
+82
+90
+94
+85
+93
+79
+63
+84
+90
+Put Bottles Dustbin
+95
+90
+87
+91
+94
+95
+83
+85
+96
+94
+98
+93
+Put Object Cabinet
+94
+89
+85
+87
+88
+92
+86
+85
+96
+89
+95
+94
+Rotate QR Code
+93
+89
+96
+91
+93
+96
+86
+90
+88
+83
+92
+90
+Scan Object
+89
+92
+96
+91
+97
+94
+91
+92
+89
+93
+90
+95
+Shake Bottle
+100
+100
+100
+97
+100
+100
+100
+100
+100
+100
+100
+98
+Shake Bottle Horizontally
+100
+100
+100
+99
+100
+100
+100
+100
+100
+100
+100
+98
+Stack Blocks Three
+95
+97
+99
+98
+97
+96
+98
+97
+98
+98
+96
+98
+Stack Blocks Two
+100
+100
+100
+98
+100
+100
+100
+100
+100
+100
+100
+99
+Stack Bowls Three
+80
+81
+86
+83
+85
+80
+84
+84
+91
+79
+89
+91
+Stack Bowls Two
+92
+98
+94
+98
+97
+94
+96
+96
+95
+92
+95
+97
+Stamp Seal
+90
+94
+96
+97
+96
+98
+92
+91
+99
+99
+93
+91
+Turn Switch
+61
+59
+44
+45
+72
+65
+63
+65
+67
+73
+74
+79
+Condition mean
+91.88
+91.78
+92.93
+91.55
+94.02
+93.66
+90.80
+89.96
+93.30
+92.32
+94.36
+93.98
+Overall mean
+91.83
+92.24
+93.84
+90.38
+92.81
+94.17
+16
+
+
+4
+8
+12
+16
+20
+24
+28
+32
+Retained DCT coefficients R
+0
+10
+−6
+10
+−4
+10
+−2
+10
+0
+Fraction (DC excluded)
+Residual dynamic DCT energy
+Arm joints
+Grippers
+4
+8
+12
+16
+20
+24
+28
+32
+Retained DCT coefficients R
+0
+10
+−4
+10
+−3
+10
+−2
+10
+−1
+10
+0
+RMSE in normalized action units
+Reconstruction error
+Arm joints
+Grippers
+4
+8
+12
+16
+20
+24
+28
+32
+Retained DCT coefficients R
+0
+20
+40
+60
+80
+100
+Relative reconstruction RMSE (%)
+Moving channels: P90 error
+Arm joints
+Grippers
+(a) RoboTwin / 50 Hz
+4
+8
+12
+16
+20
+24
+28
+32
+Retained DCT coefficients R
+0
+10
+−6
+10
+−4
+10
+−2
+10
+0
+Fraction (DC excluded)
+Residual dynamic DCT energy
+End-effector pose
+Gripper
+4
+8
+12
+16
+20
+24
+28
+32
+Retained DCT coefficients R
+0
+10
+−4
+10
+−3
+10
+−2
+10
+−1
+10
+0
+RMSE in normalized action units
+Reconstruction error
+End-effector pose
+Gripper
+4
+8
+12
+16
+20
+24
+28
+32
+Retained DCT coefficients R
+0
+20
+40
+60
+80
+100
+Relative reconstruction RMSE (%)
+Moving channels: P90 error
+End-effector pose
+Gripper
+(b) LIBERO / 20 Hz
+4
+8
+12
+16
+20
+24
+28
+32
+Retained DCT coefficients R
+0
+10
+−6
+10
+−4
+10
+−2
+10
+0
+Fraction (DC excluded)
+Residual dynamic DCT energy
+EEF pose
+Gripper
+4
+8
+12
+16
+20
+24
+28
+32
+Retained DCT coefficients R
+0
+10
+−4
+10
+−3
+10
+−2
+10
+−1
+10
+0
+RMSE in normalized action units
+Reconstruction error
+EEF pose
+Gripper
+4
+8
+12
+16
+20
+24
+28
+32
+Retained DCT coefficients R
+0
+20
+40
+60
+80
+100
+Relative reconstruction RMSE (%)
+Moving channels: P90 error
+EEF pose
+Gripper
+(c) Franka / 15 Hz
+4
+8
+12
+16
+20
+24
+28
+32
+Retained DCT coefficients R
+0
+10
+−6
+10
+−4
+10
+−2
+10
+0
+Fraction (DC excluded)
+Residual dynamic DCT energy
+Arm joints
+Grippers
+4
+8
+12
+16
+20
+24
+28
+32
+Retained DCT coefficients R
+0
+10
+−4
+10
+−3
+10
+−2
+10
+−1
+10
+0
+RMSE in normalized action units
+Reconstruction error
+Arm joints
+Grippers
+4
+8
+12
+16
+20
+24
+28
+32
+Retained DCT coefficients R
+0
+20
+40
+60
+80
+100
+Relative reconstruction RMSE (%)
+Moving channels: P90 error
+Arm joints
+Grippers
+(d) Piper / 15 Hz
+Figure S2: DCT truncation on recorded action trajectories. The rows show RoboTwin, LIBERO, Franka, and Piper from top to bottom.
+The left column shows the fraction of pooled dynamic energy in the omitted modes, with the DC term excluded from the total. The middle
+column shows reconstruction RMSE in normalized action units. The right column shows the 90th percentile of relative RMSE (RMSE
+divided by dynamic RMS) over channel–window pairs with dynamic RMS above 0.01. The coefficient count R includes the DC term.
+17
+
+
+Towel folding
+Success
+Towel folding
+Failure
+Jam spreading
+Success
+Jam spreading
+Failure
+Figure S4: AsPa on the Piper robot. Each row shows one attempt from left to right. The towel ends up folded in the first row and bunched
+up in the second. In the third row, Piper spreads jam on the toast. In the fourth, the toast is still plain on the plate.
+Toast insertion
+Success
+Toast insertion
+Failure
+Whiteboard wiping
+Success
+Whiteboard wiping
+Failure (DreamZero)
+Figure S5: Toast and whiteboard tasks on the Franka robot. Each row shows one attempt from left to right. In the first row, AsPa puts the
+slice into the toaster. In the second, the slice ends up lying across the slot. AsPa wipes the board clean in the third row. DreamZero leaves
+a small mark in the fourth.
+18
