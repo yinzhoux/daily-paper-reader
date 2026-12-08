@@ -1,0 +1,1576 @@
+Preprint
+Ψ0.1: A STEERABLE HUMANOID VLA MODEL FOR
+LONG-HORIZON LOCO-MANIPULATION
+Hongyi Jing1∗, Jionghao Wang2∗, Songlin Wei1∗, Weiduo Yuan1, Liang Heng1,
+Haoyi Lin1, Yunwan Fu1, Junsoo Kim1, Andrew Park1, Xiawei Liu1,
+Muchen Xu1, Xin Li2, Wenping Wang2, Di Huang3, Yue Wang1
+1USC Physical Superintelligence Lab
+2Texas A&M University
+3WorldEngine AI
+∗Equal contribution
+https://psi-lab.ai/Psi01/
+ABSTRACT
+Vision-language-action models predict action chunks efficiently but tend to
+blindly follow training trajectories when facing out-of-domain tasks.
+While
+world models demonstrate more robust generalization, they require longer in-
+ference times, which critically hinder humanoid loco-manipulation, where real-
+time execution is demanded. Combining the best of both, we present Ψ0.1, a
+hybrid humanoid foundation model with unprecedented steerability that enables
+up to five minutes of autonomous execution on long-horizon, whole-body loco-
+manipulation tasks. Specifically, we first train a predictor: a time-conditioned
+image world model that predicts a future image to steer task execution, condi-
+tioned on a time horizon and a language instruction. We then re-purpose an ex-
+isting VLA model, which predicts actions from solely the current visual observa-
+tion, to additionally condition on a future image. It acts as a planner in action
+space, outputting actions that steer the humanoid from the current observation to-
+ward the future image. Finally, we implement a real-time execution pipeline that
+streams actions to a whole-body controller, achieving whole-body control capable
+of more diverse motions, such as kicking and bending, that are challenging for a
+decoupled controller. To obtain steerability, we draw on priors from the existing
+image generation model and further condition it on the time horizon and language
+instruction. In addition, we pretrain the VLA model with variable-length action
+chunk prediction, allowing it to develop a better understanding of the dynamics be-
+tween the current observation and future image. Compared with baseline methods,
+Ψ0.1 achieves better generalization, more reliable language instruction following,
+and higher success rates on long-horizon tasks. Through exhaustive experiments
+across seven real-world tasks, we demonstrate that our model achieves the highest
+overall performance, outperforming the strongest baseline by 25% in success rate
+in novel scenes with unseen objects and layouts, and by 43% in task progress on
+cross-task transitions, supporting whole-body loco-manipulation tasks lasting up
+to five minutes.
+1
+INTRODUCTION
+Foundation models have emerged as a promising approach to general robotics (Physical Intelli-
+gence, 2025; Bjorck et al., 2025; Gemini Robotics et al., 2025), with vision language action models
+and world action models drawing on large and diverse datasets to connect multimodal understand-
+ing with embodied control (Ye et al., 2026; Zhang et al., 2025a; Deng et al., 2025b). Central to this
+paradigm is generalizability, the ability to transfer learned capabilities to unfamiliar objects, environ-
+ments, and tasks beyond the training distribution, which is essential for humanoid robots operating in
+diverse settings. One manifestation of this generalizability under unfamiliar conditions is steerabil-
+ity, whereby a humanoid follows language instructions or future images and adapts its whole body
+actions to achieve the intended outcome in situations beyond its training experience (Physical Intel-
+ligence, 2026). Despite substantial progress, generalizability remains a major limitation of vision
+language action (VLA) models. Compared with large language models, VLA models have access
+1
+arXiv:2612.06431v1  [cs.RO]  3 Dec 2026
+
+
+Preprint
+Instruction L
+“Pick up the 
+purple grapes 
+and place it on 
+the white cart.”
+Observation It
+Predictor
+Image World Model 
+𝒲θ
+Δt
+Subtask prompt
+Ît+Δt
+future image
+Planner
+Pre-training
+Human
+“Put the ball 
+on the lid”
+Humanoid
+“Put the charger 
+into the plate”
+t
+t + 1 s
+t + 4 s
+10 steps
+40 steps
+FAST Tokenizer
+VLM  Qwen3-VL-2B
+Post-training
+Action tokens
+100 hours of humanoid SONIC data
+VLM features
+state qt
+noise
+Action Expert  MM-DiT
+Controller
+SONIC
+whole-body
+control
+at:t+H
+Subtask prediction
+image, instruction, memory
+Subtask Predictor ℋϕ
+continue / switch, next subtask
+continue
+switch
+→ next
+continue
+switch
+→ next
+Pick up the purple grapes
+Walk towards the trash can/white cart
+…
+Future image prediction
+predicted Ît+Δt
+observation It
+Image World 
+Model 𝒲θ
+Δt = 0.8 s
+Δt = 2.0 s
+Δt = 4.0 s
+“Walk towards the white cart”
+“Walk towards the trash can”
+Predictor
+Controller
+Instruction L
+“Pick up the 
+purple grapes 
+and place it on 
+the white cart.”
+Image World Model 
+𝒲θ
+Δt
+Subtask prompt
+SONIC
+whole-body
+control
+Figure 1: Overview of Ψ0.1. The predictor turns the instruction and the current observation into a
+future image, the planner turns this image into whole-body actions, and the SONIC controller exe-
+cutes them. Bottom left: the subtask predictor decides when to switch to the next subtask. Bottom
+right: future images predicted from one observation for two prompts at different time horizons.
+to far less training data (Wei et al., 2026a), making it difficult to achieve similarly broad capabilities
+in robotics through data scaling alone. Existing VLA models often exhibit a tendency to reproduce
+familiar behaviors without adequately responding to task guidance, particularly when confronted
+with novel tasks. In such situations, they may overlook the target object or language instruction and
+instead execute an action pattern observed during training, revealing limited steerability beyond the
+training distribution.
+World action models (WAMs) offer another emerging training paradigm that can improve general-
+izability through future video prediction, although the mechanisms underlying these gains remain
+unclear (Ye et al., 2026; Li et al., 2026b; NVIDIA et al., 2025; Yuan et al., 2026). One possible
+explanation is that predicting future observations provides dense supervision beyond action targets,
+supplying richer learning signals for optimization. Another is that video prediction encourages the
+model to learn visual representations that better support action generation (Luo et al., 2026a; Ma
+et al., 2026). We characterize this paradigm, which extends the model’s outputs, i.e., video, while
+leaving its inputs unchanged, as a form of implicit steerability, in which future prediction shapes
+action generation without introducing explicit goal guidance at the input.
+We define explicit steerability as the ability to guide a model’s behavior through an additional future
+image provided alongside the current observation (Nguyen et al., 2026). Building on this formu-
+lation, we introduce Ψ0.1, a humanoid foundation model that exhibits unprecedented steerability,
+demonstrates generalization across multiple tasks on a physical robot, and sustains autonomous
+execution of whole body locomotion and manipulation up to five minutes. These capabilities are
+enabled by a hybrid architecture that decomposes steerability into two stages (Cai et al., 2026; Gi-
+gaBrain Team et al., 2026). First, the model predicts a future image conditioned on a language
+instruction and a specified time interval, drawing on the prior knowledge of a pretrained image
+generation foundation model. Second, a VLA model takes both the current observation and the pre-
+dicted future image as inputs, using the latter to guide action generation. We find that the language
+following capabilities inherited by the image world model substantially improve generalization in
+task execution.
+Our system comprises three components (Fig. 1): a predictor, a planner, and a controller. The
+predictor guides execution by generating future images, while the planner translates this guidance
+from image space into action space by predicting an action chunk that moves the robot from its
+current state toward the state depicted in the future image. Providing an explicit visual target helps
+the VLA model ground its actions in the intended outcome and reduces its tendency to reproduce
+familiar grasping behaviors. To develop this capability, we pretrain the planner on 800 hours of
+2
+
+
+Preprint
+egocentric human video from EgoDex (Hoque et al., 2026), using an objective that requires the
+model to predict action chunks of varying lengths from pairs of current and future observations.
+This objective encourages the model to infer the actions connecting two states from their visual
+representations. To support whole body control, we build a real time execution system upon a state
+of the art whole body controller SONIC (Luo et al., 2026b). We apply real-time action chunking
+during inference to enable smoother coordination across successive action predictions (Black et al.,
+2025b), supporting behaviors such as bending down and pressing a trash bin pedal with the foot.
+However, the action token space of SONIC differs substantially from the human hand end effector
+space used during pretraining. To bridge this gap, we curate and retarget 100 hours of real-world
+robot data into the SONIC token space and validate the resulting trajectories through simulation
+replay.
+Our contributions are threefold:
+1. We introduce Ψ0.1, a hybrid humanoid foundation model that combines a predictor, a planner,
+and a controller to achieve explicit steerability through language instructions and future images,
+demonstrating generalization across multiple real robot tasks and sustained autonomous execution
+up to five minutes.
+2. We present a time-conditioned image world model that is able to robustly predict future world
+state that can generalize to novel language instruction and novel tasks. The conditioned time horizon
+is a key enabler to achieve stable steerability in the image space.
+3. We propose a novel pretraining paradigm in which the model predicts variable-length action
+chunks from two temporal randomly sampled frames in egocentric human videos, enabling it to
+learn planning directly in the visual space.
+2
+RELATED WORK
+Vision-language-action models.
+Vision-language-action (VLA) models usually map the current
+observation and a language instruction to actions (Zitkovich et al., 2023; Black et al., 2025a; Physical
+Intelligence, 2025; Gemini Robotics et al., 2025), and GR00T N1 (Bjorck et al., 2025) and Ψ0 (Wei
+et al., 2026a) further extend them to humanoid robots. To compensate for scarce robot data, recent
+work collects egocentric human video at scale (Hoque et al., 2026; Punamiya et al., 2026), which
+Ψ0 uses to pre-train its VLM on human hand actions. Despite this progress, VLAs generalize
+poorly beyond their training distribution and tend to replay memorized trajectories while ignoring
+the instruction (Zhou et al., 2025; Fei et al., 2025). Our planner builds on Ψ0 but additionally takes a
+future image as input, and it learns to use this image by predicting variable-length action sequences
+between current and future frames, mostly from human video.
+World models for robot control.
+World action models (WAMs) add future prediction to the pol-
+icy, either by generating future video together with the actions (Wu et al., 2024; Jia et al., 2026; Yuan
+et al., 2026; Ye et al., 2026; Li et al., 2026b; NVIDIA et al., 2026) or by conditioning the actions
+on video-model features or future latents (Ma et al., 2026; Luo et al., 2026a). The predicted future
+remains an output or internal feature of the policy while its inputs stay unchanged, so it shapes the
+actions only implicitly. Another line of work generates a goal and passes it to the policy as an input,
+such as subgoal images from an image-editing model in SuSIE (Black et al., 2024) or a video plan
+followed by inverse dynamics in UniPi (Du et al., 2023). π0.7 (Physical Intelligence, 2026) intro-
+duces this idea into a generalist VLA, adding subgoal images of the current subtask to its prompt to
+guide long-horizon tasks. GigaBrain-0.7 (GigaBrain Team et al., 2026) further conditions its action
+model on the last frame of a predicted subtask video, and the concurrent τ0-VLA (Cai et al., 2026)
+uses predicted outcome images to choose which subtask to execute next. Unlike these images of
+subtask completion, our future image lies a chosen time ∆t ahead and is generated as a minimal
+clip, cheap enough to refresh while the planner keeps acting.
+Humanoid whole-body control.
+A humanoid VLA needs an interface through which its actions
+reach the whole body. However, previous VLA models (Wei et al., 2026a; Bjorck et al., 2025)
+predict upper-body joint targets while delegating locomotion and posture control to a separate lower-
+body controller, AMO (Li et al., 2025). This decoupled control architecture limits the range of
+whole-body motions they can perform Wei et al. (2026b). In contrast, whole-body teleoperation
+3
+
+
+Preprint
+systems (Ze et al., 2025; Yang et al., 2026) retarget full-body human motion to humanoid robots,
+producing datasets such as UnifoLM-WBT (Unitree Robotics, 2026) that contain demonstrations of
+coordinated whole-body behaviors. SONIC (Luo et al., 2026b) further scales whole-body motion
+tracking and provides a token-based interface through which either VR teleoperation or a VLA can
+control the entire body. This interface enables coordinated behaviors such as bending down to carry
+a large box or lifting a foot to press a pedal that opens a trash bin. We therefore adopt the SONIC
+interface: our planner predicts SONIC tokens alongside hand and neck targets and executes them
+using real-time chunking (Black et al., 2025b). This design enables coordinated motions that are
+difficult to achieve with decoupled whole-body control architectures.
+3
+METHOD
+3.1
+PROBLEM FORMULATION
+We consider a humanoid robot performing a long-horizon task specified by a language instruction L.
+At time t, the robot receives an observation ot = (It, qt), consisting of an egocentric image It and
+its proprioceptive state qt, and predicts an action chunk at:t+H = (at, . . . , at+H−1) of whole-body
+commands, which a low-level controller executes on the robot.
+A standard VLA models π(at:t+H | ot, L) and has to infer from the instruction alone which object
+to handle, where to go, and when a stage is finished. World action models build on pretrained video
+generation models and generate future frames together with the actions, so the co-generated video
+guides the actions only implicitly. Ψ0.1 instead gives the future to the policy explicitly as an input,
+an image It+∆t of what the robot should see ∆t seconds later, and models π(at:t+H | ot, L, It+∆t).
+The future image grounds the instruction in the current scene: it shows which object to handle and
+where to bring it, and together with ∆t it indicates how far the task should progress by then.
+Recorded future frames are available in demonstrations but not when the robot executes a new task.
+Ψ0.1 therefore splits the model into a predictor P that generates the future image and a planner π
+that turns it into actions (Fig. 1),
+ˆIt+∆t ∼P(· | It, L, ∆t) ,
+at:t+H ∼π
+
+· | ot, L, ˆIt+∆t
+
+.
+(1)
+These two models run asynchronously, with the planner acting on the latest future image while
+the predictor refreshes it. Sections 3.2–3.4 describe the predictor, the planner, and the whole-body
+controller that executes the planner’s actions.
+3.2
+PREDICTOR: FROM INSTRUCTIONS TO FUTURE IMAGES
+The instruction steers the humanoid robot through a future image, and the predictor produces it in
+two steps (Fig. 1, bottom). A subtask predictor Hϕ turns the instruction into the prompt ℓk of the
+subtask the robot is on. An image world model Wθ then renders how the scene should look ∆t
+seconds later while this subtask is carried out, ˆIt+∆t ∼Wθ(· | It, ℓk, ∆t) . Different prompts thus
+produce different future images and eventually steer the humanoid action (Fig. 1, bottom right).
+Predicting the next subtask.
+A long instruction consists of many subtasks, but the world model
+needs the prompt of the current one. Hϕ is a vision-language model (Qwen3-VL-4B (Bai et al.,
+2025)) that predicts the next subtask: from the current image, the instruction, and the subtasks
+started so far, it decides whether the current subtask is still going on or is done, and gives the prompt
+of the next one, (dt, ℓk+1) = Hϕ(It, L, ℓ1:k) , dt ∈{continue, switch}. Here L is the single
+instruction that the user gives for the whole task, and ℓ1:k, the list of subtask prompts started so far,
+serves as the memory of Hϕ. When it answers switch, ℓk+1 becomes the active prompt (Fig. 1,
+bottom left). The model also outputs a rough estimate of the progress of the current subtask. The
+input also includes the embodiment, since different embodiments move at different speeds. We train
+Hϕ with the next-token loss on subtask annotations of about 70 hours of humanoid demonstrations
+with about 37k subtasks. About 35% of the data is manually annotated and the rest is annotated by
+an automatic annotator that uses a vision-language model coarsely locates each subtask boundary,
+and the joint actions of the humanoid pin it to the frame where the subtask ends (Appendix B).
+4
+
+
+Preprint
+(a) Time-Conditioned Image World Model
+“Turn left and walk towards
+the trash can” · Δt = 4 s
+VAE
+Cosmos3-Nano (MoT)
+Understanding tower
+Generation tower
+VAE
+1
+2
+Sparse Clip
+1
+Dense clip
+N frames
+VAE
+N/4 latents
+Ours
+4 frames
+Δt 
+ [1, 4] s
+∈
+VAE
+VAE
+1 latent
+mRoPE Time
+2
+Δt = 1 s
+q
+k
+Δt = 2 s
+q
+k
+Δt = 4 s
+q
+k
+Action Expert
+Pre-Trained
+VLM
+SONIC
+Controller
+Figure 2: Architecture of Ψ0.1. (a) The image world model builds on the generation tower of
+Cosmos3-Nano and predicts a future image from the current observation, a subtask prompt, and ∆t,
+using a sparse clip and temporal rotary position embeddings. (b) The planner is trained in three
+stages: variable-length VLM pre-training on current and future images, post-training of the action
+expert on about 100 hours of humanoid SONIC demonstrations, and multi-task fine-tuning. The
+VLM stays frozen after pre-training.
+Predicting the future image.
+Wθ is built on the unified model Cosmos3-Nano (NVIDIA et al.,
+2026) (Fig. 2a). Because of the image-to-video pretraining of Cosmos3-Nano, Wθ inherits the abil-
+ity to render a plausible future of the current scene for a given instruction. Unlike the video branch
+of a WAM, which generates a dense clip over a short time window, Wθ needs only one image further
+ahead. As a result, it generates a single latent frame. It receives the current image, the active subtask
+prompt ℓk and ∆t, rather than the whole instruction L. The time delta enters in two ways: the cap-
+tion states it in seconds, and the frame rate of the clip, set by one of three horizon bins (0.8, 1.6 and
+3.2 s), places the frames along the time axis of the rotary position embedding of Cosmos3. Trained
+over a continuous range of ∆t, the model acquires a sense of time: from the same observation, a
+larger ∆t gives more progress (Fig. 1, bottom right), so one model serves tasks of different pace. We
+use ∆t = 2.4 s in all experiments and compare other values in Appendix H. The caption also names
+the embodiment, since different embodiments move at different speeds. We train only the generation
+tower, mostly on about 1.75k hours of human egocentric video (EgoDex (Hoque et al., 2026) and
+EgoVerse (Punamiya et al., 2026)) together with humanoid data (Humanoid Everyday (Zhao et al.,
+2025) and UnifoLM (Unitree Robotics, 2026)), and then fine-tune briefly on our in-house humanoid
+data (Appendix C). The planner then receives the current image, the instruction L and this future
+image, not the subtask prompt (Sec. 3.3).
+3.3
+PLANNER: FROM FUTURE IMAGES TO WHOLE-BODY ACTIONS
+The planner follows the architecture of Ψ0 (Wei et al., 2026a). A VLM backbone (Qwen3-VL-
+2B (Bai et al., 2025)) extracts visual-language features, and a flow-based MM-DiT action expert
+generates action chunks from these features and the proprioceptive state. We extend the VLM input
+to the current image, the instruction, and the future image, in this order, so that under causal attention
+the future-image tokens attend to both the current observation and the instruction. The planner is
+trained in three stages (Fig. 2b): we pre-train the VLM to predict the actions between current and
+future images, post-train the action expert on whole-body humanoid data, and fine-tune it on the
+target tasks.
+Pre-training with variable-length action chunks.
+A future image shows the state the robot
+should reach, and the actions needed to reach it depend on how far ahead that state lies. We therefore
+train the VLM to predict exactly the actions that connect the current observation to the future image.
+5
+
+
+Preprint
+For a current frame It, we sample a future frame It+∆t from the same trajectory with ∆t ∈[1, 4] s,
+and the target is the action sequence at:t+∆t in between. Paired with nearer or farther futures, the
+same observation leads to shorter or longer action sequences with different content, so the VLM has
+to read the future image to decide which motion to perform and how far to proceed.
+We start from 829 hours of human egocentric video in EgoDex (Hoque et al., 2026). Following Ψ0,
+we represent actions in a 48-dimensional end-effector space of wrist poses and fingertip positions
+of both hands, expressed relative to the current frame. The actions are downsampled from 30 Hz to
+10 Hz, giving sequences of 10–40 steps, and tokenized with a FAST tokenizer (Pertsch et al., 2025)
+fitted on sequences of up to 40 steps, which yields about 300 tokens per sequence on average. The
+VLM is trained with the next-token prediction loss on these action tokens y,
+Lpre = −
+X
+j
+log p(yj | y<j, It, L, It+∆t) .
+(2)
+We then continue pre-training on real-world humanoid demonstrations from Humanoid Every-
+day (Zhao et al., 2025) and UnifoLM-WBT (Unitree Robotics, 2026) with the same action rep-
+resentation and objective. At deployment, however, the planner is guided by predicted rather than
+real future frames. We therefore generate future images for these demonstrations with our image
+world model and use them in place of the ground-truth frames with probability 0.5, which exposes
+the VLM to the imperfections of generated images. In addition, for 25% of the samples, we use the
+end frame of the current subtask (Sec. 3.2) as the future image, clipped to 1–4 s ahead, which gives
+the VLM a prior on what the completion of a subtask looks like.
+Post-training on whole-body humanoid data.
+We then freeze the VLM and train the action ex-
+pert to turn its features into whole-body actions. The training data consists of about 100 hours of
+humanoid demonstrations from Humanoid Everyday, UnifoLM-WBT, and Ψ0, together with a small
+portion of real-world datasets teleoperated directly through SONIC. Since most of these demonstra-
+tions are not recorded in the action space of SONIC, we first convert their whole-body motions into
+SONIC motion tokens with the SONIC v1.1 encoder (Luo et al., 2026b) (Appendix D). The action
+expert then learns to generate these tokens, which the controller executes directly (Sec. 3.4).
+Following Ψ0, the action expert is trained with flow matching (Lipman et al., 2023) to generate
+action chunks of length H = 30 from the VLM features and the proprioceptive state. We double
+the depth of the action expert to 12 blocks to increase its capacity, and let each block attend to
+features from a different VLM layer from shallow to deep, so that action generation can draw on
+both fine-grained visual detail and high-level semantics. We also project the proprioceptive state
+into a token prepended to the action tokens, so that state and actions interact in every block. During
+post-training, generated future images again replace ground-truth ones with probability 0.5, and the
+state is dropped with probability 0.5 to keep the action expert from relying on proprioception alone.
+Fine-tuning on multiple tasks.
+Finally, we fine-tune the VLA model on demonstrations of var-
+ious tasks, including long-horizon whole-body tasks as well as short-horizon tasks that emphasize
+steerability. During fine-tuning, the VLM remains frozen, and only the action expert is optimized.
+Unlike the earlier stages, fine-tuning uses only ground-truth future frames sampled 1–4 s ahead. We
+empirically found that this avoids the computational cost of running the predictor without a perfor-
+mance drop (Appendix H).
+3.4
+CONTROLLER: REAL-TIME WHOLE-BODY EXECUTION
+Whole-body control through SONIC.
+Humanoid VLAs often rely on a decoupled controller that
+tracks upper-body targets and locomotion commands separately, which cannot produce whole-body
+motions such as kneeling or stepping on a pedal with the foot to pop open a trashcan. We instead
+control the whole body through SONIC (Luo et al., 2026b), whose encoder maps human motion
+into a 64-dimensional motion token and whose control policy decodes the token into joint-position
+targets for the 29 body joints. The planner therefore outputs actions at = [ qhand
+t
+; zt; qneck
+t
+] ∈R80,
+consisting of 14-dimensional hand joint targets, a SONIC motion token zt, and 2-dimensional neck
+joint targets, and its proprioceptive state qt contains the positions of all 45 body, hand, and neck
+joints.
+6
+
+
+Preprint
+Real-time action chunking.
+To execute action chunks asynchronously without latency-induced
+discontinuities at chunk boundaries, we adopt inference-time Real-Time Chunking (RTC) (Black
+et al., 2025b), which we empirically found to overfit less than training-time RTC (Black et al.,
+2025c). RTC generates each new chunk as an inpainting problem conditioned on the actions still
+being executed, and we normalize its guidance term by its own magnitude to keep the guidance
+stable across noise levels (Appendix F).
+4
+EXPERIMENTS
+We evaluate Ψ0.1 on a real humanoid from three aspects: in Sec. 4.2, we compare how reliably Ψ0.1,
+VLAs, and WAMs follow instructions, particularly with novel objects, containers, and layouts; in
+Sec. 4.3, we use the same steering to compose separate tasks into a routine of several minutes and
+to steer it into an early transition unseen in training; and in Sec. 4.4, we measure how much the
+future-image input, variable-length pre-training, and humanoid post-training each contribute.
+1
+2
+3
+4
+5
+1 Collect fruits and drinks
+2 Pick up cloth, push cart
+3 Clean the table
+4 Serve food
+5 Collect clothes
+(a) Tabletop Steering
+(b) Whole-Body Steering
+(c) Long-Horizon Loco Manipulation
+Figure 3: Real-world tasks performed by Ψ0.1. (a) Tabletop steering: pick and place purple or
+green grapes, or retract. (b) Whole-body steering: pick up the lion toy, then throw it into the trash
+bin or place it on the white cart. (c) Long-horizon loco-manipulation, with the robot composited at
+the key moment of each task; white dashed arrows give the task order, and the yellow arrow marks
+the unseen early transition from Task 2 directly to Task 5.
+4.1
+IMPLEMENTATION
+Hardware platform.
+We conduct all real-world experiments on a Unitree G1 humanoid with 29
+body degrees of freedom (DoFs) and two Dex3-1 dexterous hands, each with 7 DoFs. We equip
+the robot with the open-source 2-DoF neck from TWIST2 (Ze et al., 2025) and mount a ZED Mini
+camera on it to provide egocentric visual observations. The actuated neck allows the robot to reorient
+its camera, extending visual coverage during locomotion and manipulation.
+Training details.
+The VLM is pre-trained on human and real robot data for 20 days on 32 NVIDIA
+H100 GPUs, with a constant learning rate of 10−4 and a global batch size of 1,024, reaching an ac-
+tion prediction L1 error of about 0.025. Given a ground-truth future image 2.4 s ahead, the duration
+of its predicted action sequence deviates from 2.4 s by only about 0.3 s, indicating that the VLM
+infers from the future image how long the robot should act. The action expert, with about 670M
+parameters, is post-trained for three days on 16 H100 GPUs with a global batch size of 512 and
+a cosine learning rate schedule that peaks at 10−4 after 1,000 warmup steps. Fine-tuning runs for
+40,000 steps with the same schedule and adds Gaussian noise to the proprioceptive input for robust-
+ness to state variations at deployment. Training details of the predictor are given in Appendices B
+and C.
+Deployment.
+Ψ0.1 runs locally on two NVIDIA GeForce RTX 5090 GPUs, one for the planner
+and the subtask predictor and one for the world model. The subtask predictor is queried once per
+second and the world model every 0.8 s, generating future images ∆t = 2.4 s ahead. The planner
+7
+
+
+Preprint
+In-domain
+Novel object
+Novel destination
+90
+70
+83
+83
+67
+83
+T1
+T2
+T3
+T4
+T5
+Avg.
+Sequential
+Ti→Ti + 1
+Early
+T2→T5
+0
+20
+40
+60
+80
+100
+Task progress (%)
+0
+0 0
+88
+97
+78
+86
+80
+85
+90
+67
+Single-task execution
+Cross-task transition
+(a) PnP success rate (%)
+(b) Long-horizon task progress (%)
+Tabletop PnP
+Whole-body PnP
+Ψ0
+GR00T N1.7
+DiT4DiT
+Cosmos3
+Ψ0.1 (ours)
+Figure 4: Real-world results. (a) Success rate on tabletop and whole-body PnP. The outer arcs
+group the settings into in-domain, novel object, and novel destination (a novel container for tabletop
+PnP and a novel layout for whole-body PnP), with 10 trials per in-domain setting and 6 per novel
+setting. (b) Task progress on the long-horizon routine, evaluated on single-task execution (T1–T5),
+on average over the full routine (Avg.), and on cross-task transitions, either in the original order
+(Sequential) or from Task 2 directly to Task 5 (Early).
+always conditions on the most recent future image, and its action chunks are executed by SONIC
+with real-time chunking (Sec. 3.4). Further details are given in Appendix E.
+Baselines.
+We compare against two WAMs, Cosmos3 (NVIDIA et al., 2026) and DiT4DiT (Ma
+et al., 2026), and two humanoid VLAs, Ψ0 (Wei et al., 2026a) and GR00T N1.7 (Bjorck et al.,
+2025). Cosmos3 generates future video and actions jointly within one multimodal model, while
+DiT4DiT conditions an action diffusion transformer on intermediate features of a video diffusion
+transformer. Ψ0 pre-trains its VLM on egocentric human video and trains a flow-based action expert
+on humanoid data, and GR00T N1.7 combines a reasoning VLM with a diffusion action head and
+learns manipulation priors from large-scale egocentric human data. All baselines start from their
+released pre-trained weights and are fine-tuned on the same multi-task demonstrations for the same
+40,000 steps as Ψ0.1.
+4.2
+LANGUAGE STEERABILITY AND GENERALIZATION
+We evaluate language steering on two pick-and-place (PnP) tasks (Fig. 3a,b). In tabletop PnP, the
+robot stands at a table with two objects and a container, and the instruction specifies which object
+to place and in which order. In whole-body PnP, the robot picks up the instructed object and carries
+it to the instructed destination. It either walks to a trash bin, opens the lid by stepping on its pedal,
+and discards the object, or walks to a low cart, kneels on one knee to place the object, and stands
+back up. Beyond the in-domain setting, we test novel objects and containers in tabletop PnP, and
+novel objects and layouts of the bin and cart in whole-body PnP (Appendix A). We run 10 trials per
+in-domain setting and 6 per novel setting and report success rate (SR), which requires completing
+all stages without assistance, and Task Progress, the fraction of completed milestones. When a stage
+fails, an evaluator intervenes so that later stages can still be evaluated, without crediting the assisted
+stage.
+As shown in Fig. 4a, Ψ0.1 achieves the highest or tied-highest success rate in every setting. In
+the in-domain settings, it performs slightly better than the strongest baseline, whereas in the novel
+settings it outperforms all baselines by a large margin and performs nearly as well as in-domain. Ψ0
+fails completely with novel tabletop objects and novel layouts, mechanically repeating motions from
+training instead of following the instruction, and the two WAMs do not consistently outperform the
+VLAs, suggesting that co-generated video alone does not make a policy follow instructions well in
+unfamiliar scenes. Guided by a future image of the current scene, Ψ0.1 remains steerable when the
+objects and destinations change.
+8
+
+
+Preprint
+4.3
+LONG-HORIZON PLANNING AND TASK COMPOSITION
+We next test whether steering can chain tasks that are demonstrated separately into a long-horizon
+routine. In one household environment, we collect 40 demonstrations for each of five tasks (Fig. 3c;
+see Fig. 9 in the appendix for the full procedure): collecting fruits and drinks (Task 1), picking up
+a cloth and pushing a cart (Task 2), cleaning the table (Task 3), pouring water and serving food
+(Task 4), and collecting clothes into a laundry basket (Task 5). Each demonstration covers a single
+task, so no demonstration shows the full routine that the five tasks form when performed in order.
+Ψ0.1 completes this routine in about five minutes on average.
+Beyond the sequential transitions between consecutive tasks, we test an early transition, in which
+the robot is instructed to go from Task 2 directly to Task 5, skipping Tasks 3 and 4 (yellow arrow
+in Fig. 3c; both continuations are shown in Fig. 5). In the training data, the end of Task 2 is always
+followed by the start of Task 3, so the scene from which the robot must begin Task 5 is unseen. We
+therefore provide a single demonstration of the early transition as one-shot guidance, add it to the
+multi-task data, and continue fine-tuning each method for 2,000 steps. For Ψ0.1, only the planner is
+fine-tuned, and the predictor is used as is. This setting tests whether a policy can be steered into a
+new task order from minimal data.
+Start: end of Task 2
+Continue: Task 3
+Grab the cloth
+Grasp the cup
+Wipe the table
+Switch: Task 5
+Walk to the bed
+Grasp the shirt
+Shirt into the basket
+Figure 5: Steering at the task level. From the same state at the end of Task 2 (left), the robot
+either continues with Task 3 as in training (top row) or, when instructed, switches directly to Task 5
+(bottom row), a transition that appears in only one fine-tuning demonstration.
+We report Task Progress for each task and its average over the full routine, where the average weights
+the milestones of all stages. For a cross-task transition, we check whether the robot completes the
+first milestone of the next task after finishing the current one, and report this for the sequential
+transitions, averaged over the four transitions of the original order (Task 1→2 through Task 4→5),
+and for the early transition from Task 2 to Task 5. Each method runs the full routine 10 times under
+the intervention protocol of Appendix J. Ψ0.1 completes the entire routine without any assistance in
+30% of the runs, and no baseline does (Table 6).
+As shown in Fig. 4b, Ψ0.1 outperforms all baselines on average in single-task execution, reflecting
+precise execution of the in-domain tasks. On cross-task transitions, it surpasses all baselines by a
+wide margin, both on the sequential transitions and on the early transition, where a single demon-
+stration suffices to steer it into the new task order. These results highlight how much explicit visual
+guidance contributes to steering the policy across long-horizon tasks.
+4.4
+ABLATION STUDY
+We ablate the planner on tabletop and whole-body PnP with 20 trials per task, 10 in the in-domain
+setting and 10 in the novel settings of Sec. 4.2, using the same success criterion. Table 1 lists the
+variants by how the VLM is pre-trained (on the current image only or on current and future images,
+and with which action target), whether the planner receives a future image as input, and whether
+the action expert is post-trained on humanoid data. In all variants, the VLM is frozen and only the
+action expert is fine-tuned on the same task data.
+Future-image input.
+With the same Ψ0 VLM, adding the future image (a→c) raises success from
+3/20 to 11/20 on tabletop PnP and from 4/20 to 9/20 on whole-body PnP. The future image already
+steers the planner even though this VLM was never pre-trained on current and future image pairs.
+9
+
+
+Preprint
+Table 1: Ablation of the planner. Each row adds or removes one component; row (f) is the full Ψ0.1.
+Success is reported as successful trials out of 20.
+VLM pre-training
+Planner
+Success
+VLM
+Images
+Action target
+Future-image
+input
+Humanoid
+post-training
+Tabletop
+PnP
+Whole-body
+PnP
+(a)
+Ψ0
+Current only
+Next action
+✗
+✗
+3/20
+4/20
+(b)
+Qwen3-VL
+–
+–
+✓
+✗
+9/20
+7/20
+(c)
+Ψ0
+Current only
+Next action
+✓
+✗
+11/20
+9/20
+(d)
+Ours
+Current, future
+Fixed-length
+✓
+✗
+10/20
+9/20
+(e)
+Ours
+Current, future
+Variable-length
+✓
+✗
+14/20
+13/20
+(f)
+Ours
+Current, future
+Variable-length
+✓
+✓
+15/20
+16/20
+Appendix I analyzes all logged rollouts to show when the future image helps the planner and when
+an inaccurate one misleads it.
+VLM pre-training.
+Starting from Qwen3-VL without action pre-training, the single-image pre-
+training of Ψ0 (b→c) improves success from 9/20 to 11/20 on tabletop PnP and from 7/20 to 9/20
+on whole-body PnP. Surprisingly, pre-training on current and future image pairs with a fixed-length
+action target (d) brings no further gain (10/20 and 9/20). One explanation is that a fixed-length
+target stays the same whether the future image lies 1 or 4 s ahead, so the image adds little to the
+prediction. The VLM can then learn to ignore it as noise and fall back on the current image, losing
+the temporal cues that the future image is meant to provide. Tying the length of the action sequence
+to the future image (e) instead raises success to 14/20 and 13/20, suggesting that variable-length
+pre-training teaches the VLM to read the future image and gives the planner stronger steerability.
+To inspect the pre-trained VLMs directly, Fig. 6 visualizes their decoded wrist trajectories in scenes
+unseen during pre-training, without task-specific fine-tuning. For each current observation, we pro-
+vide two instruction–future-image pairs. The Ψ0 VLM, pre-trained on single images, does not
+reliably follow the target when given the unfamiliar two-image input. Fixed-length pre-training
+produces largely unchanged predictions across the two targets, consistent with weak use of the fu-
+ture image. In contrast, the variable-length VLM of Ψ0.1 changes its predicted motion toward the
+requested target in these examples.
+Future
+Image
+Ψ₀
+VLM
+Fixed-Length
+VLM
+Ours
+(Variable-Length)
+goal: LEFT first
+goal: RIGHT first
+L 
+R 
+L 
+R 
+L 
+R 
+goal: LEFT first
+goal: RIGHT first
+L 
+R 
+L 
+R 
+L 
+R 
+goal: LEFT first
+goal: RIGHT first
+L 
+R 
+L 
+R 
+L 
+R 
+Future
+Image
+Ψ₀
+VLM
+Fixed-Length
+VLM
+Ours
+(Variable-Length)
+goal: LEFT first
+goal: RIGHT first
+L 
+R 
+L 
+R 
+L 
+R 
+goal: LEFT first
+goal: RIGHT first
+L 
+R 
+L 
+R 
+L 
+R 
+goal: LEFT first
+goal: RIGHT first
+L 
+R 
+L 
+R 
+L 
+R 
+Pick up the LEFT object first
+Pick up the RIGHT object first
+✓ / ✗ = Correct move
+Figure 6: VLM steerability. Projected wrist trajectories decoded from FAST action tokens for
+two instruction–future-image pairs (red/blue) sharing the same current observation. Checks/crosses
+indicate whether the moving hand matches the target.
+Humanoid post-training.
+With our VLM and the future image, post-training the action expert on
+humanoid data (e→f) further raises success from 14/20 to 15/20 on tabletop PnP and from 13/20 to
+16/20 on whole-body PnP, as the action expert learns to turn the visual guidance into whole-body
+motion before task-specific fine-tuning. Ablations of the predictor, including its inference speed,
+future-image quality, and subtask prediction, are reported in Appendix G.
+10
+
+
+Preprint
+5
+CONCLUSION
+We presented Ψ0.1, a humanoid foundation model that makes whole-body behavior explicitly steer-
+able through future images. Instead of letting co-generated video guide the actions implicitly, Ψ0.1
+feeds a predicted future image to the policy as an input: a predictor renders how the scene should
+look after a time delta, a planner pre-trained with variable-length action chunks turns this image
+into actions, and a real-time controller executes them as whole-body motion. In real-world exper-
+iments, this explicit visual guidance keeps the humanoid steerable with novel objects and destina-
+tions, chains separately demonstrated tasks into routines of up to five minutes, and steers the robot
+into a new task order from a single demonstration. The performance of Ψ0.1 is currently bounded by
+the quality of the predicted future images, and the predictor needs to scale to more data to generate
+reliable future images in more diverse novel scenes. In future work, we plan to integrate an agent
+for high-level reasoning into the predictor, moving toward a general-purpose predictor that reasons
+about tasks and generates the corresponding future images.
+ACKNOWLEDGMENTS
+We thank Jiawei Yang and Junjie Ye for the early discussions that shaped the initial direction of
+this project, and Yiqi Zhao for supplying replacement parts for the maintenance of our robots. The
+USC Physical Superintelligence Lab acknowledges generous support from Toyota Research Insti-
+tute, Dolby, Google DeepMind, Capital One, Nvidia, Bosch, VinMotion, Meta, and Qualcomm. Yue
+Wang is also supported by a Powell Research Award.
+REFERENCES
+Shuai Bai, Yuxuan Cai, Ruizhe Chen, Keqin Chen, Xionghui Chen, Zesen Cheng, Lianghao Deng,
+Wei Ding, Chang Gao, Chunjiang Ge, et al.
+Qwen3-VL technical report.
+arXiv preprint
+arXiv:2511.21631, 2025.
+Johan Bjorck, Fernando Casta˜neda, Nikita Cherniadev, Xingye Da, Runyu Ding, Linxi Fan,
+Yu Fang, Dieter Fox, Fengyuan Hu, Spencer Huang, et al. GR00T N1: An open foundation
+model for generalist humanoid robots. arXiv preprint arXiv:2503.14734, 2025.
+Kevin Black, Mitsuhiko Nakamoto, Pranav Atreya, Homer Walke, Chelsea Finn, Aviral Kumar, and
+Sergey Levine. Zero-shot robotic manipulation with pretrained image-editing diffusion models.
+In International Conference on Learning Representations, 2024.
+Kevin Black, Noah Brown, Danny Driess, Adnan Esmail, Michael Equi, Chelsea Finn, Niccolo
+Fusai, Lachy Groom, et al. π0: A vision-language-action flow model for general robot control. In
+Robotics: Science and Systems, 2025a. doi: 10.15607/RSS.2025.XXI.010.
+Kevin Black, Manuel Galliker, and Sergey Levine. Real-time execution of action chunking flow
+policies. Advances in Neural Information Processing Systems, 38:37596–37620, 2025b.
+Kevin Black, Allen Z Ren, Michael Equi, and Sergey Levine. Training-time action conditioning for
+efficient real-time chunking. arXiv preprint arXiv:2512.05964, 2025c.
+Xiaowei Cai, Yunuo Cai, Bingao Chen, Jingxiao Chen, Zhi Chen, Siyuan Feng, Tengyu Hou, Jing-
+shun Huang, Han Jiang, Runkun Ju, et al. τ0-VLA: a hierarchical robot foundation model with
+world-model-guided test-time computation. arXiv preprint arXiv:2608.16885, 2026.
+Chaorui Deng, Deyao Zhu, Kunchang Li, Chenhui Gou, Feng Li, Zeyu Wang, Shu Zhong, Wei-
+hao Yu, Xiaonan Nie, Ziang Song, Guang Shi, and Haoqi Fan. Emerging properties in unified
+multimodal pretraining. arXiv preprint arXiv:2505.14683, 2025a.
+Shengliang Deng, Mi Yan, Songlin Wei, Haixin Ma, Yuxin Yang, Jiayi Chen, Zhiqi Zhang, Taoyu
+Yang, Xuheng Zhang, Heming Cui, Zhizheng Zhang, and He Wang. GraspVLA: a grasping
+foundation model pre-trained on billion-scale synthetic action data. In 9th Annual Conference on
+Robot Learning, 2025b. URL https://openreview.net/forum?id=zEC8TOXDkH.
+11
+
+
+Preprint
+Yilun Du,
+Sherry Yang,
+Bo Dai,
+Hanjun Dai,
+Ofir Nachum,
+Josh Tenenbaum,
+Dale
+Schuurmans,
+and Pieter Abbeel.
+Learning universal policies via text-guided video
+generation.
+In
+Advances
+in
+Neural
+Information
+Processing
+Systems,
+volume
+36,
+2023.
+URL https://proceedings.neurips.cc/paper_files/paper/2023/
+hash/1d5b9233ad716a43be5c0d3023cb82d0-Abstract-Conference.html.
+Senyu Fei, Siyin Wang, Junhao Shi, Zihao Dai, Jikun Cai, Pengfang Qian, Li Ji, Xinzhe He, et al.
+LIBERO-Plus: In-depth robustness analysis of vision-language-action models. arXiv preprint
+arXiv:2510.13626, 2025.
+Gemini Robotics, Saminda Abeyruwan, Joshua Ainslie, Jean-Baptiste Alayrac, Montserrat Gonza-
+lez Arenas, Travis Armstrong, Ashwin Balakrishna, Robert Baruch, Maria Bauza, Michiel Blokz-
+ijl, et al. Gemini Robotics: Bringing AI into the physical world. arXiv preprint arXiv:2503.20020,
+2025.
+GigaBrain Team, Angen Ye, Axiang Sun, Can Jin, Chenxi Cheng, Chong Shi, Dengke Shang,
+Dingqian Zhang, Guan Huang, Guangqiang Wang, et al.
+GigaBrain-0.7: Scaling embodied
+foundation models to emergent capabilities with a three-system architecture.
+arXiv preprint
+arXiv:2608.15875, 2026.
+Ryan Hoque, Peide Huang, David J. Yoon, Mouli Sivapurapu, and Jian Zhang. EgoDex: Learn-
+ing dexterous manipulation from large-scale egocentric video. In International Conference on
+Learning Representations, 2026.
+Emily Yue-Ting Jia, Weiduo Yuan, Tianheng Shi, Vitor Guizilini, Jiageng Mao, and Yue Wang.
+Dreamplan: Efficient reinforcement fine-tuning of vision-language planners via video world mod-
+els, 2026. URL https://arxiv.org/abs/2603.16860.
+Dayou Li, Jionghao Wang, Peihao Wang, Jiuzhou Lei, Hao Wang, Jichen Chai, Hezhen Hu, Minghui
+Zheng, Zhangyang Wang, Xin Li, Wenping Wang, and Zhiwen Fan. Disentangling task-relevant
+latent dynamics for reward modeling. arXiv preprint arXiv:2610.14159, 2026a.
+Jialong Li, Xuxin Cheng, Tianshu Huang, Shiqi Yang, Ri-Zhao Qiu, and Xiaolong Wang. AMO:
+Adaptive motion optimization for hyper-dexterous humanoid whole-body control. In Robotics:
+Science and Systems, 2025. doi: 10.15607/RSS.2025.XXI.061.
+Lin Li, Qihang Zhang, Yiming Luo, Shuai Yang, Ruilin Wang, Fei Han, Mingrui Yu, Zelin Gao, Nan
+Xue, Xing Zhu, Yujun Shen, and Yinghao Xu. Causal world modeling for robot control. arXiv
+preprint arXiv:2601.21998, 2026b.
+Yaron Lipman, Ricky T. Q. Chen, Heli Ben-Hamu, Maximilian Nickel, and Matthew Le. Flow
+matching for generative modeling. In The Eleventh International Conference on Learning Repre-
+sentations, 2023. URL https://openreview.net/forum?id=PqvMRDCJT9t.
+Hao Luo, Wanpeng Zhang, Yicheng Feng, Sipeng Zheng, Haiweng Xu, Chaoyi Xu, Ziheng Xi,
+Yuhui Fu, and Zongqing Lu. Being-H0.7: A latent world-action model from egocentric videos.
+arXiv preprint arXiv:2605.00078, 2026a.
+Zhengyi Luo, Ye Yuan, Tingwu Wang, Chenran Li, Fernando Casta˜neda, Sirui Chen, Zi-Ang Cao,
+Jiefeng Li, David Minor, Qingwei Ben, Jinhyung Park, David Sami, Zi Wang, Xingye Da, Runyu
+Ding, Cyrus Hogg, Lina Song, Edy Lim, Eugene Jeong, Tairan He, Haoru Xue, Wenli Xiao,
+Simon Yuen, Jan Kautz, Yan Chang, Umar Iqbal, Linxi “Jim” Fan, and Yuke Zhu. SONIC:
+Supersizing motion tracking for natural humanoid whole-body control. Science Robotics, 11
+(117), August 2026b. ISSN 2470-9476. doi: 10.1126/scirobotics.aed4592. URL http://dx.
+doi.org/10.1126/scirobotics.aed4592.
+Teli Ma, Jia Zheng, Zifan Wang, Chunli Jiang, Andy Cui, Junwei Liang, and Shuo Yang. DiT4DiT:
+Jointly modeling video dynamics and actions for generalizable robot control.
+arXiv preprint
+arXiv:2603.10448, 2026.
+Toan Nguyen, Weiduo Yuan, Songlin Wei, Hui Li, Daniel Seita, and Yue Wang. ICLR: In-context
+imitation learning with visual reasoning. arXiv preprint arXiv:2603.07530, 2026.
+12
+
+
+Preprint
+NVIDIA, Niket Agarwal, Arslan Ali, Maciej Bala, Yogesh Balaji, Erik Barker, Tiffany Cai, Prithvijit
+Chattopadhyay, Yongxin Chen, Yin Cui, Yifan Ding, et al. Cosmos world foundation model
+platform for physical AI. arXiv preprint arXiv:2501.03575, 2025.
+NVIDIA, Aditi, Niket Agarwal, Arslan Ali, Jon Allen, Martin Antolini, Adeline Aubame, Alisson
+Azzolini, Junjie Bai, Maciej Bala, Yogesh Balaji, Josh Bapst, et al. Cosmos 3: Omnimodal world
+models for physical AI. arXiv preprint arXiv:2606.02800, 2026.
+Karl Pertsch, Kyle Stachowicz, Brian Ichter, Danny Driess, Suraj Nair, Quan Vuong, Oier Mees,
+Chelsea Finn, and Sergey Levine. FAST: Efficient action tokenization for vision-language-action
+models. arXiv preprint arXiv:2501.09747, 2025.
+Physical Intelligence. π0.5: a vision-language-action model with open-world generalization. arXiv
+preprint arXiv:2504.16054, 2025.
+Physical Intelligence. π0.7: A steerable generalist robotic foundation model with emergent capabil-
+ities. arXiv preprint arXiv:2604.15483, 2026.
+Ryan Punamiya, Simar Kareer, Zeyi Liu, Josh Citron, Ri-Zhao Qiu, Xiongyi Cai, Alexey
+Gavryushin, Jiaqi Chen, Davide Liconti, Lawrence Y Zhu, et al. EgoVerse: An egocentric human
+dataset for robot learning from around the world. arXiv preprint arXiv:2604.07607, 2026.
+Jiaming Song, Arash Vahdat, Morteza Mardani, and Jan Kautz. Pseudoinverse-guided diffusion
+models for inverse problems. In International conference on learning representations, 2023.
+Unitree Robotics.
+UnifoLM-WBT-Dataset.
+https://huggingface.co/collections/
+unitreerobotics/unifolm-wbt-dataset, 2026. Humanoid whole-body teleoperation
+dataset.
+Wan Team, Ang Wang, Baole Ai, Bin Wen, Chaojie Mao, Chen-Wei Xie, Di Chen, Feiwu Yu,
+Haiming Zhao, Jianxiao Yang, et al.
+Wan: Open and advanced large-scale video generative
+models. arXiv preprint arXiv:2503.20314, 2025.
+Jionghao Wang, Ziyu Chen, Jun Ling, Rong Xie, and Li Song. 360-degree panorama generation
+from few unregistered NFoV images. In Proceedings of the ACM International Conference on
+Multimedia, 2023.
+Jionghao Wang, Cheng Lin, Yuan Liu, Rui Xu, Zhiyang Dou, Xiao-Xiao Long, Hao-Xiang Guo,
+Taku Komura, Wenping Wang, and Xin Li. PDT: Point distribution transformation with diffusion
+models. In ACM SIGGRAPH, 2025.
+Songlin Wei, Hongyi Jing, Boqian Li, Zhenyu Zhao, Jiageng Mao, Zhenhao Ni, Sicheng He, Sheng
+Zang, Xiawei Liu, Kaidi Kang, Jie Liu, Weiduo Yuan, Marco Pavone, Di Huang, and Yue Wang.
+Ψ0: An open foundation model towards universal humanoid loco-manipulation. In Proceedings
+of Robotics: Science and Systems, Sydney, Australia, July 2026a. doi: 10.15607/RSS.2026.XXII.
+021.
+Songlin Wei, Zhenhao Ni, Jie Liu, Zhenyu Zhao, Junjie Ye, Hongyi Jing, Junkai Xia, Xiawei Liu,
+Michael Leong, Liang Heng, et al. Simple: Simulation-based policy learning and evaluation for
+humanoid loco-manipulation. arXiv preprint arXiv:2606.08278, 2026b.
+Hongtao Wu, Ya Jing, Chilam Cheang, Guangzeng Chen, Jiafeng Xu, Xinghang Li, Minghuan Liu,
+Hang Li, and Tao Kong. Unleashing large-scale video generative pre-training for visual robot
+manipulation. In International Conference on Learning Representations, 2024.
+Timing Yang, Sicheng He, Hongyi Jing, Jiawei Yang, Zhijian Liu, Chuhang Zou, and Yue Wang.
+Fast sam 3d body: Accelerating sam 3d body for real-time full-body human mesh recovery, 2026.
+URL https://arxiv.org/abs/2603.15603.
+Seonghyeon Ye, Yunhao Ge, Kaiyuan Zheng, Shenyuan Gao, Sihyun Yu, George Kurian, Suneel
+Indupuru, You Liang Tan, Chuning Zhu, Jiannan Xiang, et al. World action models are zero-shot
+policies. arXiv preprint arXiv:2602.15922, 2026.
+13
+
+
+Preprint
+Weiduo Yuan, Ze Yuan, Sihan Liu, Jionghao Wang, Liang Heng, Zhenyu Zhao, and Yue Wang.
+Spatial-UMI-dream: Scaling world action models with metric geometry for UMI manipulation.
+arXiv preprint arXiv:2611.07229, 2026.
+Yanjie Ze, Siheng Zhao, Weizhuo Wang, Angjoo Kanazawa, Rocky Duan, Pieter Abbeel, Guanya
+Shi, Jiajun Wu, and C. Karen Liu. TWIST2: Scalable, portable, and holistic humanoid data
+collection system, 2025. URL https://arxiv.org/abs/2511.02832.
+Jiazhao Zhang, Kunyu Wang, Shaoan Wang, Minghan Li, Haoran Liu, Songlin Wei, Zhongyuan
+Wang, Zhizheng Zhang, and He Wang. Uni-NaVid: A Video-based Vision-Language-Action
+Model for Unifying Embodied Navigation Tasks. In Proceedings of Robotics: Science and Sys-
+tems, Los Angeles, CA, USA, June 2025a. doi: 10.15607/RSS.2025.XXI.013.
+Jingdong Zhang, Weikai Chen, Yuan Liu, Jionghao Wang, Zhengming Yu, Zhuowen Shen, Bo Yang,
+Wenping Wang, and Xin Li. SPGen: Spherical projection as consistent and flexible representation
+for single image 3D shape generation. In ACM SIGGRAPH Asia, 2025b.
+Zhenyu Zhao, Hongyi Jing, Xiawei Liu, Jiageng Mao, Abha Jha, Hanwen Yang, Rong Xue, Sergey
+Zakharov, Vitor Guizilini, and Yue Wang. Humanoid Everyday: A comprehensive robotic dataset
+for open-world humanoid manipulation. arXiv preprint arXiv:2510.08807, 2025.
+Xueyang Zhou, Yangming Xu, Guiyao Tie, Yongchao Chen, Guowen Zhang, Duanfeng Chu, Pan
+Zhou, and Lichao Sun. LIBERO-PRO: Towards robust and fair evaluation of vision-language-
+action models beyond memorization. arXiv preprint arXiv:2510.03827, 2025.
+Brianna Zitkovich, Tianhe Yu, Sichun Xu, Peng Xu, Ted Xiao, Fei Xia, Jialin Wu, Paul Wohlhart,
+et al. RT-2: Vision-language-action models transfer web knowledge to robotic control. In Con-
+ference on Robot Learning, pp. 2165–2183, 2023.
+URL https://proceedings.mlr.
+press/v229/zitkovich23a.html.
+14
+
+
+Preprint
+A
+ENVIRONMENT SETUPS
+All experiments run on the hardware described in Sec. 4.1. This section describes the scene of each
+task and how the generalization settings change it.
+A.1
+TABLETOP PICK-AND-PLACE.
+The robot stands at a table with one object on its left, one on its right and a container between them
+(Fig. 7). The instruction names the object to put into the container, or the order in which to put both.
+The in-domain objects are a banana, a coffee can, a green apple, green grapes, a plum, a water bottle
+and a yellow toy lion, and the in-domain container is a white basket. The novel-object setting uses
+purple grapes, a red pepper, yellow corn and a bottle of iced tea; the novel-container setting uses a
+pink box, an orange plate and a white plate. Neither appears in the demonstrations of this task.
+Figure 7: Tabletop pick-and-place. Left: third-person view. Right: the robot’s head camera at the
+start of an episode, in the in-domain setting and with novel objects or containers.
+A.2
+WHOLE-BODY PICK-AND-PLACE.
+The robot stands at one end of a kitchen island that holds the objects. Behind it stand a trash bin
+with a foot pedal and a low two-tier cart. The instruction sets two choices: which object to take from
+the island, and where to bring it (Fig. 8). Throwing the object means turning, walking to the bin and
+stepping on the pedal to open the lid; placing it on the cart means walking to the cart and kneeling
+on one knee. The in-domain objects are those of the tabletop task. The novel-object setting uses
+purple grapes, yellow corn, a red pepper and three toys (a grey hippo, a zebra and a brown monkey).
+In training, the bin and the cart stand so that the robot turns left by about 90◦to face them. The
+novel-layout setting moves them so that the robot has to turn by about 130◦or 180◦(Fig. 8, left), or
+swaps their places.
+Figure 8: Whole-body pick-and-place. Left: the scene, with the kitchen island in front of the
+robot and the trash bin and the cart behind it; the three placements of the bin and the cart were
+photographed from the same viewpoint and composited into one image, and the legend gives how
+far the robot turns to face them (90◦is the training layout). Right: the two choices of the task from
+a third-person view (top) and from the robot’s head camera in a demonstration (bottom).
+15
+
+
+Preprint
+A.3
+LONG-HORIZON HOUSEHOLD ROUTINE.
+Five tasks take place in one room (Fig. 9): a white folding table with a fruit basket and a bottle, a
+black two-tier cart, a storage cabinet, a kitchen island, and a bed next to a laundry basket. The robot
+brings the fruit basket and the bottle from the folding table to the cart (Task 1), takes a cloth from
+the cabinet and pushes the cart to the island (Task 2), cleans the island (Task 3), serves the basket
+and the drink beside the cup on the island (Task 4), and puts the clothes from the bed and a stool
+into the laundry basket (Task 5). Fig. 3c shows the room from above, and Fig. 9 shows each task
+in three frames. In the direct Task 2-to-Task 5 transition, the robot skips the cleaning and serving
+tasks. Figure 5 in Sec. 4.3 compares this transition with the continuation to Task 3.
+Task 1 Collect the fruit basket and the drink onto the cart
+Task 2 Take the cloth from the cabinet and push the cart to the island
+Task 3 Clean the island: lift the cup and wipe with the cloth
+Task 4 Serve the basket beside the cup and pour from the bottle into the cup
+Task 5 Collect the clothes from the bed and the stool into the laundry basket
+Early Transition After Task 2, go directly to Task 5
+Figure 9: Long-horizon household routine. The five tasks and the direct Task 2-to-Task 5 transi-
+tion, each shown in three third-person frames. Arrows mark motions that a single frame does not
+show.
+B
+SUBTASK PREDICTOR
+Data and annotation.
+The subtask predictor is trained on 72 hours of humanoid demonstrations
+(11,810 episodes) with 36,570 annotated subtasks, about 7 s each on average. About 25 hours are
+annotated by hand: we mark the subtask boundaries of Humanoid Everyday (Zhao et al., 2025)
+and of our own teleoperation data. The remaining 47 hours are annotated automatically: a vision-
+language model coarsely locates each subtask boundary, and the robot’s joint trajectories pin it to
+the frame where the subtask ends.
+Training.
+A frame within 0.7 s before the annotated end of a subtask is labeled switch, with
+the prompt of the next subtask; every other frame is labeled continue. We fine-tune Qwen3-VL-
+4B-Instruct (Bai et al., 2025) with the vision encoder frozen, using the next-token loss, AdamW,
+bf16 and a global batch of 256, for 8,000 steps (learning rate 2 × 10−5) on the full mixture. During
+training, instructions are paraphrased and the list of earlier subtasks is dropped at random.
+C
+WORLD MODEL TRAINING
+The world model starts from Cosmos3-Nano (NVIDIA et al., 2026), a diffusion-based conditional
+generator (Wan Team et al., 2025; Wang et al., 2023; 2025; Zhang et al., 2025b; Li et al., 2026a).
+It is first trained for 130k steps (global batch 1,024) on about 1.75k hours of human egocentric
+video, from EgoDex (Hoque et al., 2026) (about 700 h) and EgoVerse (Punamiya et al., 2026) (about
+1,050 h). It is then fine-tuned for 5,000 steps (global batch 512, learning rate 1.4 × 10−5) on about
+60 hours of humanoid data: UnifoLM (Unitree Robotics, 2026) (about 44 h), the Ψ0 data and our
+own teleoperation. The canvas is 448 × 256. The time delta is drawn from three bins (0.8, 1.6 and
+3.2 s, sampled with weights 0.5, 0.3 and 0.2) and then redrawn uniformly within its bin, so that the
+model sees every ∆t between 0.8 and 4.0 s. A future target never crosses the end of the current
+subtask. The caption is structured and states the embodiment, the camera, the task or subtask text,
+and ∆t in seconds.
+16
+
+
+Preprint
+D
+SONIC TOKEN CONVERSION
+SONIC (Luo et al., 2026b) encodes whole-body motion into a shared token space. Its encoder maps
+either a human SMPL motion sequence or a sequence of G1 joint states to the same motion tokens,
+which its control policy decodes into joint-position targets. We use the G1 v1.1 encoder to convert
+the whole-body motions of existing humanoid datasets into SONIC tokens offline. How we apply it
+depends on the controller with which each dataset was recorded.
+Datasets recorded with decoupled controllers.
+In Humanoid Everyday (Zhao et al., 2025) and
+the real-robot dataset of Ψ0 (Wei et al., 2026a), the lower body is driven by a decoupled locomotion
+controller, so the robot walks with a stepping gait rather than a natural, human-like gait. SONIC
+has not seen this gait during training: when we encode the recorded states directly and replay the
+resulting tokens in simulation, the robot shuffles in place instead of walking. We therefore resynthe-
+size the lower-body motion. SONIC also provides a motion generator that produces natural walking
+and turning from velocity and heading commands. We feed it the velocity and turning commands
+recorded in the original data to synthesize the lower-body motion, overwrite the upper body with the
+recorded joint positions, and encode the combined sequence into SONIC tokens.
+Datasets recorded with whole-body controllers.
+UnifoLM-WBT (Unitree Robotics, 2026) is
+recorded with a whole-body controller whose walking gait is already natural. We therefore encode its
+state sequences into SONIC tokens directly, and the resulting tokens walk correctly when replayed
+in simulation.
+Hand retargeting and validation.
+The datasets use different dexterous hands, which we retarget
+to the three-finger Dex3-1 hands of our G1. After conversion, we sample episodes from every task
+and replay their tokens in simulation to verify that the converted motions are executed correctly.
+This yields close to 100 hours of real-robot data in the SONIC token space.
+E
+DEPLOYMENT
+Ψ0.1 runs on two RTX 5090 GPUs, one for the planner and the subtask predictor and one for the
+world model. The subtask predictor is queried once per second and the world model every 0.8 s,
+with ∆t = 2.4 s. The world model samples with 8 steps, classifier-free guidance 3 and flow shift 3,
+with FP8 weights, torch.compile and CUDA graphs, and takes about 0.3 s per image (Table 2).
+Compared with 20-step sampling in bf16 at the same guidance and flow shift, this changes PSNR
+and LPIPS on the validation queries of Table 3 by less than 0.1 dB and 0.002. The planner always
+uses the most recent future image, and its action chunks are executed with real-time chunking (Black
+et al., 2025b).
+F
+REAL-TIME CHUNKING
+We execute action chunks with the inference-time RTC scheme of Black et al. (2025b), which casts
+the generation of a new chunk as an inpainting problem conditioned on the chunk currently be-
+ing executed. Let H denote the prediction horizon, d the inference delay (the number of actions
+from the previous chunk Y that will be executed before the new chunk becomes available), and
+s the execution horizon, i.e., the number of steps between consecutive inference starts. Following
+Eq. (5) of Black et al. (2025b), a per-timestep guidance weight W is constructed that is 1 on the
+frozen prefix i < d, decays over the overlap region d ≤i < H −s according to an exponen-
+tially decaying schedule, and is 0 on the free region i ≥H −s. At each of the N Euler steps of
+the flow-matching sampler, the action head predicts the velocity vθ(Aτ, τ) from the noisy chunk
+Aτ, and the corresponding clean-sample estimate is obtained by ˆA0 = Aτ −τvθ. The inpainting
+constraint is enforced through a pseudo-inverse guidance (Song et al., 2023). The masked residual
+e = W ⊙(Y −ˆA0) is back-propagated through ˆA0 with respect to Aτ to yield the guidance term
+g = (∂ˆA0/∂Aτ)⊤e. Rather than using a fixed guidance weight, we empirically normalize the cor-
+rection by its own magnitude, v ←vθ −α |e|
+τ|g|g with α = 0.9, so that the strength of the guidance
+is tied to the size of the residual and is well-behaved across noise levels. To achieve stable guidance,
+17
+
+
+Preprint
+the correction is disabled at τ = 1, where the sample is still pure noise and carries no information
+to guide.
+G
+PREDICTOR ABLATIONS
+Future Image Inference speed.
+The single latent chunk keeps each prediction cheap. Table 2
+measures the latency of the image world model under the deployed inference setting (8 sampling
+steps with classifier-free guidance, FP8 weights, torch.compile with CUDA graphs, cached
+text features after the first step, batch size one, 448 × 256 canvas) while the length of the generated
+clip grows from our design, a five-frame clip with a single generated latent frame (two latent frames
+with the current image), to 25 latent frames (a 97-frame clip, the length of a typical video clip). On
+the RTX 5090 used at deployment, the generator is already compute-bound at our clip length, and
+its latency grows roughly linearly with the clip length: the 97-frame clip takes 14× longer than our
+five-frame clip (4.25 s vs. 0.30 s). The latter is consistent with the median latency of 0.31 s logged
+during our real-robot experiments.
+Table 2: Latency of the image world model on the RTX 5090 used at deployment, under the deployed
+inference setting, for generated clips of different lengths. Generation time covers the 8 denoising
+steps and VAE decoding; the per-step time excludes the first step. Medians of 10 queries after 3
+warm-up queries.
+Latent frames
+Generation time (ms)
+Time per denoising step (ms)
+2 (ours)
+298
+21.6
+4
+595
+40.2
+8
+1148
+72.8
+13
+2012
+134.6
+25
+4254
+303.8
+Future-image quality.
+We compare the image world model with an ablation of its time condi-
+tioning and with two general-purpose generators (Table 3). All models are queried on the same 268
+frames of our validation set at nine horizons from 0.8 to 4.0 s, 2,412 queries per model, and each
+generated image is compared with the real frame at t+∆t. Absolute scores are low for every model:
+the head camera moves with the robot and the future is uncertain, so pixel metrics against a single
+recorded future are strict, and we use them only to compare models on the same queries. Giving the
+time delta through both the caption and the frame rate of the clip improves over the caption alone
+(PSNR +0.45 dB, 95% CI [0.36, 0.54]; LPIPS −0.018, CI [−0.024, −0.013]; paired bootstrap over
+frames). Cosmos3-Nano and BAGEL (Deng et al., 2025a), used as released without training on our
+data, fall behind by 1.5–2 dB PSNR, and they render about the same moment for every requested
+∆t.
+Table 3: Quality of predicted future images on our validation set (268 frames, each at nine horizons;
+2,412 queries per model), measured against the real frame at t + ∆t.
+Model
+Trained on our data
+Steps
+PSNR ↑
+LPIPS ↓
+Ours (time in caption and frame rate)
+✓
+20
+13.26
+0.488
+Ours, time in caption only
+✓
+20
+12.81
+0.506
+Cosmos3-Nano, two latent frames
+–
+20
+11.76
+0.598
+Cosmos3-Nano, 97-frame clip
+–
+20
+11.47
+0.605
+BAGEL-7B-MoT (image editing)
+–
+50
+11.23
+0.615
+Subtask Prediction with Large LLMs.
+We compare Hϕ with three state-of-the-art LLM mod-
+els used without any training: Gemini Robotics-ER 2, GPT-6 Astra and Claude Fable 5.1. They
+were queried in September 2026 as gemini-robotics-er-2-preview through the Gemini
+API, as gpt-6-astra through the Codex command-line tool at medium reasoning effort, and
+as claude-fable-5-1 through the Claude Code command-line tool, with tools disabled. Each
+model answers each query once with its default settings; Hϕ decodes greedily. We use 200 episodes
+18
+
+
+Preprint
+of the predictor’s validation set, drawn at random in proportion to their data source: 159 from Hu-
+manoid Everyday and 41 from the Ψ0 task data and our own in-house data, with 488 annotated
+subtask boundaries in total. The recorded head-camera video of each episode is replayed at one
+query per second. At every query, a model sees the current frame, the task instruction and the sub-
+tasks it has started so far, and answers whether to continue the current subtask or switch, together
+with the prompt of the next subtask. A switch adds that subtask to the model’s memory, so its own
+mistakes carry over, but the video does not react to its answers. The three prompted models receive
+the same prompt. It carries the same information as the input of Hϕ and adds one sentence on
+what a subtask is (a short step of a few seconds, written as an imperative phrase) with four example
+prompts. The replay waits for every answer, so latency does not affect the scores. Each annotated
+boundary is matched to the first switch between the middle of the subtask before it and the middle
+of the subtask after it. A boundary without such a switch is missed, and any other switch is counted
+as extra. A boundary is on time if its switch comes within 1 s of it. For matched switches, Claude
+Sonnet 5 judges whether the new prompt means the same as the annotated one, without knowing
+which model gave it. Progress is the share of an episode’s annotated subtasks that a model starts in
+order and with a correct prompt, up to its first miss or wrong prompt, averaged over episodes.
+Table 4: Subtask prediction on 200 validation episodes (488 annotated subtask boundaries), replayed
+at one query per second. On time: share of boundaries with a switch within 1 s. Missed and extra:
+numbers of switches. Next subtask: share of matched switches whose new prompt is judged correct.
+95% bootstrap intervals over episodes are at most ±0.07 for on time, next subtask and progress, and
+never overlap between our predictor and the prompted models. Latency is the median per query; for
+our predictor, it is measured on the robot during our real-robot experiments (9,537 queries).
+Model
+On time ↑
+Missed ↓
+Extra ↓
+Next subtask ↑
+Progress ↑
+Latency (s) ↓
+Ours (Qwen3-VL-4B)
+0.56
+129
+15
+0.94
+0.81
+0.56
+Gemini Robotics-ER 2
+0.22
+239
+118
+0.63
+0.34
+3.17
+GPT-6 Astra
+0.20
+229
+126
+0.57
+0.37
+4.90
+Claude Fable 5.1
+0.18
+223
+81
+0.52
+0.25
+2.58
+Trained on our annotations, Hϕ does better on these in-domain episodes (Table 4). It switches on
+time at 56% of the boundaries, compared with 18–22% for the prompted models, and reaches a
+progress of 0.81, compared with 0.25–0.37. The prompted models are nevertheless strong. Without
+any training, they break each task into sensible subtasks, and 52–63% of their next-subtask prompts
+are judged correct. Most of the gap lies in when to switch and how finely to split. They often split
+one annotated subtask into two, for example “Reach toward the kettle lid” followed by “Press the
+kettle lid down until shut” where the annotation has “Close the kettle lid with the right hand”. They
+are also slower, with a median latency of 2.6–4.9 s per query, compared with 0.56 s for Hϕ. As these
+models keep improving, an agentic planner built on them is a promising direction for future work.
+H
+PLANNER ABLATIONS
+We further ablate the image given to the planner and the future images used in task fine-tuning
+(Fig. 10). All variants are evaluated on the novel settings of tabletop and whole-body PnP (Sec. 4.2),
+with 12 trials per task and the same success criterion, and are deployed with images generated by
+the same predictor.
+Image type and horizon.
+Fig. 10a varies the image given to the planner. Future images at ∆t =
+2.4 and 3.2 s perform best. At 1.8 s, the future image differs little from the current view and steers
+the planner less. At 4.0 s, tabletop success drops because the future image lies far ahead of this
+short task, while whole-body PnP, whose motions are longer, is barely affected. Shorter tasks thus
+favor a smaller ∆t and tasks with locomotion a larger one, and 2.4 s works well on both. We do
+not test shorter horizons: future images are refreshed every 0.8 s and take about 0.3 s to generate, so
+a smaller ∆t would place the future image at or behind the current state when the planner uses it,
+outside the 1–4 s range of pre-training. Replacing the future image with an image of the completed
+subtask, on which the planner is also fine-tuned, lowers success from 75% to 58% on tabletop PnP
+and from 83% to 50% on whole-body PnP. A completion image shows the end state of a subtask
+but not how to reach it. In whole-body PnP with novel layouts, it can show the robot already at a
+19
+
+
+Preprint
+(a) Image type and horizon
+(b) Future images during fine-tuning
+1.8
+2.4
+3.2
+4.0
+–
+40
+70
+100
+Success rate (%)
+50
+75
+75
+58
+58
+67
+83
+92
+83
+50
+Δt of the future image (s)
+Subtask completion
+Tabletop PnP
+Whole-body PnP
+Success (%)
+Future images
+Tabletop
+Whole-body
+Ground truth
+75
+83
+50/50 mixture
+75
+83
+Generated
+75
+58
+Figure 10: Planner ablations on the novel settings of tabletop and whole-body PnP (12 trials per
+task). (a) Future images at different ∆t and images of the completed subtask in its place, with the
+same planner, predictor and controller; ∆t = 2.4 s (bold) is used in all other experiments. (b) Future
+images used in task fine-tuning; all variants are deployed with generated future images. Ground
+truth is the setting used in all other experiments.
+destination that is not yet in view, whereas the future image shows how the robot should move in the
+next few seconds.
+Future images during fine-tuning.
+Task fine-tuning uses only ground-truth future images
+(Sec. 3.3), while the planner is deployed with generated ones. Fig. 10b compares this choice with a
+50/50 mixture of ground-truth and generated images and with generated images only, using the same
+data and schedule. Ground truth alone performs as well as the mixture, since the planner has already
+seen generated images during pre- and post-training, and it avoids running the predictor on every
+new demonstration. Generated images alone lower whole-body success from 83% to 58%: without
+ground-truth future images, the supervision for how far and in which direction to move becomes less
+precise, which matters most for tasks with locomotion.
+I
+FAILURE CASES ANALYSIS
+Every real-robot rollout logs each subtask decision, each future image together with the observation
+it was generated from, and the executed actions. We screened the logs of all 618 rollouts of Ψ0.1
+and its ablations (about 41.5k future images). In about 89% of the rollouts, we found none of
+the problems below. From these logs we examine when the future image helps the policy and
+when it misleads it, and attribute each failure to the first component that went wrong: future-image
+prediction, subtask selection, action planning, or execution (Table 5). Each row of Figs. 11–14
+shows the current view, the future image generated from it, and the actual view as the subtask is
+executed.
+Table 5: Failure attribution and whether later future images correct the error.
+Stage
+Typical failure
+Corrected later?
+Future-image prediction
+ambiguous grasp pose; wrong side or object
+If isolated
+Subtask selection
+advances after a missed grasp
+No
+Action planning
+motion departs from the future image
+If the deviation is small
+Execution
+object slips or drops
+Sometimes, by a new attempt
+When the future image helps.
+The planner follows the future image closely, down to the direction
+of motion, the grasp pose and the choice of object. A correct future image therefore steers the robot
+through situations that the instruction alone does not resolve. In a novel layout of whole-body PnP,
+the cart and the bin stand farther around than in training, so the usual left turn of about 90◦leaves
+the cart at the edge of the view (Fig. 11, left). The future image shows the robot turned farther, with
+the cart straight ahead and the bin to its right; the robot keeps turning, and the view ∆t later matches
+the future image.
+20
+
+
+Preprint
+Current view (t)
+Generated future image (t + ∆t)
+Executed (actual view)
+(a)
+Figure 11: A generated future image in a novel layout of whole-body PnP (“pick up the grey hippo
+toy and place it on the white cart”). After the trained left turn the cart is still at the left edge of the
+view. The generated future image shows the robot turned farther, with the cart straight ahead and the
+bin to its right, a view that does not occur in training; the robot keeps turning, and the actual view
+∆t later matches the future image.
+Ambiguous and misleading future images.
+Because the planner follows the future image this
+closely, an error in the image becomes an error in the action. This is the largest group related to the
+guidance, about 4% of the rollouts. When the hand in the future image is blurred, its orientation is
+ambiguous and the robot executes one reading of it. With the caption-only predictor, the hand closes
+over the bottle from above, palm down, and the grasp misses (Fig. 12a); with our predictor, the
+future image shows an upright grasp from the side and the robot lifts the bottle (Fig. 12b). When the
+future image places the reach on the wrong side, the robot follows it to the wrong object (Fig. 12c).
+Current view (t)
+Generated future image (t + ∆t)
+Executed (actual view)
+(a)
+(b)
+(c)
+Figure 12: Ambiguous and misleading future images are executed as shown. (a) The hand in the
+generated future image is blurred and closes over the bottle from above, palm down; the robot
+reproduces this pose, and the grasp closes on nothing. (b) The same setting with our predictor: the
+future image shows an upright grasp from the side, and the robot lifts the bottle. (c) During the
+subtask “grasp the water bottle”, on the left, the future image shows the right hand on the monkey,
+the second object of the instruction, and the robot picks up the monkey first.
+Infeasible future images from subtask-selection errors.
+The subtask predictor does not check
+whether a subtask succeeded, so its errors carry over to the following subtasks. In Fig. 13, the grasp
+of the lion toy misses, but the predictor switches to placing it. Given this subtask, the world model
+renders an infeasible future image, the lion held over the basket while the hand is empty, and the
+robot moves its empty hand to the basket (a). Treating the lion as placed, the predictor moves on to
+the banana; the future image shows the right hand reaching for it, and the robot grasps the banana
+21
+
+
+Preprint
+and places it, leaving the lion outside the basket (b). Later future images cannot correct such an
+error, since each of them follows the current subtask.
+Current view (t)
+Generated future image (t + ∆t)
+Executed (actual view)
+(a)
+(b)
+Figure 13: A subtask-selection error and its consequence in one rollout (“pick up the yellow lion
+toy, then the banana, and place them into the white basket”). (a) The grasp of the lion has missed,
+but the subtask has switched to “place the yellow lion toy into the white basket”; the future image
+shows the lion held over the basket, and the robot moves its empty hand there. (b) Treating the lion
+as placed, the predictor moves on to “pick up the banana”; the future image shows the right hand
+reaching for the banana, and the robot grasps it. The banana is then placed, and the lion remains
+outside the basket.
+Correction and propagation.
+The planner sometimes starts a motion that departs from the future
+image. The error is corrected in about 1% of the rollouts and propagates in about 3%, depending on
+how far the robot has deviated. Future images are regenerated from the current observation every
+0.8 s. A small deviation is corrected: the robot raises the wrong hand, the next future image still
+shows the correct one, and the robot completes the subtask with it (Fig. 14a). A large deviation
+propagates: once the robot has moved far toward the wrong object, the world model, conditioned
+on that state, renders the wrong action, and the action error becomes an error of the future image
+(Fig. 14b). This is a limitation of the current world model.
+Current view (t)
+Generated future image (t + ∆t)
+Executed (actual view)
+(a)
+(b)
+Figure 14: Correction and propagation. (a) Both hands are raised, the right one next to the toy on the
+right; but the future image shows the left arm reaching for the corn, and the robot corrects itself and
+uses the left hand instead. (b) The task asks for the green grapes, and earlier future images showed
+the left hand on the green grapes. At this moment, however, the right hand has drifted far toward the
+purple grapes on the right; the future image generated from this view shows the right hand grasping,
+and the robot proceeds with the right hand.
+22
+
+
+Preprint
+Low-level execution.
+In about 4% of the rollouts, the future image and the motion agree, but
+the execution fails in a detail, for example the grip loosens or the object slips. These failures are
+independent of the visual guidance.
+Operating boundary.
+Taken together, explicit visual guidance helps when four conditions hold.
+(i) The future image is sharp in the details the planner acts on, such as the grasp pose; the caption-
+only predictor, with lower image fidelity (Appendix G), produces the ambiguous grasp of Fig. 12a.
+(ii) The horizon suits the task: future images at ∆t = 2.4–3.2 s work best, and a completion image
+in place of a future image lowers success (Appendix H). (iii) The current subtask is correct, since
+every future image follows it (Fig. 13). (iv) The robot has not deviated far from the state that the
+future image extends; small deviations are corrected, and large ones propagate (Fig. 14a,b). When
+these conditions hold, the future image steers the robot in settings that differ from training, such as
+novel objects and layouts (Sec. 4.2, Fig. 11). Since the planner follows the future image closely,
+a more accurate world model would directly remove the largest group of guidance-related failures;
+the remaining failures are mostly low-level execution details.
+J
+INTERVENTION PROTOCOL OF THE LONG-HORIZON ROUTINE
+Each method runs the full routine 10 times. Assistance serves only to make later stages evaluable
+and is never credited, and the same protocol applies to all methods. When. A stage is declared failed
+when the robot makes no progress for more than 45 s, or when the object reaches a state the robot
+cannot recover from, such as being dropped out of reach. The evaluator does not intervene during
+an ongoing attempt. How. The evaluator restores the state at which the failed stage would have
+ended, and nothing beyond it, so that every later stage starts with all earlier stages completed. After
+a missed grasp or a dropped object, the object is placed back in the robot’s hand. After a failed
+placement, the object is put at its target location. After a stall before the next location, the robot is
+moved to the location where the stage ends. A hand that is caught, for example on the cart handle or
+the basket, is freed. The evaluator never performs any motion of the next stage, and the policy then
+continues on its own. Scoring. Task Progress counts only the stages completed by the robot itself,
+so an assisted stage receives no credit, and a run is fully autonomous only if it has no intervention.
+Table 6 reports both.
+Table 6: Long-horizon routine under the intervention protocol (10 runs per method).
+Method
+Fully autonomous runs (%)
+Task Progress (%)
+Assisted stages (%)
+Ψ0
+0
+68.7
+31.3
+GR00T N1.7
+0
+67.0
+33.0
+DiT4DiT
+0
+55.7
+44.3
+Cosmos3
+0
+72.2
+27.8
+Ψ0.1
+30
+84.8
+15.2
+23

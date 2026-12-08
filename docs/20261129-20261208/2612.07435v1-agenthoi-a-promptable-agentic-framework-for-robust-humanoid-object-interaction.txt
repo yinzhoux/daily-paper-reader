@@ -1,0 +1,1008 @@
+AgentHOI: A Promptable Agentic Framework for
+Robust Humanoid-Object Interaction
+Yufei Liu1,2
+Xieyuanli Chen1
+Zilong Zhang2
+Ang Li2
+Hainan Pan1
+Kaihong Huang1
+Zhiwen Zeng1
+Yan Xie2
+Huimin Lu1
+Fig. 1: Real-world demonstrations of AgentHOI. One frozen policy performs all of these behaviors, selected by latent prompts.
+(a, b) Skills that the agent acquired without retraining place a box on the lower and upper levels of a shelf. (c) The robot carries a box
+from A to B, (d) kicks it, and (e) pushes it. (f, g) Without an object, the same policy dances and gets up after a fall. (h) It holds a box
+at four heights set by goal prompts.
+Abstract— Humanoid robots for general-purpose applications
+must handle interactions beyond their predefined skills, but
+acquiring new skills should not require retraining the controller.
+We present AgentHOI, an agentic framework for humanoid
+loco-manipulation that integrates an interaction behavior foun-
+dation model (BFM) with an agent for skill acquisition and
+reuse. The BFM exploits forward-backward representations
+and unsupervised reinforcement learning to embed body and
+object states in a shared latent space. Its policy follows reward,
+goal, and motion prompts using only proprioception and object
+pose. For multi-stage tasks, the agent combines measured
+latent behaviors with newly generated reward prompts to build
+1College of Intelligence Science and Technology, the National Key
+Laboratory of Equipment State Sensing and Smart Support, and the School
+of Future Technology, National University of Defense Technology, China.
+2Honor Robotics Team. Corresponding authors: Yan Xie and Huimin Lu.
+Project leader: Zilong Zhang.
+state-feedback programs. It improves these programs based
+on trial outcomes and adds them to a persistent skill library
+when they pass designed completion criteria. In simulation,
+AgentHOI outperforms four recent interaction controllers on
+box pickup, carrying, pushing and kicking. Across four tasks
+without predefined callable skills, AgentHOI achieves 79.0%
+held-out success, against 69.9% for staged reward programs.
+Real-world demonstrations on a humanoid further show shelf
+placement with acquired skills, long-horizon box transport,
+object-free dancing, adaptation to changing goals, and recov-
+ery from falls, failed grasps, and human interference. These
+results indicate that AgentHOI can support the acquisition and
+reuse of new skills without updating the underlying controller.
+Project page: https://agenthoi.github.io/
+I. INTRODUCTION
+Humanoid robots are expected to perform diverse tasks in
+human environments, from carrying objects to placing them
+arXiv:2612.07435v1  [cs.RO]  4 Dec 2026
+
+
+on shelves. These tasks require coordinated whole-body mo-
+tion, object interaction, and adaptation to changing contacts.
+However, it is difficult to anticipate every interaction during
+training. When a robot meets a task beyond its predefined
+skills, it should be able to acquire the missing capability
+without retraining its controller.
+Recent studies connect language models to humanoid
+control through keyframes [1], contact planning [2], and
+generated policy code [3]. These methods enable complex
+interactions, but often rely on predefined control interfaces or
+task-specific policies. Promptable behavior foundation mod-
+els (BFMs) offer a different way. Their forward-backward
+(FB) representations allow a shared policy to follow reward,
+goal, and motion prompts without task-specific training [4],
+[5], [6]. However, turning such a policy into a reusable skill
+system remains challenging. First, these models represent
+the body only. If the backward map reads only the body
+state, prompts cannot distinguish object outcomes. Concur-
+rent object-aware BFMs [7], [8] tackle this limitation, but
+their actors rely on explicit object velocities. Second, a single
+latent prompt may produce useful motion without completing
+the task. For example, lowering a box does not guarantee
+that the robot will release it. Finally, acquiring a new skill
+requires more than generating new prompts. Useful behaviors
+must be combined, tested, and retained for future use.
+We present AgentHOI, an agentic framework that turns a
+promptable interaction BFM into an extensible skill library.
+We first develop an interaction BFM that represents body
+and object states in a shared latent space. It learns from both
+body-motion and interaction data through FB representa-
+tions and unsupervised reinforcement learning. The resulting
+policy supports reward, goal, and motion prompts using
+only proprioception and object pose history, without explicit
+object-velocity inputs. Building on this controller, AgentHOI
+acquires new skills by combining existing latent behaviors
+with reward prompts generated for missing capabilities. The
+agent organizes these behaviors into state-feedback pro-
+grams, where physical conditions determine when to switch
+between latent components. It then tests the programs, re-
+vises them using execution feedback, and registers successful
+ones only after they meet predefined completion criteria.
+Both the policy and its latent representation remain frozen
+throughout acquisition. The discovered behaviors can also be
+reused in later tasks.
+We evaluate AgentHOI in both simulation and on a real
+humanoid. In simulation, AgentHOI matches or exceeds
+four recent interaction controllers on box pickup, carrying,
+pushing, and kicking. It achieves 90.7% success on kicking
+compared with 71.7% for I-BFM. Across four tasks without
+predefined callable skills, AgentHOI achieves 79.0% mean
+held-out success, compared with 69.9% for staged reward
+programs and 65.9% for single reward latents. The discov-
+ered latents also improve long-horizon multi-object place-
+ment. In real-world experiments, AgentHOI places boxes on
+the lower and upper levels of a shelf with skills acquired
+by the agent. The same controller carries, kicks, and pushes
+boxes, holds a box at prompted heights, dances without an
+object, follows moving goals, and recovers from falls, failed
+grasps, and human interference. Our contributions are:
+1) We introduce AgentHOI, which turns a promptable
+BFM into an extensible skill substrate for humanoid-
+object interaction. It acquires new skills at deploy-
+ment time through reward-grounded latent discovery,
+program composition, and validated skill registration,
+without policy updates.
+2) We develop an interaction BFM with designed body-
+object representations and synchronized observation
+history. It supports reward, goal, and motion prompts
+through a shared whole-body policy without explicit
+object-velocity inputs.
+3) We turn partial latent behaviors into reusable inter-
+action skills through state-feedback program compo-
+sition and proposal-independent physical validation.
+Validated skills are registered persistently, and the
+latents discovered along the way are reused in long-
+horizon tasks.
+II. RELATED WORK
+A. Humanoid-Object Interaction Control
+Physics-based imitation learns coordinated humanoid ob-
+ject behaviors from human demonstrations [9], [10], sup-
+ported by interaction-preserving retargeting [11]. Real-world
+systems pair such controllers with scene perception [12].
+Generative interaction priors [13], distance-field represen-
+tations [14], unified tracking and goal following [15], and
+contact-flow composition [16] broaden the command in-
+terface. Each controller still exposes a predefined type of
+command, such as references, goals, or contact states, and a
+behavior that the command cannot express typically requires
+new data or training. In AgentHOI, a task instead requests
+behavior through a latent prompt to one frozen policy.
+B. Behavior Foundation Models
+Successor features and FB representations decouple re-
+ward specification from predictions of future state occu-
+pancy [17], [4]. FB-CPR and BFM-Zero learn promptable
+humanoid control from action-free motion data with a condi-
+tional behavior prior [5], [6], and UFO provides an extensible
+training framework [18]. Adversarial skill embeddings and
+large-scale motion tracking offer other reusable behavior
+priors [19], [20]. These models represent the body only, so a
+prompt cannot request an object outcome. Concurrently with
+our work, I-BFM extends FB pretraining to humanoid-object
+interaction by adding object velocity and hand-object contact
+states, which its actor also observes [7]. AgentHOI instead
+defines the backward map and the behavior prior on joint
+body-object states and restricts the actor to pose observations
+with a synchronized history.
+C. Language-Guided Planning and Skill Acquisition
+Language models ground instructions in skill affordances,
+generated programs, and spatial value maps [21], [22], [23].
+For humanoids, they select keyframes [1], write policy code
+
+
+(a) Interaction BFM
+Body motion
+μ=0
+LAFAN1
+Interaction
+μ=1
+OmniRetarget
+action-free references
+s=
+sh
+μso
+μsho
+μ
+F ⊤z
+FB value
+QD
+joint prior
+Qaux
+regularizer
++
++
+(b) Skill acquisition and reuse
+Task
+“Pick up the box and
+place it on the floor.”
+LLM agent
+Skill library 
+pick_up
+carry
+place_floor
+Acquire missing ℓmiss
+Compose P
+g
+g
+Discover r(χ)→
+Verify Vδ
+fixed criteria
+support
+release
+stable
+trials
+revise
+register
+(c) Execution
+πθ(at ∣ot,zt)
+frozen actor
+pick up
+carry
+lower
+release
+stand
+place_floor acquired
+at
+ot
+B
+P
+Latent space d−1
+z=proj(Σi wi B(si))
+r(χ)
+zt
+train
+1
+2
+3
+4
+5
+3
+4
+5
+3
+1
+2
+3
+4
+5
+Fig. 2: AgentHOI overview. (a) The interaction BFM is pretrained on action-free body-motion and interaction references together with
+online physics transitions. The backward map B embeds the interaction state s on the latent sphere Sd−1, where every prompt is a
+weighted embedding z. The FB value, a joint body-object prior, and physical regularization train the actor, which is then frozen. (b)
+The agent calls skills from the library L. For a missing skill, it composes latent components into a feedback program P with guards
+g, discovers components through reward prompts for phases that no component performs, and registers the program only if it passes a
+verifier Vδ. (c) Programs select latent prompts zt along a path on the sphere, and the frozen actor turns them into whole-body actions.
+over locomotion and end-effector commands [3], or pro-
+pose contact plans that trajectory optimization refines before
+trackers are trained [2]. METATRON lets coding agents
+write stateful skill programs that prompt a frozen generative
+policy [24], ASPIRE repairs and validates reusable control
+programs from execution traces [25], and FIBER plans over
+the latent space of a frozen BFM [26]. Closest to our
+agent, InterEvolve evolves staged reward programs over an
+object-aware FB controller and retains verified programs for
+later tasks [8]. AgentHOI differs from these agents in what
+a program is built from and when it becomes a skill. It
+composes measured latent components under state-feedback
+guards, writes rewards only for phases that no component
+performs, and registers a program only after a verifier fixed
+before generation accepts it.
+III. METHOD
+A. Problem Formulation
+We model humanoid-object interaction as a partially ob-
+servable Markov decision process (S, O, A, T , γ). The in-
+teraction state st collects the body state sh
+t , the object state
+so
+t, and the hand-object geometry sho
+t
+as
+st =
+
+sh
+t , µtso
+t, µtsho
+t , µt
+
+.
+(1)
+The mask µt ∈{0, 1} indicates whether an object takes
+part in the behavior. Actions at are joint-position targets
+tracked by PD controllers. A single actor πθ(at | ot, zt) acts
+on a deployable observation history ot (Sec. III-B.2), and the
+latent prompt zt ∈Rd selects the behavior.
+The agent keeps a library L of skills and a catalog C
+of components. A component is a latent with its measured
+effect, which may cover part of an interaction, such as
+lowering a held box without releasing it. A skill completes
+an interaction as feedback programs. A program P is a
+graph whose node j holds a latent zj. Its edges carry guards
+gjj′(ξt, nt) ∈{0, 1} on runtime signals ξt, such as support,
+contact, and posture measurements, and a number of steps
+nt spent in the current node. With program state mt =
+(jt, nt), (zt, mt+1) = P(ξt, mt), at ∼πθ(· | ot, zt), so a
+constant latent is a single-node program. Guards use signals
+not observed by the actor to encode task arguments. For
+example, they compare the measured robot and object poses
+with the goal location to switch among turning, walking,
+and placing latents. A task verifier Vδ(τ) ∈{0, 1} decides
+whether a trajectory τ completes the interaction. A language
+model proposes and revises programs between trials, while
+P and πθ run the control loop.
+B. Interaction Behavior Foundation Model
+Acquisition needs a controller that executes every new can-
+didate without retraining. We build it on forward-backward
+(FB) representations, extend the represented state from the
+body to body and object, and regularize behavior with joint
+body-object demonstrations.
+1) Forward-Backward Prompts: FB learns a family of
+policies πz, implemented by the shared actor, without task
+rewards [4]. A forward map F(s, a, z) and a backward map
+B(s) factorize the discounted successor measure of πz with
+respect to a state distribution ρ,
+∞
+X
+k=0
+γk Pr(st+k+1 ∈ds′ | st, at, πz)
+≈F(st, at, z)⊤B(s′) ρ(ds′),
+(2)
+so that for a reward r, Qπz
+r (s, a) ≈F(s, a, z)⊤zr with
+zr = Es∼ρ[B(s)r(s)]. Pretraining optimizes each πz for
+QF (s, a, z) = F(s, a, z)⊤z, so a new reward selects a policy
+through its latent alone. All prompts in AgentHOI take one
+
+
+form, a weighted embedding of states,
+z = proj
+ X
+i
+wi B(si)
+
+,
+proj(v) =
+√
+d
+v
+∥v∥2
+,
+(3)
+and differ only in the states and weights. Reward prompts
+weight replay states si ∼ρ by wi = ri exp[β(ri −maxj rj)]
+with ri = r(si), which recovers zr up to scale for β = 0 and
+concentrates on high-reward states for β > 0. Goal prompts
+embed one target state, such as a reference state with the box
+at a requested height, and motion prompts average a window
+of L reference states.
+2) Joint Body-Object Representation: A prompt can re-
+quest an object outcome only if B distinguishes it. If B
+read only the body state, two goals that differ only in the
+object configuration would share one embedding. Likewise,
+two rewards with the same expectation given the body state
+would yield the same prompt. We therefore define B on the
+full interaction state of Eq. (1). Here sh holds proprioception
+and full-body kinematics, so the root-relative object pose and
+twist, and sho the two hand-to-object vectors, all in a heading
+frame that removes root yaw. The actor instead receives a
+compact, deployable frame and its history,
+xt =
+
+sp
+t , at−1, µtyt, µtpo
+t, µt
+
+,
+ot =
+
+xt, xt−1, . . . , xt−H
+
+.
+(4)
+sp
+t is proprioception, yt holds the positions of the hands,
+ankles, and torso by forward kinematics from the measured
+joints. po
+t is the object pose. With µt = 0, xt reduces to
+proprioception and the previous action, the input of a body-
+only BFM. The actor infers object motion and contact from
+H synchronized past frames, as HAIC infers object velocity
+from proprioceptive history [27], so it takes no object veloc-
+ity or contact label as input. Privileged states enter only B,
+the discriminator, and the critics during training.
+3) Pretraining: Body-motion and interaction references
+share the layout of Eq. (1). LAFAN1 clips [28] enter with
+µ = 0, which zeroes every object channel, and OmniRetarget
+clips [11] enter with µ = 1 and synchronized robot and
+object states. The FB value specifies which outcomes a
+prompt requests but not how the motion should look. We
+therefore adopt FB-CPR [5], keeping its representation and
+critic losses, and extend its conditional prior to interaction.
+A discriminator D(s, z) separates demonstration state-latent
+pairs from online pairs, embedding each demonstration win-
+dow with the motion prompt of Eq. (3). Because it reads
+the interaction state, it scores body motion together with
+the object motion it produces. A critic QD predicts the
+discounted discriminator logit, and an auxiliary critic Qaux
+predicts the return of auxiliary rewards that penalize torque,
+action rate, joint limits, undesired contacts, and slippage,
+following BFM-Zero [6]. The actor maximizes
+Jπ = E
+
+QF (s, a, z)
++ η
+ λDQD(s, a, z) + λauxQaux(s, a, z)
+
+,
+(5)
+where η = sg(E|QF |) keeps both regularizers commensurate
+with the task value. Training uses action-free references and
+online physics transitions, without teacher actions or task
+rewards; afterwards πθ and B are frozen.
+C. Skill Acquisition and Reuse
+A planner selects skills from L and calls them with explicit
+arguments. When no skill provides a required outcome, it
+states the missing outcome as a request ℓmiss. Acquisition
+runs in simulator copies initialized from the current state
+while the task is paused. It turns ℓmiss into a callable
+skill by composing components, discovering new ones, and
+registering only programs that pass the verifier (Alg. 1).
+1) Composing Feedback Programs: Given ℓmiss, the mea-
+sured effects of the components in C, and the reports of
+earlier trials, the language model proposes programs in a
+fixed schema. Each node holds a component or a new reward
+(Sec. III-C.2), and guards test elapsed steps or thresholds on
+support, clearance, velocity, and posture. A floor placement,
+for example, sequences lowering, support transfer, release,
+and stabilization, and switches nodes when the measured
+support and posture show that a phase has completed. When
+the program switches nodes, the prompt moves to the new
+latent by spherical interpolation over Tb steps, which smooths
+the change of intent while the actor keeps responding to
+its observations. Each program is tested as a complete
+interaction, and its trial report records the physical outcome
+and the criteria that failed. Low box clearance with the robot
+still supporting the box, for instance, shows that lowering
+has not completed release and points the next proposal to
+that transition. Failed programs stay in the history, and their
+useful components remain available for other combinations.
+2) Reward-Grounded Latent Discovery: When no com-
+ponent performs a phase, or trials have shown a component
+to be inadequate, a node can instead specify its behavior by
+a reward r(χ) ∈[0, 1]. The reward is written over features χ
+exposed by the task adapter, such as clearance, contact, pos-
+ture, and hand-object geometry. Each valid reward becomes a
+latent through the reward prompt of Eq. (3) on a fixed replay
+bank B = {(si, χi)}N
+i=1, with ri = r(χi). The trials of the
+program also measure the new latent, and its effect enters
+C, so later proposals can reuse it or revise its reward. One
+round can therefore compose, discover, and revise at once;
+a program whose nodes all hold rewards is a staged reward
+program [8], and one without rewards is a pure composition.
+3) Validation and Registration: The verifier Vδ of each
+task is hand-written and fixed before generation, independent
+of the proposals: the agent reads which criteria failed but
+cannot change the success test. Within K rounds of at most
+M proposals, a program is registered only if it passes Vδ
+from every development state in S0. For floor placement, Vδ
+requires that the box be lifted and carried, and that over the
+final second it rest on the floor within 20 cm of the goal, still
+and free of arm contact, with the robot upright. A registered
+skill is stored with its program, the planner replans with it,
+and later requests call it without reward or program synthesis.
+IV. EXPERIMENTS
+We evaluate AgentHOI to answer four questions: (i)
+how the frozen controller compares with recent interaction
+
+
+TABLE I: Comparison with interaction controllers. SR is the success rate (%) and Eobj the final box-to-goal error (cm), as mean ±
+SD over three blocks of 100 trials. Best in bold.
+Pickup Box
+Carry Box
+Push Box
+Kick Box
+Method
+SR ↑
+SR ↑
+Eobj ↓
+SR ↑
+Eobj ↓
+SR ↑
+Eobj ↓
+HDMI [10]
+84.7±3.5
+33.7±7.1
+54.8±3.9
+25.3±5.9
+47.5±1.3
+11.0±2.6
+66.7±2.2
+ULTRA [15]
+93.3±1.2
+69.7±1.5
+31.8±1.2
+14.3±1.5
+60.7±2.7
+3.3±1.5
+64.8±2.4
+OmniContact [16]
+100.0±0.0
+63.3±3.1
+14.7±0.4
+95.7±1.2
+13.2±1.7
+5.3±2.5
+57.1±0.4
+I-BFM [7]
+100.0±0.0
+88.0±5.6
+16.1±0.5
+48.7±2.3
+22.7±0.9
+71.7±0.6
+19.6±0.4
+AgentHOI (Ours)
+100.0±0.0
+90.7±3.2
+12.0±0.3
+98.3±1.2
+13.2±0.5
+90.7±2.2
+13.7±0.1
+Algorithm 1 Acquisition of a Callable Interaction Skill
+Require: Request ℓmiss; frozen πθ, B; bank B; catalog C; library
+L; verifier Vδ; trial states S0; budgets K, M
+Ensure: Registered skill, or explicit failure
+1: H ←∅
+▷proposals and trial reports
+2: for round k = 1, . . . , K do
+3:
+{Pm}M
+m=1 ←LLMProgram(ℓmiss, C, H)
+▷each node: a component in C or a reward r
+4:
+Replace each checked r by its reward prompt on B (Eq. (3))
+5:
+Run each Pm from every s0 ∈S0; score with Vδ
+6:
+Add new reward latents to C with measured effects
+7:
+Append programs and trial reports to H
+8:
+if some Pm passes Vδ from every s0 ∈S0 then
+9:
+Register Pm in L; return it
+10:
+end if
+11: end for
+12: return failure
+controllers (Sec. IV-B); (ii) whether the agent acquires skills
+missing from its library and reuses what it discovers (Sec. IV-
+C); (iii) which parts of the agent and of the joint body-object
+foundation matter (Sec. IV-D); and (iv) whether the controller
+carries over to a real humanoid (Sec. IV-E).
+A. Experimental Setup
+a) Controller: We train the controller in simulation for
+the 29-joint humanoid robot at 50 Hz, sampling LAFAN1
+and OmniRetarget clips with probabilities 0.3 and 0.7. The
+actor reads H = 4 past frames, and domain randomization
+covers box mass and friction, PD gains, control delay, joint
+torques, and sensor noise.
+b) Tasks and metrics: Pickup lifts a box from the floor
+and holds it. Carry Box carries it at least 0.5 m and places it
+on the floor at a goal. Push and Kick move it to a goal with
+the hands and the legs. Pickup succeeds when the box rises
+at least 30 cm and stays held for 1 s. The other tasks succeed
+when the box ends within 20 cm of the goal with the robot
+upright, and for Carry Box also released at rest. We report
+the success rate (SR) and the final box-to-goal error Eobj
+over all trials, in three blocks of 100 randomized trials.
+c) Baselines: We compare with HDMI [10], which
+tracks interaction motions learned from human videos; UL-
+TRA [15], which unifies dense tracking and sparse goal fol-
+lowing; OmniContact [16], which chains meta-skills through
+contact flow; and the concurrent I-BFM [7]. As in I-BFM [7],
+AgentHOI executes each task with existing catalog latents
+chained by a fixed state machine, using a reward prompt for
+Push and a motion prompt for Kick.
+B. Comparison with Interaction Controllers
+As shown in Table I, AgentHOI succeeds in every Pickup
+trial and in 98.3% of Push and 90.7% of Kick trials,
+and completes 90.7% of Carry Box trials with the lowest
+endpoint error, 12.0 cm. Kick separates the methods most.
+The tracking controllers HDMI and ULTRA reach at most
+11.0%, and I-BFM reaches 71.7%. OmniContact comes close
+on Push (95.7%) but not on Kick (5.3%), whereas our
+AgentHOI handles both tasks well.
+a) One component in isolation: A single latent pro-
+duces state-dependent behavior, but only within a bounded
+region. Run alone as a constant prompt from a standing start,
+the lift latent of the supplied pickup skill turns, approaches,
+and lifts a box placed anywhere within 1.2 m, but holds a
+table in only 42% of trials and never lifts a chair. These limits
+are what the catalog records about a component, and they are
+why AgentHOI composes components with navigation and
+guards and acquires new ones where none suffices, as for
+lifting the table.
+C. Skill Acquisition and Reuse
+a) Tasks: Whereas Table I evaluates the frozen con-
+troller using predefined task programs, here we evaluate the
+agent’s ability to acquire skills from a deliberately restricted
+initial library. We provide only approach, pickup, and carry
+skills, and ask the agent to acquire four missing skills. For
+Floor, we retain the latent components used by the Carry Box
+state machine in Table I, but withhold the complete program
+from the agent’s skill library. The same state machine is
+evaluated separately as the Reference program baseline in
+Table II. Shelf-30 and Shelf-50 place the box on a 30 or
+50 cm shelf board under the same criterion, with the board
+as support. Lift-table picks up an unseen 1 kg table after a
+supplied approach and must hold it upright at the end of a
+20 s trial. Reuse is evaluated on Rack-4, which places four
+boxes on both boards of a two-level rack in one episode
+(Fig. 3(b)), on ten layouts without restarts.
+b) Protocol: All methods share the frozen controller,
+catalog, supplied skills, language model (gpt-6-astra),
+and verifier. Each run allows up to five rounds of at most
+three proposals on a fixed set of development states. It
+returns the registered program, or otherwise the best can-
+didate, which Vδ scores on separate held-out states, and
+each setup runs three times. Held-out success is evaluated
+for the returned program, including the best candidate when
+registration fails. Registration rate is reported separately.
+
+
+Fig. 3: Skill acquisition and long-horizon placement. (a) One Shelf-30 run: the two rewards written in round 1 are measured in its trials
+and enter the catalog, and the round-2 program that reuses one of them is registered. Round percentages are development success; 81%
+is held-out success. (b) Four boxes onto a two-level rack in one continuous episode: two on the lower board (top row), then two on the
+upper board (bottom row). Approach, pickup, and carry are supplied skills; placement and release are chosen by a rolling latent search.
+TABLE II: Skill acquisition from the base catalog. SR is the held-out success rate (%) of the returned program, as mean ± SD over
+three runs; Reg. counts runs that registered a program, and Calls and Rollouts are per run. Best in bold. †State machine of Table I as a
+program for Floor; nearest existing skill otherwise.
+Method
+Floor ↑
+Shelf-30 ↑
+Shelf-50 ↑
+Lift-table ↑
+Reg. ↑
+Calls ↓
+Rollouts ↓
+Reference program†
+84.0
+0.0
+0.0
+34.0
+–
+–
+–
+Single reward latent
+86.0±4.0
+76.3±13.6
+63.9±5.2
+37.3±6.7
+8/12
+3.8
+85
+Staged reward program [8]
+82.0±9.5
+72.9±6.3
+73.5±2.4
+51.3±15.0
+8/12
+3.6
+82
+AgentHOI (Ours)
+90.0±2.6
+77.0±4.2
+90.7±8.4
+58.3±12.6
+9/12
+3.3
+74
+c) Baselines:
+Single
+reward
+latent
+executes
+one
+language-model reward as a constant latent, the reward
+interface of FB controllers [7]. Staged reward program chains
+up to four rewards by signal guards, as in InterEvolve [8], and
+equals AgentHOI without catalog components. Both revise
+their rewards from the same trial reports and budget.
+d) Acquisition: AgentHOI attains the highest mean
+held-out success on every task, 79.0% on average against
+69.9% for staged reward programs and 65.9% for single
+reward latents (Table II). It also uses the fewest language-
+model calls and rollouts on average. A single reward suffices
+for Floor and Shelf-30, but Shelf-50 and Lift-table need
+several stages. Staging raises them from 63.9% to 73.5%
+and from 37.3% to 51.3%, and composing measured compo-
+nents with discovered rewards raises them further, to 90.7%
+and 58.3%. Almost all programs of AgentHOI contain a
+discovered latent, and more than half reuse one written in
+an earlier round. In the Shelf-30 run of Fig. 3(a), the first-
+round programs leave the box more than 20 cm from the goal
+in most development trials. Their two rewards, lowering to
+shelf height and withdrawing the hands, enter the catalog.
+The round-2 program combines the withdrawing reward with
+box held
+box on
+the floor
+body motion (μ = 0)
+catalog
+discovered
+stand
+lift
+carry
+push
+kick
+hold high
+lower
+walk
+dance
+jump
+get up
+0.0
+0.5
+1.0
+box height
+(m)
+Fig. 4: Latent space of the interaction BFM. t-SNE of the
+backward embeddings B(s) of interaction states, coloured by
+box height, and of body motions (grey). Circles mark catalog
+components and stars latents discovered by AgentHOI; real-robot
+frames show the behaviors at marked latents.
+catalog components and a new seating reward, and reaches
+81% held-out success.
+
+
+Fig. 5: Closed-loop behavior on real humanoid robots. (a) Navigation with online goal updates: the goal is the position of a hand-carried
+box, and the robot redirects toward each new goal as soon as it is updated. (b) One continuous run. The robot fails its first grasp, grasps
+again, and places the box at the goal. A person moves the box away, and the robot picks it up and returns it. A person then knocks the
+box out of its hands, and the robot picks it up and places it. Red frames mark the failed grasp and the two interventions.
+TABLE III: Acquisition over rounds and reuse. (a) Held-out SR
+(%) after each round, with cumulative calls and rollouts per run.
+(b) Rack-4: boxes placed (SR) and episodes completed (%), with
+search plans and seconds to release per placed box. Best in bold.
+(a) Acquisition over rounds
+Round
+SR ↑
+Calls
+Rollouts
+1
+52.9
+1.0
+23
+2
+71.5
+1.8
+42
+3
+73.6
+2.5
+57
+4
+74.0
+2.9
+67
+5 (final)
+79.0
+3.3
+74
+(b) Reuse in Rack-4
+Catalog
+SR ↑
+Episodes ↑
+Plans ↓
+Time ↓
+base
+60.0
+10
+48.0
+9.4
++ Shelf, Floor latents
+62.5
+20
+34.1
+6.7
++ all discovered
+85.0
+50
+32.8
+6.4
+e) Acquisition over rounds: Held-out success of the
+returned program rises from 52.9% after round 1 to 79.0%
+after round 5 (Table III(a)). The largest gain, 18.6 points,
+comes in round 2, the first whose proposals see failure reports
+of earlier candidates. A run stops once a program registers,
+averaging 3.3 language-model calls and 74 rollouts.
+f) Reuse in long-horizon placement: Discovered latents
+are also reused without further acquisition. On Rack-4, after
+the supplied skills carry a box to the rack, a rolling search
+re-selects the latent every 0.2 s. It previews 256 candidates,
+catalog latents and their blends, for 0.8 s in simulator copies,
+and scores them on insertion depth, board clearance, box tilt,
+and hand contact. In the episode of Fig. 3(b), discovered
+latents fill 74% of the search time. Adding all discovered
+latents raises the boxes placed from 60.0% to 85.0% and the
+completed episodes from 10% to 50%, and shortens the time
+to release from 9.4 to 6.4 s (Table III(b)).
+D. Ablations
+a) Agent: Each agent ablation removes one part of
+AgentHOI under the acquisition protocol of Sec. IV-C, and
+every one lowers success on Lift-table (Table IV). Without
+latent discovery, the agent only composes existing compo-
+nents, and Shelf-50 drops from 90.7% to 71.0%, whereas
+Floor and Shelf-30 change little. Without failure feedback,
+the agent sees only pass counts, not which criterion failed:
+Floor and Shelf-30 fall to 57.7% and 53.3%, and few
+runs register. Without state guards, nodes switch on elapsed
+time, which suffices for Floor and Shelf-30 but not for the
+multi-stage Shelf-50 (13.3%). Without the fixed verifier, the
+language model writes its own success check, which decides
+registration while Vδ still scores held-out states; Shelf-30,
+Shelf-50, and Lift-table drop by 5 to 13 points.
+b) Physical foundation: Table V ablates the joint rep-
+resentation and the actor history; each variant changes one
+network’s input and is retrained with the same data, budget,
+and prompts. A body-only B embeds only the body state
+sh of Eq. (1) in each prompt: Pickup stays at 99.7%, but
+Carry falls to 61.3% and Kick, where the box leaves the
+body, to 0.3%. A body-only discriminator cannot tell whether
+the box follows the body, and every task falls below 6%.
+An actor that reads only the current frame xt of Eq. (4)
+lowers Carry and Kick from 90.7% to 9.7% and 16.7%.
+Dropping only the past object poses lowers them to 15.3%
+and 37.3%, consistent with the policy inferring object motion
+and contact from its history. Fig. 4 shows the latent space
+of the frozen backward map. Body-only motions form their
+own region, grouped into walking, dancing, jumping, and
+getting up. Interaction states are ordered by box height from
+the floor to above the head, so one embedding encodes the
+joint body-object state.
+
+
+TABLE IV: Ablations of the agent. Held-out SR (%) as mean
+± SD over three runs, and runs that registered a program, as in
+Table II. Best in bold.
+Variant
+Floor ↑Shelf-30 ↑Shelf-50 ↑Lift-table ↑Reg. ↑
+w/o discovery
+89.7±6.1
+75.3±2.1
+71.0±7.8
+38.3±1.2
+7/12
+w/o feedback
+57.7±14.6 53.3±5.2
+61.8±4.6
+40.3±4.2
+3/12
+w/o state guards 90.0±3.6
+74.2±3.7
+13.3±3.2
+41.7±5.5
+6/12
+w/o verifier
+88.0±5.3
+68.4±8.3
+86.0±11.4 45.3±19.6
+9/12
+AgentHOI
+90.0±2.6
+77.0±4.2
+90.7±8.4
+58.3±12.6
+9/12
+TABLE V: Ablations of the interaction BFM. SR (%) on the
+tasks of Table I, as mean ± SD. Best in bold.
+Variant
+Pickup ↑
+Carry ↑
+Push ↑
+Kick ↑
+body-only D
+0.0±0.0
+0.0±0.0
+2.7±2.1
+5.7±1.5
+body-only B
+99.7±0.6
+61.3±1.5 83.0±1.0
+0.3±0.6
+w/o synchronized history
+79.7±0.6
+9.7±1.2
+62.3±6.8 16.7±1.5
+w/o object-pose history
+84.3±3.1
+15.3±1.2 81.7±3.2 37.3±8.3
+AgentHOI
+100.0±0.0 90.7±3.2 98.3±1.2 90.7±2.2
+E. Hardware Demonstrations
+On hardware, a 200 Hz motion-capture system measures
+the poses of the box and the robot pelvis. In Fig. 1(a, b),
+programs registered by the agent place a box on both levels
+of a shelf. The other panels run catalog latents chained by
+a state machine, as in Table I: the robot carries, kicks, and
+pushes boxes, dances without an object, recovers from a fall,
+and holds a box at four heights set by goal prompts. Fig. 5
+shows closed-loop behavior under human interference. The
+robot navigates to a goal that is updated online, and within
+one run it grasps again after a failed grasp, returns a box that
+a person moved, and recovers a box knocked out of hands.
+V. CONCLUSION
+We presented AgentHOI, an agentic framework that turns
+a frozen interaction BFM into an extensible library of
+humanoid-object interaction skills. Its interaction BFM em-
+beds body and object states in one latent space, so that
+reward, goal, and motion prompts request object outcomes
+from a single whole-body policy that acts from deployable
+observations. On top of it, an agent composes measured
+latent components and newly discovered reward latents into
+feedback programs, and registers only those that pass criteria
+fixed before generation, acquiring new skills without policy
+updates. In simulation, the frozen controller matches or
+exceeds recent interaction controllers, and the agent attains
+the highest success among the compared acquisition methods
+on skills missing from its library. The latents it discovers are
+reused in long-horizon placement. In real-world experiments,
+acquired skills place boxes on a shelf, and the same controller
+transports boxes, dances, follows moving goals, and recovers
+from falls and human interference. We hope this work brings
+us closer to general-purpose humanoids that can continually
+acquire and reuse interaction skills.
+REFERENCES
+[1] S. Chen et al., “KINO: A keyframe interface for VLM planning and
+whole-body control in humanoid loco-manipulation,” arXiv preprint
+arXiv:2609.18869, 2026.
+[2] I. Taouil et al., “MotionDisco: Motion discovery for extreme humanoid
+loco-manipulation,” arXiv preprint arXiv:2606.06139, 2026.
+[3] S. Choi et al., “HuGo: LLMs as whole-body policy code designers
+for humanoid loco-manipulation,” arXiv preprint arXiv:2609.30594,
+2026.
+[4] A. Touati et al., “Learning one representation to optimize all rewards,”
+in Proc. Adv. Neural Inf. Process. Syst. (NeurIPS), 2021.
+[5] A. Tirinzoni et al., “Zero-shot whole-body humanoid control via
+behavioral foundation models,” in Proc. Int. Conf. Learn. Represent.
+(ICLR), 2025.
+[6] Y. Li et al., “BFM-Zero: A promptable behavioral foundation model
+for humanoid control using unsupervised reinforcement learning,” in
+Proc. Int. Conf. Learn. Represent. (ICLR), 2026.
+[7] Z. Han et al., “I-BFM: Reward-conditioned robust humanoid in-
+teraction via unsupervised reinforcement learning,” arXiv preprint
+arXiv:2610.06129, 2026.
+[8] Z. Lin et al., “InterEvolve: Test-time evolution of reward programs
+for humanoid loco-manipulation,” arXiv preprint arXiv:2610.02196,
+2026.
+[9] S. Xu et al., “InterMimic: Towards universal whole-body control for
+physics-based human-object interactions,” in Proc. IEEE/CVF Conf.
+Comput. Vis. Pattern Recognit. (CVPR), 2025.
+[10] H. Weng et al., “HDMI: Learning interactive humanoid whole-body
+control from human videos,” arXiv preprint arXiv:2509.16757, 2025.
+[11] L. Yang et al., “OmniRetarget: Interaction-preserving data generation
+for humanoid whole-body loco-manipulation and scene interaction,”
+in Proc. IEEE Int. Conf. Robot. Autom. (ICRA), 2026.
+[12] H. Wang et al., “PhysHSI: Towards a real-world generalizable and
+natural humanoid-scene interaction system,” in Proc. IEEE Int. Conf.
+Robot. Autom. (ICRA), 2026.
+[13] S. Xu et al., “InterPrior: Scaling generative control for physics-based
+human-object interactions,” in Proc. IEEE/CVF Conf. Comput. Vis.
+Pattern Recognit. (CVPR), 2026.
+[14] Y.
+Lin
+et
+al.,
+“LessMimic:
+Versatile
+humanoid-object
+interac-
+tion with unified distance field representations,” arXiv preprint
+arXiv:2602.21723, 2026.
+[15] X. He et al., “ULTRA: Unified multimodal control for autonomous
+humanoid whole-body loco-manipulation,” in Proc. IEEE/RSJ Int.
+Conf. Intell. Robots Syst. (IROS), 2026.
+[16] R. Yu et al., “OmniContact: Chaining meta-skills via contact flow
+for generalizable humanoid loco-manipulation,” in Proc. Conf. Robot
+Learn. (CoRL), 2026.
+[17] A. Barreto et al., “Successor features for transfer in reinforcement
+learning,” in Proc. Adv. Neural Inf. Process. Syst. (NeurIPS), 2017.
+[18] RoboParty Lab Team, “UFO: An unsupervised reinforcement learning
+framework for humanoid control,” GitHub repository, 2026. [Online].
+Available: https://github.com/Roboparty/UFO
+[19] X. B. Peng et al., “ASE: Large-scale reusable adversarial skill em-
+beddings for physically simulated characters,” ACM Trans. Graph.,
+vol. 41, no. 4, 2022.
+[20] Z. Luo et al., “SONIC: Supersizing motion tracking for natural
+humanoid whole-body control,” Sci. Robot., vol. 11, no. 117, 2026,
+Art. no. eaed4592.
+[21] M. Ahn et al., “Do as I can, not as I say: Grounding language in
+robotic affordances,” in Proc. Conf. Robot Learn. (CoRL), 2022.
+[22] J. Liang et al., “Code as policies: Language model programs for
+embodied control,” in Proc. IEEE Int. Conf. Robot. Autom. (ICRA),
+2023.
+[23] W. Huang et al., “VoxPoser: Composable 3D value maps for robotic
+manipulation with language models,” in Proc. Conf. Robot Learn.
+(CoRL), 2023.
+[24] C. Tessler et al., “METATRON: A promptable whole-body execution
+layer for humanoids,” arXiv preprint arXiv:2610.38027, 2026.
+[25] R. Lu et al., “ASPIRE: Agentic /Skills discovery for robotics,” arXiv
+preprint arXiv:2607.00272, 2026.
+[26] Y. Lin et al., “Action-aligned latent planning for versatile humanoid
+loco-manipulation,” arXiv preprint arXiv:2610.24675, 2026.
+[27] D. Li et al., “HAIC: Humanoid agile object interaction control via
+dynamics-aware world model,” in Proc. Robot.: Sci. Syst. (RSS), 2026.
+[28] F. G. Harvey et al., “Robust motion in-betweening,” ACM Trans.
+Graph., vol. 39, no. 4, 2020.

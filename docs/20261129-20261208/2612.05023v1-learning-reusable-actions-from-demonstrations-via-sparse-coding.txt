@@ -1,0 +1,389 @@
+Title: Learning Reusable Actions from Demonstrations via Sparse Coding
+
+URL Source: https://arxiv.org/pdf/2612.05023v1
+
+Published Time: Fri, 04 Dec 2026 02:06:53 GMT
+
+Number of Pages: 6
+
+Markdown Content:
+# Learning Reusable Actions from Demonstrations via Sparse Coding 
+
+Yeonwoo Seo ∗, Jeongsol Kim ∗, Yoojin Oh, Jong Chul Ye 
+
+KAIST AI 
+
+{yeonwoo, jeongsol, yoojin.oh, jong.ye }@kaist.ac.kr 
+
+> ∗
+
+Equal contribution 
+
+Abstract —Existing generalist robot policies learn diverse be-haviors through task-conditioned behavior cloning but often require extensive demonstrations. In contrast, tool-based ap-proaches enable explicit action reuse but rely on predefined action primitives. In this work, we bridge these two paradigms by learning reusable action components directly from demonstra-tions via sparse coding. Rather than explicitly defining primitives in the action space, we represent behaviors in the parameter space as sparse combinations of lightweight LoRA adapters. Inspired by K-SVD and its use of redundant dictionaries for sparse representation, we introduce a principled framework that learns a dictionary of reusable action adapters and a router that selectively composes them. This framework enables robot policies to generalize to novel tasks by recombining previously learned action components. 
+
+I. I NTRODUCTION 
+
+Generalist robot policies aim to perform a diverse range of tasks across varying environments by generating proper actions conditioned on task instructions and observations [6, 15, 21]. Recent approaches have increasingly adopted flow-based generative models to build generalist robot policies, leveraging their capability to model complex action distribu-tions [19, 3, 5]. While these approaches have demonstrated strong performance across multiple tasks, learning diverse behaviors through task-conditioned behavior cloning requires extensive demonstrations covering a wide range of tasks and environmental configurations. Such requirements introduce a significant challenge to scalability, as collecting large-scale and diverse robot demonstrations remains costly. An alternative direction leverages pretrained vision-language models for robotic control through structured action interfaces and tool-based execution [17, 4]. These approaches enable complex tasks to be performed by composing reusable action tools, but often rely on predefined action primitives. In this work, we propose a framework for discovering semantically meaningful and reusable action components di-rectly from demonstrations, rather than relying on predefined action primitives or task-specific tools. Our key insight is to shift the representation of reusable actions from action space to parameter space, where complex behaviors can be represented as sparse combinations of lightweight LoRA-based adapters. Inspired by sparse coding in the human brain and its computational realization through redundant dictionary learn-ing, particularly K-SVD [2], we learn a dictionary of action adapters that capture semantically meaningful action com-ponents without explicit action-level annotations. A learned router selectively activates and combines these adapters in LoRA parameter space, enabling the robot policy to generalize to novel tasks by reusing and recombining previously acquired action components. A central finding of this work is that the principle of sparse representation, widely studied in biological neural systems, also extends to robot action learning: semanti-cally meaningful and reusable action components can emerge naturally through sparse coding over a redundant dictionary in the parameter space. This finding establishes a principled connection between sparse coding and compositional robot learning, providing a framework for discovering and compos-ing reusable actions toward generalist robot policies. On two LIBERO benchmarks and on a real robot, we evaluate whether our sparse coding framework enables robot policies to perform unseen tasks by reusing previously learned action components. Our framework improves the success rate over a LoRA adapter of the same size from 54.2% to 66.7% on LIBERO-OOD and from 60.5% to 75.5% on the real robot. It also outperforms the baselines on the long-horizon LIBERO-10 tasks with zero, one, and five demonstrations, after being trained on the short-horizon LIBERO-90 tasks. Furthermore, our analysis shows that the learned adapters indeed specialize in different phases of manipulation, such as grasping or releasing. II. P RELIMINARIES 
+
+A. Behavior Cloning and Flow-Based Policy 
+
+Let πθ be a flow-based policy that generates an action chunk a from Gaussian noise ϵ ∼ N (0 , I) by solving a flow ODE [12]. Given a human demonstration dataset D =
+
+{(x(τ ), a(τ ))}Tτ =1 , where x includes the robot state, observa-tions, and task instruction, and a denotes the demonstrated action chunk, we index all T transitions by τ regardless of their task or trajectory. Behavior cloning of πθ is performed by minimizing the flow matching loss [10]: 
+
+min  
+
+> θ
+
+ℓ(θ; D) := E(x,a)∼D ,t, ϵ∥vθ (at, t, x) − (ϵ − a)∥22, (1) where at = (1 − t)a + tϵ denotes the noisy interpolation of 
+
+a at flow time t ∼ U (0 , 1) .III. M ETHODS 
+
+Our goal is to learn a composable robot policy under the same supervision as conventional behavior cloning, without arXiv:2612.05023v1 [cs.RO] 3 Dec 2026 Fig. 1. Overview. (A) Our method learns action adapters that each capture a reusable action component shared across the demonstrations of different tasks, without action-level annotations. For an unseen task, a router recombines these action adapters according to the current observation and instruction to generate the actions the task requires. (B) During training, sparse weight estimation (1) uses OMP to estimate the composition weights w⋆ of the action adapters for each demonstrated transition, and dictionary learning (2) updates the adapters by behavior cloning with their composition under w⋆. The router learns to predict the composition weights w from the pooled embedding of the policy input. 
+
+requiring additional skill annotations. To this end, we retain the behavior cloning objective in Eq. (1) while introducing a composable policy parameterization. 
+
+A. Problem Definition 
+
+Given a pretrained policy πθ , we introduce N redundant action adapters using low-rank adaptation (LoRA) [7], each intended to encode a reusable action component. The action adapters are applied only to the action head. Within the shared policy parameters θ, only the vision encoder and a shared LoRA adapter on the vision-language backbone are trainable. Let E = [∆ θ1, . . . , ∆θN ] denote the redundant dictionary of vectorized adapter parameter updates. For the 
+
+τ th demonstrated transition, we define the effective policy parameters as 
+
+θ(τ ) = θ + Ew (τ ), (2) where w(τ ) ∈ ∆N −1 denotes the sparse composition weights on the probability simplex, shared across all adapted layers and flow steps for the action chunk a(τ ). Collecting the weights as W = [ w(1) , . . . , w(T )] ∈ RN ×T , we extend the behavior cloning objective in Eq. (1) to jointly learn the shared parameters, action adapters, and composition weights: 
+
+min 
+
+> θ, E,W
+
+1
+
+T
+
+> T
+
+X 
+
+> τ=1
+
+ℓ
+
+
+
+θ + Ew (τ ); x(τ ), a(τ )
+
+, (3) where ℓ(θ; x, a) denotes the sample-wise behavior cloning loss. However, this reparameterization alone does not neces-sarily encourage individual adapters to learn reusable action components. To this end, we draw upon the principles of sparse coding. 
+
+B. Learning Decomposable Actions via Sparse Coding 
+
+The fundamental principle of sparse coding is that complex signals can be represented as sparse linear combinations of atoms drawn from a learned overcomplete dictionary. Originally motivated by efficient coding in biological visual systems, sparse coding encourages the emergence of meaning-ful structural components from data without explicit annota-tions [13, 14]. This principle also provides a natural inductive bias for learning reusable components shared across multiple tasks [8, 18]. Our key insight is that semantically meaningful and reusable action components can emerge through sparse dictionary learning, without explicitly defining or annotating action primitives. Inspired by K-SVD [2], we extend this prin-ciple to robot action learning by alternately learning between sparse weight estimation and dictionary updates. 
+
+Sparse weight estimation. With θ and E fixed, we formulate the sparse coding problem by imposing a sparsity constraint on the composition weights in Eq. (3): 
+
+min 
+
+> W
+
+1
+
+T
+
+> T
+
+X 
+
+> τ=1
+
+ℓ
+
+
+
+θ + Ew (τ ); x(τ ), a(τ )
+
+(4) s.t. w(τ ) ∈ ∆N −1, ∥w(τ )∥0 ≤ s, ∀τ, 
+
+where s denotes the maximum number of active adapters per action chunk. Composing adapters in the parameter space rather than the action space allows for more expressive action composition, but makes the objective in Eq. (4) nonlinear with respect to the composition weights. To address this issue, we rewrite the flow matching loss for each demonstrated transition as 
+
+ℓ(θ + Ew ; x, a) = Et, ϵ∥vθ+Ew − (ϵ − a)∥22
+
+= Et, ϵ∥(vθ+Ew − vθ ) − y∥22, (5) where y := ( ϵ−a)−vθ denotes the flow matching residual of the shared policy, and the network inputs (at, t, x) are omitted for brevity. Our goal is then to find a sparse combination of action adapters that explains y. Using a first-order Taylor expansion around θ, we obtain 
+
+vθ+Ew − vθ ≈ Jθ Ew ≈ Dw , (6) where Jθ denotes the Jacobian of the velocity network with respect to θ, and D = [ δ1, . . . , δ N ] is the corresponding dic-tionary in the velocity space. Instead of computing Jacobian-vector products, we use the finite-difference approximation 
+
+δk := vθ+∆ θk − vθ ≈ Jθ ∆θk. This approximation neglects higher-order terms but exactly recovers the velocity difference for a single adapter with unit weight. The objective in Eq. (5) is then approximated as 
+
+L(w) := Et, ϵ∥y − Dw ∥22 = c − 2b⊤w + w⊤Gw , (7) where G = Et, ϵ[D⊤D], b = Et, ϵ[D⊤y], and c = Et, ϵ[∥y∥22].These terms are estimated using K independent draws of (t, ϵ)
+
+per training sample, allowing us to evaluate L(w) for different weights without additional policy forward passes. By relaxing the unit-sum constraint, we approximately solve the sparse coding problem using nonnegative orthogonal matching pursuit (OMP) [16, 1]: 
+
+ew ≈ arg min  
+
+> w≥0,∥w∥0≤s
+
+L(w). (8) Conventional nonnegative OMP first selects an adapter by minimizing the single-adapter surrogate loss 
+
+Lk := min  
+
+> α≥0
+
+L(αek) = c − max( bk, 0) 2
+
+Gkk 
+
+, (9) where Gkk > 0 and ek is the kth standard basis vector, and initializes the weights as 
+
+winit = max( bk1 , 0) 
+
+Gk1k1
+
+ek1 . (10) It then iteratively selects the remaining adapter with the largest positive normalized residual correlation and refits the nonnegative weights over the selected adapters, until s adapters are selected or no positive correlation remains. 
+
+Dictionary learning. Given the estimated composition weights W ⋆, we update θ and E by taking stochastic gradient steps on Eq. (3) with W ⋆ fixed, reusing one of the K draws of 
+
+(t, ϵ). Each demonstrated transition provides gradients only to the selected adapters (i.e., those with w⋆k > 0), with the gra-dient contribution weighted by its composition weight, while the shared parameters receive gradients from all transitions. By alternating between sparse weight estimation and adapter updates, we encourage individual adapters to specialize in recurring action components across demonstrations. To distin-guish adapters at the beginning of training, we parameterize each adapter as ∆θk = BkAk and follow the standard LoRA initialization for Ak, but independently initialize Bk from 
+
+N (0 , σ 2) rather than setting it to zero, which would make all initial velocity corrections δk identical. 
+
+C. Learning to Compose Action Adapters 
+
+Router learning. While the estimated composition weights encode how the action adapters should be combined to perform each demonstrated behavior, they are specific to individual demonstrated transitions. To compose the learned adapters for unseen observations or tasks, we train a router to predict the composition weights from the policy input alone. Given a pooled embedding h(x) of the policy input, we train the router 
+
+rϕ using the cross-entropy loss: 
+
+Lroute (ϕ) = −E(x,a)∼D 
+
+sg[ w⋆]⊤ log rϕ(sg[ h(x)])  , (11) where w⋆ denotes the normalized weights estimated by OMP for (x, a) and sg[ ·] denotes the stop-gradient operator. At inference, we directly use the predicted weights w =
+
+rϕ(h(x)) ∈ ∆N −1 without imposing sparsity and generate an action chunk using the composed policy in Eq. (2). 
+
+Router guidance. Conventional OMP estimates the compo-sition weights solely based on the reconstruction objective. However, the resulting adapter assignments may not be pre-dictable from the policy input alone. To address this issue, we incorporate router predictions into the initial adapter selection using the single-adapter loss Lk in Eq. (9): 
+
+k1 = arg min  
+
+> k:Gkk >0
+
+[Lk − β log sg[ rϕ(h(x)) k]] , (12) where β controls the strength of router guidance. Since the router is not informative at the beginning of training, we gradually increase β from zero. 
+
+Cross-task guidance. While router guidance encourages con-sistency between adapter selection and router prediction, it does not explicitly encourage similar tasks to share action adapters. To further promote cross-task adapter reuse, we incorporate instruction similarity into adapter selection. Let 
+
+zi denote the mean token embedding of the instruction for task i, centered across training tasks and normalized. We measure the instruction similarity between tasks i and j as 
+
+κij = max(0 , z⊤ 
+
+> i
+
+zj ) for i̸ = j and set κii = 0 to exclude the assignment history of the task itself. We divide each demonstration trajectory into M equal progress bins and maintain an exponential moving average 
+
+Hj,p ∈ ∆N −1 of the estimated composition weights for task 
+
+j at progress bin p. For a transition of task i at progress bin p,we aggregate the composition weights of other tasks according to their instruction similarity: 
+
+qk(i, p ) = (1 − η)
+
+P 
+
+> j
+
+κij Hj,p,k 
+
+P 
+
+> j
+
+κij 
+
++ ηN , (13) where η ∈ (0 , 1] is the smoothing coefficient and the sums are over tasks with available statistics at bin p. Using this distribution, we extend Eq. (12) as 
+
+k1 = arg min  
+
+> k:Gkk >0
+
+[Lk − β log sg[ rϕ(h(x)) k] − γ log qk(i, p )] ,
+
+(14) where γ controls the strength of instruction-similarity guid-ance. This encourages similar tasks to reuse common action adapters at corresponding stages of their execution. Since the estimated composition weights are not informative at the beginning of training, we gradually introduce instruction-similarity guidance after the router warm-up. Both guidance terms are used only for initial adapter selection during training. Algorithm 1 summarizes the overall training procedure. Algorithm 1 Learning Composable Action Adapters 
+
+Require: D, π θ , N, s, K 
+
+Ensure: θ, E, ϕ  
+
+> 1:
+
+Initialize E, ϕ and usage statistics H 
+
+> 2:
+
+while not converged do  
+
+> 3:
+
+Sample a mini-batch B ⊂ D  
+
+> 4:
+
+Step 1: Sparse weight estimation  
+
+> 5:
+
+for each (x, a) ∈ B do  
+
+> 6:
+
+Sample {(tj , ϵj )}Kj=1  
+
+> 7:
+
+Compute G, b, c via Eq. (7)  
+
+> 8:
+
+Compute q(i, p ) via Eq. (13)  
+
+> 9:
+
+Select k1 via Eq. (14)  
+
+> 10:
+
+Initialize winit via Eq. (10)  
+
+> 11:
+
+w⋆ ← OMP (G, b, c, k 1, winit , s ) 
+
+> 12:
+
+end for  
+
+> 13:
+
+Step 2: Adapter update  
+
+> 14:
+
+Update θ, E via Eq. (3) with W ⋆ fixed  
+
+> 15:
+
+Step 3: Router update  
+
+> 16:
+
+Update ϕ via Eq. (11) with W ⋆ fixed  
+
+> 17:
+
+Update adapter usage history H 
+
+> 18:
+
+end while 
+
+IV. E XPERIMENTS 
+
+A. Experimental Setup 
+
+We evaluate our method on two LIBERO [11] benchmarks and on a real robot (Section IV-E). To assess generalization to new tasks, the evaluation tasks in all settings do not overlap with the training tasks. 
+
+LIBERO-OOD. We train for 10k steps on the 30 tasks in LIBERO-Goal, LIBERO-Object, and LIBERO-Spatial, us-ing 1,314 demonstrations. We evaluate without adaptation on LIBERO-Goal-OOD and LIBERO-Spatial-OOD [9]. Each suite contains 10 tasks that recombine skills demonstrated in separate training tasks, such as moving an object from one scene to a goal location shown only in another. 
+
+LIBERO-90 → LIBERO-10. We train for 40k steps on short-horizon LIBERO-90 tasks and evaluate on the 10 long-horizon LIBERO-10 tasks, most of which chain two manipulation steps. We report the success rate without adaptation and after adapting with k ∈ { 1, 5} demonstrations per task for 20 and 100 steps, respectively, which updates only the action adapters and the router, if present, while shared parameters θ stay frozen. For π0.5, which has no adapters, adaptation updates only its action expert. Every method adapts on the same k
+
+demonstrations. 
+
+Baselines. We compare with π0.5 [3], fine-tuned with its official recipe. π0.5-LoRA follows our recipe but replaces the eight routed rank-16 action adapters with a single rank-128 adapter on the same layers. It has the same 56.2M trainable parameters and uses the same shared parameters, data, and training as our method, isolating the effect of decomposing the policy into routed adapters. AtomicVLA [20] also decomposes the policy into skills. It builds on π0.5 and routes each action to an expert for the current atomic skill, learned from atomic-                                           
+
+> TABLE I
+> MAIN RESULTS .SUCCESS RATE (%) ON LIBERO-OOD AND ON
+> LIBERO-10 AFTER TRAINING ON LIBERO-90, WITH 0, 1, OR 5
+> ADAPTATION DEMONSTRATIONS PER TASK . B EST IN BOLD .LIBERO-OOD LIBERO-10 (demos) Method Spatial Goal Avg. 015
+> π0.526.6 55.0 40.8 16.0 11.6 22.8
+> π0.5-LoRA 39.2 69.2 54.2 12.2 14.4 15.0 AtomicVLA 37.4 46.0 41.7 11.6 13.0 12.0 Ours 54.6 78.8 66.7 18.4 19.8 24.2
+
+skill annotations generated with a video-language model. 
+
+Policy and adapters. We build on π0.5 [3]. The shared parameters θ consist of the full vision encoder and one rank-16 adapter on the vision-language backbone, shared by all adapters and never routed. Each of the N = 8 action adapters has rank 16 and is applied to every layer of the action expert. 
+
+Weight estimation and router. We estimate weights using 
+
+K = 8 noise draws per sample and select at most s = 2 
+
+adapters. The router-guidance strength is β = 0.03 , and the instruction-similarity guidance strength is γ = 0 .03 on LIBERO-OOD and γ = 0 .002 on LIBERO-90. The router is an MLP on the pooled embedding. 
+
+Optimization and evaluation. We train the policy with AdamW at learning rate 10 −4 and batch size 64. The policy predicts action chunks of 10 steps, and the router is queried once per chunk. We run 50 evaluation episodes for every task. 
+
+B. Main Results 
+
+Table I compares our method with the baselines. 
+
+Compositional generalization on LIBERO-OOD. We ex-amine whether the learned skills can be recombined to solve new tasks without any adaptation. Our method achieves the highest average success rate of 66.7%, compared with 54.2% for π0.5-LoRA, 41.7% for AtomicVLA, and 40.8% for π0.5.This suggests that composing skills learned in separate training tasks generalizes better to their new combinations than a single adapter trained on the same data. 
+
+Long-horizon generalization on LIBERO-10. We examine whether the learned skills generalize to longer tasks, without adaptation and after adaptation with a few demonstrations. Our method achieves the highest success rate of 18.4% without adaptation, compared with 16.0% for π0.5, 12.2% for π0.5-LoRA, and 11.6% for AtomicVLA, and remains the highest after adaptation with 1 and 5 demonstrations, reaching 24.2%. This suggests that the learned skills transfer to new long-horizon tasks and provide an effective basis for adapting to them from a few demonstrations. 
+
+C. Emergent Skill Specialization 
+
+By analyzing how the router weight of each adapter varies with the motion of the robot on the training demonstrations, we find that each adapter is used in a distinct part of manipulation. On LIBERO-OOD, for example, one adapter is used while the gripper is open, and its weight drops to about a fifth once an object is held. Among the others, one is used when the gripper closes on an object, one while the grasped object is carried down toward its target, and two only when the Fig. 2. Skill specialization on LIBERO-OOD. UMAP of the change that a single adapter makes to the generated action chunk at each frame of the training demonstrations. (A) Points colored by adapter. (B) Points colored by task, with opacity proportional to their router weight. Points cluster by adapter rather than by task, indicating that each adapter changes the action in its own way and is shared across tasks. TABLE II                                                                    
+
+> ABLATION STUDIES .SUCCESS RATE (%) WHEN ONE COMPONENT OF
+> OURS IS CHANGED AT A TIME .LIBERO-OOD LIBERO-10 Spatial Goal Avg. 0 demo Ours ( s= 2 ,N= 8 )54.6 78.8 66.7 18.4
+> Guidance terms
+> No guidance 49.8 70.0 59.9 13.2 Router guidance only 35.8 68.2 52.0 17.0 Instruction guidance only 55.4 74.8 65.1 13.4
+> Composition at inference
+> Uniform weights 48.4 73.2 60.8 12.8 Random adapter 38.6 53.0 45.8 5.0
+> Maximum number of selected adapters
+> s= 1 37.4 66.8 52.1 10.8
+> s= 4 51.0 80.6 65.8 12.0
+> s= 8 53.6 69.2 61.4 10.2
+> Number of adapters (fixed number of trainable parameters)
+> N= 4 52.8 82.2 67.5 9.4
+> N= 16 59.8 76.6 68.2 8.6
+> Shared-parameter training
+> Frozen vision encoder 38.2 45.6 41.9 9.2 Frozen shared parameters 6.6 2.6 4.6 3.6
+
+gripper opens to release it. The adapters trained on LIBERO-90 divide manipulation in the same way. In contrast, as shown in Figure 2, no adapter is tied to a specific task. This indicates that, without annotation, the adapters come to divide manipulation into parts that recur across tasks, such as grasping and releasing an object. 
+
+D. Ablation Studies 
+
+Guidance terms. Table II adds each guidance term to K-SVD weight estimation alone. Router guidance raises LIBERO-10 from 13.2% to 17.0% but lowers the LIBERO-OOD average from 59.9% to 52.0%, whereas instruction-similarity guidance raises the LIBERO-OOD average to 65.1% while leaving LIBERO-10 nearly unchanged at 13.4%, showing that the two terms are complementary. 
+
+Composition at inference. To test whether the gain comes from the router’s composition or merely from mixing adapters, we replace the router weights at inference with uniform weights ( 1/N ) or a random adapter per action chunk. Each lowers the success rate on both benchmarks, by 5.9 and 20.9 points on the LIBERO-OOD average, respectively, indicating that state-dependent composition, rather than the mixture,                  
+
+> TABLE III
+> REAL -WORLD RESULTS .SUCCESS RATE (%) OVER 50 TRIALS PER TASK ON FOUR TASKS NOT IN THE TRAINING SET .Task π0.5-LoRA Ours
+> OOD
+> Put crumpled paper in pot, then close lid 68.0 88.0
+> Put black ball in yellow cup 72.0 82.0
+> Chained
+> Put crumpled paper, then tennis ball in basket 50.0 62.0
+> Put tennis ball in basket, then press green button 52.0 70.0
+> Avg. 60.5 75.5
+
+drives performance. 
+
+Number of selected adapters. Table II varies s, the maxi-mum number of adapters selected per sample during weight estimation. Selecting up to two adapters performs best on both benchmarks. Selecting a single adapter ( s = 1 ), which leaves no room for composition, lowers the LIBERO-OOD average by 14.6 points, and selecting up to eight ( s = 8 ) lowers it by 5.3 points. This suggests that composing a few adapters works better than either using a single adapter or mixing many. 
+
+Number of adapters. Table II varies the number of adapters 
+
+N at a fixed number of trainable parameters, with rank 
+
+128 /N per adapter. On LIBERO-OOD, every N ∈ { 4, 8, 16 }
+
+outperforms π0.5-LoRA by at least 12.5 points on average, showing that the decomposition itself, rather than a specific 
+
+N , drives the gain. On LIBERO-10, however, only N = 8 
+
+outperforms it. 
+
+Shared-parameter training. Freezing the vision encoder low-ers the success rate on both benchmarks, by 24.8 points on the LIBERO-OOD average, and freezing all shared parameters leaves the policy almost unable to succeed. Thus, the action adapters cannot compensate for a frozen vision-language rep-resentation. 
+
+E. Real-World Experiments 
+
+We evaluate whether the compositional generalization ob-served in simulation holds on a physical robot. The robot is the right arm of a two-arm YAM station, with six revolute joints and a parallel gripper. A top-down camera and a wrist camera observe the scene, and the policy sends absolute joint-angle commands at 30 Hz. We collect 834 teleoperated demonstrations of 15 tasks. Ours and π0.5-LoRA are trained on these demonstrations for 30k steps at batch size 64, predicting 30-step action chunks that span 1 s, and Ours uses β = 0 .03 
+
+and γ = 0 .002 . We evaluate both policies without adaptation on four unseen tasks, and a trial is successful only when all steps of the instruction are completed. The two OOD tasks pair an object with a target it is never paired with in training, and the two chained tasks connect steps that are never performed together in training. As shown in Table III, our method improves the overall success rate from 60.5% to 75.5% and outperforms π0.5-LoRA on every task. V. C ONCLUSION 
+
+We propose a framework for learning reusable actions from human demonstrations without skill annotations. By refor-mulating the problem as policy composition with low-rank adaptations, we draw upon sparse representation, which offers a natural inductive bias for learning reusable components. Our empirical evaluations demonstrate that the learned action com-ponents specialize in different parts of manipulation and can be recombined to perform unseen tasks, both in simulation and on a real robot. We believe that learning and composing reusable actions directly from demonstrations opens up a promising direction for building scalable generalist robot policies. REFERENCES 
+
+[1] Michal Aharon, Michael Elad, and Alfred Bruckstein. K-SVD and its non-negative variant for dictionary design. In Proceedings of SPIE, Wavelets XI , volume 5914, 2005. [2] Michal Aharon, Michael Elad, and Alfred Bruckstein. K-SVD: An algorithm for designing overcomplete dic-tionaries for sparse representation. IEEE Transactions on Signal Processing , 54(11):4311–4322, 2006. [3] Kevin Black, Noah Brown, James Darpinian, Karan Dhabalia, Danny Driess, Adnan Esmail, Michael Robert Equi, Chelsea Finn, Niccolo Fusai, Manuel Y Galliker, et al. π0.5: a vision-language-action model with open-world generalization. In Conference on Robot Learning (CoRL) , pages 17–40, 2025. [4] Yanzhe Chen, Zechen Bai, Zhijun Cao, Wenzheng Zeng, Kevin Qinghong Lin, Yiqi Lin, Guoqiang Liang, Kevin Yuchen Ma, Qiming Huang, and Mike Zheng Shou. Show-Harness: Just a VLM agent can play robots. 
+
+arXiv preprint arXiv:2609.10522 , 2026. [5] Haoquan Fang, Jiafei Duan, Donovan Clay, Sam Wang, Shuo Liu, Weikai Huang, Xiang Fan, Wei-Chuan Tsai, Shirui Chen, Yi Ru Wang, et al. MolmoAct2: Action reasoning models for real-world deployment. arXiv preprint arXiv:2605.02881 , 2026. [6] Dibya Ghosh, Homer Rich Walke, Karl Pertsch, Kevin Black, Oier Mees, Sudeep Dasari, Joey Hejna, Tobias Kreiman, Charles Xu, Jianlan Luo, You Liang Tan, Lawrence Yunliang Chen, Quan Vuong, Ted Xiao, Pan-nag R Sanketi, Dorsa Sadigh, Chelsea Finn, and Sergey Levine. Octo: An open-source generalist robot policy. In 
+
+Robotics: Science and Systems (RSS) , 2024. [7] Edward J Hu, Yelong Shen, Phillip Wallis, Zeyuan Allen-Zhu, Yuanzhi Li, Shean Wang, Lu Wang, and Weizhu Chen. LoRA: Low-rank adaptation of large language models. In International Conference on Learning Rep-resentations (ICLR) , 2022. [8] Abhishek Kumar and Hal Daum´ e III. Learning task grouping and overlap in multi-task learning. In Interna-tional Conference on Machine Learning (ICML) , pages 1723–1730, 2012. [9] Quanyi Li. VLAs are confined yet capable of generaliz-ing to novel tasks. In International Joint Conference on Artificial Intelligence (IJCAI) , pages 7583–7591, 2026. [10] Yaron Lipman, Ricky T. Q. Chen, Heli Ben-Hamu, Maximilian Nickel, and Matthew Le. Flow matching for generative modeling. In International Conference on Learning Representations (ICLR) , 2023. [11] Bo Liu, Yifeng Zhu, Chongkai Gao, Yihao Feng, Qiang Liu, Yuke Zhu, and Peter Stone. LIBERO: Benchmarking knowledge transfer for lifelong robot learning. Advances in Neural Information Processing Systems (NeurIPS) , 36: 44776–44791, 2023. [12] Xingchao Liu, Chengyue Gong, and Qiang Liu. Flow straight and fast: Learning to generate and transfer data with rectified flow. In International Conference on Learning Representations (ICLR) , 2023. [13] Bruno A. Olshausen and David J. Field. Emergence of simple-cell receptive field properties by learning a sparse code for natural images. Nature , 381(6583):607–609, 1996. [14] Bruno A. Olshausen and David J. Field. Sparse coding with an overcomplete basis set: A strategy employed by V1? Vision Research , 37(23):3311–3325, 1997. [15] Abby O’Neill, Abdul Rehman, Abhiram Maddukuri, Ab-hishek Gupta, Abhishek Padalkar, Abraham Lee, Acorn Pooley, Agrim Gupta, Ajay Mandlekar, Ajinkya Jain, et al. Open X-Embodiment: Robotic learning datasets and RT-X models. In IEEE International Conference on Robotics and Automation (ICRA) , pages 6892–6903, 2024. [16] Yagyensh C. Pati, Ramin Rezaiifar, and P. S. Krish-naprasad. Orthogonal matching pursuit: Recursive func-tion approximation with applications to wavelet decom-position. In Asilomar Conference on Signals, Systems and Computers , pages 40–44, 1993. [17] Bince Qu, Xiyan Jiang, Zheng Liu, Wei Chen, and Bo Zhang. RoboHarness: Minimal coding harness, general robot agents. arXiv preprint arXiv:2610.14018 ,2026. [18] Paul Ruvolo and Eric Eaton. ELLA: An efficient lifelong learning algorithm. In International Conference on Machine Learning (ICML) , pages 507–515, 2013. [19] Mustafa Shukor, Dana Aubakirova, Francesco Ca-puano, Pepijn Kooijmans, Steven Palma, Adil Zouitine, Michel Aractingi, Caroline Pascal, Martino Russi, An-dres Marafioti, et al. SmolVLA: A vision-language-action model for affordable and efficient robotics. arXiv preprint arXiv:2506.01844 , 2025. [20] Likui Zhang, Tao Tang, Zhihao Zhan, Xiuwei Chen, Zisheng Chen, Jianhua Han, Jiangtong Zhu, Pei Xu, Hang Xu, Hefeng Wu, Liang Lin, and Xiaodan Liang. AtomicVLA: Unlocking the potential of atomic skill learning in robots. In IEEE/CVF Conference on Com-puter Vision and Pattern Recognition (CVPR) , pages 20743–20754, 2026. [21] Brianna Zitkovich, Tianhe Yu, Sichun Xu, Peng Xu, Ted Xiao, Fei Xia, Jialin Wu, Paul Wohlhart, Stefan Welker, Ayzaan Wahid, et al. RT-2: Vision-language-action models transfer web knowledge to robotic control. In Conference on Robot Learning (CoRL) , pages 2165– 2183, 2023.

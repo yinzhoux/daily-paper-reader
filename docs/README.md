@@ -48,17 +48,17 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-11-28 ~ 2026-12-07</span>
+      <span class="dpr-home-dashboard-kicker">2026-11-29 ~ 2026-12-08</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">共 15 篇</strong>
+    <strong class="dpr-home-dashboard-count">共 17 篇</strong>
   </div>
   <dl class="dpr-home-dashboard-stats">
     <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>1 次</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>4</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>6</dd></div>
     <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>11</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-07 11:54:37 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-08 04:18:42 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,7 +69,7 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>本期共筛读 15 篇，其中精读 4 篇、速读 11 篇；内容聚焦于以自我为中心到物体中心的协同搬运，以及将关键点作为统一接口的数据生成与策略学习。最值得关注的是《EgoCo》（9.0/10），以及《UniKey》中“关键点即接口”的思路（8.0/10）；这两项工作都指向如何将多模态感知转化为可复用的操作表征。普通读者可先读《EgoCo》的方法与实验，再带着“关键点能否跨任务迁移”的问题，继续关注后续工作。</p>
+<p>本期梳理了 2026-11-29 至 2026-12-08 的 17 篇论文，其中精读 6 篇、速读 11 篇，重点关注人形机器人的物体交互与全身移动操作。最值得看的是 AgentHOI（10.0）提出的可提示智能体框架，让机器人更稳定地完成人形-物体交互；以及 CURRY（9.0）用视觉条件化残差学习实现敏捷的全身移动操作。普通读者可以先关注“可提示交互”和“视觉条件化全身控制”这两个方向，再结合速读中的 Sight-RLT 与 MetricBridge，了解如何将 VLA 模型与冻结具身模型用于多具身操作。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -78,12 +78,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">精读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">4 篇</strong>
+    <strong class="dpr-home-dashboard-count">6 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="EgoCo: From Egocentric Perception to Object-Centric Collaborative Carrying">EgoCo: From Egocentric Perception to Object-Centric Collaborative Carrying</span></li><li><span class="dpr-home-dashboard-paper-title" title="UniKey: Keypoints as a Unified Interface for Scalable Data Generation and Policy Learning">UniKey: Keypoints as a Unified Interface for Scalable Data Generation and Policy Learning</span></li><li><span class="dpr-home-dashboard-paper-title" title="DexTacHIL-RL: Task-Constrained Human Intervention for Visuo-Tactile Dexterous Reinforcement Learning">DexTacHIL-RL: Task-Constrained Human Intervention for Visuo-Tactile Dexterous Reinforcement Learning</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="AgentHOI: A Promptable Agentic Framework for Robust Humanoid-Object Interaction">AgentHOI: A Promptable Agentic Framework for Robust Humanoid-Object Interaction</span></li><li><span class="dpr-home-dashboard-paper-title" title="CURRY: A Vision-Conditioned Residual Learning Framework for Agile Whole-Body Loco-Manipulation">CURRY: A Vision-Conditioned Residual Learning Framework for Agile Whole-Body Loco-Manipulation</span></li><li><span class="dpr-home-dashboard-paper-title" title="UA-WAM: Unified Action Representation For World Action Model">UA-WAM: Unified Action Representation For World Action Model</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid-rl <strong>4</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid-rl <strong>6</strong></span></div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -94,7 +94,7 @@
     <strong class="dpr-home-dashboard-count">11 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Contact-WAM: Unifying Geometry and Touch in World Action Models">Contact-WAM: Unifying Geometry and Touch in World Action Models</span></li><li><span class="dpr-home-dashboard-paper-title" title="Visual In-Context Reinforcement Learning with General-Purpose Pretrained Regressors">Visual In-Context Reinforcement Learning with General-Purpose Pretrained Regressors</span></li><li><span class="dpr-home-dashboard-paper-title" title="CUE-VLA: Adaptive Reuse and Grounded Refinement for Efficient and Reliable Manipulation">CUE-VLA: Adaptive Reuse and Grounded Refinement for Efficient and Reliable Manipulation</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Sight-RLT: Control-Oriented RL Tokens from Vision-Language-Action Models">Sight-RLT: Control-Oriented RL Tokens from Vision-Language-Action Models</span></li><li><span class="dpr-home-dashboard-paper-title" title="MetricBridge: Metric State Readout from a Frozen Embodied Model for Multi-Embodiment Manipulation">MetricBridge: Metric State Readout from a Frozen Embodied Model for Multi-Embodiment Manipulation</span></li><li><span class="dpr-home-dashboard-paper-title" title="JudgeJEPA: Outcome-Aware Latent World Modeling via Group-Relative Feedback">JudgeJEPA: Outcome-Aware Latent World Modeling via Group-Relative Feedback</span></li></ul>
   </div>
   <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid-rl <strong>11</strong></span></div>
 </section>
