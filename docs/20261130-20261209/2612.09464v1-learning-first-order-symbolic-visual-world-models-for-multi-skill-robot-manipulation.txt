@@ -1,0 +1,333 @@
+Title: Learning First-Order Symbolic Visual World Models for Multi-Skill Robot Manipulation
+
+URL Source: https://arxiv.org/pdf/2612.09464v1
+
+Published Time: Tue, 08 Dec 2026 03:23:06 GMT
+
+Number of Pages: 6
+
+Markdown Content:
+# Learning First-Order Symbolic Visual World Models for Multi-Skill Robot Manipulation 
+
+Abhiroop Ajith and Constantinos Chamzas 
+
+Department of Robotics Engineering Worcester Polytechnic Institute Worcester, MA, USA Email: {aajith, cchamzas }@wpi.edu Train 
+
+> 3 objects
+> in gripper
+> push
+> ID 24
+> pick
+> ID 23
+> place
+> ID 28
+> Test
+> 6 objects
+
+Goal image 
+
+> can box
+
+Side view during (b) 
+
+(a) Start 
+
+> box goal
+
+(b) Move the can aside 
+
+(c) Push the box through (d) Put the can back 
+
+Fig. 1. Generalizing multi-skill visual planning from 3 to 6 objects. Top: During training, the robot collects random RGB-D transitions with 3 objects using opaque skill IDs (e.g., push, pick, place). Bottom: At test time, the learned first-order world model plans directly from start and goal images in an unseen 6-object Pocket Trap layout: (a) the ungraspable cracker box is blocked by a can already at its goal; (b) the robot temporarily moves the can aside, (c) pushes the box to its goal, and (d) returns the can. 
+
+Abstract —First-order symbolic world models enable robots to plan over long horizons and generalize to scenes with more objects, but existing methods typically assume predefined object states or skills with explicit object arguments. We present a framework that learns first-order STRIPS world models directly from RGB-D transitions and opaque skill IDs, without ground-truth object masks, poses, or skill-to-object bindings. From interaction data, our method discovers object masks, encodes each object into discrete codes that separate what changes under a skill from what stays fixed, and uses CP-SAT to learn object predicates, lifted operators, and the conditions identifying which object each skill affects. In preliminary MuJoCo experiments with 34 prehensile and non-prehensile skills, models trained only on 3-object scenes generalize zero-shot to 66 unseen 4–6 object tasks directly from start and goal images, including non-monotonic pick-and-push rearrangements. Across three seeds, our framework finds valid plans for 99.0%(196/198) of tasks and achieves 87.4% (173/198) open-loop execution success. 
+
+I. I NTRODUCTION 
+
+Humans reason about manipulation tasks at different levels of abstraction. When packing a lunch, we reason about which objects need to be placed in a bag and in what order, abstracting away irrelevant details such as the color of the bag. Endowing robots with similar capabilities would allow them to reason by composing existing skills [13, 19, 14]. We study how robots can autonomously acquire such representations from visual observations and interactions. The structure of an abstract representation determines its reasoning and generalization capabilities. A monolithic repre-sentation [3] encodes each scene as a single symbol, while a propositional representation [6, 13] factorizes it into Boolean facts. First-order representations define predicates over objects and operators over object variables [9, 18], allowing the same operator to describe skill effects across different objects. However, learning first-order models in robotic manipula-arXiv:2612.09464v1 [cs.RO] 6 Dec 2026 tion typically assumes an existing object-centric representa-tion [11, 1, 2] or skills with explicit object arguments [19, 14, 15]. Learning these representations directly from visual inter-actions, without predefined objects or skill-to-object bindings, remains an open challenge. We hypothesize that first-order symbolic world models can be learned directly from visual observations and skill execu-tions. We propose a framework that uses RGB-D observations and high-level skills identified only by their IDs. It discovers objects, learns discrete representations that separate skill-dependent properties from invariant ones, and uses constraint optimization to jointly discover predicates, lifted skill opera-tors, and their target-binding conditions. The resulting model enables planning directly between start and goal images. Fig-ure 1 illustrates this capability: trained on three-object scenes, the robot plans a sequence of picks and pushes in an unseen six-object scene, temporarily moving an object from its goal to make room for another. We evaluate our framework on manipulation tasks requir-ing the composition of prehensile and non-prehensile skills. Trained exclusively on three-object scenes, our method finds plans for 196 of 198 task instances with up to six objects across three seeds, and successfully executes 173 in simu-lation. These results provide preliminary evidence that the learned representations generalize to scenes with more objects than those encountered during training. II. R ELATED WORK 
+
+a) Learning lifted symbolic models.: First-order predi-cates and operator schemas can be recovered directly from transition-graph structure without symbolic state labels [9, 18], and even when the object affected by each action is left implicit in symbolic traces [12]. Extending lifted model learn-ing to images, however, still relies on extra supervision or preprocessing: existing visual methods assume pre-extracted object crops or features [5], or known object sets, predicate signatures, and symbolic labels at trace boundaries [20, 21]. 
+
+b) Learning symbols for manipulation skills.: Methods that learn planning abstractions for manipulation typically assume either pre-segmented objects or skills that take explicit object arguments. James et al. [11] assume factored object states, while DeepSym and Relational DeepSym [1, 2] learn manipulation rules from object crops or per-object features with the involved objects specified. Bilevel planning [19, 14] and recent VLM-based approaches [15, 7, 22] invent or ground predicates from visual observations, but still rely on object-parameterized skills. In contrast, we are given neither objects nor skill arguments: from raw RGB-D transitions labeled only with opaque skill IDs, our framework learns object representations, predicates, lifted operators, and which object each skill affects. III. A BSTRACTION LEVELS FOR PLANNING 
+
+Planning requires representations of states and actions. Lower levels preserve physical details and require complex transition models to predict action effects, whereas higher levels simplify the transition model and support generalization across scenes, but often rely on manually engineered repre-sentations and domain-specific assumptions. Learning abstrac-tions aims to discover these representations from lower-level data, reducing manual engineering [13]. Below, we describe six levels of abstraction, building from continuous interactions to first-order symbolic representations. 
+
+Level 0: Raw Visuomotor Representation. At the lowest level, the state combines the visual observation and robot joint state, xt = ( ot, q t) with ot ∈ O , and the control ut ∈ U 
+
+specifies joint commands. The system evolves via an unknown low-level transition function xt+1 = f (xt, u t), f : X × U → X , which is challenging to learn from data and difficult to generalize outside its training distribution. 
+
+Level 1: Visuomotor Skills. This level abstracts the ac-tion space by grouping sequences of low-level controls into reusable skills. Each skill i is a controller πi parameter-ized by a continuous vector θ ∈ Θi (e.g., Pick (x, y ),
+
+Place (x, y ), Push (x1, y 1, x 2, y 2)) that generates commands 
+
+ut+k = πi(xt+k; θ) for k = 0 , . . . , τ i−1 until termination time 
+
+τi. Because the controller handles joint states internally, each skill induces a temporally extended transition over workspace observations, allowing the planner to operate directly over ot.
+
+Level 2: Discrete Visuomotor Skills. Discretizing each skill’s continuous parameter space into a finite set of regions pro-duces a finite library A of discrete skills, e.g., Place (x, y ) →{Place r1 , Place r2 , . . . }. Each action a ∈ A specifies where a skill operates, but does not necessarily identify which object it affects (e.g., Place r1 places the currently held object into region r1). 
+
+Level 3: Monolithic Task-State Representation. Given A,workspace observations are abstracted into discrete task-level states st = ϕ(ot) with transitions st+1 = T (st, a t), mapping observations to the same state when they satisfy the same task goals, admit the same applicable skills, and produce equivalent abstract outcomes. Planning then amounts to searching this directed state graph, where edges are labeled by skill IDs. Because each node represents an entire scene configuration, however, generalization to scenes with different object sets is limited. 
+
+Level 4: Propositional STRIPS. This level factorizes each monolithic state into a set of Boolean propositions s =
+
+{p1, . . . , p m}, where each pi represents a binary property of the scene. Actions are represented as grounded propositional STRIPS operators [10], ωa = (Pre( ωa), Add( ωa), Del( ωa)) ,producing the successor state s′ = ( s \ Del( ωa)) ∪ Add( ωa).Although facts can change independently, the propositions and operators remain specific to the learned planning domain without explicitly capturing reusable structure across objects. 
+
+Level 5: First-Order STRIPS. The final level introduces object variables x, replacing independent propositions with predicates p1(x), . . . , p m(x) and grounded operators with lifted schemas ωa(x) = (Pre ωa (x), Add ωa (x), Del ωa (x)) .Assigning a specific object to x produces a grounded operator instance, allowing the same schema to describe a skill’s effects across different objects and supporting generalization to scenes Current state ot RGB-D 
+
+> depth
+
+Next state ot+1 
+
+> depth
+
+Skill ID at
+
+> one of 34 opaque IDs
+> Object discovery  (frozen)
+
+Masked objects It,i Student encoder fθ
+
+Teacher encoder f¯θ
+
+> EMA update
+> ht,i
+
+FSQ 
+
+Object codes                             
+
+> –2 2 2 –2 –2 –2 –2 2 222 –2 –2 –2 222 –1 1 –1 2 10 –2
+> Ztzdyn
+> t,i zinv
+> t,i
+> dynamic invariant
+> –2 2 2 –2 –2 –2 –2 2 222 –2 –2 –2 222010 –2 2 0 –2
+> Zt+1
+> –2 2 2 –2 –2 –2 222 –2 –2 –2 2010 –2 2
+> ¯Zdyn
+> t+1 EMA target
+
+Action-conditioned set dynamics                         
+
+> –2 2 2 –2 –2 –2 222 –2 –2 –2 2 –1 1 –1 2 1
+> Zdyn
+> t
+> at
+> –2 2 2 –2 –2 –2 222 –2 –2 –2 2010 –2 2
+> ˆZdyn
+> t+1 ˆp
+> Set predictor soft binding
+> Ldyn : Hungarian-matched MSE + presence BCE
+> –2 2 2 –2 –2 –2 222 –2 –2 –2 2 –1 1 –1 2 1
+> Zdyn
+> t
+> –2 2 2 –2 –2 –2 222 –2 –2 –2 2010 –2 2
+> Zdyn
+> t+1 Predicted skill ID ˆat
+
+Inverse model 
+
+> hinv
+> t
+> 0 –2
+> t+1
+> 0 –2 =
+> Lvic : VICReg
+> same object
+> t
+> 0 –2
+> t
+> –2 2 ̸=
+> Lsep : margin
+> different objects
+
+Invariant appearance Lidm = CE(ˆ at, a t)Fig. 2. Training the object encoder. Each discovered object mask Mt,i is encoded into a discrete FSQ code with a dynamic part zdyn  
+
+> t,i
+
+and an invariant part zinv  
+
+> t,i
+
+. A forward set-dynamics model ( Ldyn ) and an inverse skill-prediction model ( Lidm ) train the dynamic branch against an EMA teacher encoder, while VICReg alignment ( Lvic ) across moved views and a within-frame margin loss ( Lsep ) train the invariant branch. 
+
+with different numbers and configurations of objects. IV. P ROBLEM FORMULATION 
+
+We consider a robot operating at Level 2 of the abstraction hierarchy, with a predefined library of discrete visuomotor skills A and RGB-D observations ot ∈ O . We assume that each skill induces a well-defined task-level transition and modifies at most one object in the scene. However, neither the objects nor the object affected by each skill are provided. The robot collects a dataset of skill executions 
+
+D = {(ot, a t, o t+1 )}Tt=1 , at ∈ A . (1) Our objective is to learn a first-order STRIPS-style world model (Level 5): a discrete state representation, object-level predicates, lifted skill operators, and rules that identify the object affected by each skill. V. M ETHODOLOGY 
+
+We recover the Level 5 model from Level 2 transitions in three stages, each supplying one piece that the raw interactions leave implicit: the objects in the scene, each object’s changing and invariant properties, and the symbolic rules governing when and to which object each skill applies. First, object discovery (subsection V-A) segments the objects in each image, producing a set of masks {Mt, 1, . . . , M t,n t }. Sec-ond, discrete object encoding (subsection V-B) assigns each masked object a discrete code zt,i = ( zdyn  
+
+> t,i
+
+, z inv  
+
+> t,i
+
+) separating properties affected by skills from those that remain fixed, converting the image dataset into discrete object transitions 
+
+DZ = {(Zt, a t, Z t+1 )}. Finally, symbolic model learning 
+
+(subsection V-C) uses CP-SAT to induce object predicates, target-binding rules, and lifted STRIPS operators from DZ ,which we use to plan directly between start and goal images. 
+
+A. Object Discovery 
+
+We first learn to find individual objects directly from the raw RGB-D images, without ground-truth masks or object positions. Since the camera is fixed, the background stays the same across frames while the objects move. We use this to learn which pixels belong to the background and which belong to objects. Next, we group the object pixels into separate regions—one per object—using their color, depth, and pretrained DINOv2 features [17]. To keep each object intact and separate, training favors using as few regions as needed (so one object is not split into pieces) and penalizes grouping pixels across background gaps (so separated objects are not merged). After training, we freeze this module (Figure 2, left); each active region produces a mask, giving an unordered set of visible object masks {Mt, 1, . . . , M t,n t } for every frame. 
+
+B. Learning Discrete Object-Level Representations 
+
+We next encode each discovered object into a discrete code 
+
+zt,i , representing the scene as an unordered multiset Zt =
+
+{{ zt,i }} nt
+
+> i=1
+
+. Each code has two parts (Figure 2): a dynamic 
+
+part zdyn  
+
+> t,i
+
+that captures what changes when a skill executes, and an invariant part zinv  
+
+> t,i
+
+that captures what stays the same. For example, the same pick and place skills can be executed on a can or a gelatin box. A code trained only on skill effects can assign them the same representation, even though a goal image may require the can—not the box—at a specific location. To preserve both position and appearance, we keep each object inside the full image frame and mask out all other pixels. A shared convolutional encoder fθ with Finite Scalar Quantization (FSQ) [16] maps each masked region to adiscrete code: 
+
+It,i = concat  oRGB  
+
+> t
+
+⊙ Mt,i , M t,i 
+
+,zt,i = Q fθ (It,i ) =  zdyn  
+
+> t,i
+
+, z inv 
+
+> t,i
+
+ ∈ C dyn × C inv . (2) 
+
+a) Dynamic codes.: We train the dynamic part to predict how the scene changes after a skill is executed. Given the current dynamic codes Zdyn  
+
+> t
+
+and the skill ID at, a forward model ( Ldyn ) predicts which single object is affected and how its code or visibility changes, while also allowing a held object to reappear. Because the masks have no fixed ordering across frames, we match predicted and observed codes as unordered sets against a slowly updated teacher encoder (EMA). To prevent trivial constant codes, an inverse model ( Lidm ) also predicts at from the before-and-after codes, forcing them to preserve the distinctions needed to identify each skill. 
+
+b) Invariant codes.: We train the invariant part to stay consistent for the same object across different locations. Be-cause each skill moves at most one object, matching stationary masks between consecutive frames leaves the single moved object as a positive pair; similarly, an object that disappears when picked is paired with the next object that reappears when placed. We pull these paired views together using VICReg [8] (Lvic ) to prevent collapse, and push different objects in the same frame apart with a margin loss ( Lsep ), using the training assumption that each object type appears at most once per scene. At test time, identical copies can share an invariant code while remaining separate entries in Zt.Both branches are trained jointly with a commitment penalty that keeps embeddings close to the discrete FSQ grid. After training, we freeze the encoder, discard the forward and inverse heads, and encode the dataset into discrete object transitions 
+
+DZ = {(Zt, a t, Z t+1 )}.
+
+C. Learning Lifted Predicates and Operators with CP-SAT 
+
+Finally, we learn a lifted symbolic world model from the discrete object transitions DZ using CP-SAT. Because pred-icates and operators are defined over object variables rather than specific scenes, the learned model can be applied directly to scenes with more objects. 
+
+a) Object predicates and symbolic states.: Some object properties change when skills are executed (such as whether an object is held), while others stay fixed (such as its width). We capture these with fluent predicates mapped from dynamic codes and static predicates mapped from invariant codes (names such as held are used only for clarity; the learned predicates are unnamed). For a visible object x with code 
+
+(cx, d x), CP-SAT learns two binary tables shared across all objects: 
+
+p(x) = Ucx,p , q(x) = Kdx,q , (3) where p is fluent and q is static. Temporarily invisible ob-jects remain in the symbolic state, preserving invariant codes and static predicates; during induction, their fluent values are constrained by the executed operators’ effects until they reappear. Collecting an object’s predicate values into a vector 
+
+vx, we represent a scene with objects O as the multiset 
+
+S = {{ (vx, d x)}} x∈O . Keeping dx alongside vx lets the goal test tell apart visually different objects that satisfy the same predicates. 
+
+b) Target binding and shared schemas.: An opaque skill ID specifies which controller to execute, not which object it affects. Following [12], we learn a target predicate pa ∈ P 
+
+for each skill ID a to identify the unique object x it acts on—for example, a placing skill can select the object satisfying 
+
+held (x). The skill is applicable to x when x is the only object satisfying pa and the remaining preconditions Ga hold: 
+
+App a(S, x ) ⇐⇒ pa(x) ∧ Ga(x, S )
+
+∧  ∀y ∈ O \ { x} : ¬pa(y). (4) Here Ga checks predicates on x, and can require a predicate to be false for every other object (such as requiring no other object to be held before picking). When executed, the operator updates only x’s fluent predicates via STRIPS add and delete effects; all static predicates, other objects, and invariant codes stay unchanged. Different skill IDs often perform the same type of manipula-tion at different locations—for instance, several picking skills select targets at different locations while sharing the same 
+
+held (x) effect. Rather than learning every ID independently, the solver groups skills into reusable schemas that share preconditions and effects, letting individual IDs differ only where needed. 
+
+c) Learning from transitions.: Matching unchanged ob-ject codes before and after each skill execution identifies the affected object xe. We then formulate model learning as a constraint problem [9, 4] with three requirements: 1) Observed applicability. The executed skill ae must apply to the affected object: App ae (Se, x e).2) Successor agreement. Applying the operator’s effects to Se must reproduce the observed next state S′
+
+> e
+
+.3) Missing skills. A skill ID never executed from a visited state S provides evidence that it is inapplicable there: 
+
+∄x ∈ O : App a(S, x ). This constrains preconditions that observed executions alone leave open. Because observations can be noisy and an applicable skill may simply never have been tried, we treat these three requirements as soft constraints rather than hard rules. 
+
+d) Two-step fitting.: We solve this optimization in two steps. First, CP-SAT learns the predicate tables (U, K ) along with an independent operator for each skill ID. Second, we freeze (U, K ), merge visited states that map to the same symbolic state, and refit the shared schemas. Merging equiv-alent states prevents a skill observed under one noisy visual encoding from being counted as missing under another. The solver minimizes a weighted sum of transition errors and allowed missing skills—with weights set automatically from the observed error rate and state visit counts—and breaks ties toward simpler models with fewer schemas and preconditions. 
+
+e) Planning.: At test time, we convert the start and goal images into symbolic states using the trained encoder and learned tables (U, K ). We then use breadth-first search (BFS) TABLE I THREE -SEED PLANNING AND OPEN -LOOP MUJOCO EXECUTION ACROSS                                        
+
+> 66 UNSEEN 4–6OBJECT TASKS .Valid Plans (Learned Model) Open-Loop Task Suite Objs Greedy Monotonic Full Sim SR Free 4–5 18/18 18/18 18/18 18/18 (100%) Blocked 4–5 12/18 18/18 18/18 18/18 (100%) Swap 4–5 0/18 18/18 18/18 14/18 (77.8%) Affordance Swap 4–6 0/72 70/72 70/72 58/72 (80.6%) Pocket Trap 4–6 0/72 0/72 72/72 65/72 (90.3%)
+> Total 4–6 30/198 124/198 196/198 173/198 (87.4%)
+
+to find the shortest sequence of executable skills from the start state to the goal. VI. P RELIMINARY EXPERIMENTS AND RESULTS 
+
+a) Domain and training setup.: We evaluate our frame-work in a MuJoCo digital twin of a UR16e arm with a parallel-jaw gripper observed by a fixed overhead RGB-D camera with realistic depth noise. The robot has 34 opaque skills covering picking, placing, and pushing across the workspace. Scenes contain graspable YCB objects (tuna cans and gelatin boxes) alongside a wide cracker box that exceeds the gripper’s opening width and can only be pushed. We collect 160 training episodes ( 4,592 transitions, includ-ing ∼1.5% unfiltered physical failures) by executing random applicable skills on scenes with N =3 distinct objects, and hold out 20 episodes ( 536 transitions) to evaluate next-state prediction. All results below are reported across three random seeds. 
+
+b) Evaluation tasks.: To test whether a model trained on 
+
+3-object scenes generalizes to larger, more complex scenes, we evaluate 66 layouts containing 4–6 objects across five task families:  
+
+> •
+
+Free (6 tasks, 4–5 objects): objects move independently to empty spots.  
+
+> •
+
+Blocked (6 tasks, 4–5 objects): one object must clear a spot before another can move into it.  
+
+> •
+
+Swap (6 tasks, 4–5 objects): two graspable objects trade locations via an empty spot.  
+
+> •
+
+Affordance Swap (24 tasks, 4–6 objects): the ungraspable cracker box trades places with a graspable object, com-bining picking, placing, and pushing.  
+
+> •
+
+Pocket Trap (24 tasks, 4–6 objects): the cracker box’s only push exit is blocked by a graspable object already at its goal, requiring the robot to move the blocker aside, push the box out, and put the blocker back. 
+
+c) Generalization and end-to-end execution.: Table Ievaluates zero-shot transfer across all three seeds ( 198 tasks). Full BFS finds a valid plan on 196 /198 (99 .0% ) tasks. In the 2
+
+unsolved Affordance Swap tasks (seed 1), the encoder assigns the cracker box different invariant codes in the start and goal images, so the goal is unreachable. Every plan on Affordance Swap and Pocket Trap (142 /142 ) matches the shortest oracle plan length ( 4–6 steps) in under 9 ms median search time. To show that these tasks require multi-step planning rather than simple heuristics, we test two restricted search baselines 10 20 40 80 160 025 50 75 100             
+
+> Success / accuracy (%)  (a) Valid plans (66)
+> 10 20 40 80 160
+> (b) Exact transitions (536)
+> Training episodes (log scale)
+> Encoder + CP-SAT (3 seeds) CP-SAT only (frozen enc.)
+> Fig. 3. Data efficiency across training episodes. (a) Valid plans found on the 66 test tasks ( 4–6objects) and (b) exact next-state transition accuracy on
+> 536 held-out transitions as a function of 3-object training episodes.
+
+on the exact same learned models. Greedy search moves one object to its goal at a time and fails on all swaps and pocket traps ( 30 /198 overall). Monotonic BFS forbids moving any object already at its goal, so it solves swaps but fails completely on Pocket Trap (0/72 ). Full BFS solves 
+
+72 /72 Pocket Trap tasks (Figure 1), showing that the learned operators capture the pick-and-push coupling needed to undo and restore satisfied goals. Executing the Full BFS plans open loop in MuJoCo reaches the goal on 173 /198 (87 .4% ) rollouts, including 44 /48 
+
+(91 .7% ) on the hardest 6-object layouts. All 23 physical misses on valid plans come from low-level execution errors (stopped pushes or failed grasps) rather than symbolic or perception errors. 
+
+d) Data efficiency.: Figure 3 shows how planning success and model accuracy scale with the number of 3-object training episodes. With all 160 episodes, the full pipeline reaches 
+
+96 .7% exact transition accuracy and 99 .0% valid plans. Even with just 40 episodes (a quarter of the data), retraining both the encoder and CP-SAT from scratch already achieves 94 .0% 
+
+exact transition accuracy and 96 .5% valid plans across seeds. Below 40 episodes, the two curves in Figure 3 diverge: at 
+
+20 episodes, retraining the full pipeline from scratch drops sharply with high variance across seeds, whereas fitting CP-SAT alone on a fixed 160 -episode encoder still solves 98 .0% 
+
+of the test tasks. In other words, most of the training data is needed to learn reliable visual object codes rather than the symbolic rules themselves. VII. C ONCLUSION 
+
+We presented a framework for learning first-order world models directly from RGB-D transitions and opaque skill IDs. Preliminary results show that a model trained on 3-object scenes generalizes zero-shot to unseen 4–6 object rearrange-ments with both prehensile and non-prehensile skills. REFERENCES 
+
+[1] Alper Ahmetoglu, M. Yunus Seker, Justus Piater, Erhan Oztop, and Emre Ugur. DeepSym: Deep symbol gener-ation and rule learning for planning from unsupervised robot interaction. Journal of Artificial Intelligence Re-search , 75:709–745, 2022. doi: 10.1613/jair.1.13754. [2] Alper Ahmetoglu, Batuhan Celik, Erhan Oztop, and Emre Ugur. Discovering predictive relational object symbols with symbolic attentive layers. IEEE Robotics and Automation Letters , 9(2):1977–1984, 2024. doi: 10.1109/LRA.2024.3350994. [3] Abhiroop Ajith and Constantinos Chamzas. Learn-ing discrete abstractions for visual rearrangement tasks using vision-guided graph coloring. arXiv preprint arXiv:2509.14460 , 2025. [4] Abhiroop Ajith and Constantinos Chamzas. STRIPS-WM: Learning grounded propositional STRIPS-style world models from images. In 10th Annual Conference on Robot Learning , 2026. URL https://openreview.net/ forum?id=FVPhDDjumI. arXiv:2606.06832. [5] Masataro Asai. Unsupervised grounding of plannable first-order logic representation from images. Proceedings of the International Conference on Automated Planning and Scheduling , 29(1):583–591, Jul. 2019. [6] Masataro Asai, Hiroshi Kajino, Alex Fukunaga, and Christian Muise. Classical planning in deep latent space. 
+
+J. Artif. Int. Res. , 74, 2022. [7] Ashay Athalye et al. From pixels to predicates: Learning symbolic world models via pretrained vlms. 
+
+IEEE Robotics and Automation Letters , 11(4):4002– 4009, 2026. doi: 10.1109/LRA.2026.3662533. [8] Adrien Bardes, Jean Ponce, and Yann LeCun. VI-CReg: Variance-invariance-covariance regularization for self-supervised learning. In International Conference on Learning Representations , 2022. [9] Blai Bonet and Hector Geffner. Learning first-order symbolic representations for planning from the structure of the state space. In ECAI 2020 - 24th European Conference on Artificial Intelligence , pages 2322–2329, 2020. [10] Richard E Fikes and Nils J Nilsson. Strips: A new ap-proach to the application of theorem proving to problem solving. Artificial intelligence , 2(3-4):189–208, 1971. [11] Steven James, Benjamin Rosman, and George Konidaris. Autonomous learning of object-centric abstractions for high-level planning. In International Conference on Learning Representations , 2022. [12] Niklas Jansen, Jonas G¨ osgens, and Hector Geffner. Learning Lifted Action Models from Traces of Incom-plete Actions and States. In Proceedings of the 22nd International Conference on Principles of Knowledge Representation and Reasoning , pages 832–842, 10 2025. [13] George Konidaris, Leslie Pack Kaelbling, and Tomas Lozano-Perez. From Skills to Symbols: Learning Sym-bolic Representations for Abstract High-Level Planning. 
+
+Journal of Artificial Intelligence Research , 61:215–289, January 2018. ISSN 1076-9757. [14] Nishanth Kumar et al. Learning efficient abstract plan-ning models that choose what to predict. In Proceedings of The 7th Conference on Robot Learning , pages 2070– 2095, 2023. [15] Yichao Liang et al. Visualpredicator: Learning abstract world models with neuro-symbolic predicates for robot planning. In The Thirteenth International Conference on Learning Representations , 2025. [16] Fabian Mentzer, David Minnen, Eirikur Agustsson, and Michael Tschannen. Finite scalar quantization: VQ-VAE made simple. In The Twelfth International Conference on Learning Representations , 2024. [17] Maxime Oquab et al. Dinov2: Learning robust visual features without supervision, 2024. [18] Ivan D. Rodriguez, Blai Bonet, Javier Romero, and Hector Geffner. Learning First-Order Representations for Planning from Black Box States: New Results. In 
+
+Proceedings of the 18th International Conference on Principles of Knowledge Representation and Reasoning ,pages 539–548, 11 2021. [19] Tom Silver et al. Predicate invention for bilevel plan-ning. Proceedings of the AAAI Conference on Artificial Intelligence , 37(10):12120–12129, Jun. 2023. [20] Kai Xi, Stephen Gould, and Sylvie Thi´ ebaux. Neuro-symbolic learning of lifted action models from visual traces. In Proceedings of the 34th International Con-ference on Automated Planning and Scheduling (ICAPS-24) , pages 653–662, 2024. [21] Kai Xi, Stephen Gould, and Sylvie Thi´ ebaux. Learning lifted action models from unsupervised visual traces. In Proceedings of the 36th International Conference on Automated Planning and Scheduling, (ICAPS-26) , 2026. [22] Ziyi Yang et al. Skillwrapper: Generative predicate invention for task-level robot planning, 2026.

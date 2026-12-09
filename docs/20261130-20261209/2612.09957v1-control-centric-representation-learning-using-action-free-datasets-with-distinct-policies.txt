@@ -1,0 +1,2072 @@
+Preprint
+CONTROL-CENTRIC REPRESENTATION LEARNING US-
+ING ACTION-FREE DATASETS WITH DISTINCT POLICIES
+Max Rudolph1,†
+Rohan Patel2
+Alexander Levine1
+Peter Stone1
+Amy Zhang2
+1Department of Computer Science
+2Department of Electrical and Computer Engineering
+The University of Texas at Austin
+ABSTRACT
+Action- and reward-free data are available in settings such as robot manipulation,
+video game play, and human egocentric recordings. Prior work uses these data to
+learn visual representations for downstream control with limited action-labeled
+data. However, time-correlated visual distractions can degrade the representations
+learned by these methods. Critically, in many common visual control tasks, a
+naive encoder cannot distinguish noise from controllable features, leading to poor
+generalization. In this work, we consider action-free trajectories grouped by known
+data-collection policy within a shared environment. We introduce CARDPol, a
+representation-learning objective that predicts policy identity from pairs of observa-
+tions. Under appropriate assumptions, we show that the ground-truth endogenous
+representation minimizes our objective. Empirically, our proposed loss learns
+representations that exhibit reduced sensitivity to time-correlated exogenous noise.
+CARDPol improves distracted LIBERO success by 18.8% percent on average and
+DMC video-distraction returns by 39.9% over the strongest evaluated baseline in
+each setting. On human egocentric video from EgoDex, it achieves the lowest
+mean wrist-position decoding error, with the closest baseline exhibiting 15% worse
+error. Our results demonstrate that policy identity can provide useful supervision
+for learning control-relevant representations from high-dimensional observations
+without action labels. Code can be found here.
+1
+INTRODUCTION
+Learning to perform control tasks in high-dimensional or visual observation spaces can be challenging
+due to the difficulty of extracting the often relatively lower-dimensional space of relevant features.
+A key question in learning policies for the real world is how to efficiently represent these high-
+dimensional observations such that control can be robust to irrelevant features. One promising
+paradigm to solve this problem is to rely on offline interaction data in an environment (Schmidt &
+Jiang, 2024; Ma et al., 2022; Ghosh et al., 2023; Islam et al., 2023). For example, in robot navigation,
+large amounts of egocentric video data are available from real-world environments (Zhang et al.,
+2024), collected either by tele-operated robots or by humans. Similarly, in video game environments,
+countless hours of screen recordings are available from players streaming their gameplay (Baker
+et al., 2022; Ghosh et al., 2023). However, this data is usually passive in nature; the control inputs
+(i.e., actions) and objectives (i.e., scalar per-step rewards) are unknown. Learning representations
+for control in this data regime is difficult compared to traditional offline or online settings in which
+control inputs and objectives can help steer what features are important. This gap makes it difficult to
+distinguish between meaningful and noise features in passive observations (Misra et al., 2024). We
+consider a setting in which these action-free trajectories are grouped by the policies that generated
+them. Our goal is to use policy identity as supervision for learning control-relevant representations
+without observing actions or rewards.
+To distinguish control-relevant state from uncontrollable variation, Efroni et al. (2022) introduced the
+Exogenous Block Markov Decision Process (Ex-BMDP) framework. In this model, observations
+contain an endogenous state, whose dynamics depend on the agent’s actions, and an exogenous state,
+which evolves independently of those actions. We consider data collected by policies that depend
+†Correspondence: mrudolph@cs.utexas.edu
+1
+arXiv:2612.09957v1  [cs.LG]  6 Dec 2026
+
+
+Preprint
+(a) Depiction of two observations of a robot fol-
+lowing Policy A
+(b) Depiction of two observations of a robot fol-
+lowing Policy B
+Figure 1: The robot in Figure 1a follows policy A (go left), while the robot in Figure 1b follows
+policy B (go right). To classify a trajectory as coming from policy A or B, it suffices to observe the
+robot’s location, ignoring the trees, sky, and goats.
+only on the endogenous state. The representation-learning goal is to retain information about the
+endogenous state while reducing sensitivity to exogenous variation.
+Popular action-free representation learning methods such as value implicit pre-training (VIP) (Ma
+et al., 2022) and intention-conditioned value functions (ICVF) (Ghosh et al., 2023) do not explicitly
+distinguish endogenous dynamics from exogenous visual variation. This can be a major disadvantage
+in settings where most features of an observation are irrelevant to or uncontrolled by the agent (Islam
+et al., 2023; Nikulin et al., 2025; Garrido et al., 2026). In fact, in the action-free offline setting, Misra
+et al. (2024) show that without additional assumptions, learning an encoder to factor endogenous
+and exogenous components is not possible in Ex-BMDPs. However, Levine et al. (2025) show that
+with data from two behaviorally-distinct agents it is possible to learn ϕ in a provably sample-efficient
+manner. With inspiration from the theoretical guarantees of Levine et al. (2025), we develop a method
+for learning control-relevant representations from action-free trajectories collected under distinct
+policies. When policies act in the same environment, their different behaviors provide supervision
+about the underlying endogenous dynamics. For this supervision to be useful, the policies must act
+independently of exogenous variation, and distracting visual context must not provide a shortcut for
+identifying the policy. Figure 1 illustrates the intuition: policy A moves the robot left, whereas policy
+B moves it right. Observing the robot’s movement is sufficient to distinguish these behaviors, without
+representing changes in the surrounding trees, sky, or animals.
+We introduce Controllable Action-free Representations using Distinct Policies (CARDPol ), which
+jointly trains a shared visual encoder and a classifier to predict policy identity from observation pairs.
+The objective is directly implementable with neural networks and does not require the timestep-
+specific encoders or discrete-state construction used by CRAFT. Under the assumptions specified
+in Section 4, we show that minimizing the objective preserves sufficient information to recover the
+endogenous state. This recovery guarantee concerns the information retained by the representation;
+we separately evaluate its sensitivity to exogenous variation.
+We evaluate CARDPol through downstream control, endogenous-state decoding, and controlled
+changes to visual distractions. In DeepMind Control Suite (Tassa et al., 2018), we pretrain encoders
+on action-free trajectories and evaluate them through offline reinforcement learning with frozen
+representations. In LIBERO (Liu et al., 2023), we jointly optimize CARDPol with target-task
+behavior cloning, using task identity as a proxy for policy identity. Additional control results are
+provided for OGBench (Park et al., 2025). We also evaluate pose decoding from representations
+learned on task-annotated human video in EgoDex (Hoque et al., 2026). The LIBERO and EgoDex
+experiments test task labels as practical proxies for policy identity. Our results show that policy-based
+supervision can support downstream control while retaining endogenous information and reducing
+sensitivity to distracting visual variation.
+2
+RELATED WORKS
+We present literature relevant to 1) learning policies from passive data in the context of reinforcement
+learning and 2) extracting controllable latent representations from reward-free or action-free data.
+2
+
+
+Preprint
+Learning from Action-free Trajectories. Pre-training a visual encoder for use in downstream RL
+tasks is a pipeline used in many settings (Seo et al., 2022; Nair et al., 2023; Schmidt & Jiang, 2024;
+Schmeckpeper et al., 2021; Zheng et al., 2023; Misra et al., 2024; Ghosh et al., 2023; Majumdar et al.,
+2023). Of particular interest is training representations that are capable of either 1) capturing value
+functions (Ma et al., 2022; 2023; Ghosh et al., 2023) or 2) encoding inter-frame variance as a latent
+action (Schmidt & Jiang, 2024; Ye et al., 2025; Cui et al., 2024). These objectives provide supervi-
+sion for learning representations without action labels, but do not explicitly distinguish endogenous
+dynamics from exogenous visual variation. For example, VIP (Ma et al., 2022) uses temporal rela-
+tionships between observations to learn a goal-conditioned value representation, while ICVF (Ghosh
+et al., 2023) learns intention-conditioned value functions through a successor-measure formulation.
+Time-correlated distractions can also carry information about these temporal relationships, creating
+an incentive to represent features that are irrelevant to control. CARDPol instead uses policy identity
+as supervision, exploiting differences in behavior across policy-partitioned trajectories.
+Extracting Controllable Representations. In many real-world visual control settings, many features
+evolve as an uncontrollable Markov chain. To formalize this problem, Efroni et al. (2022) introduced
+the Exogenous Block MDP (Ex-BMDP) framework, which has since been explored in the offline
+setting in numerous works (Misra et al., 2024; Islam et al., 2023; Lamb et al., 2023; Levine et al., 2024;
+2025). Several of these works propose using a “multi-step inverse” model which provably extracts
+the endogenous state from Ex-BMDPs using a loss function similar to our proposed method (Lamb
+et al., 2023; Islam et al., 2023; Levine et al., 2024). To learn such a mapping, Islam et al. (2023)
+introduce ACRO which attempts to predict the action taken at time t conditioned on observations
+at time t and t + k for some 0 < k < K. Intuitively, ACRO learns a useful representation of
+Ex-BMDP observations because the only information necessary to predict the action taken by a policy
+is the endogenous state. Under coverage assumptions and appropriate information bottlenecking,
+optimizing the multi-step inverse dynamics loss leads to a minimal representation of relevant control
+information. However, these prior multi-step inverse approaches assume access to action labels,
+which CARDPol does not.
+3
+PRELIMINARIES
+We consider a reward-free Exogenous Block Markov Decision Process (Ex-BMDP) with observation
+space X and action space A. Each observation x ∈X is generated from an endogenous state s ∈S
+and an exogenous state e ∈E. The latent transition dynamics factor as
+P(s′, e′ | s, e, a) = Pend(s′ | s, a) Pexo(e′ | e).
+It is assumed that there exists a function ϕ∗: X →S that can map from the observation space to the
+endogenous state space. We assume that the behavior policies are exo-free: their action distributions
+depend only on the endogenous state. Specifically, for any x1, x2 satisfying ϕ∗(x1) = ϕ∗(x2), each
+behavior policy πi satisfies πi(· | x1) = πi(· | x2).
+The learner receives N datasets {Di}N
+i=1, where Di contains observation trajectories collected under
+behavior policy πi. The policy label i is known for each trajectory, but the policies themselves need
+not be accessible. The CARDPol objective uses only observations and policy labels; it requires
+neither action or reward labels nor ground-truth endogenous states. D(πi, k) denotes the distribution
+of observation pairs, separated by k steps, collected under πi. That is, we can sample (xt, xt+k) ∼
+D(πi, k). Our goal is to learn an encoder ϕ : X →Z that preserves endogenous information
+useful for downstream control while reducing sensitivity to exogenous variation. Policy-partitioned
+trajectories are available in several commonly used control benchmarks. For example, datasets
+like D4RL (Fu et al., 2021) (e.g., ‘medium’, ‘expert’, ‘medium-replay’, etc.) , ExORL (Yarats
+et al., 2022) (e.g., ‘RND’, ‘DIAYN’, etc.) , and OGBench (Park et al., 2025) (e.g., ‘play’, ‘noise’,
+etc.) provide dataset partitions associated with different data-collection behaviors. Such partitions
+can provide candidate policy classes, although a partition may contain trajectories generated by
+multiple behavior policies. Human-video and robotics datasets also often provide task or behavior
+annotations (Grauman et al., 2022; Damen et al., 2020; Mandlekar et al., 2021; Liu et al., 2023)
+that can serve as trajectory partitions, although these labels do not necessarily correspond exactly to
+policies in the Ex-BMDP sense.
+CRAFT (Levine et al., 2025).
+Our method CARDPol is inspired by and improves upon the method
+outlined in Levine et al. (2025), called CRAFT. At a high level, CRAFT operates on a pair of datasets,
+3
+
+
+Preprint
+each containing action-free trajectories that have been collected by behaviorally distinct agents (called
+agent A and agent B). CRAFT learns a set of transition-conditioned classifiers {fh}H−1
+h=1 , one for
+each timestep h, to predict the log-odds ratio of the transition having been generated by agent A or
+agent B. Then, the values of each fh are used to cluster different observation pairs together. Next,
+CRAFT learns a series of binary classifiers to de-duplicate the endogenous states in each cluster.
+Lastly, once the latent endogenous states have been identified, CRAFT learns an encoder ϕh for each
+timestep h that takes in an observation and predicts a discrete endogenous state. Further details on
+CRAFT can be found in Section F.
+In this work we relax several assumptions of CRAFT that make direct application to the continuous-
+control settings considered here difficult. Accordingly, CRAFT is predicated on the following:
+1. Each trajectory must start at identical endogenous states, which is seldom possible to ensure
+with passively collected data in continuous state spaces.
+2. CRAFT requires discrete and deterministic endogenous dynamics, which does not hold in
+the continuous-control environments considered in this work.
+3. CRAFT requires learning a separate encoder and classifier at each timestep in the trajectories,
+which would require training a separate model at each timestep and does not directly match
+the shared-encoder formulation used in our experiments.
+One distinct advantage of CRAFT is that it provides explicit sample complexity guarantees, which
+CARDPol does not. However, these guarantees depend linearly on log(|Φ|), where Φ is the hypothesis
+class of encoders. When applied to modern deep neural network encoders, such “parameter counting”
+bounds tend to be vacuously large, and do not usefully bound expected performance.
+4
+CARDPO L : CONTROLLABLE ACTION-FREE REPRESENTATIONS USING
+DISTINCT POLICIES
+CARDPol learns representations by predicting which behavior policy generated a pair of temporally
+separated observations. We jointly train a visual encoder ϕθ : X →Z, where Z ⊆Rd, and a policy
+classifier fψ. The same encoder processes both observations, and the classifier uses their embeddings
+to predict the policy label associated with the trajectory. To construct a training example, we sample
+a policy label i uniformly from {1, . . . , N}, a temporal offset k uniformly from {1, . . . , K}, and an
+observation pair (xt, xt+k) ∼D(πi, k) from a trajectory collected under that policy. We optimize
+the encoder and classifier jointly using the cross-entropy objective
+LCARDPol (fψ, ϕθ) =
+E
+k∼U(1,K)
+i∼U(1,N)
+E
+(xt,xt+k)∼D(πi,k) [−log fψ (i | ϕθ(xt), ϕθ(xt+k); k)] .
+(1)
+Here, K is the maximum temporal offset and N is the number of policy classes. Uniform sampling
+over policy labels gives each class equal weight regardless of its dataset size. Gradients from the
+classification loss update both the classifier and the shared encoder.
+Our method is related to multi-step inverse dynamics prediction, which has been shown to be an
+effective technique for filtering out exogenous noise and learning endogenous representations (Islam
+et al., 2023; Misra et al., 2024). Similarly, but without requiring actions, the CARDPol objective en-
+courages representations that retain information about the endogenous state. Our analysis establishes
+endogenous-state recoverability under the finite-space, coverage, stationarity, noise-independence,
+and policy-diversity assumptions formalized in Section E. The diversity condition requires policies to
+induce distinguishable multi-step endogenous transition distributions. Under these assumptions:
+Theorem 1. The ground-truth encoder ϕ∗associated with an Ex-BMDP M minimizes LCARDPol .
+Furthermore, any encoder ϕ′ which minimizes LCARDPol is at least as representationally powerful as
+ϕ∗, in the sense that there exists a function σ such that ∀x, σ(ϕ′(x)) = ϕ∗(x).
+Theorem 1 guarantees sufficient information for endogenous-state recovery under its assumptions, but
+does not require exclusion of exogenous information. Preserving the full observation can also permit
+optimal classification. The guarantee assumes finite spaces; our continuous-control experiments eval-
+uate the objective empirically. We constrain representation capacity through dimensional bottlenecks
+of 256 in DMC and 64 in LIBERO, and separately evaluate endogenous decodability and exogenous
+4
+
+
+Preprint
+Table 1: Evaluation performance of an agent trained with an offline RL algorithm using frozen
+pre-trained encoders. The best result in each row is bold.
+Env.
+Exo.
+CARDPol
+PolCon
+VIP
+ICVF
+VAE
+VQVAE
+CURL
+CHEETAH
+Clean
+523±5
+402±40 411±28 412±13 364±27 131±10
+337±17
+Static
+614±4
+425±15
+462±5
+510±12 201±11 271±19 602±11
+Video
+449±16
+336±26 257±15
+301±9
+174±9
+133±4
+357±8
+Hard-Video
+293±11
+196±13
+117±7
+218±16
+88±0
+82±2
+150±6
+WALKER
+Clean
+885±17
+726±21 313±18 883±6 140±11
+148±6
+647±34
+Static
+649±33
+384±44
+139±3
+254±17
+72±3
+76±2
+132±7
+Video
+578±8
+378±9
+134±7
+129±3
+101±4
+95±2
+102±3
+Hard-Video
+443±5
+354±18
+86±5
+123±8
+81±6
+72±1
+74±2
+sensitivity. We evaluate both frozen-encoder offline RL and joint optimization with behavior cloning;
+only the latter additionally updates the encoder using action labels. Formal assumptions and proofs
+are provided in Section E.
+5
+EXPERIMENTS
+Through our experiments we aim to evaluate the general capabilities of CARDPol in action-free
+settings. We evaluate downstream control (Section 5.1), endogenous-state decoding (Section 5.2), and
+sensitivity to exogenous variation (Section 5.3). DMC uses frozen encoders with offline RL, while
+LIBERO jointly optimizes representation learning and target-task behavior cloning. Appendix D.2
+reports additional frozen-encoder control results on OGBench.
+Baselines.
+We compare CARDPol with reconstruction-based objectives (VAE; Kingma & Welling
+(2013), VQVAE; van den Oord et al. (2018)), contrastive learning (CURL; Srinivas et al. (2020)), and
+value-based objectives (VIP Ma et al. (2022) and ICVF Ghosh et al. (2023)). These methods use the
+same visual data but do not use policy labels. To distinguish the contribution of the objective from
+that of policy-label supervision, we also evaluate PolCon, a supervised contrastive baseline that treats
+observations from the same policy as positives and observations from different policies as negatives.
+Its objective is detailed in Appendix A.6.
+5.1
+DOWNSTREAM CONTROL
+We demonstrate downstream control in a locomotion domain, the DeepMind Control Suite (DMC;
+Tassa et al. (2018)), and a manipulation domain, Libero (Liu et al., 2023).
+5.1.1
+FROZEN REPRESENTATIONS FOR OFFLINE RL
+Dataset Creation.
+Due to the incompleteness or unavailability of data in related works (Islam et al.,
+2023; Lu et al., 2023) we construct our own datasets of action-free trajectories for representation
+pre-training that closely mimic prior works. For each DMC domain, we first train state-based policies
+using soft actor-critic (SAC) (Haarnoja et al., 2018) and save five checkpoints spanning performance
+levels from near-random to expert; specific checkpoint performance can be found in Table 3. We roll
+out each checkpoint and render the resulting trajectories under four distraction conditions: 1) Clean
+uses the default rendering; 2) Static holds a sampled background image from a subset of DAVIS (Pont-
+Tuset et al., 2018) dataset fixed throughout an episode; 3) Video plays a sampled background video
+from a subset of the DAVIS dataset; and 4) Hard Video plays a sampled background video from a
+larger subset of the DAVIS dataset. The distractions are sampled independently. Encoder pretraining
+uses the rendered observations with actions and rewards withheld. For CARDPol , each trajectory is
+additionally labeled by the checkpoint that generated it. For these results, the pre-training dataset in
+each domain contains a total of 1.25M transitions by combining 5 individual checkpoint datasets of
+250k each. We report results for different dataset compositions in Appendix C.3
+5
+
+
+Preprint
+Table 2: LIBERO image-only success rate in % (mean ± SEM over 10 tasks; 5 seeds per task). Best
+result in each row is bold.
+No Rep. CARDPol
+PolCon
+VIP
+VAE
+VQ-VAE
+CURL
+ICVF
+Goal
+Clean 69.6±9.1 77.4±5.3 70.8±5.9 66.4±8.8 50.8±7.1 57.4±7.4 65.8±7.3 71.8±4.4
+Video 57.8±8.4 69.2±7.6 65.4±6.2 59.6±8.2 52.0±7.1 52.2±6.2 3.0±1.5 62.0±7.9
+Object
+Clean 68.2±8.0 71.2±6.9 73.0±5.1 65.1±5.5 49.2±4.6 51.8±6.2 73.2±5.8 67.6±7.0
+Video 51.4±3.7 64.6±3.0 59.0±5.1 54.1±4.9 49.6±4.7 46.6±4.7 0.8±0.3 54.0±4.8
+Spatial
+Clean 50.8±9.0 52.6±9.6 59.6±7.9 55.4±9.9 34.8±5.5 33.4±5.8 52.8±8.9 49.2±7.7
+Video 46.8±9.6 51.6±7.7 49.2±9.4 45.6±8.0 35.4±6.9 33.8±9.1 4.4±1.5 48.8±8.8
+Experimental Methodology.
+We follow the experimental protocol of Islam et al. (2023), where
+applicable. We first pre-train the representation on the action-free visual dataset and then freeze the
+learned encoder for downstream policy training. For all methods, we use an encoder network based
+on the DrQ+BC (Lu et al., 2023) architecture, followed by a linear projection to a 256-dimensional
+representation; this 256-dimensional embedding constitutes the information bottleneck of our model.
+After pretraining, we freeze the encoder and train DrQ+BC on 250k expert transitions per domain
+with action and reward labels. We choose to use 250k expert transitions because prior work (Lu et al.,
+2023; Islam et al., 2023) has shown that between 100k and 500k expert transitions demonstrate strong
+performance. These expert observations are also included in the 1.25M-transition pretraining dataset,
+where their action and reward labels are withheld. All methods use the same datasets and downstream
+training budget, providing a controlled comparison of representation objectives under this protocol.
+Results.
+Table 1 shows that CARDPol achieves the highest mean return in every evaluated condition.
+Its advantage varies across settings: CURL performs similarly in static Cheetah, and ICVF performs
+similarly in clean Walker, whereas CARDPol has a larger advantage in clean Cheetah and several
+distracted settings. Across the Video and Hard-video conditions, CARDPol achieves 25–53% higher
+mean return than the strongest evaluated baseline in each condition. These results support the
+use of policy-based supervision for learning representations that remain useful for control under
+dynamic visual distractions. CARDPol uses policy labels to identify features relevant to the observed
+agents’ decision-making, which helps separate controllable structure from distracting visual dynamics.
+CARDPol also achieves higher mean return than PolCon in all eight conditions. Because PolCon
+uses the same policy labels, encoder, pretraining data, and optimization settings, this comparison
+supports the benefit of CARDPol’s objective beyond access to policy-label supervision alone in this
+setting.
+5.1.2
+JOINT REPRESENTATION LEARNING AND BEHAVIOR CLONING
+We next evaluate whether CARDPol improves policy learning when optimized jointly with behavior
+cloning, using action-free demonstrations from other tasks as additional representation-learning data.
+Datasets.
+We evaluate on three task suites from the LIBERO benchmark: LIBERO-Spatial,
+LIBERO-Object, and LIBERO-Goal, each containing 10 simulated robot manipulation tasks. The
+suites emphasize different forms of generalization: Spatial varies spatial relationships, Object varies
+the manipulated objects, and Goal varies the desired manipulation goals. For our experiments,
+we group demonstrations by task and use task identity as a proxy for policy identity. We use
+the RGB observations from LIBERO’s agentview_image. For the Clean setting, we use the
+nominal LIBERO observation. For the Video setting, we play a random video from the EPIC-
+KITCHENS (Damen et al., 2020) dataset beside (i.e., horizontally concatenated to) the main visual
+observation.
+6
+
+
+Preprint
+Experimental Methodology.
+We use the ViLT policy from the LIBERO benchmark suite (Liu
+et al., 2023) as our backbone: a per-timestep spatial transformer over image patches followed
+by a causal temporal transformer, mapping stacked camera observations to actions. We treat the
+spatial transformer’s per-timestep output (i.e., its representation prior to temporal aggregation) as
+our representation ϕ(xt); in these experiments, we use the default embedding size of 64. Each
+training step draws two batches from the same demonstration pool: a focused batch, restricted to a
+target task, trains the standard behavior-cloning loss LBC; a mixed batch, drawn across the full task
+distribution, supplies a representation loss Lrep computed on the 64-dimensional output of spatial
+representations ϕ(xt) ∈R64 produced by the same spatial transformer. The total training objective is
+L = LBC + λLrep.
+The two losses are backpropagated through the network. Gradients from the behavior-cloning loss
+LBC flow into the transformer backbone and the action head. The representation loss Lrep updates the
+spatial encoder and its associated auxiliary head, but does not update the behavior-cloning action
+head. For each dataset, we train separate BC policies focused on each task where action labels are
+only available for that one task. This is done across each task in each dataset. For each task and
+training seed, we evaluate the trained policy over 50 rollouts. Table 2 reports success rates averaged
+across the ten tasks in each suite, with standard errors computed across the tasks. We use five training
+seeds per task, giving 2,100 training runs across seven methods and six suite variants. We selected λ
+per method from a limited grid search over candidate values in {0.0, 0.001, 0.01, 0.1, 1.0}, choosing
+the highest success on distracted tasks. Zero weight (λ = 0) corresponds to the separately reported
+No Rep. baseline. See Appendix A.2 for training settings.
+Results.
+In the Video conditions, adding CARDPol improves mean success over the No Rep.
+baseline by 11.4, 13.2, and 4.8 percentage points on Goal, Object, and Spatial, respectively. It also
+achieves the highest mean success among the representation objectives, exceeding the strongest
+alternative by 7.2, 10.5, and 2.8 percentage points. In the Clean conditions, performance remains
+competitive with the strongest baselines. These results support using CARDPol as an auxiliary
+objective during action-supervised policy learning.
+5.2
+ENDOGENOUS INFORMATION RECOVERY
+5.2.1
+STATE DECODING IN DMC
+We test how well CARDPol extracts the controllable, proprioceptive state from visual observations.
+Following Nikulin et al. (2025), we freeze each learned encoder and train a state decoder, implemented
+as a 2-layer MLP, to predict the normalized ground-truth proprioceptive state from its corresponding
+observation’s embedding. In Figure 2a, we report the mean squared error on held-out validation
+images, where an error of 0 indicates perfect decoding. Across distraction settings, CARDPol (in
+green) consistently achieves among the lowest errors. While most baselines achieve similarly low
+decoding validation loss in the clean setting, their decoding performance degrades as the distractions
+become more dynamic. These results indicate that endogenous information remains more readily
+decodable from CARDPol representations under dynamic distractions using the chosen probe. They
+do not determine whether the representations also retain exogenous information, which we evaluate
+separately in Section 5.3.1.
+5.2.2
+HUMAN-POSE DECODING IN EGODEX
+We next test whether the objective remains useful on human egocentric video, where task annota-
+tions provide policy-class proxies rather than identities of fixed data-collection policies. We apply
+CARDPol as a representation learning objective on the EgoDex dataset (Hoque et al., 2026), a
+large-scale video dataset of 829 hours of real-world human manipulation with ground truth 3D hand
+and finger tracking. The dataset includes 338k trajectories covering 194 language-labeled tasks. Our
+experiments use a subset covering 111 task classes, with task annotations supplying policy-class
+labels. Appendix A.3 describes the subset and data partitions. We train ResNet18 (He et al., 2015)
+encoders using CARDPol and baselines. After representation pretraining, we freeze each encoder
+and train an MLP pose decoder on a separate labeled partition. We evaluate this decoder on the
+observations used for encoder pretraining, whose pose labels were not used to train either the encoder
+or the decoder. Thus, evaluation observations are unseen by the decoder but have been observed
+during encoder pretraining. In Figure 3c, we report mean squared error for predicting 3D wrist
+7
+
+
+Preprint
+(a) Mean squared error of state decoding on valida-
+tion set of unseen observations.
+Clean
+Static
+Video
+Hard Video
+Distraction Condition
+0.0
+0.2
+0.4
+0.6
+MSE
+(b) Exogenous-variance ratio under matched video
+distractions.
+CARDPol PolCon
+VIP
+ICVF
+CURL
+VQ-VAE
+Method
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Exo. Var. Ratio
+−10%
++698%
++542%
++424%
++764%
+CARDPol
+PolCon
+ICVF
+VIP
+CURL
+VQ-VAE
+Figure 2: Endogenous-state decoding and sensitivity to exogenous distractions in DMC. Percentages
+indicate changes relative to CARDPol .
+positions in the camera frame of the action-free training data. CARDPol achieves the lowest mean
+pose-decoding error among the evaluated methods, with VAE providing the closest baseline. These
+results support the application of CARDPol to human egocentric video containing natural scene
+variation and camera motion. The experiment does not isolate the contribution of camera motion to
+the differences between methods.
+5.3
+SENSITIVITY TO EXOGENOUS VARIATION
+5.3.1
+MATCHED-DISTRACTOR REPRESENTATION ANALYSIS
+Accurate state decoding does not establish invariance to distractions. A representation may retain
+both endogenous and exogenous information. We therefore measure representation changes across
+visual distractors while holding the endogenous trajectory fixed.
+Experimental Methodology.
+We use matched trajectories in which the same endogenous state
+sequence is rendered under multiple video distractors. Let ˜zd,t denote the standardized embedding at
+timestep t under distractor d, where each embedding dimension is standardized over all distractors
+and timesteps. We measure the ratio of distractor-induced variance to within-trajectory temporal
+variance as
+ExoVarRatio =
+1
+T
+PT
+t=1 Tr(Covd[˜zd,t])
+1
+D
+PD
+d=1 Tr(Covt[˜zd,t])
+.
+(2)
+The numerator measures representation variance across distractors while holding the endogenous
+state fixed, while the denominator measures the overall temporal variance of the representation along
+the trajectory. A lower ratio indicates less variation across distractors relative to temporal variation
+within trajectories. Because the numerator and denominator measure different sources of variation,
+this ratio is not necessarily bounded by one. Additional details are provided in Appendix B.1
+Results.
+In Figure 2b, we plot the variance defined in eq. (2), aggregated across the Hard datasets
+for Cheetah and Walker. Figure 2b shows that CARDPol and PolCon have substantially lower
+exogenous-variance ratios than the other evaluated methods, with PolCon achieving a slightly lower
+ratio than CARDPol . However, CARDPol yields lower state-decoding error than PolCon in every
+distraction condition (fig. 2a) and higher downstream returns (table 1). Together, these results show
+the importance of evaluating distractor sensitivity alongside retention of control-relevant information.
+To assess sensitivity to the dimensional bottleneck, we vary the embedding dimension from 8 to
+2048 in Appendix C.2 and show that CARDPol maintains the lowest exogenous-variance ratio and
+state-decoding error throughout this range among the tested methods, suggesting that its advantage is
+not confined to the default representation size.
+8
+
+
+Preprint
+(a) Changes in goal similarity due
+to only robot movement.
+0.00
+0.25
+0.50
+0.75
+1.00
+Norm. trajectory time
+0.5
+0.6
+0.7
+0.8
+0.9
+1.0
+Embedded Frame Sim.
+VIP+CARDPol
+VIP Only
+(b) Changes in goal similarity due
+to only exogenous movement.
+0.00
+0.25
+0.50
+0.75
+1.00
+Norm. trajectory time
+0.875
+0.900
+0.925
+0.950
+0.975
+1.000
+Embedded Frame Sim.
+VIP+CARDPol
+VIP Only
+(c) Mean squared error from de-
+coding representations to human
+pose on EgoDex dataset.
+CARDPol
+VIP
+CURL
+VQ-VAE
+VAE
+ICVF
+3 × 10−3
+4 × 10−3
+6 × 10−3
+Eval MSE
++16% +20%
++35%
++15%
++65%
+Figure 3: Goal-similarity responses to robot motion (fig. 3a) and distractor motion (fig. 3b), and
+human-pose decoding error on EgoDex (fig. 3c). Percentages indicate changes relative to CARDPol .
+5.3.2
+GOAL-SIMILARITY ANALYSIS WITH VIP AND CARDPOL
+Finally, we test whether CARDPol can reduce distractor sensitivity when added to an existing
+representation-learning objective.
+Experimental Methodology.
+CARDPol can be combined with existing representation-learning
+methods to encourage invariance to exogenous noise. To demonstrate this, we train two VIP
+encoders on the same distracted LIBERO dataset: one with the standard VIP objective and one with
+CARDPol added as an auxiliary loss. Again, VIP is an action-free representation-learning method
+that learns an embedding space in which cosine similarity is correlated with temporal distance.
+Training settings and controlled evaluation procedures are provided in Appendix B.2.
+Dataset.
+We use the LIBERO-Spatial dataset, but each trajectory is rendered with dynamic visual
+distractions, and the resulting distracted, action-free trajectories are used for encoder training. Since
+CARDPol requires policy labels, we use the language task label of each trajectory as a proxy for its
+policy class.
+Results.
+In Figure 3, we plot the cosine similarity between each observation embedding and the
+embedding of the goal image, aggregated over 10 tasks with 5 trajectories per task. Both panels use
+encoders trained on the same distracted LIBERO data, but modify the evaluation trajectories to isolate
+different sources of visual change. In fig. 3a, we hold the distractor region fixed while the original
+demonstration evolves. VIP with (green) and without (orange) the CARDPol auxiliary loss produces
+similar goal-similarity curves, suggesting that adding CARDPol does not interfere with VIP’s ability
+to represent task-relevant robot motion. In fig. 3b, we instead keep the robot static while allowing only
+the distraction to move. Standard VIP assigns importance to the dynamic but task-irrelevant visual
+features, causing the predicted goal-similarity to change throughout the trajectory. In contrast, VIP
+trained with CARDPol as an auxiliary loss produces a largely unchanged goal-similarity estimate,
+indicating reduced sensitivity of the goal-similarity readout to the exogenous distraction.
+6
+LIMITATIONS AND CONCLUSION
+Our results show that policy identity provides useful supervision for action-free representation
+learning, and that the way this supervision is used matters. CARDPol improves downstream control
+over the evaluated policy-contrastive baseline, preserves decodable endogenous information, and
+exhibits reduced sensitivity to visual distractions. Its applications to joint behavior cloning, human
+video, and VIP pretraining demonstrate its use across different training settings. CARDPol requires
+informative trajectory partitions and can exploit visual shortcuts when exogenous context correlates
+with policy identity. Task annotations provide useful empirical supervision in our LIBERO and
+EgoDex experiments, but need not satisfy the theoretical assumptions. Our human-video evidence
+concerns pose decodability from annotated recordings. Robustness to policy-correlated visual context
+and methods for correcting such correlations remain untested.
+9
+
+
+Preprint
+7
+AI USE STATEMENT
+We used AI tools to assist with manuscript organization and plot styling. The authors reviewed the
+resulting suggestions and verified quantitative statements against the experimental outputs. The code
+used to run the experiments, analyze the results, and for baselines was all written without usage of AI.
+The ideation, math, and theory for this project was also done without the usage of AI tools.
+REFERENCES
+Bowen Baker, Ilge Akkaya, Peter Zhokhov, Joost Huizinga, Jie Tang, Adrien Ecoffet, Brandon
+Houghton, Raul Sampedro, and Jeff Clune. Video pretraining (vpt): Learning to act by watching
+unlabeled online videos, 2022. URL https://arxiv.org/abs/2206.11795.
+Zichen Cui, Hengkai Pan, Aadhithya Iyer, Siddhant Haldar, and Lerrel Pinto. Dynamo: In-domain
+dynamics pretraining for visuo-motor control. Advances in Neural Information Processing Systems,
+37:33933–33961, 2024.
+Dima Damen, Hazel Doughty, Giovanni Maria Farinella, Sanja Fidler, Antonino Furnari, Evangelos
+Kazakos, Davide Moltisanti, Jonathan Munro, Toby Perrett, Will Price, and Michael Wray. The
+epic-kitchens dataset: Collection, challenges and baselines, 2020. URL https://arxiv.org/
+abs/2005.00343.
+Yonathan Efroni, Dipendra Misra, Akshay Krishnamurthy, Alekh Agarwal, and John Langford.
+Provably filtering exogenous distractors using multistep inverse dynamics.
+In International
+Conference on Learning Representations, 2022. URL https://openreview.net/forum?
+id=RQLLzMCefQu.
+Justin Fu, Aviral Kumar, Ofir Nachum, George Tucker, and Sergey Levine. D4rl: Datasets for deep
+data-driven reinforcement learning, 2021. URL https://arxiv.org/abs/2004.07219.
+Quentin Garrido, Tushar Nagarajan, Basile Terver, Nicolas Ballas, Yann LeCun, and Michael Rabbat.
+Learning latent action world models in the wild, 2026. URL https://arxiv.org/abs/
+2601.05230.
+Dibya Ghosh, Chethan Anand Bhateja, and Sergey Levine. Reinforcement learning from passive
+data via latent intentions. In International Conference on Machine Learning, pp. 11321–11339.
+PMLR, 2023.
+Kristen Grauman, Andrew Westbury, Eugene Byrne, Zachary Chavis, Antonino Furnari, Rohit Gird-
+har, Jackson Hamburger, Hao Jiang, Miao Liu, Xingyu Liu, Miguel Martin, Tushar Nagarajan,
+Ilija Radosavovic, Santhosh Kumar Ramakrishnan, Fiona Ryan, Jayant Sharma, Michael Wray,
+Mengmeng Xu, Eric Zhongcong Xu, Chen Zhao, Siddhant Bansal, Dhruv Batra, Vincent Car-
+tillier, Sean Crane, Tien Do, Morrie Doulaty, Akshay Erapalli, Christoph Feichtenhofer, Adriano
+Fragomeni, Qichen Fu, Abrham Gebreselasie, Cristina Gonzalez, James Hillis, Xuhua Huang,
+Yifei Huang, Wenqi Jia, Weslie Khoo, Jachym Kolar, Satwik Kottur, Anurag Kumar, Federico
+Landini, Chao Li, Yanghao Li, Zhenqiang Li, Karttikeya Mangalam, Raghava Modhugu, Jonathan
+Munro, Tullie Murrell, Takumi Nishiyasu, Will Price, Paola Ruiz Puentes, Merey Ramazanova,
+Leda Sari, Kiran Somasundaram, Audrey Southerland, Yusuke Sugano, Ruijie Tao, Minh Vo,
+Yuchen Wang, Xindi Wu, Takuma Yagi, Ziwei Zhao, Yunyi Zhu, Pablo Arbelaez, David Crandall,
+Dima Damen, Giovanni Maria Farinella, Christian Fuegen, Bernard Ghanem, Vamsi Krishna
+Ithapu, C. V. Jawahar, Hanbyul Joo, Kris Kitani, Haizhou Li, Richard Newcombe, Aude Oliva,
+Hyun Soo Park, James M. Rehg, Yoichi Sato, Jianbo Shi, Mike Zheng Shou, Antonio Torralba,
+Lorenzo Torresani, Mingfei Yan, and Jitendra Malik. Ego4d: Around the world in 3,000 hours of
+egocentric video, 2022. URL https://arxiv.org/abs/2110.07058.
+Tuomas Haarnoja, Aurick Zhou, Pieter Abbeel, and Sergey Levine. Soft actor-critic: Off-policy
+maximum entropy deep reinforcement learning with a stochastic actor, 2018. URL https:
+//arxiv.org/abs/1801.01290.
+Kaiming He, Xiangyu Zhang, Shaoqing Ren, and Jian Sun. Deep residual learning for image
+recognition, 2015. URL https://arxiv.org/abs/1512.03385.
+10
+
+
+Preprint
+Ryan Hoque, Peide Huang, David J. Yoon, Mouli Sivapurapu, and Jian Zhang. Egodex: Learning
+dexterous manipulation from large-scale egocentric video, 2026. URL https://arxiv.org/
+abs/2505.11709.
+Riashat Islam, Manan Tomar, Alex Lamb, Yonathan Efroni, Hongyu Zang, Aniket Rajiv Didolkar,
+Dipendra Misra, Xin Li, Harm Van Seijen, Remi Tachet Des Combes, et al. Principled offline rl in
+the presence of rich exogenous information. In International Conference on Machine Learning, pp.
+14390–14421. PMLR, 2023.
+Prannay Khosla, Piotr Teterwak, Chen Wang, Aaron Sarna, Yonglong Tian, Phillip Isola, Aaron
+Maschinot, Ce Liu, and Dilip Krishnan. Supervised contrastive learning, 2021. URL https:
+//arxiv.org/abs/2004.11362.
+Diederik P Kingma and Max Welling. Auto-encoding variational bayes, 2013. URL https:
+//arxiv.org/abs/1312.6114.
+Ilya Kostrikov, Ashvin Nair, and Sergey Levine. Offline reinforcement learning with implicit
+q-learning, 2021. URL https://arxiv.org/abs/2110.06169.
+Alex Lamb, Riashat Islam, Yonathan Efroni, Aniket Rajiv Didolkar, Dipendra Misra, Dylan J Foster,
+Lekan P Molu, Rajan Chari, Akshay Krishnamurthy, and John Langford. Guaranteed discovery
+of control-endogenous latent states with multi-step inverse models. Transactions on Machine
+Learning Research, 2023. ISSN 2835-8856. URL https://openreview.net/forum?
+id=TNocbXm5MZ.
+Alexander Levine, Peter Stone, and Amy Zhang. Multistep inverse is not all you need. Reinforcement
+Learning Journal, 2:884–925, 2024.
+Alexander Levine, Peter Stone, and Amy Zhang. Offline action-free learning of ex-bmdps by
+comparing diverse datasets. In Reinforcement Learning Conference, 2025.
+Bo Liu, Yifeng Zhu, Chongkai Gao, Yihao Feng, Qiang Liu, Yuke Zhu, and Peter Stone. Libero:
+Benchmarking knowledge transfer for lifelong robot learning, 2023. URL https://arxiv.
+org/abs/2306.03310. MIT License.
+Cong Lu, Philip J Ball, Tim GJ Rudner, Jack Parker-Holder, Michael A Osborne, and Yee Whye
+Teh. Challenges and opportunities in offline reinforcement learning from visual observations.
+Transactions on Machine Learning Research, 2023.
+Yecheng Jason Ma, Shagun Sodhani, Dinesh Jayaraman, Osbert Bastani, Vikash Kumar, and Amy
+Zhang. Vip: Towards universal visual reward and representation via value-implicit pre-training.
+arXiv preprint arXiv:2210.00030, 2022.
+Yecheng Jason Ma, Vikash Kumar, Amy Zhang, Osbert Bastani, and Dinesh Jayaraman. LIV:
+Language-image representations and rewards for robotic control. In Andreas Krause, Emma
+Brunskill, Kyunghyun Cho, Barbara Engelhardt, Sivan Sabato, and Jonathan Scarlett (eds.),
+Proceedings of the 40th International Conference on Machine Learning, volume 202 of Pro-
+ceedings of Machine Learning Research, pp. 23301–23320. PMLR, 23–29 Jul 2023.
+URL
+https://proceedings.mlr.press/v202/ma23b.html.
+Arjun Majumdar, Karmesh Yadav, Sergio Arnaud, Yecheng Jason Ma, Claire Chen, Sneha Silwal,
+Aryan Jain, Vincent-Pierre Berges, Pieter Abbeel, Jitendra Malik, Dhruv Batra, Yixin Lin, Olek-
+sandr Maksymets, Aravind Rajeswaran, and Franziska Meier. Where are we in the search for an
+artificial visual cortex for embodied intelligence? 2023.
+Ajay Mandlekar, Danfei Xu, Josiah Wong, Soroush Nasiriany, Chen Wang, Rohun Kulkarni, Li Fei-
+Fei, Silvio Savarese, Yuke Zhu, and Roberto Martín-Martín. What matters in learning from offline
+human demonstrations for robot manipulation. In arXiv preprint arXiv:2108.03298, 2021.
+Dipendra Misra, Akanksha Saran, Tengyang Xie, Alex Lamb, and John Langford. Towards principled
+representation learning from videos for reinforcement learning. In The Twelfth International
+Conference on Learning Representations, 2024. URL https://openreview.net/forum?
+id=3mnWvUZIXt.
+11
+
+
+Preprint
+Suraj Nair, Aravind Rajeswaran, Vikash Kumar, Chelsea Finn, and Abhinav Gupta. R3m: A universal
+visual representation for robot manipulation. In Conference on Robot Learning, pp. 892–909.
+PMLR, 2023.
+Alexander Nikulin, Ilya Zisman, Denis Tarasov, Nikita Lyubaykin, Andrei Polubarov, Igor Kiselev,
+and Vladislav Kurenkov. Latent action learning requires supervision in the presence of distractors,
+2025. URL https://arxiv.org/abs/2502.00379.
+Seohong Park, Kevin Frans, Benjamin Eysenbach, and Sergey Levine. Ogbench: Benchmarking
+offline goal-conditioned rl. In International Conference on Learning Representations (ICLR), 2025.
+MIT License.
+Jordi Pont-Tuset, Federico Perazzi, Sergi Caelles, Pablo Arbeláez, Alex Sorkine-Hornung, and
+Luc Van Gool. The 2017 davis challenge on video object segmentation, 2018. URL https:
+//arxiv.org/abs/1704.00675. Creative Commons Attribution 4.0 (CC BY 4.0).
+Karl Schmeckpeper, Oleh Rybkin, Kostas Daniilidis, Sergey Levine, and Chelsea Finn. Reinforcement
+learning with videos: Combining offline observations with interaction. In Jens Kober, Fabio Ramos,
+and Claire Tomlin (eds.), Proceedings of the 2020 Conference on Robot Learning, volume 155
+of Proceedings of Machine Learning Research, pp. 339–354. PMLR, 16–18 Nov 2021. URL
+https://proceedings.mlr.press/v155/schmeckpeper21a.html.
+Dominik Schmidt and Minqi Jiang. Learning to act without actions. In The Twelfth International
+Conference on Learning Representations, 2024. URL https://openreview.net/forum?
+id=rvUq3cxpDF.
+Younggyo Seo, Kimin Lee, Stephen L James, and Pieter Abbeel. Reinforcement learning with action-
+free pre-training from videos. In International Conference on Machine Learning, pp. 19561–19579.
+PMLR, 2022.
+Aravind Srinivas, Michael Laskin, and Pieter Abbeel. Curl: Contrastive unsupervised representations
+for reinforcement learning, 2020. URL https://arxiv.org/abs/2004.04136.
+Austin Stone, Oscar Ramirez, Kurt Konolige, and Rico Jonschkowski. The distracting control suite–a
+challenging benchmark for reinforcement learning from pixels. arXiv preprint arXiv:2101.02722,
+2021. Licensed under the Apache License, Version 2.0.
+Yuval Tassa, Yotam Doron, Alistair Muldal, Tom Erez, Yazhe Li, Diego de Las Casas, David Budden,
+Abbas Abdolmaleki, Josh Merel, Andrew Lefrancq, et al. Deepmind control suite. arXiv preprint
+arXiv:1801.00690, 2018. Apache License 2.0.
+Aaron van den Oord, Oriol Vinyals, and Koray Kavukcuoglu. Neural discrete representation learning,
+2018. URL https://arxiv.org/abs/1711.00937.
+Denis Yarats, David Brandfonbrener, Hao Liu, Michael Laskin, Pieter Abbeel, Alessandro Lazaric,
+and Lerrel Pinto. Don’t change the algorithm, change the data: Exploratory data for offline
+reinforcement learning. In ICLR 2022 Workshop on Generalizable Policy Learning in Physical
+World, 2022.
+Seonghyeon Ye, Joel Jang, Byeongguk Jeon, Sejune Joo, Jianwei Yang, Baolin Peng, Ajay Man-
+dlekar, Reuben Tan, Yu-Wei Chao, Bill Yuchen Lin, Lars Liden, Kimin Lee, Jianfeng Gao, Luke
+Zettlemoyer, Dieter Fox, and Minjoon Seo. Latent action pretraining from videos, 2025. URL
+https://arxiv.org/abs/2410.11758.
+Arthur Zhang, Chaitanya Eranki, Christina Zhang, Ji-Hwan Park, Raymond Hong, Pranav Kalyani,
+Lochana Kalyanaraman, Arsh Gamare, Arnav Bagad, Maria Esteva, and Joydeep Biswas. To-
+ward robust robot 3-d perception in urban environments: The ut campus object dataset. IEEE
+Transactions on Robotics, 40:3322–3340, 2024. doi: 10.1109/TRO.2024.3400831.
+Qinqing Zheng, Mikael Henaff, Brandon Amos, and Aditya Grover. Semi-supervised offline rein-
+forcement learning with action-free trajectories. In International conference on machine learning,
+pp. 42339–42362. PMLR, 2023.
+12
+
+
+Preprint
+A
+EXPERIMENTAL SETUP
+In this section, we discuss experimental setups for DMC, LIBERO, and EgoDex as well as formally
+introduce the Policy-Contrastive Baseline, PolCon.
+(a) LIBERO Environment
+(b) Distracting Control
+Suite Cheetah
+(c) Distracting Control
+Suite Walker
+(d) OGBench Scene Environment
+(e) EgoDex Data
+Figure 4: Visualization of distracted environments.
+A.1
+DEEPMIND CONTROL SUITE
+Trajectory collection.
+We collect trajectories in the Cheetah-run and Walker-walk tasks using
+state-based SAC policies saved at different stages of training. Each checkpoint contributes 250k
+transitions. Table 3 reports checkpoint performance and identifies the subsets used to construct the
+three-, five-, and seven-policy datasets, containing 750k, 1.25M, and 1.75M transitions, respectively.
+The five-policy configuration is used for the main results. Checkpoint identity provides the policy
+label for CARDPol ; actions and rewards are withheld during representation pretraining. Downstream
+offline RL uses 250k expert transitions with action and reward labels. These transitions are the expert
+trajectories also included in pretraining.
+Table 3: Checkpoint returns and membership in the three-, five-, and seven-policy pretraining datasets.
+Bullets indicate included checkpoints.
+Cheetah Run
+Walker Walk
+Checkpoint
+Return
+3
+5
+7
+Return
+3
+5
+7
+1
+4±1
+•
+•
+30±5
+•
+•
+2
+195±72
+•
+•
+409±95
+•
+•
+3
+542±19
+•
+•
+•
+733±30
+•
+4
+577±22
+•
+810±40
+•
+•
+•
+5
+634±44
+•
+•
+•
+838±21
+•
+6
+699±15
+•
+885±58
+•
+•
+•
+7
+804±16†
+•
+•
+•
+968±12†
+•
+•
+•
+Visual observations and distractions.
+Observations are rendered as 84×84 RGB images and
+processed into stacks of three consecutive frames, with an action repeat of two. We evaluate four
+visual conditions: Clean uses the nominal environment rendering; Static samples a background image
+and holds it fixed throughout an episode; Video plays a sampled background video; and Hard-video
+13
+
+
+Preprint
+plays a sampled background video from a larger candidate set. Backgrounds are drawn from the Easy
+and Hard DAVIS partitions described by Stone et al. (2021). Distractors are sampled uniformly and
+independantly at the start of each episode. Evaluation uses held-out videos defined by Stone et al.
+(2021). See examples in Figure 5.
+(a) Clean Environment
+(b) Static: the background remains fixed within each episode.
+(c) video: the background changes throughout the episode. The video setting uses a subset of
+the videos in the DAVIS (Pont-Tuset et al., 2018) dataset as background distractions.
+Figure 5: Example visual observations in the Cheetah domain
+A.2
+LIBERO
+We use the LIBERO-Spatial, LIBERO-Object, and LIBERO-Goal suites, each containing ten ma-
+nipulation tasks. For each task, we use 50 demonstrations, partitioned into training and validation
+sets at the trajectory level using a 0.9/0.1 train/val split. Each target-task policy receives action
+labels only from that task. The representation objective additionally uses observations from all ten
+tasks, including the target task, with task identity serving as the policy-class label for CARDPol .
+Mixed-task batches are sampled uniformly across tasks.
+We use agent-view RGB observations, resized to 128 × 128pixels. The Clean condition uses the
+original observation. In the Video condition, an EPIC-KITCHENS clip is horizontally concatenated
+with the agent-view image (making the observation 128 × 256), after appropriate resizing. Clips are
+sampled from the P01 partition independently of task identity. Training and evaluation distractors
+both use P01 videos. The policy receives no additional information.
+A.3
+EGODEX
+We use all the trajectories from EgoDex training dataset, covering 111 task classes. Task annotations
+define the policy classes used by CARDPol . The encoder-pretraining partition uses 334k trajectories,
+and the separate pose-decoder training partition contains 3.2k. Partitions are constructed using
+EgoDex’s own train and test groups. Pose labels are withheld during encoder pretraining. After
+freezing the encoder, we train the pose decoder on the separate labeled partition and evaluate it on all
+the encoder-pretraining observations. Their pose labels are used only for evaluation. The decoder
+predicts 3D wrist positions in the camera frame, which is included in the dataset.
+A.4
+DMC HYPERPARAMETERS
+Tables 4 and 5 report downstream RL and representation-pretraining settings, respectively.
+14
+
+
+Preprint
+Table 4: Downstream offline RL (DrQ+BC) hyperparameters, shared by every pretrained encoder.
+Hyperparameter
+Value
+Algorithm
+DrQ+BC (V-D4RL), frozen pretrained encoder
+Offline dataset
+500 episodes (250k transitions) from one policy
+Training steps
+500k (1 gradient update every 2 steps)
+Batch size
+256
+Optimizer / learning rate
+Adam, 3×10−4 (actor and critic)
+Discount γ
+0.99
+n-step return
+3
+Critic target update τ
+0.01
+Actor/critic trunk
+linear 256 + LayerNorm + tanh
+Actor/critic MLP
+2 hidden layers of 1024, twin Q
+Exploration std. schedule
+linear 1.0 →0.1 over 250k steps; clip 0.3
+BC weight α
+2.5 (TD3+BC normalization λ = α/|Q|)
+Image augmentation
+random shift (±4 px)
+Frame stack / action repeat
+3 / 2
+Evaluation
+every 10k steps, 10 episodes, deterministic policy
+Reported metric
+mean return over the last 5 evaluations; mean ± s.e. over 4 seeds
+Table 5: Representation pretraining hyperparameters. Every method uses the same encoder architec-
+ture, data, and optimization settings; only the objective differs.
+Hyperparameter
+Value
+Shared by all methods
+Encoder
+DrQ CNN: 4 conv layers (32 ch, 3×3, first stride 2) + linear
+Representation dim.
+256
+Input
+3 stacked RGB frames, 84×84, scaled to [−1, 1]
+Pretraining data
+5 policies × 500 episodes (+ 50 val. episodes each), no actions or
+rewards
+Optimizer
+Adam (β=(0.9, 0.999)), weight decay 10−4
+Learning rate
+10−4
+Batch size
+512
+Epochs
+4
+Method-specific
+CARDPol
+policy-ID classifier on pairs of frame-stacks ≤K=10 steps apart;
+MLP 2×512; LayerNorm + tanh output
+VIP
+γ=0.98
+ICVF
+γ=0.99, expectile 0.9, shared encoder
+CURL
+InfoNCE with bilinear similarity; positives = two augmentations of
+the same frame-stack
+VQ-VAE
+codebook 512 × 256, 16 latents, commitment 0.25, EMA decay 0.99;
+CNN decoder
+AE
+CNN decoder, pixel reconstruction
+15
+
+
+Preprint
+A.5
+LIBERO HYPERPARAMETERS
+Tables 6 and 7 report LIBERO training settings and method-specific hyperparameters.
+Table 6: Training settings shared by all methods. Every method uses the same ViLT backbone and
+training recipe; only the auxiliary objective differs.
+Setting
+Value
+Backbone
+ViLT (embed size 128; spatial token downsampled to 64)
+Observations
+Agent-view RGB, 128 × 128 (no proprioception, wrist camera, or language)
+Suites
+LIBERO-Goal, LIBERO-Object, LIBERO-Spatial
+Tasks / seeds
+10 tasks × 5 seeds per suite
+Sequence length
+10
+Epochs
+50
+Batch size
+64
+Optimizer
+AdamW (β = (0.9, 0.999))
+Learning rate
+1 × 10−4, cosine annealing
+Weight decay
+1 × 10−4
+Gradient clipping
+100
+Data augmentation
+Enabled
+Train split
+0.9
+Table 7: Method-specific hyperparameters. λ is the weight on the auxiliary representation loss
+(L = LBC + λLrep). All auxiliary heads take the same 64-dimensional pooled visual representation
+as input.
+CARDPol
+VIP
+VAE
+VQ-VAE
+CURL
+ICVF
+Rep. loss weight λ
+0.01
+0.001
+0.001
+0.001
+0.001
+0.001
+Embedding / latent dim
+64
+64
+64
+64
+64
+64
+Inputs per sample
+(ot, ot+k)
+(o0, g, ot, ot+1)
+ot
+ot
+2 aug. views of ot
+(s, s′, s+, z)
+Auxiliary-loss weight selection.
+We trained each method with the objective L = LBC + λLaux.
+We selected λ using a grid search on the video variant of LIBERO suites. For CARDPol , VIP, CURL,
+and VAE, we swept λ ∈{0.0, 0.001, 0.01, 0.1, 1.0} and included a behavior cloning (BC) control
+with λ = 0. For each method and candidate weight, we trained six policies for 50 epochs, covering
+target tasks 0, 1, 2 and three training seeds per task. The BC loss used demonstrations from the target
+task, while the auxiliary loss used data sampled from all ten tasks in the suite. We evaluated each final
+checkpoint on 100 rollouts of its target task and selected the weight with the highest mean success
+rate across the six runs.
+This procedure selected λ = 0.01 for CARDPol and λ = 0.001 for VIP, CURL, and VAE. We used
+these weights for the full ten-task LIBERO-Goal comparison and kept them fixed for the LIBERO-
+Spatial and LIBERO-Object foreground-video experiments. We extended the weight selection to
+each baseline class (i.e., value-based, reconstruction-based, and contrastive)
+A.6
+POLICY-CONTRASTIVE BASELINE
+To test whether CARDPol ’s policy-identification objective can be replaced by a contrastive one that
+uses the same supervision, we train a policy contrastive baseline that uses exactly the same inputs as
+CARDPol : action- and reward-free trajectories, each labeled only with the index c ∈{1, . . . , N} of
+the data-collection policy that generated it. It also share CARDPol ’s encoder ϕ, frame-stack input ot
+(three stacked RGB frames), pretraining data, image augmentation, and optimization settings (Table 5).
+Only the pretraining loss differs. The loss operates on ℓ2-normalized embeddings z = ϕ(o)/∥ϕ(o)∥2
+with no projection head, uses temperature τ = 0.1, and the unnormalized encoder output ϕ(o) is the
+representation used downstream.
+Trajectory-agnostic policy contrastive.
+This baseline treats the policy label as a class and applies
+the supervised contrastive loss of Khosla et al. (2021). Each batch element is a single frame-stack oi
+16
+
+
+Preprint
+with policy label ci, sampled independently of its position in the trajectory. Every other frame-stack
+in the batch from the same policy is a positive; every frame-stack from a different policy is a negative.
+For an anchor i with positive set P(i) = {p̸ = i : cp = ci}, the loss is
+Lagn = −1
+|V|
+X
+i∈V
+1
+|P(i)|
+X
+p∈P (i)
+log
+exp
+ zi⊤zp/τ
+
+P
+a̸=i exp(zi⊤za/τ),
+(3)
+where V is the set of anchors with at least one positive in the batch. The objective clusters all
+observations produced by the same policy, regardless of the trajectory or time step they come from.
+This method does not explicitly select temporally related positive pairs; its positive set is determined
+solely by policy identity.
+B
+REPRESENTATION EVALUATION PROTOCOLS
+B.1
+MATCHED-DISTRACTOR REPRESENTATION ANALYSIS
+Matched evaluation observations.
+We select 100 trajectories from the expert datasets in each of
+Cheetah-run and Walker-walk. For each trajectory, we construct D = 60 observation sequences with
+identical endogenous states and different video distractors, using re-rendering saved simulator states.
+Each sequence contains T = 500 timesteps. Distractors are sampled from the Hard-Video setting
+from DAVIS. This construction varies the exogenous visual content while preserving the underlying
+agent motion.
+Embedding extraction.
+We embed an observation xd,t which denotes the timestep t in the trajectory
+with distraction d:
+zd,t = ϕθ(xd,t) ∈Rdz,
+d = 1, . . . , D, t = 1, . . . , T.
+(4)
+Standardization.
+Each embedding dimension is z-scored using the mean and standard deviation
+pooled over all D × T observations of each matched trajectory.:
+˜zd,t = zd,t −µ
+σ
+,
+µ, σ ∈Rdz computed over all (d, t).
+(5)
+This puts all dimensions on comparable scale before computing covariance traces, so the result isn’t
+dominated by a few high-magnitude dimensions.
+Temporal (total) variance.
+For each distractor instance d, we compute the covariance of the
+embedding across time and take its trace:
+tr-covtemporal(d) = tr
+ Covt(˜zd,1, . . . , ˜zd,T )
+
+,
+tr-covtemporal = 1
+D
+D
+X
+d=1
+tr-covtemporal(d).
+(6)
+This captures total representation variance driven by the trajectory unfolding over time (task-relevant
+dynamics and any exogenous drift within a single background).
+Exogenous variance.
+For each timestep t, holding the true state fixed, we compute the covariance
+of the embedding across the D distractor instances (i.e., across background variation only) and take
+its trace:
+tr-covexo(t) = tr
+ Covd(˜z1,t, . . . , ˜zD,t)
+
+,
+tr-covexo = 1
+T
+T
+X
+t=1
+tr-covexo(t).
+(7)
+Since the true state is held fixed across d at a given t, any variance here is attributable purely to
+nuisance background changes, not to task-relevant state changes.
+Exogenous variance fraction.
+The final metric is the ratio of exogenous to total temporal variance:
+ExoVarRatio =
+tr-covexo
+tr-covtemporal
+.
+(8)
+A lower ratio indicates less variation across distractors relative to temporal variation within trajectories.
+Because temporal variation can also contain exogenous changes, the ratio should be interpreted
+alongside endogenous-state decoding.
+17
+
+
+Preprint
+B.2
+VIP WITH CARDPOL: CONTROLLED GOAL-SIMILARITY ANALYSIS
+Representation training.
+We train two encoders on the same distracted LIBERO-Spatial demon-
+strations: one using the VIP objective and one using
+L = LVIP + λauxLCARDPol ,
+where λaux = 0.1. Both conditions use the same ResNet18 encoder, training data, preprocessing,
+augmentation, and optimization budget. Task identity supplies the policy-class label for CARDPol .
+No action labels are used.
+Controlled evaluation sequences.
+We evaluate five trajectories from each of the ten LIBERO-
+Spatial tasks. These trajectories are included in representation training. From each trajectory, we
+construct two evaluation sequences. In the robot-motion condition, the original LIBERO-Spatial
+demonstration evolves while the added distractor region is held at a fixed video frame. In the
+distractor-motion condition, the underlying scene is fixed, while the distractor video evolves.
+Goal similarity and aggregation.
+For each evaluation sequence, the goal image is the final frame
+in the original demonstration. We compute cosine similarity between each observation embedding
+and the goal embedding:
+st =
+ϕθ(xt)⊤ϕθ(xg)
+∥ϕθ(xt)∥2 ∥ϕθ(xg)∥2
+.
+We map trajectory timesteps to normalized time in [0, 1] because not all demonstrations have the
+exact same number of frames. Curves are aggregated by averaging within tasks, then across tasks.
+The shaded regions indicate confidence interval across trajectories and tasks.
+C
+CARDPO L ABLATIONS
+C.1
+SENSITIVITY TO K
+In Figure 6, we vary the maximum temporal offset K. For K > 0, we sample the offset k between
+two observations uniformly from {1, . . . , K}. At K = 0, both encoder inputs receive the same
+single-frame observation. Among the tested offsets, K = 10 yields the lowest mean endogenous-state
+decoding error in both settings. At K = 0, the mean error is 9.7% higher in the clean setting and
+14.6% higher in the video-distraction setting, relative to K = 10.
+0
+2
+4
+6
+8
+10
+12
+14
+Maximum temporal gap K
+0
+5
+10
+15
+MSE increase vs. best K (%)
+Clean
+K = 0 is 9.7% higher
+0
+2
+4
+6
+8
+10
+12
+14
+Maximum temporal gap K
+Video distraction
+K = 0 is 14.6% higher
+Error bars show SEM across seeds 0–2
+Figure 6: CARDPol endogenous-state decoding error as a function of the maximum temporal offset
+K. Each panel shows the percentage increase in mean validation MSE relative to its lowest observed
+mean, at K = 10. Error bars show ±1 standard error across three seeds, scaled by the same reference
+MSE.
+18
+
+
+Preprint
+C.2
+SENSITIVITY TO REPRESENTATION DIMENSION
+We evaluate whether the representation quality of CARDPol depends on the chosen embedding di-
+mension. We vary the encoder output dimension over d ∈{8, 16, 32, 64, 128, 256, 512, 1024, 2048}
+and evaluate both endogenous-state decoding and sensitivity to exogenous distractions. For each di-
+mension, we retrain each representation-learning method on each DMC domain (Cheetah and Walker)
+across the Clean, Static, and Video distraction settings, then freeze the encoder for evaluation. Results
+are aggregated across all domains and distraction conditions. Figure 7 shows that CARDPol achieves
+the lowest state-decoding error and Exogenous Variance ratio across the evaluated dimensions. In-
+creasing the dimension generally improves state decoding, while CARDPol ’s exogenous sensitivity
+remains low. The two measurements are complementary: the decoding results show that the represen-
+tation retains endogenous information, while the matched-distractor analysis measures its sensitivity
+to exogenous variation. Together, these results suggest that CARDPol ’s advantage is not confined to
+the default embedding dimension of 256 used in the main DMC experiments.
+8
+16
+32
+64
+128
+256
+512
+1024
+2048
+Embedding dimension
+0.2
+0.4
+0.6
+0.8
+1.0
+Exogenous variance fraction
+Exogenous variance fraction
+8
+16
+32
+64
+128
+256
+512
+1024
+2048
+Embedding dimension
+0.2
+0.4
+0.6
+0.8
+State recovery loss (MSE)
+State recovery loss (lower = better)
+CARDPol
+VIP
+ICVF
+CURL
+VQ-VAE
+AE
+Figure 7: Effect of embedding dimension on exogenous sensitivity (left; lower is better) and
+endogenous-state decoding (right; lower is better). CARDPol maintains the lowest plotted val-
+ues across the evaluated dimensions.
+C.3
+SENSITIVITY TO DATASET COMPOSITION
+We evaluate sensitivity to dataset composition by pretraining on trajectories from three, five, or
+seven policy checkpoints. Table 3 identifies the checkpoints included in each configuration. Each
+checkpoint contributes 250k transitions, yielding pretraining datasetsof 750k, 1.25M, and 1.75M
+transitions, respectively. The downstream expert dataset and frozen-encoder evaluation protocol
+remain unchanged. This experiment varies both the number of behavior policies and the amount of
+pretraining data.
+Tables 1, 8, and 9, show that CARDPol remains effective across these dataset compositions. Expand-
+ing from three to seven policies improves its mean downstream return in all evaluated conditions,
+although the trend is not uniformly monotonic across the intermediate five-policy configuration.
+For example, Cheetah Hard-video achieves returns of 204, 293, and 276 with three, five, and seven
+policies, respectively. These results suggest that broader pretraining datasets can benefit downstream
+control, while the particular policy mixture also matters. Because policy count and dataset size vary
+together, this experiment does not isolate the contribution of behavioral diversity.
+We additionally evaluate state decoding across subsets containing two to five policies in Figure 8.
+Each included policy contributes 250k transitions, so policy count and dataset size vary together.
+Decoding error decreases on average with policy count, whereas higher action-distribution diversity
+is associated with higher decoding error across the evaluated subsets. This is likely due to the fact
+that if the endogenous state distributions are highly distinguishable (as would be the case random vs
+expert data), it becomes extremely easy to classify transitions.
+19
+
+
+Preprint
+Table 8: Downstream DMC returns with encoders pretrained on three policies (750k transitions).
+Env.
+Exo.
+CARDPol
+VIP
+ICVF
+VAE
+VQVAE
+CURL
+CHEETAH
+Clean
+518 ± 20
+374 ± 31
+437 ± 16
+211 ± 11
+123 ± 10
+480 ± 14
+Static
+559 ± 9
+300 ± 24
+464 ± 17
+147 ± 17
+321 ± 21
+565 ± 7
+video
+404 ± 40
+188 ± 12
+286 ± 12
+128 ± 8
+114 ± 1
+344 ± 11
+hard-video
+204 ± 10
+143 ± 5
+106 ± 7
+100 ± 3
+84 ± 4
+142 ± 7
+WALKER
+Clean
+921 ± 8
+196 ± 7
+746 ± 12
+181 ± 7
+127 ± 9
+687 ± 53
+Static
+696 ± 27
+104 ± 3
+114 ± 13
+64 ± 1
+71 ± 2
+108 ± 9
+video
+576 ± 34
+115 ± 5
+100 ± 5
+103 ± 4
+114 ± 2
+91 ± 4
+hard-video
+348 ± 9
+86 ± 6
+123 ± 4
+67 ± 1
+77 ± 2
+70 ± 3
+Table 9: Downstream DMC returns with encoders pretrained on seven policies (1.75M transitions).
+Env.
+Exo.
+CARDPol
+VIP
+ICVF
+VAE
+VQVAE
+CURL
+CHEETAH
+Clean
+553 ± 9
+440 ± 14
+553 ± 3
+203 ± 14
+128 ± 6
+506 ± 19
+Static
+616 ± 12
+436 ± 15
+559 ± 11
+206 ± 14
+256 ± 12
+518 ± 23
+video
+499 ± 19
+212 ± 14
+368 ± 5
+115 ± 5
+94 ± 2
+374 ± 10
+hard-video
+276 ± 10
+121 ± 6
+231 ± 15
+94 ± 5
+83 ± 5
+176 ± 5
+WALKER
+Clean
+933 ± 4
+372 ± 23
+919 ± 11
+221 ± 6
+110 ± 12
+767 ± 16
+Static
+833 ± 19
+130 ± 5
+386 ± 50
+66 ± 2
+65 ± 2
+154 ± 15
+video
+733 ± 10
+96 ± 3
+140 ± 9
+86 ± 2
+89 ± 4
+101 ± 9
+hard-video
+532 ± 6
+76 ± 3
+150 ± 6
+80 ± 6
+62 ± 2
+80 ± 4
+2
+3
+4
+5
+Number of data-collection policies
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+Normalized state recovery loss
+State recovery vs. #policies
+0.4
+0.5
+0.6
+0.7
+0.8
+0.9
+1.0
+Action-distribution diversity (normalized)
+Spearman ρ = 0.61 (n = 156)
+State recovery vs. action-distribution diversity
+Figure 8: Normalized state-decoding error versus policy count (left) and action-distribution diversity
+(right). Each included policy contributes 250k transitions. Lower decoding error is better. We quantify
+action-distribution diversity by fitting a Gaussian kernel density estimate to each policy’s observed
+actions and classifying held-out actions by their most likely source policy. For a subset of m policies,
+we normalize classification accuracy A as (A −1/m)/(1 −1/m), mapping chance accuracy to
+zero and perfect classification to one. Higher scores indicate more distinguishable marginal action
+distributions, rather than policy differences conditioned on a shared state.
+D
+ADDITIONAL CONTROL EXPERIMENTS
+D.1
+LIBERO FOREGROUND DISTRACTIONS
+We evaluated BC, CARDPol, VIP, CURL, and VAE on all ten tasks in each of LIBERO-Goal,
+LIBERO-Spatial, and LIBERO-Object. During training and evaluation, we composited frames
+20
+
+
+Preprint
+Table 10: LIBERO success rates (%) under foreground-video distraction. Each seed score averages
+success over all ten tasks in the suite. Entries report the mean ± one standard error across 3 seeds
+Method
+LIBERO-Goal
+LIBERO-Spatial
+LIBERO-Object
+No Rep.
+57.10 ± 1.69
+53.45 ± 0.45
+40.25 ± 0.75
+CARDPol
+60.87 ± 0.52
+51.30 ± 1.82
+44.85 ± 4.95
+VIP
+54.26 ± 1.98
+47.30 ± 1.80
+40.83 ± 2.06
+CURL
+58.04 ± 1.35
+47.73 ± 1.96
+33.43 ± 0.66
+VAE
+56.74 ± 1.54
+50.40 ± 2.78
+40.75 ± 0.55
+from an EPIC-KITCHENS video into the 128 × 128 agent-view RGB observations. A simulator
+segmentation mask identified pixels belonging to the floor, walls, and table where present. We
+replaced these pixels with video while preserving the robot, objects, and fixtures. The video advanced
+by one frame per observation.
+We trained a separate ViLT-based policy for each target task using agent-view RGB as its sole input.
+Policies trained for 50 epochs with a batch size of 64 and a 90/10 demonstration split. The BC
+objective used demonstrations from the target task, and auxiliary objectives sampled from all ten
+tasks within the corresponding suite.
+We evaluated each final checkpoint on 100 episodes with a horizon of 600 steps. For each suite, we
+averaged success over its ten tasks for each complete training seed. Table 10 reports the mean and
+standard error of the performance and Figure 9 shows an example observation.
+Figure 9: Foreground-video distraction on LIBERO-Goal. From left to right, the original agent-view
+observation, the mask of preserved pixels in white, and the composited observation that is used in the
+foreground background experiments.
+21
+
+
+Preprint
+D.2
+DOWNSTREAM CONTROL IN OGBENCH
+We additionally evaluate frozen representations on visual manipulation tasks from OGBench. These
+experiments extend the DMC evaluation to a different task family and use Implicit Q-Learning
+(IQL; Kostrikov et al. (2021)) as the downstream offline RL algorithm. We evaluate five tasks in
+visual-cube-single and the Open Drawer task in visual-scene, under clean and video-
+distracted observations.
+In the OGBench tasks, we construct datasets using the default data generation pipelines from the
+OGBench code base. Additionally, we add distractions to the environments by concatenating a
+video to the right of the original observation (see Figure 4d). Each policy dataset contains 1,000,000
+transitions total. For the datasets across all the OGBench domains, we use three policies: play,
+noisy (ξ = 0.1), and noisy (ξ = 0.3), using OGBench’s own generation code. Behavior identity
+supplies the policy label for CARDPol . Representation pretraining uses the three datasets, with
+actions and rewards withheld. Downstream IQL uses the noisy (ξ = 0.1) as has shown to be most
+performant on visual-cube in Park et al. (2025). Distracted observations are constructed by
+concatenating DAVIS dataset videos to the original observation.
+Experimental protocol.
+We pretrain each encoder on the observation-only datasets described
+above, withholding actions and rewards. We then freeze the encoder and train IQL on the Noisy
+ξ = 0.1 dataset, using their action and reward labels. All representation methods use the same
+pretraining data and downstream evaluation protocol. We report results over 12 training seeds. For
+visual-cube-single, success rates are aggregated across the five evaluation tasks. The table
+reports final-checkpoint success.
+Table 11: Evaluation performance of an agent trained with IQL (Kostrikov et al., 2021) using frozen
+pre-trained visual encoders. Each result represents the mean and standard error over 12 seeds.
+Env.
+Exo.
+CARDPol
+VIP
+ICVF
+AE
+VQVAE
+CURL
+CUBE
+(5 tasks)
+clean
+0.80 ± 0.01
+0.59 ± 0.03
+0.16 ± 0.02
+0.71 ± 0.03
+0.00 ± 0.00
+0.41 ± 0.03
+hard-video
+0.41 ± 0.02
+0.15 ± 0.01
+0.00 ± 0.00
+0.00 ± 0.00
+0.00 ± 0.00
+0.00 ± 0.00
+SCENE
+(1 task)
+clean
+0.29 ± 0.03
+0.02 ± 0.01
+0.03 ± 0.01
+0.05 ± 0.02
+0.00 ± 0.00
+0.02 ± 0.01
+hard-video
+0.17 ± 0.02
+0.02 ± 0.01
+0.00 ± 0.00
+0.00 ± 0.00
+0.00 ± 0.00
+0.01 ± 0.00
+Results.
+Table 11 reports final-checkpoint success rates. CARDPol achieves the highest mean suc-
+cess rate in both environments and observation conditions. In visual-cube-single, it achieves
+success rates of 0.80 with clean observations and 0.41 with video distractions, compared with 0.71
+and 0.15 for the strongest respective baselines. On the Open Drawer task in visual-scene,
+CARDPol achieves 0.29 and 0.17, compared with 0.05 and 0.02 for the strongest respective base-
+lines. Performance decreases under distractions, but CARDPol retains higher success rates than the
+evaluated alternatives. These results extend the evidence for useful frozen representations to visual
+manipulation with IQL.
+22
+
+
+Preprint
+E
+THEORETICAL GUARANTEES
+In this section, we show that, under certain assumptions and in the limit of infinite data, the set of
+encoders ϕθ which minimize LCARDPol as given in Equation 1 is exactly the set of encoders which
+provide complete information about the endogenous state st given xt.
+E.1
+PROOF OF THEOREM 1
+Suppose that M is an Ex-BMDP that has connected, aperiodic latent dynamics, in the sense that: (1)
+every latent state in S can be reached from one another (eventually, with nonzero probability, with
+some sequence of actions) under Ts, and further, (2) the lengths of possible self-loops of any latent
+state s ∈S have a greatest common denominator of 1. In order to simplify our theoretical analysis,
+we make several assumptions:
+Assumption 1. |S|, |E|, and |X| are finite, and that the Markov chain induced by Te on E has all
+positive entries; in other words, that
+∀e, e′,
+Pr
+Te (et+1 = e′|et = e) > 0.
+(9)
+Assumption 2. For the set of policies π1, ..., πN : X →A on M from which our data is collected:
+∀i, x, x′ ∈X, a ∈A, ϕ(x) = ϕ(x′) ⇒Pr
+πi (at|xt = x) = Pr
+πi (at|xt = x′),
+(10)
+or, in other words, that the policies “only pay attention to” the controllable latent states of the
+observations, and ignore the noise.
+Assumption 2 stems from the “noise-independent policy” assumption from Lamb et al. (2023); Misra
+et al. (2024); Levine et al. (2024); Islam et al. (2023). Additionally, we assume that the policies differ
+from each other in a meaningful way:
+Assumption 3. For some constant hyperparameter K, we assume that for all s, s′ ∈S, there exists
+some s′′ ∈S, k ≤K, such that s and s′ are both reachable from s′′ in exactly k steps, and some
+pair of policies πi, πj, such that:
+Prπi(st+k = s|st = s′′)
+Prπi(st+k = s′|st = s′′)̸ = Prπj(st+k = s|st = s′′)
+Prπj(st+k = s′|st = s′′).
+(11)
+However, we also assume that each policy πi, in any given state s, will take each possible action with
+nonzero probability: this assumption ensures coverage, and also ensures that both sides of Equation
+11 are defined. Because, for each πi, actions depend only on the endogenous latent state s, the
+endogenous state transition probabilities
+Pr
+πi (st+1|st) (=
+X
+a
+Pr
+T∫(st+1|st, a) · Pr
+πi (a|st))
+(12)
+are Markovian. Moreover, this endogenous latent Markov chain is irreducible and aperiodic (by
+the assumption that each policy will take each possible action with nonzero probability, and the
+assumption that Ts is connected and aperiodic). Therefore, the endogenous latent state s converges
+at a unique stationary distribution µs
+i. Furthermore, because Te is a positive Markov chain, e also
+converges at a unique stationary distribution µe. We assume that data is collected for a sufficiently
+long time, such that D(πi, k) represents these stationary distributions. In other words, if (xt, xt+k) ∼
+D(πi, k), then
+xt ∼Q(st, et), where st ∼µs
+i and et ∼µe.
+(13)
+Furthermore:
+xt+k ∼Q(st+k, et+k), where
+Pr(st+k|st) =
+X
+st+1,...,st+k−1∈S
+t+k−1
+Y
+t′=t
+Pr
+πi (st′+1|st′) and
+Pr(et+k|et) =
+X
+et+1,...,et+k−1∈E
+t+k−1
+Y
+t′=t
+Pr
+Te (et′+1|et′).
+(14)
+23
+
+
+Preprint
+Note that Prπi(st′+1|st′) in Equation 14 is defined in Equation 12. We see that Equations 13 and 14
+fully describe the distribution D(πi, k). Now, recall the CARDPol loss function (Equation 1):
+LCARDPol (ϕθ) :=
+E
+k∼U(1,K)
+i∼U(1,N)
+E
+(xt,xt+k)∼D(πi,k) −log(fi(ϕθ(xt), ϕθ(xt+k); k)).
+(15)
+Under the above assumptions, we present and prove Theorem 1.
+Theorem 1. The ground-truth encoder ϕ∗associated with an Ex-BMDP M minimizes LCARDPol .
+Furthermore, any encoder ϕ′ which minimizes LCARDPol is at least as representationally powerful as
+ϕ∗, in the sense that there exists a function σ such that ∀x, σ(ϕ′(x)) = ϕ∗(x).
+Proof. We first show that ϕ minimizes LCARDPol . Note that the cross-entropy loss in Equation 15 is
+minimized by the function f ∗defined as:
+∀xt, xt+k ∈X, k ∈[K], f ∗
+i (ϕθ(xt), ϕθ(xt+k); k) := Pr(πi|xt, xt+k).
+(16)
+Furthermore, Pr(πi|xt, xt+k) is the unique minimizer of the cross-entropy loss function, everywhere
+that the pair (xt, xt+k) is visited with nonzero probability.
+Note that by Equations 10, 13, and 14, we have:
+Pr(πi|xt, xt+k) = Prπi(xt+k|xt) · Pr(πi|xt)
+P
+πj
+1
+N Prπj(xt+k|xt)
+= PrQ(xt+k|ϕ(xt+k), ϕe(xt+k)) · Pr(ϕe(xt+k)|ϕe(xt)) · Prπi(ϕ(xt+k)|ϕ(xt)) · Pr(πi|xt)
+P
+πj
+1
+N PrQ(xt+k|ϕ(xt+k), ϕe(xt+k)) · Pr(ϕe(xt+k)|ϕe(xt)) · Prπj(ϕ(xt+k)|ϕ(xt))
+=
+((((((((((((((((((((((
+(
+PrQ(xt+k|ϕ(xt+k), ϕe(xt+k)) · Pr(ϕe(xt+k)|ϕe(xt))
+PrQ(xt+k|ϕ(xt+k), ϕe(xt+k)) · Pr(ϕe(xt+k)|ϕe(xt))
+Prπi(ϕ(xt+k)|ϕ(xt)) · Pr(πi|xt)
+P
+πj
+1
+N Prπj(ϕ(xt+k)|ϕ(xt))
+= Prπi(ϕ(xt+k)|ϕ(xt)) · Pr(πi|xt)
+P
+πj
+1
+N Prπj(ϕ(xt+k)|ϕ(xt))
+=
+Prπi(ϕ(xt+k)|ϕ(xt))
+P
+πj
+1
+N Prπj(ϕ(xt+k)|ϕ(xt)) ·
+1
+N Prπi(xt)
+P
+πj
+1
+N Prπj(xt)
+=
+Prπi(ϕ(xt+k)|ϕ(xt))
+P
+πj
+1
+N Prπj(ϕ(xt+k)|ϕ(xt)) ·
+PrQ(xt|ϕ(xt), ϕe(xt))µe(ϕe(xt))µs
+i(ϕ(xt))
+P
+πj PrQ(xt|ϕ(xt), ϕe(xt))µe(ϕe(xt))µs
+j(ϕ(xt))
+=
+Prπi(ϕ(xt+k)|ϕ(xt))
+P
+πj
+1
+N Prπj(ϕ(xt+k)|ϕ(xt)) ·
+µs
+i(ϕ(xt))
+P
+πj µs
+j(ϕ(xt)).
+The final line depends on xt and xt+k only through ϕ(xt) and ϕ(xt+k), respectively, so if ϕθ = ϕ,
+then a function f ∗can be constructed such that f ∗
+i (ϕθ(xt), ϕθ(xt+k); k) = Pr(πi|xt, xt+k), as
+desired. We now prove that any encoder ϕ′ which minimizes LCARDPol is at least as representationally
+powerful as ϕ, in the sense that there exists a function σ such that ∀x, σ(ϕ′(x)) = ϕ(x).
+Consider any ϕ′ such that no such σ exists. Then, for some pair x, x′ ∈X, ϕ′(x) = ϕ′(x′), but
+ϕ(x)̸ = ϕ(x′). Let s = ϕ(x), s′ = ϕ(x′), e = ϕe(x), e′ = ϕ(e′). Then, by Equation 11, we have
+that for some i, j ∈[N], and some s′′ ∈S:
+Prπi(st+k = s|st = s′′)
+Prπi(st+k = s′|st = s′′)̸ = Prπj(st+k = s|st = s′′)
+Prπj(st+k = s′|st = s′′).
+(17)
+Choose any e′′ ∈E, and x′′ ∈Support(Q(s′′, e′′)). By the assumption that Te has a positive
+transition matrix, Pr(et+k = e|et = e′′) and Pr(et+k = e′|et = e′′) are nonzero; multiplying both
+sides of Equation 17 by the same nonzero value yields:
+Prπi(st+k = s|st = s′′)
+Prπi(st+k = s′|st = s′′) ·
+PrQ(x|s, e) · Pr(et+k = e|et = e′′)
+PrQ(x′|s′, e′) · Pr(et+k = e′|et = e′′)̸ =
+Prπj(st+k = s|st = s′′)
+Prπj(st+k = s′|st = s′′)
+PrQ(x|s, e) · Pr(et+k = e|et = e′′)
+PrQ(x′|s′, e′) · Pr(et+k = e′|et = e′′).
+(18)
+24
+
+
+Preprint
+Applying the definition of Ex-BMDP dynamics, this simplifies to:
+Prπi(xt+k = x|xt = x′′)
+Prπi(xt+k = x′|xt = x′′)̸ = Prπj(xt+k = x|xt = x′′)
+Prπj(xt+k = x′|xt = x′′).
+(19)
+By the irreducibility of the endogenous state Markov chains for both policies, s′′ has nonzero
+probability in µi
+s and µj
+s, and consequently Prπi(xt = x′′), Prπj(xt = x′′) > 0. Multiplying the
+left-hand side of Equation 19 by
+Prπi(xt=x′′)
+Prπi(xt=x′′)(= 1) and the right-hand side by
+Prπj (xt=x′′)
+Prπj (xt=x′′)(= 1)
+yields:
+Prπi(xt+k = x ∧xt = x′′)
+Prπi(xt+k = x′ ∧xt = x′′)̸ = Prπj(xt+k = x ∧xt = x′′)
+Prπj(xt+k = x′ ∧xt = x′′).
+(20)
+Applying Bayes’ rule to both sides and cancelling like terms gives:
+Pr(πi|xt+k = x ∧xt = x′′)
+Pr(πi|xt+k = x′ ∧xt = x′′)̸ = Pr(πj|xt+k = x ∧xt = x′′)
+Pr(πj|xt+k = x′ ∧xt = x′′).
+(21)
+Multiplying both sides by Pr(πi|xt+k=x′∧xt=x′′)
+Pr(πj|xt+k=x∧xt=x′′) (which is nonzero by the coverage assumption):
+Pr(πi|xt+k = x ∧xt = x′′)
+Pr(πj|xt+k = x ∧xt = x′′)̸ = Pr(πi|xt+k = x′ ∧xt = x′′)
+Pr(πj|xt+k = x′ ∧xt = x′′).
+(22)
+Then either Pr(πi|xt+k = x∧xt = x′′)̸ = Pr(πi|xt+k = x′ ∧xt = x′′); or Pr(πj|xt+k = x∧xt =
+x′′)̸ = Pr(πj|xt+k = x′ ∧xt = x′′); or both. Without loss of generality, if Pr(πi|xt+k = x ∧xt =
+x′′)̸ = Pr(πi|xt+k = x′ ∧xt = x′′) but ϕ′(x) = ϕ′(x′), then ∀f, either fi(ϕ′(x′′), ϕ′(x); k)̸ =
+Pr(πi|xt = x′′, xt+k = x) or fi(ϕ′(x′′), ϕ′(x′); k)̸ = Pr(πi|xt = x′′, xt+k = x′). By construction,
+the pairs (xt = x′′, xt+k = x′) and (xt = x′′, xt+k = x) both occur with nonzero probability, so
+fi(ϕ′(xt), ϕ′(xt+k); k) cannot equal Pr(πi|xt, xt+k) over the entire support. Then no choice of f
+allows the cross-entropy loss to achieve its minimum value.
+25
+
+
+Preprint
+F
+DESCRIPTION OF CRAFT (LEVINE ET AL., 2025) ALGORITHM AND
+COMPARISON TO CARDPOL
+F.1
+DESCRIPTION
+CARDPol is inspired by CRAFT (Levine et al., 2025) but significantly extends its applicability by
+relaxing core assumptions. For comparison, we give a high-level description of CRAFT.
+Assumption 4. We are given two datasets, τA and τB, containing observation-only trajectories of an
+Ex-BMDP with discrete and deterministic endogenous dynamics, one collected by agent A and B,
+respectively.
+Assumption 5. Each trajectory contained in τA and τB start in the same endogenous state.
+Each
+trajectory
+is
+treated
+as
+a
+sequence
+of
+consecutive
+observation
+pairs,
+i.e.,
+(x1, x2), (x2, x3), . . . , (xH−1, xH).
+At each time step h, the possible latent endogenous
+states are denoted by sh, s′
+h, s′′
+h, . . ..
+Assumption 6. For α > 0 with fixed sh and distinct sh+1 and s′
+h+1, we assume:
+ln
+|DA(sh, sh+1)|
+|DB(sh, sh+1)|
+
+−ln
+|DA(sh, s′h+1)|
+|DB(sh, s′h+1)|
+ ≥α.
+Conditioned on each observation pair (xh, xh+1), learn a classifier fh to predict the probability of
+being collected by either agent A or agent B. The classification represented is not represented as
+binary, but rather via a log-odds ratio of the probability of being collected by agent A or agent B.
+Formally, fh predicts the following:
+ln
+Pr[(xh, xh+1) ∈(τA)h,h+1 | (xh, xh+1) ∈(τA ⊎τB)h,h+1]
+Pr[(xh, xh+1) ∈(τB)h,h+1 | (xh, xh+1) ∈(τA ⊎τB)h,h+1]
+
+.
+This is achieved by training each classifier fh to minimize the following loss function (Levine et al.,
+2025):
+L(fh) :=
+X
+(xh,xh+1)∈(τA)h,h+1
+ln
+
+1 + e−f(xh,xh+1)
++
+X
+(xh,xh+1)∈(τB)h,h+1
+ln
+
+1 + ef(xh,xh+1)
+.
+(23)
+In the limit of infinite data, the optimal fh will return:
+f ∗
+h(xh, xh+1) →ln
+ D∗
+A
+ ϕ∗
+h(xh), ϕ∗
+h+1(xh+1)
+
+D∗
+B
+ ϕ∗
+h(xh), ϕ∗
+h+1(xh+1)
+
+!
+.
+After minimizing eq. (23) at each timestep h, Levine et al. (2025) shows that transitions (xh, xh+1)
+corresponding to the same endogenous states will produce distinct clusters of values of f(xh, xh+1).
+Due to this clustering and Assumption 5, the clusters associated with observation pairs at h = 1,
+(x1, x2) , directly and uniquely represent each possible endogenous state at h = 2 (e.g., s2, s′
+2, s′′
+2, . . .).
+CRAFT then progresses to the next timestep h = 2 by now considering only observation pairs that
+start a particular s2 (denoted as pairs(s2)). CRAFT analyzes the spectrum of values produced
+by the classification of pairs(s2). We expect to see distinct clusters of values of f2(x2, x3) for
+all pairs in pairs(s2). This clustering is done for each subset pairs(s2), pairs(s′
+2), etc. After
+identifying the possible latent successors of each s′
+2 ∈S2 separately, CRAFT determines whether
+successor states associated with distinct states s2, s′
+2, s′′
+2 ∈S2 correspond to the same latent state
+s3 ∈S3. This can be accomplished by learning binary classifiers between the observations x3
+appearing in the corresponding observation-pair sets. If the observations are indistinguishable, then
+the observation-pair sets correspond to the same latent state. If they are perfectly distinguishable,
+then they correspond to distinct latent states. Now, all the distinct latent states at h = 3 have been
+identified and we can continue to h = 4 in the same manner. Finally, encoders ϕh are trained at each
+step to predict the newly identified latent endogenous states.
+Both the application and sample efficiency guarantees of CRAFT necessitate both identical
+starting states for all trajectories and discrete, deterministic endogenous MDP. In this work,
+we relax these core assumptions. A complete and formal description of CRAFT can be found in
+Levine et al. (2025).
+26
+
+
+Preprint
+F.2
+COMPARISON TO CARDPOL
+We compare CARDPol and CRAFT on recovering the position of a controllable agent from RGB
+observations containing three independently moving distractor agents. The environment consists
+of four chambers arranged in a 2 × 2 layout, with one agent per chamber (Figure 10). We evaluate
+chamber sizes of 3 × 3, 5 × 5, 7 × 7, and 9 × 9. The controllable agent follows one of two ϵ-greedy
+policies (ϵ = 0.1) that seek the top-left or top-right corner of its chamber. The endogenous state is
+the controllable agent’s grid position.
+3×3
+5×5
+7×7
+9×9
+Controlled agent
+Distractor
+Figure 10: Example RGB observations with a fixed controllable-agent position and varying distractor
+positions. The controllable agent occupies the upper-left chamber.
+For each chamber size and seed, we train both methods for 3,000 updates on the same trajectories,
+using identically initialized IMPALA encoders with 64-dimensional outputs. We freeze the encoders
+and fit an ordinary least-squares probe to predict the agent’s coordinates. We also fit k-means with
+one cluster per grid cell and use Hungarian matching to map clusters to cells. The random baseline
+assigns each unique image an independent 64-dimensional standard Gaussian feature vector and uses
+the same evaluation procedure.
+Table 12: Linear position decoding on held-out distractor configurations. Test R2 is reported as mean
+± sample standard deviation across three seeds.
+Chamber size
+CARDPol
+CRAFT
+Random
+3 × 3
+0.947 ± 0.019
+0.946 ± 0.007
+−0.306 ± 0.067
+5 × 5
+0.874 ± 0.007
+0.875 ± 0.045
+−0.115 ± 0.014
+7 × 7
+0.897 ± 0.004
+0.848 ± 0.007
+−0.050 ± 0.003
+9 × 9
+0.923 ± 0.005
+0.912 ± 0.006
+−0.023 ± 0.005
+Table 13: Clustering accuracy on held-out distractor configurations. Values are mean ± sample
+standard deviation across three seeds.
+Chamber size
+CARDPol (%)
+CRAFT (%)
+Random (%)
+3 × 3
+77.1 ± 3.0
+86.2 ± 6.5
+11.2 ± 0.9
+5 × 5
+81.2 ± 6.0
+76.9 ± 6.6
+4.3 ± 0.6
+7 × 7
+61.4 ± 8.1
+57.9 ± 1.1
+2.1 ± 0.1
+9 × 9
+54.4 ± 4.2
+66.7 ± 6.1
+1.4 ± 0.2
+Both methods substantially outperform random features on both metrics at every chamber size. Linear
+decoding scores are nearly identical on the 3 × 3 and 5 × 5 grids, and CARDPol achieves higher
+mean R2 on the two larger grids (Table 12). Clustering accuracy favors CARDPol on 5 × 5 and
+7 × 7 and CRAFT on 3 × 3 and 9 × 9 (Table 13). Under this matched protocol, both methods learn
+image representations from which the controllable agent’s position can be recovered across held-out
+distractor configurations.
+27

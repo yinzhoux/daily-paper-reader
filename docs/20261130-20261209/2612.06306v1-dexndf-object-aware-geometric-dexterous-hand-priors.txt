@@ -1,0 +1,3308 @@
+DexNDF: Object-Aware Geometric Dexterous Hand Priors
+Zuhao Liu
+Tolga Birdal
+Imperial College London
+S_Inspire(𝒪_duck )
+𝐱₀
+𝐱₁
+𝐱₂
+𝐱ᵀ
+S_XHand(𝒪_duck )
+𝐱₀
+𝐱₁
+𝐱₂
+𝐱ᵀ
+S_Inspire(𝒪_carton )
+𝐱₀
+𝐱₁
+𝐱₂
+𝐱ᵀ
+S_XHand(𝒪_carton )
+𝐱₀
+𝐱₁
+𝐱₂
+𝐱ᵀ
+S_Sharpa(𝒪_duck )
+𝐱₀
+𝐱₁
+𝐱₂
+𝐱ᵀ
+S_Sharpa(𝒪_carton )
+𝐱₀
+𝐱₁
+𝐱₂
+𝐱ᵀ
+Inspire
+XHand
+Sharpa (unseen)
+Hand Embodi
+ment 
+e
+Duck
+Carton
+Object 𝒪
+Zero-shot transfer
+Frozen
+shared
+predictor
+e ′ ∉ ℰ
+Pose generation
+Dexterous grasping
+Imitation learning
+Figure 1. DexNDF overview. (left) Our object and embodiment conditional model is a principled method to learn data-driven priors as
+subspace of high-dimensional Riemannian manifolds, representing plausible dexterous robot hands in a geometric neural distance field.
+(right) DexNDF provides a natural guidance for a range of downstream applications including pose generation, dexterous grasping, and
+imitation learning via RL or MPC. (middle) The cross-embodiment field also supports zero-shot transfer to unseen robot hands.
+Abstract
+Learning dexterous manipulation priors requires model-
+ing object-dependent robot-hand configuration spaces from
+sparse demonstrations.
+We introduce DexNDF, a cross-
+embodiment, object-aware geometric neural distance field.
+We represent revolute joints on a product of circles via
+our TorusHand. Through embodiment-specific embeddings,
+object-aware grasp pooling, and negative sampling, we
+learn a shared conditional field, which is formulated as
+an energy-based model, that connects distance-field gra-
+dients to the Riemannian score, yielding a score direc-
+tion supervision alongside distance regression. Our novel
+stochastic tempered geodesic projection unifies denoising
+and sampling. To zero-shot generalize to unseen hands, we
+train only a lightweight adapter using kinematic correspon-
+dences, requiring no target-hand interaction data.
+Over
+six training embodiments and one unseen hand, we demon-
+strate improved denoising and manipulation performance
+across pose denoising, pose generation, dexterous grasping,
+RL-based imitation learning, and model predictive control.
+1. Introduction
+Dexterous manipulation requires robots to find plausible
+hand configurations to interact with objects, underpinning
+grasp synthesis, motion retargeting, imitation learning, and
+model predictive control [25, 39, 65, 72]. Yet, robot hands
+differ substantially in skeletal topology, joint limits, and de-
+grees of freedom. Changing the hand changes the configu-
+ration space itself, while changing the object changes which
+configurations are plausible within that space. A reusable
+manipulation prior must capture both dependencies, sup-
+port accurate pose correction and diverse generation, and
+ideally transfer to hands unseen during training.
+Recent works advance dexterous grasp generation [63,
+68] and learning from human demonstrations [25, 39], but
+target particular applications rather than a shared, queryable
+model of plausibility. Human pose priors support correction
+and generation through neural distance fields [20, 58], dif-
+fusion [13], and flow matching [38]. HaNDF [33] further
+conditions human hand articulations on object geometry.
+However, these priors assume prescribed skeletal structures
+and do not directly accommodate robotic hands with differ-
+ent configuration spaces. Moreover, sparse per-object robot
+demonstrations leave plausible configurations unobserved,
+compromising nearest-neighbor distance supervision.
+We introduce DexNDF (Fig. 1), a cross-embodiment,
+object-aware, energy-based geometric neural distance field
+for dexterous robot hands. We begin by introducing Torus-
+Hand, a representation of internal hand articulation, ex-
+cluding the wrist, on the product torus (S1)J, where
+1
+arXiv:2612.06306v1  [cs.RO]  3 Dec 2026
+
+
+each circle represents one revolute joint.
+We then use
+embodiment-specific adapters to map configurations into
+a shared latent space. Given a latent code and an object-
+condition, DexNDF is trained to estimate the distance to
+plausible articulations. To address sparse supervision, we
+pool reference grasps from geometrically similar objects
+and construct negative candidates using configurations from
+outside this neighborhood.
+We additionally ensure la-
+tent feature alignment across embodiments. We formulate
+DexNDF as an energy-based model making a formal link
+between distance-field gradients and the Riemannian score,
+motivating a score direction matching loss that supervises
+pose-correction directions alongside scalar distances. For
+inference, we introduce a stochastic tempered geodesic pro-
+jection providing explicit control over exploration and con-
+centration around plausible modes. To obtain the DexNDF
+for an unseen hand, we train a lightweight adapter using
+kinematic correspondences while keeping the shared field
+frozen, enabling zero-shot transfer with respect to target-
+hand interaction demonstrations. Our contributions are:
+• DexNDF, an object-aware dexterous manipulation prior
+realized as a geometric neural distance field,
+• TorusHand, a minimal geometric parameterization of
+hands on the product torus,
+• Novel training losses, combining score direction super-
+vision with object-aware sampling to learn from sparse
+robot interactions,
+• ATGP, a novel adaptive tempered geodesic projection al-
+gorithm for controlled optimization and generation from
+DexNDF prior.
+We deploy DexNDF across five settings:
+object/hand-
+conditioned hand denoising/pose generation, dexterous
+grasping, RL-based imitation, and model predictive control.
+Across six different embodiments, DexNDF demonstrates
+consistent gains. Experiments on an unseen hand further
+show transfer without target-hand interaction demonstra-
+tions. Our poject page is available at https://circle-
+group.github.io/research/DexNDF/.
+2. Related Work
+Human and hand priors. Learned priors regularize ill-
+posed optimization and guide motion generation across hu-
+man bodies and hands via VAEs and conditional autoen-
+coders [4, 15, 46], adversarial discriminators [43], diffusion
+models [64, 73], and neural distance fields (NDFs) [11, 18–
+20, 33, 58, 75, 75]. While Riemannian generative mod-
+els [14, 21, 24] and Riemannian NDFs on S3 or SE(3) [20,
+33] respect rotational geometry, existing robot priors remain
+scarce due to limited per-object robot data, complex object
+conditioning, and the prohibitive cost of iterative diffusion
+or score distillation [44, 73] across massively parallel RL
+environments. We address these limitations with DexNDF,
+a cross-embodiment Riemannian neural distance field on
+the minimal joint torus (S1)J that supports fast, closed-form
+gradient projection and plausibility scoring at scale.
+Dexterous imitation learning.
+Learning from demon-
+strations reduces unguided exploration in high-dimensional
+control across humanoid locomotion [19, 37, 41, 43, 54, 57,
+72], animal-inspired skills [42], and dexterous manipula-
+tion [12, 25, 35, 39, 45, 49, 52, 61, 69, 78]. Reference tra-
+jectories typically guide reinforcement learning [25, 41, 56]
+or sampling-based trajectory optimization [39, 65] without
+costly teleoperation. However, extracting demonstrations
+from video requires multi-stage 3D hand–object reconstruc-
+tion [10, 27, 32, 62] and kinematic retargeting [25, 39, 67,
+72], often under egocentric camera motion [31, 74, 76].
+Compounding errors across these stages degrade reference
+fidelity and downstream policy learning.
+Motion retargeting and cross-embodiment transfer.
+Transferring human motions to dexterous robot hands is
+challenged by substantial discrepancies in morphology,
+joint topology, and actuation [16, 25, 36, 39, 49, 52, 67].
+Existing approaches rely on predefined joint-to-link map-
+pings [25], morphometric MANO deformations [49], topo-
+logical interaction graphs [67], or contact-centric represen-
+tations for cross-embodiment grasp synthesis [26, 63, 68].
+However, purely kinematic or contact-matching retargeting
+cannot eliminate morphological mismatches or guarantee
+physically feasible robot configurations.
+3. DexNDF: Geometric Dexterous Hand NDF
+We learn a unified, object-aware prior over physically plau-
+sible robot hand configurations across embodiments that
+both scores realism in a single forward pass and projects
+corrupted states onto the space of valid interactions. After
+presenting our minimal articulation model (Sec. 3.1), we
+cast DexNDF as an energy-based distance field enabling
+geodesic projection and sampling (Sec. 3.2). Sec. 3.3 in-
+troduces our training objectives and followed by integration
+into downstream tasks (Sec. S3.4).
+3.1. A minimal robot hand parameterization
+Prior pose distance fields [20, 33, 75] were designed for the
+human skeleton (SMPL/MANO [34, 48]), where each joint
+is modeled as a 3-DoF articulation in SO(3). Yet, dexterous
+robot hands [23, 47, 51, 53, 66] realize biological joints as
+serial chains of 1-DoF revolute (hinge) actuators.
+Consider a robotic hand embodiment e ∈E compris-
+ing Je revolute joints (we drop the subscript e when clear
+from context). Each joint j ∈{1,. . ., J} rotates by an angle
+θj ∈[−π, π) about a fixed mechanical axis kj ∈S2 in its
+local link frame. By Rodrigues’ formula, the local 3D link
+rotation Rj(θj) = exp(θj[kj]×) ∈SO(3) lies in a 1D Lie
+subgroup of SO(3) isomorphic to the planar rotation group
+SO(2) and the unit circle S1. Rather than representing θj
+as a scalar (which introduces artificial boundary kinks and
+2
+
+
+x_
+j
+θ_ j
+ξ_(x_j)
+𝕊¹
+x_ j = [ cos θ_ j, sin θ_j]ᵀ
+∏
+ 
+( j =
+1 to J) 𝕊¹
+x
+x′
+x″
+d_M(x ,x′) )
+d_M(x ,x″)
+M = (𝕊¹)ᴶ
+Figure 2. TorusHand: Our minimial robot hand articulation pa-
+rameterization and the intrinsic geodesic distance dM(x, x′) be-
+tween two dexterous hand configurations x, x′ ∈M = (S1)J.
+distorts periodic angular distances) or over-parameterizing
+Rj(θj) as a full unit quaternion qj ∈S3, we embed each
+revolute joint directly onto S1:
+xj =
+
+cos θj, sin θj
+⊤∈S1,
+(1)
+where S1 ={x∈R2 | x⊤x=1}. This leads to our minimal
+geometric state space for dexterous robot hands:
+Definition 1 (TorusHand). The intrinsic articulation space
+of a dexterous robotic hand with J revolute joints is the J-
+dimensional Clifford torus (product circle manifold or J-
+torus) isometrically embedded in R2J:
+x = (x1, . . . , xJ) ∈M = (S1)J ⊂R2J.
+(2)
+Equipped with the normalized product Riemannian met-
+ric ⟨u, v⟩x = PJ
+j=1 u⊤
+j vj inherited from the canonical
+ambient inner product on R2, M = (S1)J is a compact,
+smooth, flat Riemannian manifold with zero sectional cur-
+vature everywhere and closed-form differential operators:
+Riemannian operators on the revolute torus M =
+(S1)J.
+For x = (x1, . . . , xJ) ∈M, each factor’s tan-
+gent space TxjS1 is spanned by the unit tangent ξxj =
+[−sin θj, cos θj]⊤, giving TxM=LJ
+j=1 TxjS1. For an am-
+bient gradient g = ∇xf(x) ∈R2J, a tangent vector v with
+velocity ωj = ξ⊤
+xjvj, and x′ ∈M (x′
+j̸ = −xj), the com-
+ponentwise tangent projection (egrad2rgrad), exponen-
+tial/logarithmic maps, and geodesic distance are given in
+closed form by (extended exposition in Sec. S2):
+Πxj(gj) =
+ I2 −xjx⊤
+j
+
+gj =
+
+ξ⊤
+xjgj
+
+ξxj,
+(3)
+Expxj(vj) = cos(ωj) xj + sin(ωj) ξxj,
+(4)
+Logxj(x′
+j) = atan2
+
+ξ⊤
+xjx′
+j, x⊤
+j x′
+j
+
+ξxj,
+(5)
+dp
+M,p(x, x′)=
+J
+X
+j=1
+arccos
+ x⊤
+j x′
+j
+p =
+J
+X
+j=1
+|θj −θ′
+j|p
+2π.
+TorusHand serves superior performance to the quaternions
+(S3)J used in [20, 33] for robotic hands, by eliminating the
+off-axis drift as we prove in Sec. S2.4.
+3.2. Energy-Based Generalized Dexterous NDFs
+Let O denote a 3D object represented by a latent shape
+code zO ∈Rdz (dz = 64, encoded for example via
+DeepSDF [40]). For a robot hand embodiment e ∈E with
+configuration manifold Me =(S1)Je, let Se(O) ⊂Me de-
+note the submanifold of physically valid, possibly contact-
+feasible hand configurations interacting with O. Inspired by
+HaNDF [33] and the neural distance fields [11, 20, 58, 75],
+we implicitly represent Se(O) as the zero-level set of a para-
+metric neural scalar field fΦ(· | O, e) : Me →R≥0:
+Se(O) = {x ∈Me | fΦ(x | O, e) = 0} ,
+(6)
+where fΦ(x | O, e) parameterized by Φ predicts the un-
+signed geodesic distance from any query configuration x ∈
+Me to the closest valid configuration on Se(O):
+fΦ(x | O, e) ≈
+min
+x′∈Se(O) dMe(x, x′),
+(7)
+where dMe :=dMe,2. Configurations outside the zero-level
+set are termed off-manifold (or negative) configurations:
+x−∈Me \ Se(O),
+fΦ(x−| O, e) > 0.
+(8)
+Energy-based formulation and score. Inspired by [33],
+we cast generalized Riemannian NDFs within the frame-
+work of Energy-Based Models (EBMs) on compact mani-
+folds [14]. Specifically, fΦ(x | O, e) defines an intrinsic
+potential energy EΦ(x | O, e) ≜fΦ(x | O, e), inducing
+a Gibbs–Boltzmann probability density with respect to the
+Riemannian volume measure dvolM(x) on Me:
+pβ(x | O, e) =
+1
+Z(β, O, e) exp(−β fΦ(x | O, e)) ,
+(9)
+where β > 0 is the inverse temperature and
+Z(β, O, e) =
+Z
+Me
+exp(−βfΦ(x | O, e)) dvolM(x) < ∞
+is well-defined because Me = (S1)Je is compact with fi-
+nite volume (2π)Je. This energy-based formulation enjoys
+a fundamental property linking the geometric score function
+gradx log pβ(x | O, e) to exact geodesic projection:
+Proposition 1 (Eikonal Score Identity). Suppose fΦ(x |
+O, e) is the exact Riemannian distance field to a closed sub-
+manifold Se(O) ⊂Me and p = 2. Then at any regular
+point outside the cut locus Cut(Se(O)) ∪Se(O) where the
+nearest projection x⋆is unique, it holds (proof in Sec. S2.5):
+∥gradxfΦ(x | O, e)∥x = 1
+(10)
+gradx log pβ(x | ·)=−β gradxfΦ(x|·)=β Logx(x⋆)
+dMe(x, x⋆).
+3
+
+
+xω
+x→
+xω
+x→
+xω
+mNCh0H9HZC3FmIoEHubdDm5U=">AB8HicbVA9TwJBEJ3DL
+8Qv1NJmI5hYkTsKtDEh2lhiIoiBC9lb9mD7t1ld86EH6FjY
+XG2Ppz7Pw3LnCFgi+Z5OW9mczMCxIpDLrut5NbW9/Y3MpvF3
+Z29/YPiodHLROnmvEmi2Ws2wE1XIqIN1Gg5O1Ec6oCyR+C0c3
+Mf3ji2og4usdxwn1FB5EIBaNopcdyN+BIr7xyr1hyK+4cZJV
+4GSlBhkav+NXtxyxVPEImqTEdz03Qn1CNgk+LXRTwxPKRnTA
+O5ZGVHjT+YHT8mZVfokjLWtCMlc/T0xocqYsQpsp6I4NMve
+TPzP6QYXvoTESUp8ogtFoWpJBiT2fekLzRnKMeWUKaFvZWw
+IdWUoc2oYEPwl9eJa1qxatVanfVUv06iyMPJ3AK5+DBdThF
+hrQBAYKnuEV3hztvDjvzseiNedkM8fwB87nD3Ytj4s=</lat
+exit>ω = 1
+ω = 6
+">AB8XicbVA9TwJBEJ3DL8Qv1NJmI5hYkTsKtDEh2lhiIkiEC9lb9mD3t5ld86EP6FjYXG2Ppv7Pw3LnCFgi+Z5OW9mczMC
+xIpDLrut5NbW9/Y3MpvF3Z29/YPiodHLROnmvEmi2Ws2wE1XArFmyhQ8naiOY0CyR+C0c3Mf3ji2ohY3eM4X5EB0qEglG0mO5G
+3CkV1W3CuW3Io7B1klXkZKkKHRK351+zFLI6QSWpMx3MT9CdUo2CSTwvd1PCEshEd8I6likbc+JP5xVNyZpU+CWNtSyGZq78n
+JjQyZhwFtjOiODTL3kz8z+ukGF76E6GSFLli0VhKgnGZPY+6QvNGcqxJZRpYW8lbEg1ZWhDKtgQvOWXV0mrWvFqldpdtVS/zuL
+Iwmcwjl4cAF1uIUGNIGBgmd4hTfHOC/Ou/OxaM052cwx/IHz+QPoIY/G</latexit>ω = 20
+Figure 3. Tempered posteriors µβ on a torus for varying β.
+Eq. (10) gives the Riemannian Eikonal equation the score,
+respectively. Note gradx log Z(β, O, e) = 0.
+Tempered geometric posteriors. The inverse temperature
+β allows for tempered posterior distributions whose density
+is controlled. When β = 1, the posterior density coincides
+with the original posterior. However, as β →∞, the se-
+quence of tempered probability measures
+µβ(dx) = pβ(x | O, e) dvolM(x)
+(11)
+converges to a probability measure supported on the zero-
+level set Se(O) [6, 17, 22]. This important property im-
+plies that, for large enough β, a random sample drawn from
+the tempered posterior would be close to the optimum and
+can be used as a MAP estimate. Fig. 3 illustrates this phe-
+nomenon on a simple bimodal von-Mises mixture density
+on S1 × S1: when β = 1 we observe that both modes are
+visible, but when β = 20 the mode on the right vanishes
+and the distribution concentrates around the mode.
+Projection and sampling (ATGP). We unify mani-
+fold projection (denoising) and sampling (generation) on
+(S1)Je into a stochastic Adaptive Tempered Geodesic
+Projection [5, 6, 30] guided by pβ(x | O, e) (Eq. (9)). At
+iteration t, we perturb the ambient gradient ∇xfΦ(x(t) | ·)
+with isotropic Gaussian noise ξ(t) ∼N(0, I2Je) and project
+onto the tangent space Tx(t)Me via Πx(t) (Eq. (3)) to obtain
+the tempered Riemannian gradient g(t)
+β , which then drives
+the distance-adaptive geodesic update:
+gt
+β = Πxt
+
+∇xfΦ(xt | O, e) +
+r 2
+β ξt
+
+,
+(12)
+xt+1 = Expxt
+ −ηt fΦ(xt | O, e) gt
+β
+
+,
+(13)
+where ηt ∈(0, 1] is a step-size schedule. Scaling the step by
+the prediction fΦ automatically takes large geodesic steps
+far from the manifold and fine damped ones near Se(O).
+Remark 1 (Locality & Diversity). For finite β
+> 0,
+Eqs. (12) and (13) perform stochastic geodesic explo-
+ration (sampling) across modes (basins) of pβ(x | O, e)
+(diversity).
+As β →∞, the noise vanishes (g(t)
+β
+→
+gradxfΦ(x(t) | O, e)), recovering deterministic, (unnor-
+malized) adaptive-step projection of [20, 33, 75] (locality).
+Architecture.
+To meet the computational demands of
+downstream RL rollouts and MPC sampling, we model
+the scalar field using a conditional MLP (with 8 layers
+and 4.06M parameters), which offers greater efficiency and
+broader applicability than other generative priors, such as
+diffusion models (described in Appendix Sec. S4).
+3.3. Training
+To ensure training an accurate object-aware field, we po-
+sition 3D object geometry in the center with three syner-
+gistic roles: (a) constructing a dense reference grasp pool
+from sparse manipulation datasets, (b) supervising cross-
+embodiment alignment without requiring hands to grasp
+identical objects, and (c) generating informative negative
+samples by excluding geometrically similar objects.
+Losses. Given training tuples (x, O, e) sampled from our
+hybrid training distribution over embodiments e ∈E, ob-
+jects O, and configurations x ∈Me, we optimize the net-
+work parameters Φ by minimizing the composite loss:
+L(Φ) = Ldist(Φ) + γ Ldir(Φ) + λ Lalign(Φ),
+(14)
+where Ldist(Φ) supervises the distance prediction against
+our object-geometry-pooled NN target, Ldir(Φ) aligns the
+manifold gradient with the geodesic direction toward the
+selected pooled reference, and Lalign(Φ) enforces cross-
+embodiment latent consistency, weighted by hyperparam-
+eters γ, λ > 0. We now define each term in detail.
+Object-aware distance loss Ldist. Hands can manipulate
+an object from diverse approach directions, contact regions,
+and wrist orientations [78]. However, recorded robotic ma-
+nipulation sequences for any single object O cover only
+a sparse subset of feasible grasps GO ⊂Me. Training
+an NDF against the naive single-object nearest-neighbor
+distance dNN(x, O) [20, 33] causes severe false-negative
+corruption: physically valid grasps that happen to be un-
+recorded for O are assigned large positive distance targets,
+distorting the zero-level set Se(O).
+Our key insight is that surface geometry, with an appro-
+priate object encoding, can be used to cluster similar objects
+into a positive grasp pool with closely aligned grasp con-
+figuration manifolds, while dissimilar objects form a neg-
+ative grasp pool that provides anchors for negative hand
+configurations during distance field training. We quantify
+geometric dissimilarity between objects O and O′ via the
+Euclidean distance in latent shape space: dobj(O, O′) =
+∥zO −zO′∥2. Let NK(O) denote the set of K training ob-
+jects with the smallest dobj(O, O′). We construct the aug-
+mented reference grasp pool PK(O) for embodiment e by
+taking the union of recorded configurations across O and its
+K geometric nearest neighbors:
+PK(O) = GO ∪
+[
+O′∈NK(O)
+GO′.
+(15)
+For any query configuration x ∈Me (corresponding to
+joint angles θ ∈[−π, π)Je), we define the object-geometry-
+4
+
+
+based distance to NN (dObj
+NN ) and the corresponding nearest
+valid configuration x⋆∈PK(O) as the minimizer of the
+mean per-joint geodesic distance over PK(O). The distance
+regression loss Ldist is then formulated as the Lp discrep-
+ancy (we use p = 1 whereas [20] uses p = 2):
+Ldist(Φ) = E(x,O,e)
+h fΦ(x | O, e) −dObj
+NN (x, O)
+
+p
+i
+.
+Score direction matching loss (Ldir). Supervising scalar
+distances alone (via Ldist) does not guarantee smooth or
+accurate first-order derivatives gradxfΦ, especially in high-
+dimensional joint spaces where finite sample density can
+induce local spurious stationary points.
+Inspired by re-
+cent flow diffusion models [29, 55], their geometric coun-
+terparts [9, 14, 38], and our score perspective in Proposi-
+tion 1, we ask the negative Riemannian gradient at any off-
+manifold configuration x ∈Me \ Se(O) to align with the
+logarithmic map Logx(x⋆) ∈TxMe pointing along the
+shortest geodesic to x⋆(Eq. (5)), supervising the intrinsic
+tangent direction directly via the cosine-similarity:
+Ldir(Φ) = E(x,·)
+
+1 −⟨−gradxfΦ(x | ·), Logx(x⋆)⟩x
+∥gradxfΦ(x | ·)∥x ∥Logx(x⋆)∥x
+
+.
+Note that computing Ldir(Φ) during training requires
+second-order mixed derivatives ∇ΦΠx(∇xfΦ), which are
+evaluated analytically thanks to our lightweight MLP archi-
+tecture and the linear projection in Eq. (3).
+Cross-embodiment alignment (Lalign). Beyond construct-
+ing reference grasp pools, we use dObj
+NN to supervise latent
+feature alignment across embodiments. For each embodi-
+ment e ∈E, a lightweight MLP adapter Ae : Me →RD
+is trained to map a given hand configuration x to a latent
+articulation code he = Ae(x). A shared predictor gψ com-
+bines this code with the projected object embedding WzO
+to predict the geodesic distance:
+fΦ(x | O, e) = gψ(he + WzO) .
+(16)
+We align he prior to object condition so that the shared la-
+tent space represents hands in a morphology-invariant man-
+ner. At inference, only the target hand’s adapter is used.
+Because different hands in the training set manipulate
+different objects or lack paired grasps, we use object ge-
+ometry to guide cross-embodiment alignment. For a query
+configuration x on object O, we retrieve the Ka near-
+est objects NKa(O, e) from other embodiments using the
+shape distance dobj(O, O′). For each retrieved object O′,
+we select a configuration from another embodiment with a
+matching dObj
+NN value and pass it through its own adapter
+to obtain a normalized latent code ˜hO′ (Sec. S3.2), where
+˜h = h/∥h∥rms denotes root-mean-square normalization
+(∥h∥rms =
+1
+√
+D∥h∥2). We align the normalized query code
+˜he with the mean latent target ¯h =
+1
+Ka
+P
+O′∈NKa ˜hO′ via
+Lalign(Φ) = E(x,O,e)
+h ˜he −¯h
+
+2
+i
+.
+(17)
+Zero-shot transfer to unseen embodiments. To enable
+zero-shot generalization to a never-seen robotic hand e′ /∈
+E (such as the Sharpa hand) without interaction demon-
+strations, we first explicitly align the 3D fingertip posi-
+tions of the unseen hand with those of the known hands in
+physical space via forward kinematics, keeping the shared
+predictor and known adapters frozen.
+We then pass the
+matching known-hand configurations (guided by the ob-
+ject) through their respective adapters, compute their mean
+¯h =
+1
+|E|
+P
+e∈E ˜he, and train a lightweight MLP adapter Ae′
+to project the unseen hand onto ¯h through the loss:
+Ladapt(Ae′) = E
+h ˜he′ −¯h
+
+2
+i
+.
+(18)
+Composing the resulting adapter Ae′ with gψ in Eq. (16) im-
+mediately yields a differentiable distance field for geodesic
+denoising on the novel hand.
+Geometry-guided negative sampling. To generate infor-
+mative off-manifold configurations (Eq. (8)), we combine
+local wrapped Gaussian tangent perturbations Expx0(v)
+around on-manifold grasps x0 ∈PK(O) with hard nega-
+tives constructed from donor grasps on objects strictly out-
+side the query’s geometry neighborhood. Donor grasps are
+transformed into the candidate via finger recombination and
+fingertip retargeting. Every candidate is supervised by its
+continuous dObj
+NN distance (Details in Sec. S3.3).
+4. Applications & Experiments
+We incorporate DexNDF into dexterous hand denoising,
+pose generation, RL-based imitation learning, model pre-
+dictive control, and dexterous grasping, and evaluate its
+generalization to an unseen hand embodiment.
+Datasets. We use a wide range of dexterous hand datasets
+from diverse sources, many of which are generated through
+physical retargeting and rollouts using human hand-object
+interaction datasets.
+These include DexManipNet [25],
+SPIDER [39], CMapDataset [63], and HRDexDB [28].
+Broadly, these datasets draw on hand-object interaction
+datasets such as DexYCB [8], HOT3D [3], HRDexDB-
+human [28], OakInk [71], and OakInk-v2 [77]. We also
+include HOI4D [31] as a supplementary source of egocen-
+tric data for imitation learning. See Sec. S3 for details.
+Applications. We now describe the five applied scenarios:
+(1) We study dexterous denoising and pose generation on
+a training set obtained from four hand embodiments: Dex-
+ManipNet (Inspire), SPIDER (Inspire, Xhand, and Allegro),
+and CMapDataset (Shadow). We apply a finger-contact fil-
+ter to ensure that all extracted poses involve hand-object
+contact. The training set contains 296K poses across 1,431
+5
+
+
+Table 1. Comparison of dexterous hand denoising results. We implement NRDF [20] and HaNDF [33] for robot hands using their
+quaternion parameterization. We also implement VAE-based prior from HMP [15] for comparason. The best results are shown in bold.
+dNN (◦) ↓
+∆q (◦) ↓
+MPJPE (mm) ↓
+Hand
+NRDF[20] HaNDF[33] HMP[15] DexNDF (ours) NRDF[20] HaNDF[33] HMP[15] DexNDF (ours) NRDF[20] HaNDF[33] HMP[15] DexNDF (ours)
+Inspire
+21.1
+19.3
+21.7
+15.4
+25.6
+24.8
+26.3
+21.3
+8.0
+7.2
+8.1
+6.1
+Allegro
+20.1
+17.0
+20.5
+14.6
+24.5
+22.8
+25.1
+20.3
+22.6
+21.4
+24.4
+19.1
+XHand
+26.0
+18.0
+25.0
+16.6
+32.2
+27.7
+31.4
+25.0
+24.6
+20.1
+23.6
+17.7
+Shadow
+19.7
+22.6
+17.8
+14.7
+23.0
+26.0
+21.5
+19.1
+14.0
+15.0
+13.4
+11.9
+Mean
+21.7
+19.2
+21.2
+15.3
+26.3
+25.3
+26.1
+21.4
+17.3
+15.9
+17.4
+13.7
+objects, while the test set contains 37K poses across 167 ob-
+jects. The training and test sets have no objects in common,
+so all results reported are based on novel objects.
+(2) We use our pre-trained DexNDF as a prior for RL-
+based imitation learning, with the policy trained using re-
+wards computed in the IsaacLab simulation environment.
+We adopt ManipTrans [25] with PPO [50] and a residual
+policy. However, we found that ManipTrans’s pre-trained
+hand-motion imitator degrades performance on novel ob-
+jects (with additional comparisons in Sec. S4). To ensure
+fair comparisons, we set the imitator’s weight to zero to im-
+prove baseline performance. We also found that the finger-
+tracking reward leads to several failure modes in the base-
+lines, so we primarily use object-based rewards during pol-
+icy training (also see Sec. S4). We incorporate our prior as
+an additional reward term as follows:
+r = rtask + w g exp
+ −k dM(xt, xt+T )
+
+,
+(19)
+where xt+T is obtained by projecting xt via Eq. (13). w
+denotes prior weights, g denotes contact gate, and k is
+decay rate. Evaluations use human demonstrations from
+HOT3D [3] and HOI4D [31] with 4K test rollouts.
+(3) We apply our DexNDF to sampling-based model
+predictive control (MPC), incorporating it into the sam-
+pling cost of MuJoCo [59], providing an explicit dynam-
+ics model, through Riemannian projection, using Eq. (19).
+Success rate and AUC are evaluated on HOT3D[3].
+(4) To enable dexterous grasping aiming to generate cross-
+embodiment grasps that successfully hold objects, we in-
+corporate our prior into two main baselines, CEDex [68]
+and DRO-Grasp [63], as an additional cost term during their
+hand optimization stages. Grasp success is evaluated in sim-
+ulation with HRDexDB[28] dataset.
+(5) We further demonstrate zero-shot generalization to the
+unseen Sharpa hand, by training a lightweight-MLP using
+Ladapt, and using the shared DexNDF, which is frozen
+across denoising, generation, and RL-based manipulation
+tasks. The test dataset for generation/denoising is derived
+from SPIDER. Details of the adaptation process are pro-
+vided in Appendix Sec. S3.
+We provide more detailed benchmark and implementa-
+tion details, together with algorithm in Appendix Sec. S3.
+Evaluation metrics. We use ∆q (degrees) and MPJPE
+(mm) to measure deviation from the source pose, and
+dNN to measure the distance to the nearest pose on the
+object-specific grasp manifold. In ablations, we also re-
+port category-level dNN evaluating the contribution of the
+object-geometry based grasp pooling. In generation, we use
+APD to measure diversity and FID to assess distributional
+similarity to reference poses. For RL results, we report ma-
+nipulation success rate based on the object’s final position.
+In MPC, we use tracking success rate and AUC to eval-
+uate object trajectory tracking. For grasping, holding rate
+assesses the success of generated grasps to hold objects.
+4.1. Results
+Dexterous hand denoising. We evaluate DexNDF on dex-
+terous hand denoising by refining noisy hand configurations
+through iterative geodesic projection. We adapt NRDF [20],
+HaNDF [33], and the VAE-based HMP prior [15] to robot
+hands, retaining the quaternion parameterizations of NRDF
+and HaNDF (more details in Appendix Sec. S3).
+Since
+these baselines do not support cross-embodiment learning,
+we follow their official training settings and train a separate
+model for each of the four hands.
+On unseen objects, DexNDF achieves the lowest er-
+rors across all four embodiments and metrics (Tab. 1).
+Compared with HaNDF, the strongest baseline on aver-
+age, DexNDF reduces mean both dNN and ∆q by 4◦, and
+MPJPE from 15.9 to 13.7 mm. We also provide qualitative
+results in Fig. 4, where the proposed prior provides more
+visually plausible hand denoising results.
+Dexterous pose generation.
+We evaluate our ATGP
+(Eqs. (12) and (13))’s ability to balance diversity and local-
+ity, controlled by the inverse temperature β, in a dexterous
+hand pose generation task. We also directly compare the
+proposed method with NRDF [20] and HaNDF [33] (same
+retrained models as denoising) in terms of generalization fi-
+delity, diversity, and distribution distance.
+We provide mean results across four hands in Tab. 2,
+together with the curve for different inverse tempera-
+tures shown in Fig. 5. We also provide per-hand results
+in Sec. S4.
+We observe that HaNDF-sampling achieves
+low dNN but insufficient diversity and poor distributional
+alignment, as measured by APD and FID. By reducing
+the inverse temperature, we observe a significantly better
+sampling for ATGP, also shown in Fig. 5.
+At a moder-
+6
+
+
+Allegro
+Inspire
+Shadow
+XHand
+Zero-shot Sharpa
+NRDF
+HaNDF
+DexNDF (Ours)
+GT
+Noisy
+NRDF-Z
+DexNDF (Ours)
+GT
+Figure 4. Qualitative results for dexterous hand denoising. (left)
+Our DexNDF produces the most visually plausible hand denoising
+results. (right) The zero-shot transfer results on the Sharpa hand
+show a strong ability to generalize denoising to an unseen hand.
+Table 2. Dexterous pose generation results measured by dNN (fi-
+delity), APD (diversity) and FID (distribution alignment, reported
+in units of 10−3 m2).
+Method
+dNN (◦) ↓
+APD (cm) ↑
+FID ↓
+NRDF [20]
+24.7
+1.98
+12.4
+HMP [15]
+23.9
+1.44
+1.6
+G-Hop [73]
+17.9
+0.52
+5.3
+HaNDF [33]
+21.9
+1.52
+11.1
+Ours (HaNDF-sampling)
+16.6
+1.43
+13.3
+Ours (ATGP, β = 130)
+20.4
+1.95
+1.4
+Ours (ATGP, β = 300)
+16.5
+1.54
+8.0
+Ours (ATGP, β = 10K)
+16.7
+1.44
+13.3
+ate β = 130, our method achieves higher dNN but much
+higher APD and lower FID than HaNDF-sampling. Note
+that NRDF achieves the highest APD, yet accompanied by
+worse dNN and FID this may indicate generation failures in-
+volving implausible poses. Note that, our results also iden-
+tify a regime where FID is low, yet APD or dNN could both
+be high, challenging the quality of FID as a measure.
+0
+500
+1000
+β
+20
+30
+40
+dNN
+0
+500
+1000
+β
+1
+2
+3
+APD
+0
+500
+1000
+β
+0
+6
+12
+18
+FID
+NRDF
+HMP
+G-HOP
+HaNDF
+Ours (HaNDF-sampling)
+Ours (ATGP)
+Figure 5. Dexterous pose generation results with different inverse
+temperature for diffusion term.
+RL-based imitation learning.
+By incorporating the
+proposed DexNDF into RL-based dexterous manipulation
+with ManipTrans [25] as the baseline, policy learning ben-
+efits from strong robot-hand-specific prior knowledge and
+achieves better performance.
+We implement dexterous-
+hand versions of AMP [43] and NRDF [20] as direct prior
+Table 3.
+Imitation success rates (%) on HOT3D [2] and
+HOI4D [31] across four robotic hand embodiments.
+Metric
+Method
+Inspire
+Allegro
+XHand
+Shadow
+Success (%) ↑
+ManipTrans[25]
+64.8
+59.6
+57.8
+48.8
++ AMP[43]
+68.2
+63.5
+56.9
+49.6
++ NRDF[20]
+66.7
+63.0
+59.1
+50.6
++ DexNDF
+70.6
+65.0
+61.6
+54.7
+dNN (◦) ↓
+ManipTrans[25]
+9.1
+11.8
+13.3
+16.5
++ AMP[43]
+8.8
+11.9
+12.7
+16.2
++ NRDF[20]
+8.9
+11.5
+12.8
+16.2
++ DexNDF
+8.2
+11.0
+11.7
+15.7
+comparisons. AMP uses an adversarial prior trained dur-
+ing RL policy learning to distinguish generated poses from
+those in the training pool, without explicitly learn their dis-
+tance. NRDF uses full quaternions, which may be poorly
+suited to hinge joints. We report the results in Tab. 3.
+Our proposed DexNDF achieves higher success rate for
+each arm. Although we can also observe the performance
+increase of AMP and NRDF (such as AMP increase inspire
+success rate from 64.8% to 68.2%), they still underperform
+our prior. It is noteworthy that dNN shows strong alignment
+with success rate, which means when a method can achieve
+better dNN, it often achieves higher success rate. This in-
+dicates that our dexterous NDF distance is to some extend
+became a proxy metric for RL policy learning. We also pro-
+vide additional results and visualizations in Secs. S4 and S6.
+Table 4. Success rates and tracking AUC of physics-based rollouts
+for MPC.
+Method
+Inspire
+Allegro
+XHand
+Success rate ↑
+SPIDER [39]
+19.6
+25.0
+19.6
++ NRDF [20]
+21.4
+25.0
+23.2
++ DexNDF
+26.8
+30.4
+26.8
+AUC ↑
+SPIDER [39]
+54.0
+62.7
+58.0
++ NRDF [20]
+53.4
+64.0
+56.7
++ DexNDF
+56.4
+65.3
+58.8
+dNN (◦) ↓
+SPIDER [39]
+10.9
+11.8
+10.7
++ NRDF [20]
+10.6
+11.6
+10.7
++ DexNDF
+10.2
+10.6
+9.6
+Model predictive control (MPC). We further evaluate the
+usefulness of our proposed prior within a sampling-based
+MPC over 56 episodes per hand on HOT3D[3] (with ro-
+bustness analysis in Sec. S4). We use SPIDER [39] as a
+representative MPC-based benchmark (based on [70]) for
+dexterous hand control.
+At each replanning step, multi-
+ple noisy action samples are generated as candidates us-
+ing MuJoCo [59] simulator and evaluated with pre-defined
+cost function. We incorporate the DexNDF prior as an addi-
+tional constraint at every replanning step to guide candidate
+selection. We report the results in Tab. 4, using tracking
+success rate and AUC to measure object tracking perfor-
+mance, and dNN to measure the distance to the manifold.
+7
+
+
+Table 5.
+Comparison on the grasp generation task using the
+HRDexDB [28] dataset, which contains different versions of the
+Allegro and Inspire hands from those in the other datasets. We
+therefore refer to them as Allegro v5 and Inspire F1.
+Hand
+Method
+dNN (◦) ↓
+Hold (%) ↑
+Allegro v5
+DRO-Grasp [63]
+17.8
+44.9
++ DexNDF
+12.5
+51.7
+CEDex [68]
+14.4
+64.2
++ DexNDF
+12.3
+67.0
+Inspire F1
+DRO-Grasp [63]
+14.2
+41.5
++ DexNDF
+11.2
+46.1
+CEDex [68]
+15.8
+56.6
++ DexNDF
+11.4
+62.2
+As in Sec. 4.1, we also use our dexterous-hand implemen-
+tation of NRDF [20] as a comparison prior.
+The table shows that the proposed prior improves both
+success rate and tracking AUC. As in Sec. 4.1, we also ob-
+serve a strong correlation between dNN and success rate,
+with lower dNN consistently indicating better physical per-
+formance in the simulation environment. We provide addi-
+tional robustness analysis in Sec. S4.
+Dexterous Grasping. We now aim to enable a hand to
+grasp an object and maintain a stable hold under external
+forces. Typically, dexterous grasping methods use a robot
+hand representation (e.g., a contact field for CEDex [68] and
+an interaction matrix for DROGrasp [63]) and optimize the
+hand configuration to hold the object. We apply the prior
+as an additional constraint and guidance for optimization,
+and the results are shown in Tab. 5. Note that here we use
+the HRDexDB [28] dataset, containing different versions of
+the Allegro and Inspire hands from those used in the other
+experiments. We therefore refer to them as Allegro v5 (in-
+stead of v4 in the other datasets) and Inspire F1 (instead of
+RH56 in the other datasets) and use a dedicated distance
+field trained solely on these two embodiments. Note that
+here we evaluate 1000 MuJoCo grasp trials per hand.
+As shown in Tab. 5, the proposed DexNDF increases the
+hold rate of DRO-Grasp from 44.9% to 51.7% for the Al-
+legro v5 hand and from 41.5% to 46.1% for the Inspire
+F1 hand.
+Similar improvements are also observed with
+the CEDex baseline. We also observe a corresponding de-
+crease in dNN, suggesting that moving hand configurations
+closer to the manifold is associated with higher grasp suc-
+cess rates. The qualitative results are shown in Fig. 6, where
+we observe more stable hand grasps with the proposed prior.
+We provide more experiments and visualizations in Ap-
+pendix Sec. S4 and Sec. S6, respectively.
+Zero-shot transfer. Thanks to the alignment term shown
+in Eq. (14), we can perform zero-shot transfer to unseen
+embodiments following the adaptation process in Eq. (18),
+without grasp-specific data for the unseen hand. Here we
+use Sharpa hand to evaluate the performance. For compara-
+DRO-Grasp
+DRO-Grasp+DexNDF
+CEDex
+CEDex+DexNDF
+Figure 6. Qualitative results for dexterous grasp. Our DexNDF
+generates visually and physically more stable grasps compared
+with CEDex [68] and DRO-Grasp[63].
+son, we also implement NRDF-Zero-Shot version (detail
+are in Appendix Sec. S3). Results are shown in Tab. 6.
+We observe strong zero-shot transfer performance for the
+Sharpa hand, with dNN decreasing from 27.7◦to 22.9◦, ∆q
+from 30.8◦to 26.6◦, and MPJPE from 18.4 mm to 14.6 mm.
+In contrast, NRDF-Z shows limited performance, with only
+slight improvements in denoising. We provide additional
+RL-based imitation learning results for zero-shot transfer
+in Appendix Sec. S4. We also show qualitative results for
+zero-shot transfer in both Fig. 1 and right half of Fig. 4.
+Table 6. Zero shot denoising results for Sharpa hand. NRDF-ZS
+means our implemented NRDF-Zero-Shot version.
+dNN (◦) ↓
+∆q (◦) ↓
+MPJPE (mm) ↓
+Noisy
+27.7
+30.8
+18.4
+NRDF-ZS
+27.0
+30.2
+17.9
+Denoised
+22.9
+26.6
+14.6
+Ablation studies. We provide detailed ablation studies in
+Appendix Sec. S5 to evaluate the direction matching loss,
+TorusHand representation, reference grasp pool, and nega-
+tive sampling. The proposed design consistently provides
+performance improvements.
+5. Conclusion
+We introduced DexNDF, an object-aware geometric gener-
+ative prior that unifies dexterous pose denoising and genera-
+tion across robot hand embodiments. By representing hinge
+joint sets on a J-torus, DexNDF turns sparse interaction
+demonstrations into guidance for grasping, imitation learn-
+ing, and model predictive control through a shared condi-
+tional distance field and our novel tempered geodesic pro-
+jection algorithm. Experiments show gains across embod-
+iments and transfer to an unseen hand without target-hand
+specific data.
+Limitations & future work. Our work still requires further
+evaluation on real robot hands with real-world RL feedback.
+Our next step is to incorporate the prior into world models
+and validate its effectiveness on real dexterous robots.
+8
+
+
+6. LLM Usage Statement
+The core code was written by the authors, who also vali-
+dated the logic of the entire codebase. We primarily used
+Claude Code and Codex to assist with code debugging and
+repetitive tasks, such as reusing existing settings to render
+new images. The main paper and appendix were written by
+the authors, with ChatGPT used for grammar correction.
+Acknowledgements
+T. Birdal was supported by a UKRI Future Leaders Fel-
+lowship [grant number MR/Y018818/1]. The authors ac-
+knowledge support from the UK AI Research Resource
+(AIRR Isambard AI) through grant 0251-4584-0945-1 –
+TopoFound.
+References
+[1] Ayce Idil Aytekin, Helge Rhodin, Rishabh Dabral, and Chris-
+tian Theobalt.
+Follow my hold: Hand-object interaction
+reconstruction through geometric guidance. In 2026 Inter-
+national Conference on 3D Vision (3DV), pages 795–805.
+IEEE, 2026. 26
+[2] Prithviraj Banerjee,
+Sindi
+Shkodrani,
+Pierre
+Moulon,
+Shreyas Hampali, Fan Zhang, Jade Fountain, Edward Miller,
+Selen Basol, Richard Newcombe, Robert Wang, et al. Intro-
+ducing hot3d: An egocentric dataset for 3d hand and object
+tracking. arXiv preprint arXiv:2406.09598, 2024. 7
+[3] Prithviraj Banerjee,
+Sindi
+Shkodrani,
+Pierre
+Moulon,
+Shreyas Hampali, Shangchen Han, Fan Zhang, Linguang
+Zhang, Jade Fountain, Edward Miller, Selen Basol, et al.
+Hot3d: Hand and object tracking in 3d from egocentric
+multi-view videos. In 2025 IEEE/CVF Conference on Com-
+puter Vision and Pattern Recognition (CVPR), pages 7061–
+7071. IEEE, 2025. 5, 6, 7, 17
+[4] Niklas Berndt, Xianghui Xie, Enes Duran, Yixiao Wang,
+and Gerard Pons-Moll. Pihand: Latent hand-object interac-
+tion priors for physics-based policy learning. arXiv preprint
+arXiv:2610.31299, 2026. 2, 13
+[5] Tolga Birdal and Umut Simsekli.
+Probabilistic permuta-
+tion synchronization using the riemannian structure of the
+birkhoff polytope. In 2019 IEEE/CVF Conference on Com-
+puter Vision and Pattern Recognition (CVPR), pages 11097–
+11108. IEEE, 2019. 4
+[6] Tolga Birdal, Umut Simsekli, Mustafa Onur Eken, and Slo-
+bodan Ilic. Bayesian pose graph optimization via bingham
+distributions and tempered geodesic mcmc. Advances in neu-
+ral information processing systems, 31, 2018. 4, 15
+[7] Nicolas Boumal. An Introduction to Optimization on Smooth
+Manifolds. Cambridge University Press, 2023. 13, 14, 15
+[8] Yu-Wei Chao, Wei Yang, Yu Xiang, Pavlo Molchanov,
+Ankur Handa, Jonathan Tremblay, Yashraj S Narang, Karl
+Van Wyk, Umar Iqbal, Stan Birchfield, et al.
+Dexycb:
+A benchmark for capturing hand grasping of objects.
+In
+2021 IEEE/CVF Conference on Computer Vision and Pat-
+tern Recognition (CVPR), pages 9040–9049. IEEE, 2021. 5,
+17
+[9] Ricky TQ Chen and Yaron Lipman. Flow matching on gen-
+eral geometries. In International Conference on Learning
+Representations, pages 47922–47945, 2024. 5
+[10] Zerui Chen, Yana Hasson, Cordelia Schmid, and Ivan
+Laptev.
+Alignsdf: Pose-aligned signed distance fields for
+hand-object reconstruction. In European conference on com-
+puter vision, pages 231–248. Springer, 2022. 2, 26
+[11] Julian Chibane, Aymen Mir, and Gerard Pons-Moll. Neural
+unsigned distance fields for implicit function learning. In Ad-
+vances in Neural Information Processing Systems (NeurIPS),
+pages 21638–21652, 2020. 2, 3
+[12] Sammy Christen, Muhammed Kocabas, Emre Aksan, Jemin
+Hwangbo, Jie Song, and Otmar Hilliges. D-Grasp: Physi-
+cally plausible dynamic grasp synthesis for hand-object in-
+teractions.
+In Proceedings of the IEEE/CVF Conference
+on Computer Vision and Pattern Recognition (CVPR), pages
+20577–20586, 2022. 2
+[13] Hai Ci, Mingdong Wu, Wentao Zhu, Xiaoxuan Ma, Hao
+Dong, Fangwei Zhong, and Yizhou Wang. Gfpose: Learning
+3d human pose prior with gradient fields. In 2023 IEEE/CVF
+Conference on Computer Vision and Pattern Recognition
+(CVPR), pages 4800–4810. IEEE, 2023. 1
+[14] Valentin De Bortoli, Emile Mathieu, Michael Hutchinson,
+James Thornton, Yee Whye Teh, and Arnaud Doucet. Rie-
+mannian score-based generative modelling.
+In Advances
+in Neural Information Processing Systems (NeurIPS), pages
+2406–2422, 2022. 2, 3, 5
+[15] Enes Duran, Muhammed Kocabas, Vasileios Choutas, Zi-
+cong Fan, and Michael J Black. Hmp: Hand motion pri-
+ors for pose and shape estimation from video.
+In 2024
+IEEE/CVF Winter Conference on Applications of Computer
+Vision (WACV), pages 6341–6351. IEEE, 2024. 2, 6, 7, 13,
+17, 26
+[16] Yunhai Feng, Natalie Leung, Jiaxuan Wang, Lujie Yang,
+Haozhi Qi,
+and Preston Culbertson.
+A minimalist
+retargeting-guided reinforcement learning recipe for dexter-
+ous manipulation. arXiv preprint arXiv:2607.11874, 2026.
+2, 26
+[17] S. B. Gelfand and S. K. Mitter. Recursive stochastic algo-
+rithms for global optimization in Rˆd. SIAM Journal on Con-
+trol and Optimization, 29(5):999–1018, 1991. 4
+[18] Amos Gropp, Lior Yariv, Niv Haim, Matan Atzmon, and
+Yaron Lipman. Implicit geometric regularization for learning
+shapes. In International Conference on Machine Learning
+(ICML), pages 3789–3799, 2020. 2
+[19] Yi Gu, Yukang Gao, Yangchen Zhou, Xingyu Chen, Yixiao
+Feng, Mingle Zhao, Yunyang Mo, Zhaorui Wang, Lixin Xu,
+and Renjing Xu. PDF-HR: Pose distance fields for humanoid
+robots. arXiv preprint arXiv:2602.04851, 2026. 2, 26
+[20] Yannan He, Garvita Tiwari, Tolga Birdal, Jan Eric Lenssen,
+and Gerard Pons-Moll. NRDF: Neural riemannian distance
+fields for learning articulated pose priors. In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, pages 1661–1671, 2024. 1, 2, 3, 4, 5, 6, 7, 8,
+13, 14, 17, 18, 20, 23, 26
+[21] Chin-Wei Huang, Milad Aghajohari, Joey Bose, Prakash
+Panangaden, and Aaron C Courville. Riemannian diffusion
+9
+
+
+models. In Advances in Neural Information Processing Sys-
+tems (NeurIPS), pages 2750–2761, 2022. 2
+[22] C. Hwang. Laplace’s method revisited: weak convergence
+of probability measures. The Annals of Probability, pages
+1177–1182, 1980. 4
+[23] Inspire
+Robots.
+Dexterous
+Hands.
+https : / /
+en.inspire-robots.com/product-category/
+the-dexterous-hands/, 2026. 2
+[24] Bowen Jing, Gabriele Corso, Jeffrey Chang, Regina Barzi-
+lay, and Tommi Jaakkola. Torsional diffusion for molecular
+conformer generation. In Advances in Neural Information
+Processing Systems (NeurIPS), pages 24240–24253, 2022. 2
+[25] Kailin Li, Puhao Li, Tengyu Liu, Yuyang Li, and Siyuan
+Huang. ManipTrans: Efficient dexterous bimanual manip-
+ulation transfer via residual learning.
+In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, pages 6991–7003, 2025. 1, 2, 5, 6, 7, 16, 17,
+19, 26, 27
+[26] Puhao Li, Tengyu Liu, Yuyang Li, Yiran Geng, Yixin Zhu,
+Yaodong Yang, and Siyuan Huang. GenDexGrasp: Gener-
+alizable dexterous grasping. In IEEE International Confer-
+ence on Robotics and Automation (ICRA), pages 8068–8074,
+2023. 2, 27
+[27] Shiqi Li, Sean Cho, Yijie Li, Fengzhi Guo, Bowen Wen,
+and Cheng Zhang. 4d-hof: Hand-object flow matching for
+feed-forward 4d interaction reconstruction. arXiv preprint
+arXiv:2610.08782, 2026. 2, 26
+[28] Jongbin Lim, Taeyun Ha, Mingi Choi, Jisoo Kim, Byungjun
+Kim, Subin Jeon, and Hanbyul Joo.
+Hrdexdb: A paired
+human-robot dataset for cross-embodiment dexterous grasp-
+ing. arXiv preprint arXiv:2604.14944, 2026. 5, 6, 8, 17
+[29] Yaron Lipman, Ricky T. Q. Chen, Heli Ben-Hamu, Maxim-
+ilian Nickel, and Matthew Le. Flow matching for genera-
+tive modeling. In The Eleventh International Conference on
+Learning Representations, 2023. 5
+[30] Chang Liu, Jun Zhu, and Yang Song. Stochastic gradient
+geodesic mcmc methods. Advances in neural information
+processing systems, 29, 2016. 4, 15
+[31] Yunze Liu, Yun Liu, Che Jiang, Kangbo Lyu, Weikang Wan,
+Hao Shen, Boqiang Liang, Zhoujie Fu, He Wang, and Li Yi.
+Hoi4d: A 4d egocentric dataset for category-level human-
+object interaction. In 2022 IEEE/CVF Conference on Com-
+puter Vision and Pattern Recognition (CVPR), pages 20981–
+20990. IEEE, 2022. 2, 5, 6, 7, 19
+[32] Yumeng Liu, Xiaoxiao Long, Zemin Yang, Yuan Liu, Marc
+Habermann, Christian Theobalt, Yuexin Ma, and Wenping
+Wang.
+Easyhoi: Unleashing the power of large models
+for reconstructing hand-object interactions in the wild. In
+2025 IEEE/CVF Conference on Computer Vision and Pat-
+tern Recognition (CVPR), pages 7037–7047. IEEE, 2025. 2,
+26
+[33] Zuhao Liu, Melih Darcan, Zhengdi Yu, Riza Alp Guler, and
+Tolga Birdal. HaNDF: Object-conditioned geometric neu-
+ral hand distance fields. In Advances in Neural Information
+Processing Systems, 2026. 1, 2, 3, 4, 6, 7, 13, 14, 17, 20, 23,
+26
+[34] Matthew Loper, Naureen Mahmood, Javier Romero, Gerard
+Pons-Moll, and Michael J Black. Smpl: A skinned multi-
+person linear model. In Seminal Graphics Papers: Pushing
+the Boundaries, Volume 2, pages 851–866. ACM, 2023. 2,
+26
+[35] Tyler Ga Wei Lum, Olivia Y Lee, C Karen Liu, and Jeannette
+Bohg. Crossing the human-robot embodiment gap with sim-
+to-real rl using one human demonstration.
+arXiv preprint
+arXiv:2504.12609, 2025. 2, 26
+[36] Zhao Mandi, Yifan Hou, Dieter Fox, Yashraj Narang, Ajay
+Mandlekar, and Shuran Song.
+Dexmachina: Functional
+retargeting for bimanual dexterous manipulation.
+arXiv
+preprint arXiv:2505.24853, 2025. 2, 26
+[37] Yuxuan Mu, Ziyu Zhang, Yi Shi, Dun Yang, Minami Mat-
+sumoto, Kotaro Imamura, Guy Tevet, Chuan Guo, Michael
+Taylor, Chang Shu, Pengcheng Xi, and Xue Bin Peng. SMP:
+Reusable score-matching motion priors for physics-based
+character control. ACM Transactions on Graphics, 2026. 2,
+26
+[38] Jebastin Nadar, Simone Foti, and Tolga Birdal. Posed-flow:
+Versatile and guided flow matching model of human pose.
+In Proceedings of the IEEE/CVF Conference on Computer
+Vision and Pattern Recognition, 2026. 1, 5
+[39] Chaoyi Pan, Changhao Wang, Haozhi Qi, Julen Urain, Zixi
+Liu, Homanga Bharadhwaj, Akash Sharma, Tingfan Wu,
+Guanya Shi, Jitendra Malik, and Francois Hogan. SPIDER:
+Scalable physics-informed dexterous retargeting.
+arXiv
+preprint arXiv:2511.09484, 2025. 1, 2, 5, 7, 16, 17, 26
+[40] Jeong Joon Park, Peter Florence, Julian Straub, Richard
+Newcombe, and Steven Lovegrove.
+DeepSDF: Learning
+continuous signed distance functions for shape representa-
+tion. In Proceedings of the IEEE/CVF Conference on Com-
+puter Vision and Pattern Recognition (CVPR), pages 165–
+174, 2019. 3, 15
+[41] Xue Bin Peng, Pieter Abbeel, Sergey Levine, and Michiel
+van de Panne. DeepMimic: Example-guided deep reinforce-
+ment learning of physics-based character skills. ACM Trans-
+actions on Graphics, 37(4), 2018. 2, 26
+[42] Xue Bin Peng, Erwin Coumans, Tingnan Zhang, Tsang-Wei
+Lee, Jie Tan, and Sergey Levine.
+Learning agile robotic
+locomotion skills by imitating animals.
+arXiv preprint
+arXiv:2004.00784, 2020. 2, 26
+[43] Xue Bin Peng, Ze Ma, Pieter Abbeel, Sergey Levine, and
+Angjoo Kanazawa. Amp: Adversarial motion priors for styl-
+ized physics-based character control. ACM Transactions on
+Graphics (ToG), 40(4):1–20, 2021. 2, 7, 26
+[44] Ben Poole, Ajay Jain, Jonathan T. Barron, and Ben Milden-
+hall. Dreamfusion: Text-to-3d using 2d diffusion. In The
+Eleventh International Conference on Learning Representa-
+tions, 2023. 2, 13, 18, 26
+[45] Yuzhe Qin, Yueh-Hua Wu, Shaowei Liu, Hanwen Jiang, Rui-
+han Yang, Yang Fu, and Xiaolong Wang. DexMV: Imitation
+learning for dexterous manipulation from human videos. In
+European Conference on Computer Vision (ECCV), pages
+570–587, 2022. 2
+[46] Davis Rempe, Tolga Birdal, Aaron Hertzmann, Jimei Yang,
+Srinath Sridhar, and Leonidas J Guibas. Humor: 3d human
+10
+
+
+motion model for robust pose estimation. In 2021 IEEE/CVF
+International Conference on Computer Vision (ICCV), pages
+11468–11479. IEEE, 2021. 2, 13, 26
+[47] RobotEra. XHAND 1: Dexterous robotic hand. https:
+//www.robotera.com/en/, 2026. 2
+[48] Javier Romero, Dimitrios Tzionas, and Michael J. Black.
+Embodied hands: Modeling and capturing hands and bodies
+together. ACM Trans. Graph., 36(6):245:1–245:17, 2017. 2,
+26
+[49] Tara Sadjadpour, Siming He, C. K. Wolfe, Haozhi Qi, Lea
+Wilken, S. Shankar Sastry, Claire Tomlin, and Jitendra Ma-
+lik. Morphometric imitation: From morphology and con-
+tact aware hand retargeting to sim-to-real visuomotor policy.
+arXiv preprint arXiv:2609.28660, 2026. 2, 26
+[50] John Schulman, Filip Wolski, Prafulla Dhariwal, Alec Rad-
+ford, and Oleg Klimov. Proximal policy optimization algo-
+rithms. arXiv preprint arXiv:1707.06347, 2017. 6
+[51] Shadow Robot Company. Shadow Dexterous Hand Series.
+https://shadowrobot.com/dexterous-hand-
+series/, 2026. 2
+[52] Satvik Sharma, Samrat Sahoo, Huang Huang, Fei-Fei Li, Ji-
+ajun Wu, Dorsa Sadigh, and Jeannette Bohg. One demon-
+stration, many objects: Generalizing manipulation via local
+contact geometry. arXiv preprint arXiv:2609.01938, 2026.
+2, 26
+[53] Sharpa.
+Sharpawave dexterous hand.
+https://www.
+sharpa.com/pages/wave, 2026. 2
+[54] Modi Shi, Shijia Peng, Jin Chen, Haoran Jiang, Tianyu Li, Di
+Huang, Ping Luo, Hongyang Li, and Li Chen. Egohumanoid:
+Unlocking in-the-wild loco-manipulation with robot-free
+egocentric demonstration. arXiv preprint arXiv:2602.10106,
+2026. 2, 26
+[55] Yang Song, Jascha Sohl-Dickstein, Diederik P Kingma, Ab-
+hishek Kumar, Stefano Ermon, and Ben Poole. Score-based
+generative modeling through stochastic differential equa-
+tions. In International Conference on Learning Represen-
+tations, 2021. 5
+[56] Richard S Sutton and Andrew Barto. Reinforcement learn-
+ing: An introduction. MIT press, Cambridge, 1998. 2, 26
+[57] Chen Tessler, Yunrong Guo, Ofir Nabati, Gal Chechik, and
+Xue Bin Peng. Maskedmimic: Unified physics-based char-
+acter control through masked motion inpainting. ACM Trans-
+actions On Graphics (TOG), 43(6):1–21, 2024. 2
+[58] Garvita Tiwari, Dimitrije Anti´c, Jan Eric Lenssen, Nikolaos
+Sarafianos, Tony Tung, and Gerard Pons-Moll.
+Pose-ndf:
+Modeling human pose manifolds with neural distance fields.
+In European Conference on Computer Vision, pages 572–
+589. Springer, 2022. 1, 2, 3, 13, 26
+[59] Emanuel Todorov, Tom Erez, and Yuval Tassa. Mujoco: A
+physics engine for model-based control. In 2012 IEEE/RSJ
+international conference on intelligent robots and systems,
+pages 5026–5033. IEEE, 2012. 6, 7
+[60] Laurens Van der Maaten and Geoffrey Hinton. Visualizing
+data using t-sne. Journal of machine learning research, 9
+(11), 2008. 19
+[61] Weikang Wan, Haoran Geng, Yun Liu, Zikang Shan,
+Yaodong Yang, Li Yi, and He Wang. UniDexGrasp++: Im-
+proving dexterous grasping policy learning via geometry-
+aware curriculum and iterative generalist-specialist learning.
+In Proceedings of the IEEE/CVF International Conference
+on Computer Vision (ICCV), pages 3891–3902, 2023. 2
+[62] Shibo Wang, Haonan He, Maria Parelli, Christoph Gebhardt,
+Zicong Fan, and Jie Song. Magichoi: Leveraging 3d priors
+for accurate hand-object reconstruction from short monocu-
+lar video clips. In 2025 IEEE/CVF International Conference
+on Computer Vision (ICCV), pages 5957–5968. IEEE, 2025.
+2, 26
+[63] Zhenyu Wei, Zhixuan Xu, Jingxiang Guo, Yiwen Hou,
+Chongkai Gao, Zhehao Cai, Jiayu Luo, and Lin Shao.
+D(R, O) grasp: A unified representation of robot and ob-
+ject interaction for cross-embodiment dexterous grasping. In
+2025 IEEE International Conference on Robotics and Au-
+tomation (ICRA), pages 4982–4988. IEEE, 2025. 1, 2, 5, 6,
+8, 16, 17, 27
+[64] Zehang Weng, Haofei Lu, Danica Kragic, and Jens Lun-
+dell. DexDiffuser: Generating dexterous grasps with diffu-
+sion models. IEEE Robotics and Automation Letters, 9(12):
+11834–11840, 2024. 2
+[65] Grady Williams, Paul Drews, Brian Goldfain, James M
+Rehg, and Evangelos A Theodorou. Aggressive driving with
+model predictive path integral control. In 2016 IEEE interna-
+tional conference on robotics and automation (ICRA), pages
+1433–1440. IEEE, 2016. 1, 2, 26
+[66] Wonik Robotics.
+Allegro Hand.
+https://www.
+allegrohand.com/, 2026. 2
+[67] Jielin Wu, Shenzhe Yao, Guanqi He, Xiaohan Liu, Zhaoqing
+Zeng, Xiangrui Jiang, Han Yang, Wentao Zhang, and Hang
+Zhao. Toporetarget: Interaction-preserving retargeting for
+dexterous manipulation. arXiv preprint arXiv:2606.16272,
+2026. 2, 26
+[68] Zhiyuan Wu,
+Rolandos Alexandros Potamias,
+Xuyang
+Zhang, Zhongqun Zhang, Jiankang Deng, and Shan Luo.
+Cedex: Cross-embodiment dexterous grasp generation at
+scale from human-like contact representations.
+In 2026
+IEEE International Conference on Robotics and Automation
+(ICRA), pages 1354–1361. IEEE, 2026. 1, 2, 6, 8, 16, 27
+[69] Yinzhen Xu, Weikang Wan, Jialiang Zhang, Haoran Liu,
+Zikang Shan, Hao Shen, Ruicheng Wang, Haoran Geng,
+Yijia Weng, Jiayi Chen, et al.
+UniDexGrasp:
+Univer-
+sal robotic dexterous grasping via learning diverse proposal
+generation and goal-conditioned policy. In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition (CVPR), pages 4737–4746, 2023. 2, 27
+[70] Haoru Xue, Chaoyi Pan, Zeji Yi, Guannan Qu, and Guanya
+Shi. Full-order sampling-based mpc for torque-level locomo-
+tion control via diffusion-style annealing. In 2025 IEEE In-
+ternational Conference on Robotics and Automation (ICRA),
+pages 4974–4981. IEEE, 2025. 7
+[71] Lixin Yang, Kailin Li, Xinyu Zhan, Fei Wu, Anran Xu,
+Liu Liu, and Cewu Lu.
+Oakink: A large-scale knowl-
+edge repository for understanding hand-object interaction. In
+2022 IEEE/CVF Conference on Computer Vision and Pat-
+tern Recognition (CVPR), pages 20921–20930. IEEE, 2022.
+5, 17
+11
+
+
+[72] Lujie Yang, Xiaoyu Huang, Zhen Wu, Angjoo Kanazawa,
+Pieter Abbeel, Carmelo Sferrazza, C Karen Liu, Rocky
+Duan, and Guanya Shi. Omniretarget: Interaction-preserving
+data generation for humanoid whole-body loco-manipulation
+and scene interaction.
+In 2026 IEEE International Con-
+ference on Robotics and Automation (ICRA), pages 11691–
+11698. IEEE, 2026. 1, 2, 26
+[73] Yufei Ye, Abhinav Gupta, Kris Kitani, and Shubham Tul-
+siani. G-hop: Generative hand-object prior for interaction re-
+construction and grasp synthesis. In 2024 IEEE/CVF Confer-
+ence on Computer Vision and Pattern Recognition (CVPR),
+pages 1911–1920. IEEE, 2024. 2, 7, 13, 18, 26
+[74] Zhengdi Yu, Stefanos Zafeiriou, and Tolga Birdal.
+Dyn-
+hamr: Recovering 4d interacting hand motion from a dy-
+namic camera.
+In 2025 IEEE/CVF Conference on Com-
+puter Vision and Pattern Recognition (CVPR), pages 27716–
+27726. IEEE, 2025. 2, 26
+[75] Zhengdi Yu, Simone Foti, Linguang Zhang, Amy Zhao, Cem
+Keskin, Stefanos Zafeiriou, and Tolga Birdal.
+Geometric
+neural distance fields for learning human motion priors. In
+Proceedings of the IEEE/CVF Conference on Computer Vi-
+sion and Pattern Recognition, pages 2232–2242, 2026. 2, 3,
+4, 26
+[76] Huajian Zeng, Chaohua Yao, Yuantai Zhang, Jiaqi Yang,
+Rolandos Alexandros Potamias, and Xingxing Zuo. Stable-
+hand: Quality-aware flow matching for world-space dual-
+hand motion estimation from egocentric video.
+arXiv
+preprint arXiv:2605.18553, 2026. 2, 26
+[77] Xinyu Zhan, Lixin Yang, Yifei Zhao, Kangrui Mao, Han-
+lin Xu, Zenan Lin, Kailin Li, and Cewu Lu. Oakink2: A
+dataset of bimanual hands-object manipulation in complex
+task completion. In 2024 IEEE/CVF Conference on Com-
+puter Vision and Pattern Recognition (CVPR), pages 445–
+456. IEEE, 2024. 5, 17
+[78] Hui Zhang, Sammy Christen, Zicong Fan, Otmar Hilliges,
+and Jie Song. Graspxl: Generating grasping motions for di-
+verse objects at scale. In European Conference on Computer
+Vision, pages 386–403. Springer, 2024. 2, 4
+[79] Xiong Zhang, Qiang Li, Hong Mo, Wenbo Zhang, and Wen
+Zheng. End-to-end hand mesh recovery from a monocular
+rgb image. In 2019 IEEE/CVF International Conference on
+Computer Vision (ICCV), pages 2354–2364. IEEE, 2019. 26
+12
+
+
+DexNDF: Object-Aware Geometric Dexterous Hand Priors
+Supplementary Material
+S1. Discussions & Theory
+S1.1. Advantages over Decoder-Based and Diffu-
+sion Generative Priors
+Compared to VAE-based latent priors such as HuMoR [46],
+PiHand [4] and HMP [15] or diffusion priors such as G-
+HOP [73], DexNDF offers numerous advantages for robot
+control, which we discuss below:
+1. Richer Loss via Distances: NDFs assume that one can
+define a metric in the data space. While this is hard for
+images, geometric objects such as our TorusHand easily
+admit such distance, for example, the Riemannian dis-
+tance in the product space.
+Despite similarities, flow
+or diffusion models lack this loss, and resort purely to
+score matching / gradient learning. This enables us to
+solve similar problems with reduced number of parame-
+ters, while retaining improved accuracy.
+2. Zero Decoder Distortion:
+VAEs map a Euclidean
+Gaussian latent z ∈Rdlat through a nonlinear decoder
+D(z), which warps the Riemannian metric of the joint
+space via the pullback metric J⊤
+DJD and suffers from
+posterior collapse and out-of-distribution decoding er-
+rors. DexNDF operates directly on the intrinsic manifold
+Me = (S1)Je with no decoder bottleneck.
+3. Efficient Plausibility Scoring: In RL reward shaping
+and MPC rollout evaluation across a large number of par-
+allel environments, DexNDF uses a lightweight MLP to
+score hand configurations via a few geodesic projection
+steps, whereas VAEs require encoding/decoding recon-
+struction cycles and diffusion priors require dozens of
+iterative denoising steps or high-variance score distilla-
+tion (SDS) [44].
+4. Analytic Manifold Gradients: Refining a pose with
+a VAE prior requires solving an inner optimization
+minz∥D(z)−x∥2 +λ∥z∥2 by backpropagating through
+the decoder Jacobian at each step. DexNDF computes
+the exact geodesic projection direction in a single back-
+ward pass via Eq. (13).
+5. Cross-Embodiment Modularity: Decoder-based pri-
+ors entangle embodiment kinematics in both encoder and
+decoder weights. DexNDF isolates embodiment-specific
+kinematics into a lightweight input adapter Ae while
+sharing the core distance field across all hands.
+All these make NDFs, especially our robot-hand focused
+DexNDF, particularly strong in the applications we con-
+sider.
+S1.2. Scope of the Prior: Articulation vs Contact
+DexNDF is designed to model the dexterous hand’s inter-
+nal articulation and, like standard articulation priors [20,
+33, 58], is invariant to the global pose. Its object condi-
+tioning therefore captures which finger configurations are
+plausible for a given object geometry, rather than where
+the hand should be positioned relative to the object. Global
+placement and physical contact are instead handled by the
+task-specific data term that is combined with the prior
+(Sec. S3.4). In RL-based imitation, this is provided by the
+object-tracking reward and contact gate under physics sim-
+ulation. In MPC, by the tracking cost of simulated roll-
+outs. In dexterous grasping, by the contact-based objective.
+These terms constrain the wrist pose and encourage physi-
+cal contact, but they do not fully determine the finger con-
+figuration and can therefore admit implausible articulations.
+DexNDF complements these objectives by resolving this
+remaining ambiguity. The improvements observed when
+adding DexNDF in RL, MPC, and grasp synthesis (Sec. 4.1)
+are consistent with this complementary role.
+S2. Riemannian Geometry and Proofs
+In this section, we provide complete derivations and proofs
+for the operators and theoretical propositions presented
+in Sec. 3, as well as the quaternion-manifold projection
+operators used by the (S3)J baselines (NRDF [20] and
+HaNDF [33]).
+S2.1. Overview of Riemannian Geometry
+A smooth d-dimensional Riemannian manifold (M, g) is a
+differentiable manifold M equipped with a smoothly vary-
+ing positive-definite inner product gx : TxM×TxM →R,
+denoted ⟨u, v⟩x, on the tangent space TxM at each point
+x ∈M [7]. The induced norm ∥v∥x =
+p
+⟨v, v⟩x de-
+fines the length of a smooth curve γ : [0, 1] →M, and
+the geodesic distance dM(x, x′) is the infimum of curve
+lengths connecting x and x′. The Riemannian exponential
+map Expx : TxM →M maps a tangent vector v ∈TxM
+to the point reached at unit time along the unique constant-
+speed geodesic starting at x with initial velocity v. Its local
+inverse (within the injectivity radius) is the logarithmic map
+Logx : M →TxM, satisfying
+dM(x, x′) = ∥Logx(x′)∥x.
+(S1)
+When M is embedded as a Riemannian submanifold of an
+ambient flat space Rm, the intrinsic Riemannian gradient
+gradf(x) ∈TxM of a smooth function f : M →R is ob-
+tained via the orthogonal tangent-space projection operator
+13
+
+
+Πx : Rm →TxM (often termed egrad2rgrad [7, 20])
+applied to the ambient Euclidean gradient ∇f(x):
+gradf(x) = Πx(∇f(x)) .
+(S2)
+S2.2. Quaternion Baseline Projection on the Sphere
+For the quaternion-based baselines (NRDF [20] and
+HaNDF [33]), each joint j ∈{1, . . . , J} is represented as a
+unit quaternion qj ∈S3 ⊂R4. Given an ambient gradient
+gj = ∇qjfΦ(q) ∈R4, the orthogonal projection onto
+TqjS3 = Πqj(gj) = (I4 −qjq⊤
+j )gj,
+(S3)
+and the exponential map on S3 updates each quaternion via
+Expqj(vj) = cos(∥vj∥2)qj + sin(∥vj∥2)
+vj
+∥vj∥2
+.
+(S4)
+After iterative projection on (S3)J, the resulting quater-
+nions are projected back onto the mechanical hinge axes kj
+to extract scalar joint angles θj.
+S2.3. On the Operators of the Revolute Torus
+We now provide more details on the geometry of our mani-
+fold consisting of hinge joints. Each factor
+S1 = {xj ∈R2 | x⊤
+j xj = 1}
+(S5)
+is a 1-dimensional embedded Riemannian submanifold of
+R2. Differentiating the constraint xj(t)⊤xj(t) = 1 along
+any smooth curve xj(t) ∈S1 with xj(0) = xj and ˙xj(0) =
+vj yields x⊤
+j vj = 0, establishing
+TxjS1 = {vj ∈R2 | x⊤
+j vj = 0}.
+(S6)
+Since J =
+ 0 −1
+1
+0
+
+is skew-symmetric (J⊤= −J) and or-
+thogonal (J⊤J = I2), the vector
+ξ(xj) = Jxj = [−sin θj, cos θj]⊤
+(S7)
+satisfies
+x⊤
+j ξ(xj) = x⊤
+j Jxj = 0
+(S8)
+and ∥ξ(xj)∥2 = ∥xj∥2 = 1, forming a global orthonormal
+basis of TxjS1.
+For any ambient gradient vector gj ∈R2, orthogo-
+nal projection onto TxjS1 removes the normal component
+(x⊤
+j gj)xj:
+Πxj(gj) = gj −(x⊤
+j gj)xj
+=
+ I2 −xjx⊤
+j
+
+gj =
+ ξ(xj)⊤gj
+
+ξ(xj),
+(S9)
+since {xj, ξ(xj)} is an orthonormal basis of R2 (xjx⊤
+j +
+ξ(xj)ξ(xj)⊤= I2).
+Constant-speed geodesics on S1 starting at xj with initial
+tangent velocity
+vj = ωjξ(xj) ∈TxjS1
+(S10)
+are great-circle arcs
+γj(t) = [cos(θj + tωj), sin(θj + tωj)]⊤
+(S11)
+= cos(tωj)xj + sin(tωj)ξ(xj).
+(S12)
+Evaluating at t = 1 gives the exponential map in Eq. (4).
+Setting γj(1) = x′
+j and taking inner products with xj and
+ξ(xj) yields cos ωj = x⊤
+j x′
+j and sin ωj = ξ(xj)⊤x′
+j, so
+ωj = atan2(ξ(xj)⊤x′
+j, x⊤
+j x′
+j) ∈(−π, π)
+(S13)
+for x′
+j̸ = −xj, yielding Eq. (5) and the geodesic distance.
+S2.4. On the Elimination of Off-axis Drift
+Under the quaternion double cover S3 →SO(3), a 1-DoF
+revolute joint rotating about a fixed unit axis kj ∈S2 traces
+the 1-dimensional great-circle subgroup Hkj = {qj(θj) =
+[cos(θj/2), sin(θj/2)k⊤
+j ]⊤} ⊂S3.
+The tangent space
+TqjS3 = {u ∈R4 | q⊤
+j u = 0} is 3-dimensional, whereas
+the mechanically admissible tangent subspace
+TqjHkj = span{[−1
+2 sin(θj/2), 1
+2 cos(θj/2)k⊤
+j ]⊤}
+is 1-dimensional. Its orthogonal complement in TqjS3 is the
+2-dimensional normal bundle NqjHkj corresponding to ro-
+tations around axes orthogonal to kj. For a learned neural
+field fΦ : (S3)J →R≥0 with non-zero approximation er-
+ror ε⊥= ∥ΠN ∇qfΦ∥2 > 0 in the 2J-dimensional normal
+bundle N, a K-step Riemannian gradient descent on (S3)J
+accumulates off-axis mechanical constraint violation scal-
+ing as O(Kηε⊥), requiring post-hoc axis projection that in-
+validates geodesic optimality: Riemannian gradient updates
+on (S3)J step along TqjS3 out of Hkj, accumulating off-
+axis drift of order O(Kηε⊥) over K steps. On M = (S1)J,
+the manifold itself coincides with QJ
+j=1 Hkj, so
+NxjS1 ∩TxjS1 = {0}
+(S14)
+and off-axis drift is identically zero.
+S2.5. Proof of Proposition 1 (Eikonal Score)
+Proof. Let dMe(x, Se(O))
+=
+minx′∈Se(O) dMe(x, x′)
+and Me = (S1)Je a complete, compact Riemannian mani-
+fold with cut locus:
+x ∈Me \ (Se(O) ∪Cut(Se(O))).
+(S15)
+Since Se(O) is closed, for any
+x /∈Se(O) ∪Cut(Se(O)),
+(S16)
+14
+
+
+there exists a unique minimizing geodesic γ : [0, L] →Me
+parameterized by arc length (L = dMe(x, x⋆)) from x⋆∈
+Se(O) to x. By the first variation of arc length (Gauss’s
+Lemma [7]), the Riemannian gradient of the distance func-
+tion satisfies
+gradxdMe(x, Se(O)) = ˙γ(L) = −
+Logx(x⋆)
+∥Logx(x⋆)∥x
+, (S17)
+which has unit norm ∥gradxfΦ∥x = 1. Differentiating
+log pβ(x | O, e) = −βfΦ(x | O, e) −log Z(β, O, e)
+immediately yields Eq. (10).
+Note that
+ S1J is locally isometric to RJ under the
+product Riemannian metric.
+For any v ∈Tx0M with
+∥vj∥2 = |ωj| < π for all j, the exponential map x =
+Expx0(v) yields a unique minimizing geodesic, with length
+dM (x0, x) =
+v
+u
+u
+t
+J
+X
+j=1
+∥vj∥2
+2 = ∥v∥x0.
+(S18)
+S2.6. Metric-awareness, Locality, and Diversity
+Our method naturally reconciles locality (needed for
+demonstration tracking and denoising) with diversity (for
+multi-modal grasp synthesis). Specifically, the zero-level
+set Se(O) = SM
+m=1 Cm decomposes into distinct func-
+tional grasp modes Cm (e.g., power grasps, pinch grasps,
+top-down vs. side approaches). The cut locus Cut(Se(O))
+partitions the torus Me into metric Voronoi basins of attrac-
+tion:
+Vm = {x ∈Me | arg min
+x′∈Se(O)
+dMe(x, x′) ∈Cm}.
+(S19)
+When refining a noisy motion (or a retargeted demonstra-
+tion x(0) ∈Vm), geodesic projection (Eq. (13)) follows
+the shortest path within Vm, strictly preserving the human’s
+local grasp intent without mode-jumping (locality). Con-
+versely, when initializing x(0) from the uniform Haar mea-
+sure on (S1)Je or exploring via Riemannian Langevin dy-
+namics (Eq. (12)), trajectories populate multiple Voronoi
+cells {Vm}M
+m=1 in proportion to their geodesic basin vol-
+umes, yielding high mode coverage (diversity).
+S2.7. On Sampling and Rejection
+Our theoretical analysis characterizes exact distance fields
+under the product ℓ2 Riemannian metric, while training
+uses empirical distance targets derived from pooled refer-
+ence configurations. For any differentiable learned field, the
+induced Gibbs model satisfies grad log pβ = −β gradfΦ;
+consequently, Ldir performs score direction matching by
+aligning the model’s score direction with the logarithmic-
+map direction toward the selected reference. This provides
+geometric directional supervision without assuming that the
+empirical reference is the true nearest feasible configura-
+tion, enforcing score magnitude, or identifying the score
+with that of the data distribution. ATGP uses this learned
+direction in a distance-adaptive stochastic projection proce-
+dure, with β controlling exploration and a deterministic pro-
+jection update recovered as β →∞. The Gibbs formulation
+motivates this construction, but we do not claim that ATGP
+preserves or exactly samples the associated Gibbs distribu-
+tion.
+Note that, stochastic algorithms, assuming the gradient
+noise to be Gaussian distributed can eliminate the costly re-
+jection steps in MCMC-type algorithms [6, 30]. Inspired
+by this our projection is also free of the rejection. Also note
+that our adaptive optimizer uses the predicted distance as
+the step size. While optimization drives fΦ towards 0, finite
+β avoids vanishing gradients and thus for small enough η,
+ATGP acts as an (approximate) sampler: more crude away
+from the zero level-set and around the local mode near the
+zero level-set.
+S3. Implementation and Applications
+S3.1. Network Architecture and Training
+For
+each
+robotic
+hand
+embodiment
+e
+∈
+{Inspire, Allegro, XHand, Shadow}, the joint configuration
+θ ∈[−π, π)Je is embedded into x ∈(S1)Je ⊂R2Je
+via
+Eq.
+(1).
+The
+embodiment-specific
+adapter
+Ae : R2Je →R512 consists of 2 fully connected lay-
+ers with hidden dimension 512 and a GELU activation. The
+64-dimensional DeepSDF [40] object shape code zO ∈R64
+is projected via W ∈R512×64 and added to h = Ae(x).
+The shared distance predictor gψ : R512 →R≥0 comprises
+6 fully connected layers (widths 1024, 1024, 1024, 256,
+64, 1) with GELU activations and a final non-negative
+activation to guarantee fΦ(x | O, e) ≥0.
+We train
+DexNDF using AdamW with learning rate 10−4 and batch
+size 1,024.
+S3.2. Cross-embodiment Alignment
+Let d = dObj
+NN (θ, O) denote the query’s distance label. For
+each retrieved object O′, we identify the five feature-bank
+entries from other embodiments whose distance labels are
+closest to d. We uniformly sample one of these entries and
+use its cached feature as the target tO′. Each distance la-
+bel is computed using the reference grasp pool of its corre-
+sponding embodiment.
+S3.3. Geometry-guided Negative Sampling
+We construct candidate negative configurations through
+configuration recombination and cross-embodiment re-
+targeting.
+Both procedures use the object distance
+dobj(O, O′) = ∥zO −zO′∥2 to select donor grasps from
+15
+
+
+outside the query object’s geometry neighbourhoods.
+Configuration recombination. For both whole-hand and
+per-finger recombination, donor grasps are sampled from
+training objects outside {O}∪NK(O). This exclusion uses
+the same object neighbourhood as the reference grasp pool
+PK(O). We use K = 15 for Inspire, K = 7 for Allegro
+and XHand, and K = 2 for Shadow.
+Cross-embodiment retargeting. Cross-embodiment sam-
+ples account for 40% of the training samples. We first iden-
+tify the query object’s 100 nearest neighbours in geometry
+embedding space, searching over the object collection of all
+four embodiments. We then sample grasps from other em-
+bodiments on objects outside this neighbourhood, also ex-
+cluding the query object itself. These grasps are retargeted
+to the current hand through fingertip matching. The 100-
+object exclusion size is independent of the reference-pool
+size K and the alignment retrieval size Ka = 30.
+Distance supervision. For each generated configuration,
+we compute its dObj
+NN label against the query object’s refer-
+ence grasp pool for the target embodiment. These contin-
+uous distance labels are used directly for field supervision.
+Configurations with positive labels provide negative super-
+vision, while configurations with zero distance retain zero
+labels. Thus, donor selection does not impose a fixed nega-
+tive label on the generated configurations.
+S3.4. Downstream Task Formulations
+Once trained, DexNDF remains frozen and acts as a plug-
+and-play geometric prior across downstream tasks. Note
+that we use six training embodiments in total: the shared
+cross-embodiment field is trained on four hands (Inspire,
+Allegro, XHand, Shadow) and used for denoising, genera-
+tion, RL-based imitation and MPC, while the grasping ex-
+periments (Tab. 5) use the HRDexDB hand versions (Alle-
+gro v5, Inspire F1), for which we train a second field with
+the identical architecture and losses on these two embod-
+iments. The Sharpa hand is used only as an unseen test
+embodiment and is never seen during training.
+1. RL-Based imitation learning. In physics-based resid-
+ual RL for human-to-robot imitation (building upon Manip-
+Trans [25]), a policy learns residual joint actions ∆θt on
+top of a base trajectory imitator tracking a retargeted human
+demonstration. We integrate DexNDF in two ways:
+• Contact-Gated Plausibility Reward (DexNDF-S): We
+augment the task reward rtask
+t
+at rollout step t with an
+exponential manifold proximity bonus:
+rt = rtask
+t
++ w gt exp(−k fΦ(xt | O, e)) ,
+(S20)
+where xt ∈Me is the simulated robot hand configu-
+ration, w > 0 and k > 0 are reward scale and sharp-
+ness parameters, and gt ∈[0, 1] is a demonstration-driven
+fingertip proximity gate that activates the prior only dur-
+ing object interaction phases (preventing premature finger
+closure during free-space reach):
+gt = clip
+dhi −mini ddemo
+i
+(t)
+dhi −dlo
+, 0, 1
+
+,
+(S21)
+where ddemo
+i
+(t) is the Euclidean distance from human fin-
+gertip i to the object surface at frame t, with dlo = 2 cm
+and dhi = 3 cm.
+• Projection-based reward (DexNDF). We apply iterative
+geodesic projection (Eq. (13)) to the current simulated
+hand configuration xt and use the distance to its projec-
+tion xt+T to compute the reward in Eq. (19).
+2.
+Sampling-based Model Predictive Control (MPC).
+In sampling-based trajectory optimization such as SPI-
+DER [39], at each replanning step t, Nmpc noisy candidate
+action trajectories {θ(n)
+t:t+H}Nmpc
+n=1
+are sampled and rolled
+out in parallel physics simulations (MuJoCo).
+Standard
+isotropic noise wastes samples on unnatural finger config-
+urations. We augment the MPC rollout trajectory cost Jmpc
+with a cumulative penalty on DexNDF projection displace-
+ments:
+Jtotal
+
+x(n)
+t:t+H
+
+= Jmpc
+
+x(n)
+t:t+H
+
+(S22)
++ αmpc
+t+H
+X
+τ=t
+dMe
+
+x(n)
+τ
+, ˆx(n)
+τ
+
+, (S23)
+where ˆx(n)
+τ
+is the projection of the simulated hand configu-
+ration x(n)
+τ
+, computed iteratively using Eq. (13) conditioned
+on O and e. The weight αmpc > 0 controls the penalty for
+larger projection displacements.
+3.
+Test-time dexterous grasp synthesis.
+Given an
+optimization-based or generative grasp synthesizer such as
+DRO-Grasp [63] or CEDex [68] that outputs candidate
+robot grasps x(0) ∈Me for a target object O, we refine
+the synthesized finger configurations via Riemannian gradi-
+ent descent on the combined objective:
+min
+x∈Me Lgrasp(x, O) + µgrasp fΦ(x | O, e),
+(S24)
+using the exponential map update in Eq. (13) to snap candi-
+date grasps onto the zero-level set Se(O) while maintaining
+contact consistency.
+4. Generalization to unseen hand embodiments. When
+deploying on a novel robotic hand enew /∈E (such as the
+Jenew-DoF Sharpa hand) not seen during pretraining, the
+shared distance predictor gψ and object projection W in
+Eq. (16) remain fixed, while a lightweight adapter Aenew :
+(S1)Jenew →RD maps the new hand’s torus configuration
+into the aligned latent space RD, enabling geodesic denois-
+ing via Eq. (13).
+S3.5. Adaptive Tempered Geodesic Projection
+We summarize ATGP (Eq. (12) and Eq. (13) of the main
+paper) in Algorithm 1. ATGP uses the learned distance-
+16
+
+
+Algorithm 1 Adaptive Tempered Geodesic Projection (ATGP).
+Require: initial configuration x0 ∈Me (initial pose for denoising or generation); object code zO; embodiment e; inverse
+temperature β (β →∞gives deterministic projection); step-size schedule {ηt}T −1
+t=0 ; number of steps T; joint limits
+[θmin
+j
+, θmax
+j
+]
+Ensure: projected configuration xT
+1: for t = 0, . . . , T −1 do
+2:
+f t ←fΦ(xt | O, e)
+3:
+Sample ξt ∼N(0, I2Je)
+4:
+gt
+β ←Πxt
+
+∇xfΦ(xt | O, e) +
+q
+2
+β ξt
+▷Eq. (12)
+5:
+for j = 1, . . . , Je do
+▷in parallel over joints
+6:
+uj ←[−xt
+j,2, xt
+j,1]⊤
+▷unit tangent at xt
+j
+7:
+ωj ←−ηtf t u⊤
+j gt
+β,j
+8:
+xt+1
+j
+←cos(ωj)xt
+j + sin(ωj)uj
+▷Eq. (13)
+9:
+θj ←clip
+ atan2(xt+1
+j,2 , xt+1
+j,1 ), θmin
+j
+, θmax
+j
+
+10:
+xt+1
+j
+←[cos θj, sin θj]⊤
+▷joint limits
+11:
+end for
+12: end for
+13: return xT , with joint angles θj = atan2(xT
+j,2, xT
+j,1)
+field gradient to perform distance-adaptive geodesic up-
+dates, while the inverse temperature β controls the magni-
+tude of stochastic exploration. As β →∞, the stochastic
+term vanishes and ATGP reduces to deterministic geodesic
+projection. For finite β, ATGP provides stochastic explo-
+ration around plausible modes. It is motivated by the tem-
+pered Gibbs formulation, but is not intended to exactly sam-
+ple the corresponding Gibbs distribution.
+S3.6. Datasets and Evaluation Protocol
+Datasets. We train a single field on grasp poses from four
+robot hands: Inspire (12 joints), Allegro (16), XHand (12),
+and Shadow (22). For the dexterous grasping experiments,
+we train a separate field for Inspire F1 and Allegro v5. For
+Inspire, we use grasps from DexManipNet [25] and the In-
+spire trajectories released with SPIDER [39]. Allegro and
+XHand grasps come from the SPIDER trajectories, while
+Shadow grasps come from the filtered CMapDataset pro-
+vided by DRO-Grasp [63]. For each trajectory, we retain
+frames in which at least two fingers are within 6 mm of
+the object surface, subsample these frames to approximately
+12 Hz, and keep at most 300 poses per object. The objects
+come from OakInk [71], OakInk2 [77], HRDexDB [28],
+DexYCB [8], HOT3D [3], and the CMapDataset. We split
+the data by object: any object held out for one hand is ex-
+cluded from the training data for all hands. The training set
+contains 269k grasps from 1,090 objects for Inspire, 12.6k
+grasps from 148 objects for Allegro, 11.7k grasps from 148
+objects for XHand, and 3.1k grasps from 45 objects for
+Shadow. The held-out set contains 167 objects across the
+four hands.
+Pose denoising. For each hand, we sample 1,000 held-out
+grasps and perturb each grasp along a random direction in
+joint space. We vary the per-joint RMS noise magnitude
+from 20◦to 80◦in increments of 10◦and clip the perturbed
+joint angles to their limits. We report three metrics: ∆q
+(joint-angle error relative to the clean grasp), dNN (joint-
+angle distance to the nearest real grasp of the same object),
+and MPJPE (mean distance between corresponding link ori-
+gins in the wrist frame).
+Pose generation.
+For each test object, we generate 20
+poses, with around 3K poses in total over the four hands.
+We report dNN as defined above, APD (average pairwise
+distance between poses generated for the same object, mea-
+sured using link origins), and FID (Fr´echet distance be-
+tween the distributions of link origins for generated poses
+and held-out grasps).
+S3.7. Baseline Implementation
+NRDF [20] and HaNDF [33]. Both methods are defined on
+ball joints as their official settings, so each hinge joint is rep-
+resented by the unit quaternion of its rotation about the joint
+axis and mapped back after projection. We train one model
+per hand with the original recipe using the same number of
+training samples as our method. NRDF has no object input,
+and HaNDF receives the object code as DexNDF (we keep
+their object codes the same to keep fair comparisons). Fol-
+lowing the official settings, NRDF uses T = 200 projection
+steps, while HaNDF uses T = 500.
+HMP [15]. We adapt the HMP setting to dexterous hands:
+each dexterous grasp is repeated for 16 frames and the mid-
+dle frame is read out, and we train one model per hand. For
+17
+
+
+Table S1. Paired comparisons of RL-based imitation success rates across hands. ∆denotes the gain in percentage points. Two-sided
+p-values are computed using paired sign-flip permutation tests and bootstrap resampling of paired clips.
+Success (%)
+p-value
+Bootstrap CI of ∆
+Compared to
+Baseline
++ DexNDF
+∆(pts)
+Permutation
+Bootstrap
+90 %
+95 %
+ManipTrans
+57.8
+63.0
++5.20
+0.009
+0.008
+[+1.95, +8.51]
+[+1.35, +9.19]
++ AMP
+59.5
+63.0
++3.47
+0.040
+0.037
+[+0.74, +6.26]
+[+0.21, +6.81]
++ NRDF
+59.9
+63.0
++3.13
+0.059
+0.054
+[+0.45, +5.88]
+[−0.05, +6.40]
+Table S2. Paired comparisons of MPC success rates across hands. ∆denotes the gain in percentage points. Two-sided p-values are
+computed using exact McNemar tests on discordant clips and paired clip bootstrap resampling.
+Success (%)
+p-value
+Bootstrap CI of ∆
+Compared to
+Baseline
++ DexNDF
+∆(pts)
+McNemar
+Bootstrap
+90 %
+95 %
+SPIDER
+21.4
+28.0
++6.55
+0.052
+0.038
+[+1.79, +11.31]
+[+0.60, +12.50]
++ NRDF
+23.2
+28.0
++4.76
+0.077
+0.052
+[+1.19, +8.93]
+[+0.00, +9.52]
+denoising, the noisy pose is encoded and decoded, with the
+latent code drawn from the Gaussian that the encoder out-
+puts. For generation, the latent code is drawn from N(0, I)
+and decoded.
+G-Hop [73]. We retrain G-Hop per hand with the released
+object autoencoder and a hand field computed from the for-
+ward kinematics of the robot hand. Generation uses the
+wrist pose of a random held-out grasp of the same object.
+NRDF-Zero-Shot [20]. For NRDF-Zero-Shot, we train a
+new NRDF for the unseen hand using distance predictions
+from NRDF models trained on known hands. We first sam-
+ple poses of the unseen hand uniformly within the joint lim-
+its specified in its URDF. For each known hand, we col-
+lect candidate poses from three sources: its training grasps,
+these grasps perturbed using the noise procedure of NRDF,
+and uniformly sampled random poses. We pair an unseen-
+hand pose with a known-hand pose only if every pair of
+corresponding fingertips is within 5 mm, with fingertip po-
+sitions expressed in their respective palm frames. For each
+matched pair, the known-hand NRDF predicts a distance at
+the known-hand pose, which serves as the training target
+for the unseen-hand pose. We train the new NRDF for 5000
+steps by minimising the ℓ1 difference between its predic-
+tions and these targets.
+S4. Additional Experiments
+S4.1. Efficiency versus Diffusion Priors
+We compare the efficiency of the proposed DexNDF with
+that of a hand-object diffusion prior, using G-Hop [73] as
+a representative baseline. G-Hop uses diffusion to gener-
+ate interaction grids for hand-object interactions. Given the
+vector-valued output of the diffusion model, G-Hop uses
+a score distillation sampling (SDS) loss [44] to obtain a
+scalar prior during optimization. Although G-Hop achieves
+strong generation performance, as shown in Tab. 2, its sub-
+stantial computational demands, associated with its high-
+dimensional outputs, make it prohibitively expensive for re-
+inforcement learning (RL) policy training.
+As shown in Tab. S4, with five projection steps, DexNDF
+takes only 5.6 ms per call and achieves a throughput of
+182,756 poses/s. G-Hop requires 31.5 s and 309.5 s per call
+with one and ten SDS steps, respectively. DexNDF uses
+only 4.06 M parameters and 0.08 GB of peak GPU mem-
+ory, compared with 196.7 M parameters and 17.0–17.1 GB
+for G-Hop. These results demonstrate the computational
+advantages of DexNDF for RL policy training.
+S4.2. Robustness for RL-based Imitation
+We assess the statistical reliability of the gains in RL-based
+imitation across four robotic hands. Success rates are mea-
+sured over 64 evaluation episodes per clip, with compar-
+isons paired by clip. We report two-sided p-values from
+paired sign-flip permutation tests and bootstrap resampling
+of clips, together with bootstrap confidence intervals for
+the mean success-rate difference ∆. As shown in Tab. S1,
+DexNDF increases the mean success rate by 5.20 percent-
+age points over ManipTrans and 3.47 percentage points over
+its AMP-augmented variant. Both improvements are statis-
+tically significant at the 5% level under both tests, and their
+95% bootstrap confidence intervals exclude zero. The im-
+provement over the NRDF-augmented variant is 3.13 per-
+centage points (p = 0.059 for permutation and p = 0.054
+for bootstrap).
+S4.3. Robustness for Model Predictive Control
+We assess the statistical reliability of the MPC success-rate
+gains using paired clip outcomes across three robotic hands.
+18
+
+
+Table S3. Dexterous pose generation results for each hand (the mean numbers were reported in Tab. 2).
+Inspire
+Allegro
+XHand
+Shadow
+Method
+dNN ↓APD↑FID↓dNN ↓APD↑FID↓dNN ↓APD↑FID↓dNN ↓APD↑FID↓
+NRDF
+25.2
+0.81
+1.8
+21.9
+2.53
+21.8
+31.6
+3.06
+20.0
+20.0
+1.53
+6.1
+HMP
+24.5
+0.74
+0.3
+26.3
+2.19
+2.5
+23.8
+1.67
+2.6
+21.1
+1.14
+1.0
+G-Hop
+18.0
+0.25
+0.6
+16.0
+0.68
+8.6
+19.9
+0.76
+7.2
+17.6
+0.38
+4.6
+HaNDF
+24.4
+0.81
+1.7
+17.2
+1.61
+21.0
+21.2
+1.70
+12.8
+25.0
+1.96
+8.8
+Ours (HaNDF-sampling)
+16.8
+0.52
+0.6
+16.3
+2.15
+39.4
+19.6
+1.77
+10.9
+13.7
+1.30
+2.2
+Ours (ATGP, β = 130)
+18.4
+0.70
+0.1
+20.6
+2.92
+3.4
+22.5
+2.34
+1.2
+19.9
+1.85
+0.9
+Ours (ATGP, β = 300)
+16.8
+0.57
+0.3
+16.2
+2.44
+24.6
+19.5
+1.89
+6.3
+13.6
+1.25
+0.9
+Ours (ATGP, β = 10K)
+16.8
+0.52
+0.6
+16.4
+2.16
+39.8
+19.8
+1.80
+10.6
+13.7
+1.30
+2.3
+Table S4. Computational efficiency comparison of DexNDF and
+G-HOP.
+Metric
+G-HOP
+1 SDS step
+G-HOP
+10 SDS steps
+DexNDF
+5 proj. steps
+Params
+196.7 M
+196.7 M
+4.06 M
+Time per call
+31.5 s
+309.5 s
+5.6 ms
+Poses/s
+32.5
+3.3
+182,756
+Peak GPU mem.
+17.0 GB
+17.1 GB
+0.08 GB
+As shown in Tab. S2, DexNDF increases the success rate by
+6.55 percentage points over SPIDER, with a 95% bootstrap
+confidence interval of [+0.60, +12.50] percentage points.
+The corresponding p-values are 0.052 for the exact McNe-
+mar test and 0.038 for bootstrap resampling. Relative to
+the NRDF-augmented variant, DexNDF increases the suc-
+cess rate by 4.76 percentage points (p = 0.077 for McNe-
+mar and p = 0.052 for bootstrap). The improvement over
+SPIDER is statistically significant at the 5% level under
+the bootstrap test, while the improvement over the NRDF-
+augmented variant is significant at the 10% level under both
+tests.
+S4.4. Robustness of Dexterous Grasping
+We assess the statistical reliability of the grasp hold-rate
+improvements using bootstrap resampling of paired grasps
+across hands.
+Table S5. Paired comparison of grasp hold rates across hands.
+∆denotes the gain in percentage points from adding DexNDF to
+each method. Confidence intervals are computed by bootstrap re-
+sampling of paired grasps.
+Bootstrap CI of ∆
+Compared to
+∆(pts)
+90%
+95%
+DRO-Grasp
++5.70
+[+4.25, +7.15]
+[+4.00, +7.40]
+CEDex
++4.20
+[+2.15, +6.25]
+[+1.75, +6.60]
+As shown in Tab. S5, adding DexNDF increases grasp
+hold rates by 5.70 and 4.20 percentage points for DRO-
+Grasp and CEDex, respectively. Both 95% bootstrap confi-
+dence intervals exclude zero, supporting statistically signif-
+icant improvements at the 5% level.
+S4.5. Additional Results for Robot Hand Pose Gen-
+eration
+As mentioned in the dexterous pose generation paragraph
+of the main paper, we provide the per-hand generation re-
+sults in Tab. S3. The proposed DexNDF achieves the best
+results on most hands, and the proposed ATGP consistently
+provides better generation performance.
+Specifically, as shown in Tab. S3, ATGP with β = 130
+achieves the lowest FID on Inspire, XHand, and Shadow
+and the second-lowest on Allegro. Increasing β to 300 re-
+duces dNN across all four hands, at the cost of lower pose
+diversity (APD).
+S4.6. Object Codes for Similar-Object Retrieval
+We visualize the distribution of latent codes using t-
+SNE [60] to qualitatively assess the learned object repre-
+sentations on the HOI4D [31] dataset. As shown in Fig. S1,
+objects within the same category form clear clusters, and
+training and test objects exhibit similar distribution patterns.
+For categories with greater shape variation, such as toy cars,
+the distribution is more dispersed, but the cluster structure
+remains clearly recognizable.
+S4.7. Additional Results for Zero-shot Transfer
+In addition to the dexterous hand denoising results shown
+in the main paper, we also provide RL-based imitation re-
+sults for zero-shot transfer, where Sharpa hands show per-
+formance gains compared with the RL baseline Manip-
+Trans [25].
+As shown in Tab. S6, with DexNDF, the RL imitation
+success rate increases from 43.1% to 49.7%, with a p-value
+of 0.042 and a 95% confidence interval for the improvement
+that lies entirely above zero.
+19
+
+
+Bottle
+Bowl
+Kettle
+Knife
+Mug
+Toy car
+train
+test
+Figure S1. t-SNE visualization of object latent codes from the
+HOI4D dataset. Objects within the same category form tight clus-
+ters, suggesting similarities in their geometric representations.
+Table S6. Zero-shot RL imitation results on the Sharpa hand. The
+95% CI and p-value refer to the success-rate improvement over
+ManipTrans. The p-value comes from two-sided paired permuta-
+tion test.
+Method
+Success↑
+95% CI
+p-value
+(%)
+(pts)
+ManipTrans
+43.1
+–
+–
++ DexNDF (zero-shot)
+49.7
+[+0.6, +13.3]
+0.042
+Table S7. Success rate of ManipTrans configurations on objects
+unseen by the stage-1 imitator. Removing the stage-1 imitator and
+the missing-contact failure rule gives the strongest baseline, which
+we use in all RL experiments.
+Stage-1 imitator
+Missing-contact rule
+Success (%) ↑
+✓
+✓
+19.9
+×
+✓
+38.9
+×
+×
+65.2
+S4.8. ManipTrans Baseline Analysis
+We evaluate several ManipTrans configurations on objects
+unseen by the stage-1 imitator. As shown in Tab. S7, both
+the stage-1 imitator and the missing-contact failure rule re-
+duce imitation performance, while removing both increases
+the success rate to 65.2%. We therefore use this configura-
+tion as the baseline for all RL experiments.
+S5. Ablation studies
+S5.1. DexNDF Main Ablation
+We ablate the proposed DexNDF to validate the effect of the
+proposed unit-circle representation (see Eq. (1)) and the ad-
+ditional performance gain from the score direction matching
+loss, as shown in Tab. S8.
+Table S8. Ablation study of DexNDF. We evaluate the contribu-
+tions of the unit-circle representation (by changing it to quater-
+nion), and score direction matching loss. The results are reported
+on 4 hands with mean number.
+Variant
+dNN ↓
+∆q ↓
+MPJPE ↓
+(◦)
+(◦)
+(mm)
+w/o unit-circle representation
+16.2
+21.9
+14.1
+w/o score direction matching loss
+16.7
+22.6
+14.5
+DexNDF (full)
+15.3
+21.4
+13.7
+Removing the unit-circle representation reduces model
+performance, increasing dNN from 15.3◦to 16.2◦, ∆q from
+21.4◦to 21.9◦, and MPJPE from 13.7 mm to 14.1 mm.
+However, this drop is smaller than the performance gap be-
+tween DexNDF and HaNDF [33] or NRDF [20] (as shown
+in Tab. 1), indicating that the other components of DexNDF
+also contribute to its overall performance.
+We ablate the effect of the object-geometry-based dis-
+tance dObj
+NN in Tab. S9. We separately evaluate the effects
+of removing the augmented reference grasp pool (Eq. (15))
+and geometry-guided negative sampling (Sec. S3.3), and
+additionally test whether the field actually uses the object
+code. Here, object-level dNN cannot reliably measure the
+distance to a group of valid grasps (where false negatives
+reduce the fidelity of the metric), particularly for categories
+with fewer objects. We restrict the dataset to categories con-
+taining at least ten objects to make the comparison more
+reliable.
+As shown in Tab. S9, removing the reference grasp pool
+leaves dNN unchanged (the test set still suffers from the
+effect of having few objects per category), but clearly de-
+grades APD and FID. Further removing negative sampling
+leads to worse dNN. For denoising, the variants with the
+reference grasp pool achieve the best performance.
+Object-code effect test.
+We further test whether
+DexNDF makes use of the object condition. For each held-
+out object, we average the predicted field value over all of
+its held-out grasps and compare the score under the correct
+object code with those under alternative object codes. We
+evaluate within-category and cross-category comparisons
+separately, with cross-category scores averaged over the ob-
+jects in each alternative category. The correct object is pre-
+ferred in 62.4% of within-category comparisons and 81.0%
+of cross-category comparisons. The lower within-category
+rate is expected because objects from the same category of-
+ten have similar shape codes (Fig. S1) and share plausible
+grasps. Removing the reference grasp pool reduces the win
+rates to 55.3% and 72.3%, respectively, showing that pool-
+ing improves object-conditioned separation.
+20
+
+
+Table S9. Ablation study of the object-geometry-based distance x⋆∈PK(O). We ablate the reference grasp pool and geometry-guided
+negative sampling on categories containing at least ten objects. The last two columns report object-level discrimination win rates for
+within-category and cross-category comparisons.
+Generation
+Denoising
+Object discrimination (win rate ↑)
+Reference
+grasp pool
+Negatives
+(retarget.)
+dNN↓
+APD↑
+FID↓
+∆q ↓
+MPJPE↓
+Within category
+Cross category
+(◦)
+(cm)
+(10−3 m2)
+(◦)
+(mm)
+(%)
+(%)
+×
+×
+8.7
+0.24
+0.52
+21.7
+6.6
+53.97
+76.05
+×
+✓
+8.1
+0.19
+0.68
+21.7
+6.4
+55.30
+72.27
+✓
+×
+8.2
+0.41
+0.57
+20.8
+6.1
+58.03
+80.96
+✓
+✓
+8.1
+0.43
+0.52
+20.9
+6.1
+62.44
+81.02
+S5.2. Form of Direction Loss
+Table S10. Ablation on the form of the direction loss. Denoising
+results averaged over the four hands.
+Direction loss
+dNN (◦)↓
+∆q (◦)↓
+MPJPE (mm)↓
+None
+16.7
+22.6
+14.5
+ℓ2
+15.3
+21.4
+13.6
+ℓ1
+15.3
+21.4
+13.6
+(1 −cos)2
+15.4
+21.4
+13.7
+1 −cos
+15.3
+21.4
+13.7
+The direction loss compares the predicted descent direc-
+tion with the direction towards the nearest valid grasp. In
+Tab. S10 we replace the cosine distance used in the main
+paper by three alternatives: the ℓ2 and ℓ1 distances between
+the two unit-normalised directions, and the squared cosine
+distance (1 −cos)2. All variants are trained with the same
+recipe and evaluated on denoising, and we report the mean
+over the four hands. The four forms give almost the same
+results (dNN between 15.3◦and 15.4◦, ∆q of 21.4◦, MPJPE
+between 13.6 and 13.7 mm), so the particular form of the
+loss has little influence. Training without any direction loss
+is worse on all three metrics (16.7◦/ 22.6◦/ 14.5 mm).
+S5.3. Effect of Cross-Embodiment Joint Training
+Table S11.
+Comparison between independently trained single-
+hand DexNDF fields and the jointly trained cross-embodiment
+field.
+Results are averaged over Inspire, Allegro, XHand, and
+Shadow. Joint training achieves slightly better denoising perfor-
+mance while enabling a shared cross-embodiment representation.
+Field
+dNN ↓
+∆q ↓
+MPJPE↓
+(◦)
+(◦)
+(mm)
+Four single-hand fields
+15.5
+21.6
+13.8
+Joint field (DexNDF)
+15.3
+21.4
+13.7
+To assess whether joint training across embodiments af-
+fects denoising quality, we compare the shared DexNDF
+field with four independently trained single-hand fields
+in Tab. S11. The jointly trained model achieves slightly
+better performance on all three metrics, reducing dNN from
+15.5° to 15.3°, ∆q from 21.6° to 21.4°, and MPJPE from
+13.8 mm to 13.7 mm. This indicates that sharing a field
+across embodiments does not compromise per-hand denois-
+ing performance and can provide a small benefit from cross-
+embodiment training.
+S5.4. Effect of Cross-embodiment Alignment
+We retrain DexNDF with λ = 0 and fit the Sharpa adapter
+using the same procedure described in Eq. (18) of the main
+paper.
+As shown in Tab. S12, removing Lalign worsens
+zero-shot denoising on the unseen Sharpa hand: dNN in-
+creases from 22.9◦to 24.1◦, ∆q from 26.6◦to 27.8◦, and
+MPJPE from 14.6 to 15.2 mm. Even without alignment,
+DexNDF achieves a lower dNN than NRDF-ZS (24.1◦vs.
+27.0◦). This suggests that the shared predictor gψ and ob-
+ject condition may already encourage compatible latent rep-
+resentations across embodiments, while Lalign further im-
+proves transfer.
+Table S12. Ablation of the alignment loss for dexterous hand de-
+noising of the unseen Sharpa hand. Removing the alignment loss
+worsens performance across all evaluated metrics.
+Method
+dNN ↓
+∆q ↓
+MPJPE↓
+(◦)
+(◦)
+(mm)
+No denoising
+27.7
+30.8
+18.4
+Ours w/o alignment loss
+24.1
+27.8
+15.2
+Ours
+22.9
+26.6
+14.6
+S5.5. RL Imitation Reward Ablation
+In Sec. 4.1, the prior is applied to the reward through the
+projection defined in Eq. (19). A simpler alternative is to
+use the predicted distance itself, as Eq. (S20), with the same
+field and equal test setting. Tab. S13 compares the two vari-
+21
+
+
+ants across the four hands using the same training and eval-
+uation protocol as the main RL experiments in Tab. 3.
+Table S13. RL imitation success rates (%) with the projection-
+based reward versus the direct distance reward (DexNDF-S).
+Hand
+ManipTrans
++ DexNDF-S
++ DexNDF (proj)
+Inspire
+64.8
+69.9
+70.6
+Allegro
+59.6
+61.3
+65.0
+XHand
+57.8
+65.1
+61.6
+Shadow
+48.8
+51.8
+54.7
+Mean
+57.8
+62.0
+63.0
+From Tab. S13, both variants improve over ManipTrans
+on every hand. The projection reward is better on Inspire,
+Allegro and Shadow, the direct reward is better on XHand,
+and on average the projection reward is one point higher
+(63.0% against 62.0%, with 57.8% for ManipTrans). We
+show that our applied projection reward slightly outper-
+forms the direct-reward variant.
+S5.6. Ablation of the Scalar-Angle Representation
+Table S14. Pose generation with TorusHand and scalar joint an-
+gles. The results are averaged over the four hands. dNN in degrees,
+APD in cm, FID in 10−3 m2.
+TorusHand (ours)
+Scalar angle
+Sampler
+dNN ↓
+APD↑
+FID↓
+dNN ↓
+APD↑
+FID↓
+HaNDF-sampling
+16.6
+1.43
+13.3
+16.9
+1.41
+14.5
+ATGP, β = 130
+20.4
+1.95
+1.4
+20.4
+1.95
+3.8
+ATGP, β = 300
+16.5
+1.54
+8.0
+17.0
+1.52
+9.9
+ATGP, β = 10K
+16.7
+1.44
+13.3
+17.0
+1.43
+14.5
+To assess the effect of using TorusHand for hinge joints,
+we train a variant of our field that instead represents each
+joint as a scalar angle, normalised to [0, 1] using its joint
+limits. The distance labels and direction loss are computed
+in these normalised coordinates, while all other training set-
+tings remain unchanged. At test time, both fields are sam-
+pled using the same update rule applied to the joint angles,
+with the same step size and β. The joint angles are clamped
+to their limits after every step for both fields. Tab. S14 re-
+ports pose generation results under the four settings used in
+the main paper (one HaNDF-sampling and three ATGP with
+different β). Across all four settings, TorusHand achieves
+lower or equal dNN, higher or equal APD, and lower FID.
+The largest difference occurs for ATGP with β = 130,
+where both fields achieve the same dNN and APD, but the
+scalar variant has an FID of 3.8, compared with 1.4 for
+TorusHand.
+Table S15. Comparison of NRDF and HaNDF using their original
+quaternion representation and TorusHand. Results are averaged
+over Inspire, Allegro, XHand, and Shadow. Using TorusHand im-
+proves both baselines, while DexNDF achieves the best perfor-
+mance across all metrics.
+Method
+Rep.
+dNN (◦)↓∆q (◦)↓MPJPE↓(mm)
+NRDF
+Quaternion
+21.7
+26.3
+17.3
+NRDF
+TorusHand
+19.4
+24.5
+15.4
+HaNDF
+Quaternion
+19.2
+25.3
+15.9
+HaNDF
+TorusHand
+17.0
+23.3
+15.1
+DexNDF
+TorusHand
+15.3
+21.4
+13.7
+S5.7. Effect of TorusHand on Baseline Methods
+To separate the effect of TorusHand from the other compo-
+nents of DexNDF, we re-evaluate NRDF and HaNDF using
+the same TorusHand representation. As shown in Tab. S15,
+TorusHand improves both baselines, while DexNDF re-
+mains best across all denoising metrics, showing that its
+gains are not solely due to the joint representation.
+S5.8. Ablation of Adaptive Step Scaling
+Table S16. Comparison of adaptive and fixed step-size sampling.
+Results are averaged over the four hands.
+Adaptive step size (ours)
+Fixed step size
+Sampler
+dNN ↓APD↑
+FID↓
+dNN ↓APD↑FID↓
+HaNDF-sampling
+16.6
+1.43
+13.3
+16.9
+1.43
+13.8
+ATGP, β = 130
+20.4
+1.95
+1.4
+17.3
+1.59
+9.1
+ATGP, β = 300
+16.5
+1.54
+8.0
+17.0
+1.51
+11.9
+ATGP, β = 10K
+16.7
+1.44
+13.3
+16.9
+1.46
+13.8
+ATGP adaptively scales each update by the predicted dis-
+tance f, so the effective step size decreases as the pose
+approaches the learned grasp manifold. We compare this
+design with a fixed-step variant that removes this distance-
+dependent scaling. We use T = 100 for the adaptive variant
+and T = 500 for the fixed-step variant, as the latter benefits
+from more projection steps. As shown in Tab. S16, adaptive
+scaling provides a better fidelity-diversity trade-off, partic-
+ularly in the stochastic regime.
+22
+
+
+S6. More Qualitative Results
+We provide additional qualitative results, including dexterous hand denoising in Fig. S2, RL-based imitation learning
+in Fig. S3, dexterous pose generation in Fig. S4, and dexterous grasping in Fig. S5.
+Allegro
+NRDF
+HaNDF
+DexNDF
+(Ours)
+GT
+Bottle
+Can
+Pump bottle
+Puzzle cube
+Inspire
+NRDF
+HaNDF
+DexNDF
+(Ours)
+GT
+Bottle
+Mug
+Knife
+Headphones
+Shadow
+NRDF
+HaNDF
+DexNDF
+(Ours)
+GT
+Bottle
+Ball
+Can
+Duck
+XHand
+NRDF
+HaNDF
+DexNDF
+(Ours)
+GT
+Object
+Holder
+Can
+Mug
+Figure S2. Qualitative results for dexterous hand denoising. We compare DexNDF with NRDF [20] and HaNDF [33] across four hand
+embodiments.
+23
+
+
+Human
+Inspire
+Allegro
+XHand
+Shadow
+Sharpa
+BBQ bottle
+Mug
+Human
+Inspire
+Allegro
+XHand
+Shadow
+Sharpa
+Dumbbell
+Spatula
+Figure S3. Qualitative Results for RL-based imitation learning, which transforms human demonstrations into valid robot executions.
+24
+
+
+HaNDF sampling
+ATGP (β = 200)
+Bottle
+Knife
+Camera
+Flashlight
+Headphones
+Figure S4. Qualitative Results for dexterous pose generation, where ATGP (right) generates more diverse solutions than the normal
+HaNDF-sampling (left).
+DRO-Grasp
+DRO-Grasp
++DexNDF
+DRO-Grasp
+DRO-Grasp
++DexNDF
+CEDex
+CEDex
++DexNDF
+CEDex
+CEDex
++DexNDF
+Figure S5. Additional qualitative results for dexterous grasping, where the hand prior also provides more plausible and stable grasps.
+25
+
+
+S7. Extended Related Work
+Dexterous imitation learning.
+Learning from human
+demonstrations has long been an important paradigm for
+training robotic systems and simulated agents, spanning hu-
+manoid motion imitation [19, 37, 41, 43, 54, 72], dexterous
+hand manipulation [25, 35, 39, 49, 52], and animal-inspired
+locomotion [42].
+The core idea is to leverage reference
+demonstrations to guide downstream learning and optimiza-
+tion algorithms, such as reinforcement learning [41, 56]
+and sampling-based methods [39, 65], thereby reducing un-
+guided exploration in high-dimensional action spaces and
+potentially reducing reliance on expensive robot teleop-
+eration.
+However, a fundamental challenge lies in pre-
+serving the fidelity and precision of demonstration-derived
+constraints.
+In particular, converting human demonstra-
+tion videos into reliable training signals typically involves
+multiple stages, including 3D hand–object reconstruction
+[10, 27, 32, 62] and motion retargeting [25, 39, 67, 72]. Ad-
+ditional challenges arise from camera motion, particularly
+in egocentric videos [74, 76], which further complicates
+accurate 3D reconstruction. Errors introduced throughout
+these stages can accumulate, ultimately degrading the relia-
+bility of the resulting imitation constraints.
+Hand–object reconstruction. Hand–object reconstruction
+aims to recover the 3D geometry and poses of interacting
+hands and objects within a unified coordinate frame. As a
+fundamental task in 3D computer vision, it has been widely
+studied for applications in AR/VR, 3D human modeling,
+and embodied intelligence, enabling the transformation of
+real-world visual observations into structured 3D represen-
+tations. Building upon parametric human body models such
+as SMPL [34], MANO [48] introduces a parametric hand
+model that has been widely adopted in subsequent hand re-
+construction and pose estimation methods [15, 79]. Beyond
+hand-only reconstruction, recent works have increasingly
+focused on jointly reconstructing hands and manipulated
+objects [1, 10, 27, 32, 62]. For instance, AlignSDF [10]
+combines parametric pose estimation with signed distance
+fields (SDFs), aligning hand and object representations in
+3D space to achieve detailed joint reconstruction. Magi-
+cHOI [62] incorporates 3D hand priors and novel-view syn-
+thesis priors to reconstruct hand–object interactions from
+short monocular video clips, particularly under severe oc-
+clusion. Furthermore, recent studies have explored world-
+frame hand–object reconstruction under moving-camera
+settings, such as egocentric recordings [76]. Despite these
+advances, hand–object reconstruction remains challenging
+due to hand self-occlusion, mutual hand–object occlusion,
+geometric interpenetration, and the difficulty of reconstruct-
+ing diverse objects in unconstrained environments. These
+challenges can introduce reconstruction errors that further
+propagate into downstream motion retargeting and imita-
+tion learning.
+Motion retargeting. Retargeting human hand motions to
+dexterous robotic hands plays a critical role in transferring
+manipulation skills across embodiments. In particular, hu-
+man and robotic hands often exhibit substantial differences
+in morphology, geometry, joint configurations, and actua-
+tion mechanisms, posing significant challenges for motion
+retargeting [16, 25, 36, 39, 49, 52, 67]. One conventional
+approach is to directly map human hand joints to corre-
+sponding robotic links through predefined kinematic cor-
+respondences [25]. However, such methods typically rely
+on manually specified mappings, which may not generalize
+well across different robotic hand morphologies. Alterna-
+tively, morphometric retargeting methods learn deformable
+shape parameters to adapt the MANO hand model to robotic
+hand geometries [49]. Beyond kinematic correspondence,
+preserving hand–object contact relationships has also been
+explored to improve the fidelity of manipulation retargeting
+[25, 52]. Nevertheless, retargeting errors remain difficult
+to eliminate due to morphological discrepancies, imperfect
+source demonstrations, and complex hand–object interac-
+tions. These errors can degrade the fidelity of retargeted
+motions and reduce the efficiency of downstream policy
+learning, particularly when accurate contact configurations
+and physically feasible interactions are required.
+Human and hand priors. Learned priors have been widely
+adopted in 3D human modeling to provide regularization
+during optimization [15, 20, 33, 58, 73], as well as to guide
+pose and motion generation [20, 33, 73]. Various gener-
+ative models have been explored to represent such priors,
+including diffusion models [73], variational autoencoders
+(VAEs) [15], conditional variational autoencoder [46], neu-
+ral distance fields [20, 33, 58, 75], and adversarial learn-
+ing frameworks [43]. However, learning robust priors for
+dexterous robotic hands remains relatively underexplored
+due to several challenges.
+First, the scarcity of robotic
+hand manipulation data makes it difficult to learn accu-
+rate and generalizable priors. Second, robotic hand con-
+figurations are strongly dependent on the geometry of the
+interacting objects, introducing additional complexity into
+object-conditioned prior learning. Third, downstream ap-
+plications, such as reinforcement learning and sampling-
+based optimization, often involve massively parallel envi-
+ronments and millions of rollout steps, demanding compu-
+tationally efficient prior evaluation. Existing generative pri-
+ors can be computationally expensive to incorporate into
+such pipelines, even when approximate guidance mecha-
+nisms, such as score distillation sampling (SDS) [44, 73],
+are employed. To address these challenges, we introduce
+DexNDF, a Riemannian neural distance-field prior specifi-
+cally designed for dexterous robotic hands. By respecting
+the underlying joint geometry and employing an efficient
+network architecture, DexNDF enables scalable prior-based
+26
+
+
+regularization in large-scale robotic learning and optimiza-
+tion.
+Dexterous Grasping. Dexterous grasping aims to gener-
+ate grasp poses that allow a robot hand to hold an object
+securely under external forces. Cross-embodiment gener-
+alisation is a key challenge that many dexterous grasping
+methods aim to address [26, 63, 68, 69]. Unlike manipula-
+tion approaches such as ManipTrans [25], dexterous grasp-
+ing methods typically treat the grasp as a static target state
+to be achieved, rather than modelling dynamic interactions
+with the object across different poses. An optimisation pro-
+cess is usually incorporated to map model outputs, such as
+interaction maps [63] or contact maps [26, 68], to grasp
+poses for a robot hand.
+27

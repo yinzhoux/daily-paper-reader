@@ -48,7 +48,7 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-11-29 ~ 2026-12-08</span>
+      <span class="dpr-home-dashboard-kicker">2026-11-30 ~ 2026-12-09</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
     <strong class="dpr-home-dashboard-count">共 17 篇</strong>
@@ -58,7 +58,7 @@
     <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>6</dd></div>
     <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>11</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-08 04:18:42 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-09 08:42:33 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,7 +69,7 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>本期梳理了 2026-11-29 至 2026-12-08 的 17 篇论文，其中精读 6 篇、速读 11 篇，重点关注人形机器人的物体交互与全身移动操作。最值得看的是 AgentHOI（10.0）提出的可提示智能体框架，让机器人更稳定地完成人形-物体交互；以及 CURRY（9.0）用视觉条件化残差学习实现敏捷的全身移动操作。普通读者可以先关注“可提示交互”和“视觉条件化全身控制”这两个方向，再结合速读中的 Sight-RLT 与 MetricBridge，了解如何将 VLA 模型与冻结具身模型用于多具身操作。</p>
+<p>2026年11月30日至12月9日共筛出17篇机器人操作与具身决策论文，精读6篇、速读11篇，其中《OneExo》以9.0分领跑。最值得看的是从单次示范泛化到人形移动操作（《OneExo》）与相位感知两阶段训练（《StriPE》）两个方向，二者都在用更少数据换更稳的策略。普通读者可先读这两篇精读，再用《JAM》《Control-centric Representation Learning》补充视觉控制与表征学习的背景。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -81,7 +81,7 @@
     <strong class="dpr-home-dashboard-count">6 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="AgentHOI: A Promptable Agentic Framework for Robust Humanoid-Object Interaction">AgentHOI: A Promptable Agentic Framework for Robust Humanoid-Object Interaction</span></li><li><span class="dpr-home-dashboard-paper-title" title="CURRY: A Vision-Conditioned Residual Learning Framework for Agile Whole-Body Loco-Manipulation">CURRY: A Vision-Conditioned Residual Learning Framework for Agile Whole-Body Loco-Manipulation</span></li><li><span class="dpr-home-dashboard-paper-title" title="UA-WAM: Unified Action Representation For World Action Model">UA-WAM: Unified Action Representation For World Action Model</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="OneExo: From One Demonstration to Generalizable Humanoid Loco-Manipulation with Exocentric Imagination">OneExo: From One Demonstration to Generalizable Humanoid Loco-Manipulation with Exocentric Imagination</span></li><li><span class="dpr-home-dashboard-paper-title" title="StriPE: A Phase-Aware Two-Stage Training Framework for Effective and Efficient Robotic Manipulation">StriPE: A Phase-Aware Two-Stage Training Framework for Effective and Efficient Robotic Manipulation</span></li><li><span class="dpr-home-dashboard-paper-title" title="MaD-WAM: Unified Masked Discrete World-Action Modeling">MaD-WAM: Unified Masked Discrete World-Action Modeling</span></li></ul>
   </div>
   <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid-rl <strong>6</strong></span></div>
 </section>
@@ -94,7 +94,7 @@
     <strong class="dpr-home-dashboard-count">11 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Sight-RLT: Control-Oriented RL Tokens from Vision-Language-Action Models">Sight-RLT: Control-Oriented RL Tokens from Vision-Language-Action Models</span></li><li><span class="dpr-home-dashboard-paper-title" title="MetricBridge: Metric State Readout from a Frozen Embodied Model for Multi-Embodiment Manipulation">MetricBridge: Metric State Readout from a Frozen Embodied Model for Multi-Embodiment Manipulation</span></li><li><span class="dpr-home-dashboard-paper-title" title="JudgeJEPA: Outcome-Aware Latent World Modeling via Group-Relative Feedback">JudgeJEPA: Outcome-Aware Latent World Modeling via Group-Relative Feedback</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Control-centric Representation Learning using Action-free Datasets with Distinct Policies">Control-centric Representation Learning using Action-free Datasets with Distinct Policies</span></li><li><span class="dpr-home-dashboard-paper-title" title="JAM: A Joint-Embedding Predictive Action Model for Visual Robot Control">JAM: A Joint-Embedding Predictive Action Model for Visual Robot Control</span></li><li><span class="dpr-home-dashboard-paper-title" title="From World Dynamics to Task Progress: Task-State World Models for Embodied Decision-Making">From World Dynamics to Task Progress: Task-State World Models for Embodied Decision-Making</span></li></ul>
   </div>
   <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid-rl <strong>11</strong></span></div>
 </section>

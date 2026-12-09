@@ -1,0 +1,1931 @@
+OneExo: From One Demonstration to Generalizable Humanoid
+Loco-Manipulation with Exocentric Imagination
+Xuhang Chen1,∗
+Yinghao Li1,2,∗
+Zhizhao Liang1
+Yuanxiao Liu1
+Tianyu Li3
+Dan Niu4
+Yi-Lin Wei1,†
+Wei-Shi Zheng1,2,†
+1Sun Yat-sen University
+2Shenzhen Loop Area Institute
+3Fudan University
+4Southeast University
+∗Equal contribution
+†Corresponding author
+Scalable Humanoid 
+Data Generation
+One real manipulation-only 
+demonstration
+Place the yellow bottle into the gray box on the white table
+(a)
+Walk to the white table and pour water in the red bottle into the bowl
+(b)
+(c)
+Throw the trash into the trash bin behind.
+(d)
+Kick the soccer ball on the ground
+Figure 1. Given a single real-world manipulation demonstration, OneExo synthesizes diverse full-body trajectories in a digital twin (top-left)
+and learns to imagine body-anchored exocentric representations purely from onboard observations and proprioception (top-right). Trained
+exclusively in simulation, the resulting policy achieves robust zero-shot real-world deployment across four long-horizon loco-manipulation
+tasks: (a) Pick and place, (b) Water pouring, (c) Trash throwing, and (d) Ball kicking (bottom).
+Abstract
+Achieving generalizable humanoid loco-manipulation across
+diverse workspaces remains constrained by the scarcity of
+high-quality robot interaction data and limited onboard ob-
+servations. Existing methods, often relying on costly real-
+world data collection and predominantly egocentric obser-
+vations, struggle to acquire data efficiently and fail to handle
+body-aware spatial reasoning. This paper proposes OneExo,
+a real-to-sim-to-real framework that enables scalable hu-
+manoid whole-body trajectory synthesis and body-anchored
+exocentric representation learning through a shared digi-
+tal twin, using only a single real-world manipulation-only
+demonstration per task. By integrating 3D Gaussian Splat-
+ting with physics simulation, OneExo allows Coarse-Fine
+Loco-Manipulation Synthesis to efficiently generate global
+locomotion trajectories while densely augmenting object-
+centric interactions, with closed-loop whole-body tracking
+and visual constraints preserving execution fidelity and task
+observability. To enhance egocentric perception with whole-
+body spatial context, we introduce Body-Anchored Cross-
+View Alignment that embeds rendered whole-body poses
+as visual queries to aggregate body-relevant scene features.
+Guided by privileged exocentric supervision from the digital
+1
+arXiv:2612.10940v1  [cs.RO]  7 Dec 2026
+
+
+twin, the model learns to imagine exocentric robot-scene
+representations while relying solely on onboard observa-
+tions and proprioception at deployment. Across four tasks,
+OneExo synthesizes over 3,200 demonstrations. Fine-tuned
+solely on this synthetic dataset, GR00T-N1.7 transfers zero-
+shot to physical Unitree G1 humanoids, outperforming poli-
+cies trained on limited real-world data by 17.5%. Moreover,
+integrating BACA into VLA policies consistently boosts aver-
+age task success across both simulation and real-world eval-
+uations. Project page: https://zhuikicn.github.io/OneExo-
+project-page/
+1. Introduction
+Humanoid robotics has witnessed significant advances
+in dynamic locomotion and whole-body control, estab-
+lishing a solid foundation for diverse loco-manipulation
+tasks [2, 10, 19, 22, 25, 47, 48]. However, the high cost of
+collecting diverse interaction data on physical humanoids re-
+mains a major obstacle to learning generalizable visuomotor
+policies [24, 28, 39]. Consequently, leveraging simulation
+to synthesize scalable training data from minimal real-world
+demonstrations has attracted increasing attention.
+Recently, demonstration-driven data generation [15, 27,
+45] and 3D Gaussian Splatting-based real-to-sim-to-real
+pipelines [8, 13, 31, 42] have shown compelling progress in
+tabletop manipulation. However, unlike stationary tabletop
+setups, humanoids must traverse varying workspaces and
+approach targets from diverse initial positions via tightly
+coupled locomotion and whole-body postures [21]. This
+shift from fixed-base manipulation to mobile whole-body
+interaction introduces two bottlenecks: synthesis efficiency
+and demonstration reliability. First, scaling data genera-
+tion to cover the vast space of global approach trajectories
+and local object interactions places substantially higher de-
+mands on synthesis efficiency. Second, ensuring physical
+and visual reliability remains challenging. Floating-base
+whole-body controllers must satisfy balance and contact
+constraints during reference tracking, which can introduce
+errors that disrupt intended physical interactions [44, 49].
+Meanwhile, posture variations shift the viewpoint of the
+head-mounted camera, frequently pushing task-relevant ob-
+jects out of view. Therefore, effective data synthesis for
+humanoid loco-manipulation must simultaneously guarantee
+scalable generation, physical execution fidelity, and visual
+observability.
+Beyond data scarcity, humanoid visuomotor policies re-
+lying solely on onboard cameras are constrained by limited
+embodied spatial reasoning [30]. Specifically, while egocen-
+tric views capture the local surroundings, they offer severely
+restricted visibility of the robot’s own articulated body. Al-
+though proprioception provides joint configurations, the cor-
+responding kinematic geometry remains largely absent from
+the visual modality. Bridging this modality gap requires
+grounding proprioceptive body states within visual observa-
+tions to reason effectively about body–environment spatial
+relationships. This capability is particularly critical for loco-
+manipulation, which demands tightly coordinated stance,
+torso, and arm motions throughout both target approach and
+object interaction.
+To address these challenges, we introduce OneExo, a uni-
+fied real-to-sim-to-real framework that couples scalable data
+synthesis with exocentric representation learning through
+a shared digital twin. Starting from a single real-world
+manipulation-only demonstration, we extract reusable object-
+centric interaction motions and construct a photorealistic,
+physically interactive digital twin by jointly reconstructing
+3D Gaussian Splatting [16] representations and collision
+meshes. To scale this single demonstration into diverse
+loco-manipulation trajectories without redundant full-rollout
+generation, we propose Coarse-Fine Loco-Manipulation
+Synthesis. Specifically, we generate collision-free global lo-
+comotion trajectories across varied workspaces at the coarse
+scale, while densely augmenting object-centric interactions
+at the fine scale by resampling multiple target poses per lo-
+comotion rollout. To guarantee demonstration reliability, we
+combine execution-aware inverse kinematics, regularized by
+balance, posture, and field-of-view constraints, with closed-
+loop whole-body tracking, reducing tracking errors while
+preserving task-relevant visual observability.
+Leveraging the shared digital twin, OneExo enhances
+whole-body spatial awareness through Body-Anchored
+Cross-View Alignment (BACA). Specifically, we render
+visibility-aware exocentric targets from the digital twin by
+retaining only scene primitives and objects visible in the on-
+board camera, filtering out unobservable background regions.
+Using whole-body poses rendered from robot proprioception
+as explicit visual queries, BACA aggregates body-relevant
+scene features from egocentric views and aligns them with
+privileged exocentric representations. This exocentric imagi-
+nation enables the policy to reason about full-body spatial
+relationships with the environment, overcoming egocentric
+observability limits while relying solely on onboard cameras
+and proprioception at deployment. We evaluate OneExo
+across four humanoid loco-manipulation tasks, synthesiz-
+ing over 3,200 diverse demonstrations from just a single
+manipulation-only demonstration per task. GR00T-N1.7 fine-
+tuned exclusively on our synthetic data achieves zero-shot
+transfer to a physical Unitree G1 humanoid, while integrating
+BACA consistently boosts the performance of VLA policies
+in both simulation and real-world evaluations, validating
+our framework’s effectiveness in spatial generalization and
+robust loco-manipulation.
+Our main contributions are summarized as follows:
+• We present OneExo, a real-to-sim-to-real framework that
+enables scalable trajectory synthesis and exocentric repre-
+2
+
+
+sentation learning via a shared digital twin, using only a
+single real-world manipulation demonstration per task.
+• We propose Coarse-Fine Loco-Manipulation Synthesis,
+decoupling global locomotion from dense local interaction
+augmentation for efficient data generation, while preserv-
+ing execution fidelity and visual observability via regular-
+ized kinematic optimization and closed-loop tracking.
+• We introduce Body-Anchored Cross-View Alignment
+(BACA), leveraging visibility-aware exocentric supervi-
+sion with proprioception-rendered body queries to ground
+articulated geometry in visual features, enhancing whole-
+body spatial reasoning at deployment.
+2. Related Work
+2.1. Humanoid Whole-Body Control
+Early learning-based whole-body control (WBC) methods
+adopt decoupled architectures that independently control the
+upper and lower body, typically using manipulation policies
+for the upper body and RL-based locomotion controllers for
+the lower body [2, 18]. Subsequent works develop unified
+whole-body motion trackers to enable coordinated full-body
+control [9, 22, 23, 25, 29]. However, unified trackers still
+face tracking error [44], particularly when the reference
+motions do not sufficiently consider kinematic feasibility.
+In our work, we incorporate additional physical constraints
+into our pipeline, ensuring stable tracking of the generated
+trajectories.
+2.2. Visuomotor Policies for Humanoid Loco-
+manipulation
+Recent Vision-Language-Action (VLA) models and World
+Action Models (WAMs) leverage visual observations and
+semantic understanding to generate whole-body actions for
+autonomous humanoid loco-manipulation [5, 14, 34, 40, 50].
+Beyond robot demonstrations, several works exploit action-
+free egocentric human videos [5, 26, 34], while OpenHLM
+co-trains with manipulation-only and loco-manipulation
+data [12]. More recently, ω-0 [20] incorporates exocentric
+views and human visual-motion priors. However, grounding
+proprioception in egocentric vision for body–environment
+spatial reasoning remains underexplored. BACA addresses
+this via proprioception-rendered body queries and privi-
+leged third-person supervision, equipping policies with body-
+aware exocentric representations.
+2.3. Humanoid Loco-manipulation Data Synthesis
+Given the high cost of real-world collection, recent works
+synthesize humanoid loco-manipulation data in simulation
+by extending demonstrations via decoupled WBC [7, 24],
+retargeting generated human motions [43], or collecting RL
+rollouts [11, 32]. Others adapt tabletop real-to-sim-to-real
+pipelines [8, 13, 31, 42] to augment humanoid demonstra-
+tions [17, 39, 46]. However, expanding spatial coverage from
+minimal data while preserving precise interactions and reli-
+able whole-body execution remains challenging. Through
+Coarse-Fine Synthesis, we generate spatially diverse trajec-
+tories from one real manipulation-only demonstration.
+3. Method
+3.1. OneExo Framework
+Problem Formulation.
+Given a single manipulation-only
+demonstration D0, our objective is to synthesize a spa-
+tially diverse dataset D = {Di}N
+i=1 of whole-body loco-
+manipulation trajectories, where each trajectory Di
+=
+{(oi
+t, si
+t, ai
+t)}Ti−1
+t=0
+consists of visual observations, proprio-
+ceptive states, and corresponding actions. Using D, we learn
+a VLA policy πθ equipped with body-anchored exocentric
+imagination. At deployment, the policy relies solely on on-
+board egocentric observations Oego, proprioceptive states
+S, and language instructions L to predict an action chunk
+A = (Abody, Ahand):
+A = πθ(Oego, S, L).
+(1)
+Here, Abody denotes high-level latent commands that are
+then decoded by SONIC [25] to drive 29-DoF whole-body
+joints, while Ahand specifies 2D hand open/close actions via
+a low-level controller.
+Framework Overview.
+As illustrated in Fig. 2, OneExo
+addresses scalable data synthesis and body-aware spatial
+reasoning through two tightly coupled components. First,
+to synthesize spatially diverse and physically executable
+loco-manipulation data from a single demonstration, we
+extract reusable object-centric interaction motions and con-
+struct an interactive digital twin. Within this twin, we relo-
+cate and augment these motions across feasible workspaces
+via coarse-fine synthesis, while execution-aware optimiza-
+tion ensures physical trackability and visual observability
+(Sec. 3.2). Second, to overcome the limited whole-body
+spatial context of egocentric perception, we introduce Body-
+Anchored Cross-View Alignment (BACA), which learns
+exocentric representations through proprioception-grounded
+cross-view alignment under privileged supervision. Integrat-
+ing these imagined representations into a VLA policy en-
+ables generalizable loco-manipulation using solely onboard
+observations and proprioception at deployment (Sec. 3.3).
+3.2. Digital-Twin-Guided Scalable Data Synthesis
+In this section, we present a digital-twin-guided synthesis
+pipeline that expands a single manipulation-only demon-
+stration into spatially diverse loco-manipulation trajectories.
+Our key insight is to exploit the inherent asymmetry between
+locomotion and manipulation: locomotion requires large-
+scale spatial navigation, whereas manipulation demands fine-
+3
+
+
+Object-Centric Motion Extraction
+Manipulation-only
+Single demo 𝐷0
+Obs. 𝑜𝑡
+State 𝑠𝑡
+Act. 𝑎𝑡
+SAM 3D
+Foundation
+Pose
+Object asset
+mesh 𝑀obj
+O
+Object-centric
+motion 𝑇O←𝑒(𝑡)
+Interactive Digital Twin Construction
+Phone photos
+3DGS
+3DGS & mesh
+𝐺, 𝑀scene
+Annotate
+Workspace
+annotation
+Coarse-Fine Loco-Manipulation Synthesis
+Target Object Pose
+Sampling
+Coarse-scale locomotion synthesis
+A* path planning
+Kimodo
+“Walk to the
+target pose.”
+𝑞ref
+Fine-scale interaction augmentation
+Trajectory transformation
+O
+𝑇O←𝑒
+𝑇B←O
+tar
+B
+𝑇B←𝑒
+goal
+Desired link traj. 𝑇B←𝑒
+goal(𝑡)
+Kinematic Optimization
+𝐿std(𝑞)
+𝐿bal(𝑞)
+𝐿post(𝑞)
+𝐿fov(𝑞)
+𝑞ref
+Body-Anchored Exocentric Imagination
+Body-Anchored 
+Cross-View Alignment
+“Grasp red bottle,
+pour into blue bowl.”
+Text 
+tokenizer
+Ego observation
+Cross-View
+Imaginator
+VLM
+Backbone
+Action Expert
+𝑂cross
+Real-world deployment
+Digital-Twin-Guided Scalable Data Synthesis
+Fine-tuned
+SONIC
+Data
+∪
+∪
+×
+Locomotion
+Manipulation
+Physics simulation
+𝑂ego
+𝑠𝑡
+𝑂body
+VLA with exocentric imagination
+SONIC latent
+Hand actions
+SONIC
+Hand controller
+“Grasp the
+red bottle;
+pour into the
+blue bowl.”
+Instructions
+PD controller
+Instructions
+Ego Observation  𝑂ego
+Proprioceptive State   𝑠𝑡
+Rendered Pose 𝑂body
+𝑄
+Ego-visible mask
+Object mask
+Robot mask
+Background mask
+෨𝑂cross
+Vision 
+Encoder
+Vision 
+Encoder
+Noised 
+action
+Visibility-Aware Exocentric Supervision
+𝐾, 𝑉
+Apply
+mask
+𝐿align
+Proprioceptive
+State  𝑠𝑡
+Goal error > 𝜖loco: regenerate
+Tracking error > 𝜖manip: replan
+Robot goal 𝑃goal
+Object placement
+Reachable base
+Figure 2. Overview of the OneExo framework. Upper row: Given a single manipulation-only demonstration D0, our pipeline extracts
+object-centric motions, constructs an interactive 3DGS digital twin, and performs coarse-fine loco-manipulation synthesis with physics-based
+verification to generate spatially diverse trajectories. Lower row: BACA learns a body-anchored exocentric representation with privileged
+visibility-masked supervision and integrates it into VLA policy learning, enabling generalizable loco-manipulation using only onboard
+sensors at deployment.
+grained interaction within localized workspaces. Accord-
+ingly, we decouple reusable object-centric motions from
+global robot configurations, construct a unified digital twin
+for physically grounded synthesis, and adopt a coarse-fine
+strategy to scale both locomotion and interaction diversity.
+Object-Centric Motion Extraction.
+Given the difficulty
+of synthesizing contact-rich manipulation from scratch, we
+extract object-centric motions from a single demonstration
+D0, preserving fine-grained interaction priors while decou-
+pling them from the original global coordinates. Specifically,
+we partition D0 into manipulation segments, each associ-
+ating a target object with a set of task-relevant robot links
+E, including the hands and ankles. At the initial frame of
+each segment, we segment the target object using SAM 3 [4],
+reconstruct its 3D asset via SAM 3D [6], and estimate its 6D
+pose in the camera frame using FoundationPose [41]. Trans-
+forming this estimate via camera extrinsics into the robot
+base frame B yields the initial object pose TB←O. Com-
+bined with the link poses TB←e(t) via forward kinematics,
+we formulate the reusable object-centric trajectory as:
+TO←e(t) = (TB←O)−1 TB←e(t),
+e ∈E.
+(2)
+This coordinate-invariant formulation preserves the relative
+contact and spatial geometry between task-relevant links
+and the target object, allowing the extracted skills to be
+seamlessly retargeted to novel object placements.
+Interactive Digital Twin Construction.
+Retargeting
+object-centric motions across novel viewpoints and con-
+tact configurations requires a digital twin coupling photo-
+realistic rendering with physics simulation. Following DN-
+Splatter [37], we jointly reconstruct a spatially aligned 3D
+Gaussian Splatting (3DGS) representation G for visual ap-
+pearance and a surface mesh Mscene for collision and contact
+resolution. Within this unified environment, physics simula-
+tion directly records proprioceptive states si
+t and actions ai
+t,
+while depth-aware compositing of the 3DGS background, re-
+constructed object assets, and robot mesh renders photoreal-
+istic observations oi
+t. Then, we annotate feasible workspaces
+for each manipulation segment to define spatial sampling
+domains for subsequent loco-manipulation synthesis.
+Coarse-Fine Loco-Manipulation Synthesis.
+To enable
+efficient synthesis of spatially diverse loco-manipulation
+data, we exploit the inherent asymmetry between global lo-
+comotion and local manipulation, decomposing trajectory
+4
+
+
+generation into coarse-scale locomotion synthesis and fine-
+scale interaction augmentation. i) Coarse-scale locomotion
+synthesis: For an upcoming manipulation segment, we sam-
+ple a target object pose within its feasible workspace and
+evaluate reachability under TO←e(t) to determine a feasi-
+ble robot goal position Pgoal. Starting from a randomized
+initial state or the terminal state of the preceding manipu-
+lation phase, we plan a collision-free A∗path to the goal
+position, which conditions a Text-to-Motion model [33] to
+generate a whole-body locomotion reference. A fine-tuned
+SONIC controller tracks this reference under closed-loop
+replanning until reaching Pgoal within tolerance ϵloco. ii)
+Fine-scale interaction augmentation: Upon reaching the
+workspace, we map the extracted object-centric motions into
+the current base frame for a sampled target pose T tar
+B←O, ob-
+taining desired link trajectories T goal
+B←e(t) = T tar
+B←OTO←e(t).
+Whole-body interaction references are then synthesized via
+motion-planned approach and frame-wise inverse kinematics
+(IK). To ensure physical trackability and visual observabil-
+ity, we augment the optimization objective Lstd with three
+regularization terms: a balance cost Lbal constraining the hor-
+izontal projection of the upper-body center of mass within a
+radius r of the support feet; a group-wise posture cost Lpost
+penalizing joint deviations weighted by their relevance to E;
+and a field-of-view cost Lfov keeping task-relevant links and
+the target bounding box within image margins:
+q∗= arg min
+q∈Q Lstd(q) + λbalLbal(q)
++ λpostLpost(q) + λfovLfov(q),
+(3)
+where Q is the feasible joint space (detailed formulations
+in Sec. 7.4). SONIC executes the optimized references un-
+der closed-loop replanning until task-relevant links converge
+within ϵmanip. Finally, to enrich contact-rich interaction di-
+versity without redundant locomotion rollouts, we resample
+target object poses M times per locomotion trajectory to
+synthesize multiple manipulation episodes.
+3.3. Body-Anchored Exocentric Imagination
+To enhance egocentric VLA policies with whole-body spa-
+tial context, we introduce body-anchored cross-view align-
+ment (BACA). We build BACA upon the pretrained GR00T-
+N1.7 [3] VLA backbone to equip egocentric policies with
+whole-body spatial awareness in this work. Reusing its vi-
+sual encoder, BACA learns to infer exocentric robot-scene
+priors from onboard images and proprioception, guided by
+privileged supervision from the shared digital twin.
+Visibility-Aware Exocentric Supervision.
+To construct
+spatially grounded supervision, we attach a robot-centric vir-
+tual camera to the digital twin, which tracks the robot base
+and renders an exocentric observation Ocross. However, raw
+exocentric renderings include background regions outside
+the egocentric field of view Oego, introducing uninferable
+supervision signals at deployment. To avoid supervising
+inherently unpredictable content, we construct an egocentric
+visibility mask over the 3D Gaussian scene primitives to
+retain only regions observable in Oego. We then apply this
+mask to Ocross, while preserving the complete robot mesh
+Mrobot and egocentrically visible object meshes Mobj, yield-
+ing a visibility-aware target ˜Ocross. We then extract the priv-
+ileged exocentric feature using the GR00T visual encoder
+E [1] for cross-view supervision: zcross = E( ˜Ocross).
+Body-Anchored Cross-View Alignment.
+To ground ego-
+centric scene features in the articulated geometry of the robot,
+we leverage proprioception to construct an explicit visual
+anchor. At each timestep, we render the robot mesh Mrobot
+from the virtual camera using the current joint configuration
+qt obtained from the proprioceptive state st, producing a
+whole-body pose image Obody. Using the same vision en-
+coder E of GR00T-N1.7, we extract body features zbody =
+E(Obody) and egocentric scene features zego = E(Oego). We
+then introduce a Cross-View Imaginator, which uses zbody as
+queries and zego as keys and values. Through L alternating
+self-attention and cross-attention blocks, it aggregates body-
+relevant scene features onto the body queries to predict the
+exocentric representation ˆzcross (L=2). During training, we
+align the predicted representation with the privileged target
+zcross using a combination of feature regression and cosine
+similarity:
+Lalign =λ1LSmoothL1(ˆzcross, zcross)
++ λ2Lcos(ˆzcross, zcross),
+(4)
+where λ1 = 1.0, λ2 = 0.1.
+Policy Learning and Deployment.
+The imagined exo-
+centric representation ˆzcross is concatenated with zego and
+tokenized language instructions, then fed into the VLM
+backbone [1] of GR00T-N1.7 to produce unified multimodal
+policy features. Conditioned on these features and the propri-
+oceptive state st, an action expert takes noised action chunks
+as input and learns to predict continuous action chunks
+At = (Abody
+t
+, Ahand
+t
+) through flow matching. The overall
+training objective is
+Ltotal = wfmLfm + walignLalign,
+(5)
+where we set wfm = 1.0 and walign = 0.5 to balance action
+generation and cross-view representation alignment. During
+training, both the tokenizer and visual encoder remain frozen.
+At execution time, the predicted body latent commands are
+decoded by the frozen SONIC decoder, while hand actions
+are carried out by a low-level hand controller. During deploy-
+ment, the privileged exocentric target is no longer needed,
+as the whole-body pose image Obody is rendered directly
+from current proprioceptive configurations using the robot
+mesh and fixed virtual-camera parameters. Thus, BACA’s
+5
+
+
+Table 1. Time breakdown in minutes for obtaining training data,
+excluding reusable digital-twin reconstruction time.
+Training data
+Human
+Effort
+Machine
+Runtime
+Total
+Time
+Real-100
+112
+–
+112
+Sim-100
+10
+49
+59
+Sim-800
+10
+488
+498
+Table 2. Ablation study on kinematic optimization constraints for
+generating Sim-800 across four tasks.
+Balance
+Posture
+FOV
+Success (%)
+×
+×
+×
+50.00
+✓
+×
+×
+58.67 (↑8.67)
+✓
+✓
+×
+71.49 (↑21.49)
+✓
+✓
+✓
+75.39 (↑25.39)
+Table 3. Real-world success rates over 20 trials for GR00T fine-tuned on real and synthetic training data across four tasks.
+Training data
+Pick and place
+Water pouring
+Trash throwing
+Ball kicking
+Avg. SR (%)
+Real-100
+7/20
+8/20
+7/20
+9/20
+38.75
+Sim-100
+7/20
+7/20
+6/20
+8/20
+35.00
+Sim-800
+9/20
+12/20
+11/20
+13/20
+56.25
+Cross-View Imaginator reconstructs exocentric representa-
+tions solely from onboard egocentric observations and propri-
+oception without requiring external third-person cameras.
+4. Experiments
+Our experiments aim to answer three key questions:
+• Q1: Synthesis Efficiency and Execution Fidelity. How
+much human effort does our synthesis pipeline save com-
+pared to real-world teleoperation, and how do our reg-
+ularized optimization constraints contribute to generat-
+ing physically trackable, visually observable trajectories?
+(Sec. 4.2)
+• Q2: Data Scaling and Generalization. Can policies
+trained exclusively on our synthetic data achieve zero-shot
+real-world transfer, and how do dataset scale and asym-
+metric locomotion-manipulation ratios affect in-domain
+performance and out-of-distribution (OOD) generaliza-
+tion? (Sec. 4.3)
+• Q3: Exocentric Imagination’s Gain. To what extent does
+BACA enhance humanoid loco-manipulation performance,
+and can it faithfully infer exocentric representations from
+onboard observations alone at deployment? (Sec. 4.4)
+4.1. Experimental Setup
+Hardware and Tasks.
+We conduct real-world experiments
+on a Unitree G1 humanoid robot equipped with a head-
+mounted ZED Mini stereo camera for wide-field egocentric
+perception. Real-world demonstrations are collected via
+PICO teleoperation using SONIC as the unified whole-body
+controller. We evaluate our framework across four loco-
+manipulation tasks requiring diverse whole-body coordina-
+tion: (i) Pick and place: the robot walks to table A to pick up
+a mustard bottle and places it into a box on a lower table B;
+(ii) Water pouring: the robot walks to table B and pours wa-
+ter from a bottle into a bowl; (iii) Trash throwing: the robot
+walks to table B, picks up trash, and throws it into a rubbish
+bin behind it; and (iv) Ball kicking: the robot approaches a
+soccer ball and kicks it forward with its right foot. All tasks
+require avoiding ground-level obstacles during navigation.
+Dataset Construction.
+For each task, we curate three
+datasets varying in data source and scale. First, we collect
+100 real-world demonstrations via teleoperation, denoted
+as Real-100. Starting from a single real-world demonstra-
+tion, our synthesis pipeline generates 800 diverse trajectories
+within the same workspace domain on a single NVIDIA
+RTX 5090, forming Sim-800. We further randomly sample
+100 trajectories from Sim-800 to construct Sim-100.
+Policy Backbones and Implementation Details.
+We
+adopt two representative humanoid VLA architectures,
+the generalist GR00T-N1.7 [3] and the humanoid-specific
+Ψ0 [40], as both base backbones for BACA and comparison
+baselines. All policies are fine-tuned on 4 NVIDIA H100
+GPUs (80GB), while real-time deployment of both the VLA
+policy and the SONIC controller runs on a single RTX 4090.
+4.2. Synthesis Efficiency and Execution Fidelity
+Generation Efficiency.
+Table 1 compares the average hu-
+man effort, machine runtime, and total acquisition time
+across the three datasets. At the 100-trajectory scale, collect-
+ing Real-100 demands 112 minutes of continuous human
+labor, whereas our pipeline requires only 10 minutes of
+human effort to collect the single demonstration D0 and an-
+notate workspaces, reducing human labor by 91% and total
+acquisition time by nearly 50%. More importantly, scaling
+to Sim-800 requires zero additional human effort, showing
+that OneExo shifts the data-scaling bottleneck from labor-
+intensive teleoperation to parallelizable offline computation.
+Effect of Synthesis Constraints.
+We further evaluate our
+regularized optimization constraints via a cumulative abla-
+tion averaged across all four tasks (Table 2), where success
+6
+
+
+(a) Pick and place
+Pick
+Loco
+Place
+Loco
+→
+Pick
+→
+Loco
+→
+Place
+(b) Water pouring
+Loco
+Grasp
+Pour
+Loco
+→
+Grasp
+→
+Pour
+(c) Trash throwing
+Loco
+Grasp
+Release
+Loco
+→
+Grasp
+→
+Loco
+→Release
+(d) Ball kicking
+Loco
+Kick
+Kick
+Loco
+→
+Kick
+Figure 3. Real-World Execution of Four Loco-Manipulation Tasks. We validate OneExo on (a) pick-and-place, (b) water pouring, (c)
+trash throwing, and (d) ball kicking, demonstrating its adaptability across workspaces and whole-body coordination.
+Table 4. OOD generalization (spatial: ball kicking, visual: water
+pouring) comparison of GR00T-N1.7 fine-tuned on Real-100 versus
+Sim-800 over 15 trials per task.
+Training data
+Ball kicking
+Water pouring
+Real-100
+5/15
+6/15
+Sim-800
+8/15
+8/15
+requires completing the task while keeping the manipulated
+object within the egocentric field of view. Using only the
+standard objective Lstd yields a 50% success rate, as uncon-
+strained joints often drift into unstable configurations and
+cause SONIC tracking failures. Adding the balance cost
+Lbal improves success by preserving upper-body stability,
+while incorporating the group-wise posture cost Lpost de-
+livers the largest gain (12.82%) by suppressing unnatural
+joint deviations to keep motions within SONIC’s trackable
+distribution. Finally, integrating the field-of-view cost Lfov
+reaches a 75.39% success rate by keeping task-relevant links
+and target objects within safe image margins to prevent out-
+of-view failures.
+4.3. Sim-to-Real Transfer and Data Scaling
+Data Scaling and Zero-Shot Transfer.
+To answer Q2,
+we fine-tune GR00T-N1.7 across three datasets and evaluate
+each policy over 20 real-world trials per task, pairing 5 target
+object placements with 4 initial robot positions. As shown
+in Table 3, at the 100-trajectory scale, Sim-100 achieves
+an average success rate of 35.00%, closely matching the
+38.75% of Real-100. This narrow gap confirms that our
+digital-twin-guided synthesis provides high visual and phys-
+ical fidelity for zero-shot sim-to-real transfer. Moreover,
+scaling synthetic data to 800 trajectories boosts the average
+success rate to 56.25%, outperforming Real-100 by 17.50%
+across all tasks. These gains demonstrate that our pipeline
+effectively densifies spatial coverage and unlocks scalable
+policy learning without additional real-world data collection.
+Table 5. Real-world water-pouring performance of GR00T under
+different locomotion-to-manipulation data ratios. Results show
+success and failure counts across phases over 20 trials.
+Loco.: manip.
+SR
+Fail in locomotion
+Fail in manipulation
+4:1
+9/20
+2/20
+9/20
+1:1
+12/20
+4/20
+4/20
+1:4
+12/20
+4/20
+4/20
+1:8
+8/20
+11/20
+1/20
+Out-of-Distribution Generalization.
+We further evaluate
+whether data scaling improves out-of-distribution (OOD)
+generalization on Ball Kicking and Water Pouring. For Ball
+Kicking, both the robot and the target ball are initialized
+outside the training workspace, introducing unseen spatial
+configurations. For Water Pouring, we replace the training
+tablecloth with unseen colors to evaluate robustness to ap-
+pearance shifts. As reported in Table 4, Sim-800 achieves
+8/15 successful trials on both tasks, outperforming Real-100,
+which achieves 5/15 and 6/15, respectively. These gains,
+achieved without additional real-world demonstrations, high-
+light the role of diverse synthetic interactions in improving
+robustness to unseen spatial layouts and visual appearances.
+Asymmetric Locomotion-Manipulation Ratio.
+To exam-
+ine the impact of asymmetric data composition, we evaluate
+four Sim-800 variants on Water Pouring with locomotion-to-
+manipulation ratios ranging from 4:1 to 1:8 (construction de-
+tails in Sec. 8.1). As shown in Table 5, the 1:4 ratio matches
+the peak success rate of 1:1 without degrading navigation
+reliability. Conversely, skewing the ratio toward locomo-
+tion (4:1) restricts local interaction diversity and incurs 9
+manipulation failures, whereas pushing it to 1:8 provides
+insufficient global spatial coverage and raises locomotion
+failures to 11. These results confirm that contact-rich ma-
+nipulation demands greater trajectory diversity than global
+locomotion, motivating our default 1:4 synthesis ratio.
+7
+
+
+(a) Ego input
+(b) Cross-View GT
+(c) GT features
+(d) Predicted features
+(e) Feature error
+0.0
+0.5
+1.1
+MSE
+Figure 4. Qualitative comparison of visibility-masked ground-truth and cross-view imaginator predicted exocentric features via 3-component
+PCA visualization, along with the corresponding MSE map.
+GR00T
+GR00T + robot-only
+GR00T + BACA
+Ψ0
+Ψ0 + BACA
+Pick and
+place
+Water
+pouring
+Trash
+throwing
+Ball
+kicking
+Success rate (%)
+60
+70
+80
+90
+100
+Figure 5. Model performance in the digital twin. Each task is eval-
+uated across 20 starting points and 20 object placements, totaling
+400 trials. Entries report task success rates (%).
+Table 6. Real-world success rates of GR00T with and without
+BACA across four tasks over 20 trials per task.
+Model
+Pick and
+place
+Water
+pouring
+Trash
+throwing
+Ball
+kicking
+GR00T
+9/20
+12/20
+11/20
+13/20
+GR00T + BACA
+12/20
+14/20
+14/20
+16/20
+4.4. Effectiveness of Exocentric Imagination
+To answer Q3, we evaluate BACA in terms of policy perfor-
+mance and exocentric representation reconstruction.
+Policy Performance and Backbone Generality.
+We first
+integrate BACA into our GR00T-based policy and evaluate
+its performance in simulation and real-world deployment.
+To examine its generality, we further transfer BACA to the
+distinct Ψ0 architecture. For simulation, we construct 400
+trials by combining 20 object placements with 20 initial
+robot positions. As shown in Fig. 5, augmenting GR00T
+with rendered pose observations alone improves the first
+three tasks but degrades Ball Kicking, indicating that pose
+cues without scene-aware spatial grounding provide insuf-
+ficient context for reliable decision-making. In contrast,
+Table 7. Spatial generalization success rates (%) of GR00T and Ψ0
+with and without BACA under OOD placements (400 trials/task).
+Model
+Pick and place Water pouring Avg. SR (%)
+GR00T
+39.50
+43.25
+41.38
+GR00T + BACA
+44.25
+48.25
+46.25
+Ψ0
+37.75
+47.00
+42.38
+Ψ0 + BACA
+41.50
+51.75
+46.63
+Table 8. Quantitative evaluation of BACA’s cross-task masked
+exocentric latent reconstruction in the digital twin.
+Cosine similarity ↑
+MSE ↓
+0.9035
+0.0769
+BACA consistently improves performance across all tasks,
+yielding average gains of 6.1% for GR00T and 5.9% for Ψ0.
+Real-world results further validate these gains. As shown in
+Table 6, BACA improves GR00T by 10–15% across tasks,
+raising the overall average from 56.25% to 70%. Additional
+real-world experiment in Sec. 9.1 confirms the effective-
+ness of our BACA design on Ψ0. These results demonstrate
+consistent benefits across VLA backbones.
+Improvement of Generalization.
+To evaluate whether
+BACA improves spatial generalization, we construct an
+OOD test set in the digital twin on the Water pouring and
+Pick and place tasks. Specifically, we expand the original
+object workspace outward by 5 cm and sample 20 new ob-
+ject placement configurations exclusively within this newly
+expanded outer region, excluding the original domain. Com-
+bining these 20 unseen placements with the 20 robot starting
+positions yields 400 test cases per task. Following the same
+simulation evaluation protocol, we evaluate both GR00T-
+N1.7 and Ψ0, with and without BACA, on this expanded test
+set. As shown in Table 7, integrating BACA consistently
+improves success rates across both VLA backbones under
+OOD object placements, demonstrating stronger spatial gen-
+eralization.
+8
+
+
+Exocentric Representation Reconstruction.
+We assess
+BACA’s ability to infer exocentric representations from on-
+board observations by comparing predicted features against
+digital-twin ground truth under the visibility mask. The
+three-component PCA visualization in Figure 4 and quantita-
+tive evaluation in Table 8 confirm the spatial correspondence
+between predicted and ground-truth features, demonstrating
+effective exocentric representation reconstruction without
+external cameras at deployment.
+5. Conclusion
+In this work, we present OneExo, a real-to-sim-to-real frame-
+work for generalizable humanoid loco-manipulation from
+one real-world manipulation-only demonstration. Built upon
+a shared digital twin, OneExo unifies scalable interaction syn-
+thesis with exocentric representation learning. Our coarse-
+fine synthesis strategy expands object-centric motions across
+diverse locomotion trajectories while preserving execution
+fidelity and visual observability. Furthermore, we propose
+body-anchored cross-view alignment to enable body-aware
+exocentric imagination, allowing policies to reason about
+whole-body spatial relationships using only onboard ob-
+servations at deployment. Experiments across four real-
+world tasks demonstrate that OneExo synthesizes over 3,200
+demonstrations and enables zero-shot sim-to-real transfer,
+with GR00T-N1.7 outperforming limited-real-data baselines
+by 17.5%. BACA further consistently improves VLA perfor-
+mance across simulation and real-world deployments. These
+results highlight the potential of our framework for scalable
+and generalizable humanoid loco-manipulation.
+6. LLM Usage Statement
+OpenAI ChatGPT and Google Gemini assisted with code de-
+velopment, language editing of the manuscript, and prepara-
+tion of figures and charts. The authors take full responsibility
+for all content and results presented in this work.
+References
+[1] Shuai Bai, Yuxuan Cai, Ruizhe Chen, Keqin Chen, Xionghui
+Chen, Zesen Cheng, Lianghao Deng, Wei Ding, Chang Gao,
+Chunjiang Ge, Wenbin Ge, Zhifang Guo, Qidong Huang,
+Jie Huang, Fei Huang, Binyuan Hui, Shutong Jiang, Zhao-
+hai Li, Mingsheng Li, Mei Li, Kaixin Li, Zicheng Lin, Jun-
+yang Lin, Xuejing Liu, Jiawei Liu, Chenglong Liu, Yang Liu,
+Dayiheng Liu, Shixuan Liu, Dunjie Lu, Ruilin Luo, Chenxu
+Lv, Rui Men, Lingchen Meng, Xuancheng Ren, Xingzhang
+Ren, Sibo Song, Yuchong Sun, Jun Tang, Jianhong Tu, Jian-
+qiang Wan, Peng Wang, Pengfei Wang, Qiuyue Wang, Yuxuan
+Wang, Tianbao Xie, Yiheng Xu, Haiyang Xu, Jin Xu, Zhibo
+Yang, Mingkun Yang, Jianxin Yang, An Yang, Bowen Yu, Fei
+Zhang, Hang Zhang, Xi Zhang, Bo Zheng, Humen Zhong,
+Jingren Zhou, Fan Zhou, Jing Zhou, Yuanzhi Zhu, and Ke
+Zhu. Qwen3-vl technical report, 2025. 5
+[2] Qingwei Ben, Feiyu Jia, Jia Zeng, Junting Dong, Dahua Lin,
+and Jiangmiao Pang. Homie: Humanoid loco-manipulation
+with isomorphic exoskeleton cockpit, 2025. 2, 3
+[3] Johan Bjorck, Fernando Casta˜neda, Nikita Cherniadev,
+Xingye Da, Runyu Ding, Linxi Fan, Yu Fang, Dieter Fox,
+Fengyuan Hu, Spencer Huang, et al. Gr00t n1: An open foun-
+dation model for generalist humanoid robots. arXiv preprint
+arXiv:2503.14734, 2025. 5, 6
+[4] Nicolas Carion, Laura Gustafson, Yuan-Ting Hu, Shoubhik
+Debnath, Ronghang Hu, Didac Suris Coll-Vinent, Chaitanya
+Ryali, Kalyan Vasudev Alwala, Haitham Khedr, Andrew
+Huang, et al. Sam 3: Segment anything with concepts. In
+International conference on learning representations, pages
+138846–138923, 2026. 4, 1
+[5] Jin Chen, Yiming Jiang, Chongyang Xu, Modi Shi, Shijia
+Peng, Li Chen, Tianyu Li, Mu Xu, Yilun Chen, Steven Hoi,
+et al. Egohumanoid-v2: Human-to-humanoid transfer of
+coordinated whole-body skills for loco-manipulation. arXiv
+preprint arXiv:2609.37181, 2026. 3
+[6] Xingyu Chen, Fu-Jen Chu, Pierre Gleize, Kevin J Liang,
+Alexander Sax, Hao Tang, Weiyao Wang, Michelle Guo,
+Thibaut Hardin, Xiang Li, et al. Sam 3d: 3dfy anything
+in images. In Proceedings of the IEEE/CVF Conference on
+Computer Vision and Pattern Recognition, pages 7220–7232,
+2026. 4, 1
+[7] Yuhui Fu, Feiyang Xie, Chaoyi Xu, Jing Xiong, Haoqi Yuan,
+and Zongqing Lu. Demohlm: From one demonstration to
+generalizable humanoid loco-manipulation. IEEE Robotics
+and Automation Letters, 2026. 3
+[8] Xiaoshen Han, Junqiu Yu, Minghuan Liu, Yilun Chen, Xi-
+aoyang Lyu, Yang Tian, Bolun Wang, Weinan Zhang, and
+Jiangmiao Pang. Re 3 sim: Generating high-fidelity simula-
+tion data via 3d-photorealistic real-to-sim for robotic manipu-
+lation. In 2026 IEEE International Conference on Robotics
+and Automation (ICRA), pages 20781–20788. IEEE, 2026. 2,
+3
+[9] Tairan He, Zhengyi Luo, Xialin He, Wenli Xiao, Chong
+Zhang, Weinan Zhang, Kris Kitani, Changliu Liu, and
+Guanya Shi. Omnih2o: Universal and dexterous human-
+to-humanoid whole-body teleoperation and learning. arXiv
+preprint arXiv:2406.08858, 2024. 3
+[10] Tairan He, Jiawei Gao, Wenli Xiao, Yuanhang Zhang, Zi
+Wang, Jiashun Wang, Zhengyi Luo, Guanqi He, Nikhil Soban-
+bab, Chaoyi Pan, et al. Asap: Aligning simulation and real-
+world physics for learning agile humanoid whole-body skills.
+arXiv preprint arXiv:2502.01143, 2025. 2
+[11] Tairan He, Zi Wang, Haoru Xue, Qingwei Ben, Zhengyi
+Luo, Wenli Xiao, Ye Yuan, Xingye Da, Fernando Casta˜neda,
+Shankar Sastry, et al. Viral: Visual sim-to-real at scale for hu-
+manoid loco-manipulation. In Proceedings of the IEEE/CVF
+Conference on Computer Vision and Pattern Recognition,
+pages 13430–13441, 2026. 3
+[12] Yingdong Hu, Haodong Zhu, Boyuan Zheng, Yihang Hu,
+Tong Zhang, Zunhao Chen, Junming Zhao, Ruiqian Nai, and
+Yang Gao. Openhlm: An empirical recipe for whole-body hu-
+manoid loco-manipulation. arXiv preprint arXiv:2606.22174,
+2026. 3
+9
+
+
+[13] Guangqi Jiang, Haoran Chang, Ri-Zhao Qiu, Yutong Liang,
+Mazeyu Ji, Jiyue Zhu, Zhao Dong, Xueyan Zou, and Xiao-
+long Wang. Gsworld: Closed-loop photorealistic simulation
+suite for robot manipulation. In 2026 IEEE International Con-
+ference on Robotics and Automation (ICRA), pages 384–391.
+IEEE, 2026. 2, 3
+[14] Haoran Jiang, Jin Chen, Qingwen Bu, Li Chen, Modi Shi,
+Yanjie Zhang, Delong Li, Chuanzhe Suo, Hongyang Li, et al.
+Wholebodyvla: Towards unified latent vla for whole-body
+loco-manipulation control. In International Conference on
+Learning Representations, pages 157438–157461, 2026. 3
+[15] Zhenyu Jiang, Yuqi Xie, Kevin Lin, Zhenjia Xu, Weikang
+Wan, Ajay Mandlekar, Linxi Fan, and Yuke Zhu. Dexmim-
+icgen: Automated data generation for bimanual dexterous
+manipulation via imitation learning. In 2025 IEEE Interna-
+tional Conference on Robotics and Automation (ICRA), 2025.
+2
+[16] Bernhard Kerbl, Georgios Kopanas, Thomas Leimk¨uhler, and
+George Drettakis. 3d gaussian splatting for real-time radiance
+field rendering. ACM Transactions on Graphics, 42(4), 2023.
+2
+[17] Hojune Kim, Timothy Chen, Jiankai Sun, Lars W. Osterberg,
+Qianzhong Chen, Ke Wang, and Mac Schwager. Legs: Fine-
+tuning teleop-free vlas for humanoid loco-manipulation in an
+embodied gaussian splatting world. In Conference on Robot
+Learning (CoRL), 2026. 3
+[18] Jialong Li, Xuxin Cheng, Tianshu Huang, Shiqi Yang, Ri-
+Zhao Qiu, and Xiaolong Wang. Amo: Adaptive motion opti-
+mization for hyper-dexterous humanoid whole-body control.
+arXiv preprint arXiv:2505.03738, 2025. 3
+[19] Yinghao Li, Tianyu Zhang, Zhuohao Li, Yi-Lin Wei, Fa-
+Ting Hong, Qing Zhang, and Wei-Shi Zheng. Omniinteract:
+Towards unified whole-body interaction control for dual hu-
+manoids, 2026. 2
+[20] Zhe Li, Zhenzhe Zhang, Yangyang Wei, Wenjie Zhang, Xi-
+chen Yuan, Peiyuan Zhi, Gen Li, Xinying Guo, Fengjie Gao,
+Jianfei Yang, and Shanghang Zhang.
+ω-0: A latent pre-
+dictive world action model for concurrent humanoid loco-
+manipulation, 2026. 3
+[21] Zhizhao Liang, Yi-Lin Wei, Xuhang Chen, Mu Lin, Yi-Xiang
+He, Zhexi Luo, Jun-Hui Liu, Kun-Yu Lin, and Wei-Shi Zheng.
+Humanoid whole-body manipulation via active spatial brain
+and generalizable action cerebellum. In European Conference
+on Computer Vision, pages 135–153. Springer, 2026. 2
+[22] Qiayuan Liao, Yiyang Shao, Junfeng Long, Kevin Zakka,
+Roberto Horowitz, Pieter Abbeel, and Koushil Sreenath. Su-
+perMimic: Scaling humanoid whole-body control with one
+differentiable world model. In Conference on Robot Learning
+(CoRL), 2026. 2, 3
+[23] Qiayuan Liao, Takara E Truong, Xiaoyu Huang, Yuman Gao,
+Guy Tevet, Koushil Sreenath, and C Karen Liu. Beyond-
+mimic: From motion tracking to versatile humanoid control
+via guided diffusion. Science Robotics, 11(117):eadx8924,
+2026. 3
+[24] Kevin Lin, Ajay Mandlekar, Caelan Reed Garrett, Nikita
+Chernyadev, Yu Fang, Runyu Ding, Yuqi Xie, Justin Tran,
+Linxi Fan, and Yuke Zhu. Humanoidmimicgen: Data genera-
+tion for loco-manipulation via whole-body planning, 2026. 2,
+3
+[25] Zhengyi Luo, Ye Yuan, Tingwu Wang, Chenran Li, Fernando
+Casta˜neda, Sirui Chen, Zi-Ang Cao, Jiefeng Li, David Mi-
+nor, Qingwei Ben, Jinhyung Park, David Sami, Zi Wang,
+Xingye Da, Runyu Ding, Cyrus Hogg, Lina Song, Edy Lim,
+Eugene Jeong, Tairan He, Haoru Xue, Wenli Xiao, Simon
+Yuen, Jan Kautz, Yan Chang, Umar Iqbal, Linxi “Jim” Fan,
+and Yuke Zhu. Sonic: Supersizing motion tracking for natural
+humanoid whole-body control. Science Robotics, 11(117):
+eaed4592, 2026. 2, 3
+[26] Juncheng Ma, Jiaxin Li, Jiankai Tu, Bo Liang, Guodong
+Lv, Yufan Deng, Junzhe Tang, Liangzhu Yang, Chen Bian,
+Shukai Gong, Ye Huang, Yintianrun Zhang, Zicong Cao,
+Baohao Zhu, Jianxin Bi, Tengfei Yan, Yinyuan Zhang, Kewei
+Zhang, Xinglong Chen, Kaiqi Chen, Duomin Wang, Xiaotian
+Tang, Liang Tan, Li Li, Yuan Xu, Haosen Yang, Yuqi Wang,
+Jingfei Xia, Songyan Huang, Zhiyang Dou, Zhen Dong, Enze
+Xie, Wojciech Matusik, Tat-Seng Chua, and Daquan Zhou.
+Open-humanwam: An open recipe for scaling human and
+robot experience for embodied foundation models, 2026. 3
+[27] Ajay Mandlekar, Soroush Nasiriany, Bowen Wen, Iretiayo
+Akinola, Yashraj Narang, Linxi Fan, Yuke Zhu, and Dieter
+Fox. Mimicgen: A data generation system for scalable robot
+learning using human demonstrations. In 7th Annual Confer-
+ence on Robot Learning, 2023. 2
+[28] Ruiqian Nai, Boyuan Zheng, Junming Zhao, Haodong Zhu,
+Sicong Dai, Zunhao Chen, Yihang Hu, Yingdong Hu, Tong
+Zhang, Chuan Wen, and Yang Gao. Humi: Humanoid whole-
+body manipulation from humanoid-free demonstrations, 2026.
+2
+[29] Zekun Qi, Xuchuan Chen, Dairu Liu, Chenghuai Lin, Yunrui
+Lian, Sikai Liang, Zhikai Zhang, Yu Guan, Jilong Wang,
+Wenyao Zhang, et al.
+Humanoid-gpt: Scaling data and
+structure for zero-shot motion tracking.
+arXiv preprint
+arXiv:2606.03985, 2026. 3
+[30] Pei Qu, Zheng Li, Yufei Jia, Ziyun Liu, Liang Zhu, Haoang
+Li, Jinni Zhou, and Jun Ma. Omnidp: Beyond-fov large-
+workspace humanoid manipulation with omnidirectional 3d
+perception, 2026. 2
+[31] M Nomaan Qureshi, Sparsh Garg, Francisco Yandun, David
+Held, George Kantor, and Abhisesh Silwal. Splatsim: Zero-
+shot sim2real transfer of rgb manipulation policies using gaus-
+sian splatting. In 2025 IEEE International Conference on
+Robotics and Automation (ICRA), pages 6502–6509. IEEE,
+2025. 2, 3
+[32] Omar Rayyan, Zhi Li, Max Argus, Yuxin Jiang, Chang Yu,
+Chenfanfu Jiang, and Yuchen Cui. Fetchman: Learning vi-
+sual humanoid loco-manipulation policies from simulated
+experiences. arXiv preprint arXiv:2608.17027, 2026. 3
+[33] Davis Rempe, Mathis Petrovich, Ye Yuan, Haotian Zhang,
+Xue Bin Peng, Yifeng Jiang, Tingwu Wang, Umar Iqbal,
+David Minor, Michael de Ruyter, Jiefeng Li, Chen Tessler,
+Edy Lim, Eugene Jeong, Sam Wu, Ehsan Hassani, Michael
+Huang, Jin-Bey Yu, Chaeyeon Chung, Lina Song, Olivier
+Dionne, Jan Kautz, Simon Yuen, and Sanja Fidler. Kimodo:
+Scaling controllable human motion generation, 2026. 5, 2
+10
+
+
+[34] Modi Shi, Shijia Peng, Jin Chen, Haoran Jiang, Tianyu Li, Di
+Huang, Ping Luo, Hongyang Li, and Li Chen. Egohumanoid:
+Unlocking in-the-wild loco-manipulation with robot-free ego-
+centric demonstration.
+arXiv preprint arXiv:2602.10106,
+2026. 3
+[35] Balakumar Sundaralingam, Adithyavairavan Murali, and Stan
+Birchfield. curobov2: Dynamics-aware motion generation
+with depth-fused distance fields for high-dof robots. arXiv
+preprint arXiv:2603.05493, 2026. 2, 3
+[36] Emanuel Todorov, Tom Erez, and Yuval Tassa. Mujoco: A
+physics engine for model-based control. In 2012 IEEE/RSJ
+international conference on intelligent robots and systems,
+pages 5026–5033. IEEE, 2012. 2
+[37] Matias Turkulainen, Xuqian Ren, Iaroslav Melekhov, Otto
+Seiskari, Esa Rahtu, and Juho Kannala. Dn-splatter: Depth
+and normal priors for gaussian splatting and meshing. In 2025
+IEEE/CVF Winter Conference on Applications of Computer
+Vision (WACV), pages 2421–2431. IEEE, 2025. 4, 1
+[38] Ignacio Vizzo, Tiziano Guadagnino, Jens Behley, and Cyrill
+Stachniss. Vdbfusion: Flexible and efficient tsdf integration
+of range sensor data. Sensors, 22(3):1296, 2022. 2
+[39] Yen-Jen Wang, Jiaman Li, Sirui Chen, Takara E. Truong, Pei
+Xu, Pieter Abbeel, Rocky Duan, Koushil Sreenath, Angjoo
+Kanazawa, Carmelo Sferrazza, Guanya Shi, and C. Karen Liu.
+Vlk: Learning humanoid loco-manipulation from synthetic
+interactions in reconstructed scenes, 2026. 2, 3
+[40] Songlin Wei, Hongyi Jing, Boqian Li, Zhenyu Zhao, Jia-
+geng Mao, Zhenhao Ni, Sicheng He, Jie Liu, Xiawei Liu,
+Kaidi Kang, et al.
+Ψ0: An open foundation model to-
+wards universal humanoid loco-manipulation. arXiv preprint
+arXiv:2603.12263, 2026. 3, 6, 5
+[41] Bowen Wen, Wei Yang, Jan Kautz, and Stan Birchfield. Foun-
+dationpose: Unified 6d pose estimation and tracking of novel
+objects. In 2024 IEEE/CVF Conference on Computer Vision
+and Pattern Recognition (CVPR), pages 17868–17879. IEEE,
+2024. 4, 1
+[42] Yuxuan Wu, Lei Pan, Wenhua Wu, Guangming Wang, Yanzi
+Miao, Fan Xu, and Hesheng Wang. Rl-gsbridge: 3d gaussian
+splatting based real2sim2real method for robotic manipulation
+learning. In 2025 IEEE International Conference on Robotics
+and Automation (ICRA), pages 192–198. IEEE, 2025. 2, 3
+[43] Tianyi Xie, Haotian Zhang, Jinhyung Park, Zi Wang, Bowen
+Wen, Jiefeng Li, Xueting Li, Qingwei Ben, Haoyang
+Weng, Yufei Ye, et al. Grail: Generating humanoid loco-
+manipulation from 3d assets and video priors. arXiv preprint
+arXiv:2606.05160, 2026. 3
+[44] Weiji Xie, Junsong Wu, Zibo Zhou, Yueru Chen, Xingyi
+Wang, Zhenhua Xiong, Weinan Zhang, and Chenjia Bai.
+Test-time compute for humanoid behavior foundation models.
+arXiv preprint arXiv:2610.14896, 2026. 2, 3
+[45] Zhengrong Xue, Shuying Deng, Zhenyang Chen, Yixuan
+Wang, Zhecheng Yuan, and Huazhe Xu. Demogen: Synthetic
+demonstration generation for data-efficient visuomotor policy
+learning. arXiv preprint arXiv:2502.16932, 2025. 2
+[46] Dianyi Yang, Mengya Liu, Zhumei Wang, Yu Liu, Xiaochen
+Zhang, Yixuan Li, Le Ma, Yuhang Yang, Weiqi Huang, Wei
+Liang, Baoxiong Jia, and Siyuan Huang. Zero-hlm: General-
+izable humanoid loco-manipulation without real robot data,
+2026. 3
+[47] Yanjie Ze, Zixuan Chen, Jo˜ao Pedro Ara´ujo, Zi ang Cao,
+Xue Bin Peng, Jiajun Wu, and C. Karen Liu.
+Twist:
+Teleoperated whole-body imitation system. arXiv preprint
+arXiv:2505.02833, 2025. 2
+[48] Yanjie Ze, Siheng Zhao, Weizhuo Wang, Angjoo Kanazawa,
+Rocky Duan, Pieter Abbeel, Guanya Shi, Jiajun Wu, and
+C. Karen Liu.
+Twist2:
+Scalable, portable, and holis-
+tic humanoid data collection system.
+arXiv preprint
+arXiv:2511.02832, 2025. 2
+[49] Siheng Zhao, Yanjie Ze, Yue Wang, C. Karen Liu, Pieter
+Abbeel, Guanya Shi, and Rocky Duan. Resmimic: From
+general motion tracking to humanoid whole-body loco-
+manipulation via residual learning, 2025. 2
+[50] Jia Zheng, Teli Ma, Yudong Fan, Zifan Wang, Shuo Yang, and
+Junwei Liang. Motionwam: Towards foundation world action
+models for real-time humanoid loco-manipulation. arXiv
+preprint arXiv:2606.09215, 2026. 3
+11
+
+
+OneExo: From One Demonstration to Generalizable Humanoid
+Loco-Manipulation with Exocentric Imagination
+Supplementary Material
+Contents
+7. Method and Implementation Details . . . . . . . . . . . . . . . . . . . 1
+7.1. Object-Centric Motion Extraction . . . . . . . . . . . . . . . . . . . 1
+7.2. Construction and Annotation of the Digital Twin . . . . . . 1
+7.3. Coarse-Scale Locomotion Synthesis . . . . . . . . . . . . . . . . . 2
+7.4. Fine-Scale Manipulation Synthesis . . . . . . . . . . . . . . . . . . 2
+7.5. Fine-tuning SONIC . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 3
+7.6. Implementation Details of BACA . . . . . . . . . . . . . . . . . . . 4
+8. Experiment Details . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 4
+8.1. Datasets in Locomotion-to-Manipulation Ratio Evaluation
+4
+8.2. Simulation Evaluation . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 5
+9. Additional Evaluation . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 5
+9.1. More Real-World Evaluation of BACA . . . . . . . . . . . . . . 5
+9.2. Ablation Study on BACA Design . . . . . . . . . . . . . . . . . . . 5
+9.3. Ablation Study on Closed-Loop Synthesis . . . . . . . . . . . 6
+10. More Visualizations . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 6
+7. Method and Implementation Details
+In this section, we provide additional formulation and imple-
+mentation details complementing Sec. 3 of the main paper.
+Specifically, we detail the object-centric motion extraction
+process (Sec. 7.1), construction and annotation of the digital
+twin (Sec. 7.2), reference motion generation for locomotion
+and manipulation (Sec. 7.3 and Sec. 7.4), and how these
+references are executed by our fine-tuned SONIC controller
+(Sec. 7.5). Finally, we detail the implementation of BACA
+(Sec. 7.6).
+7.1. Object-Centric Motion Extraction
+Below, we detail how we select task-relevant links, recon-
+struct scale-aligned object assets, and extract object-centric
+motions from a single demonstration D0.
+Task-Relevant
+Link
+Selection.
+Given
+a
+single
+manipulation-only demonstration D0,
+we partition it
+into manipulation segments corresponding to distinct
+interaction phases. Across all tasks, the task-relevant link
+set E is selected from four candidate end-effector links on
+the humanoid: the left wrist, right wrist, left ankle, and right
+ankle. For each segment, E specifies the subset of links
+actively involved in the interaction.
+Asset Reconstruction and Trajectory Extraction.
+At the
+initial frame of each segment, we segment the target ob-
+ject via SAM 3 [4] and reconstruct its 3D mesh Mobj using
+3DGS
+MuJoCo Mesh
+Figure 6. Spatially aligned 3DGS appearance and MuJoCo col-
+lision geometry of the digital twin. Top: 3D Gaussian Splatting
+reconstruction rendered from two viewpoints. Bottom: the corre-
+sponding static scene collision mesh Mscene in MuJoCo from the
+same viewpoints.
+SAM 3D [6]. We align Mobj to metric scale using the corre-
+sponding depth observation from the head-mounted stereo
+camera before loading it into the simulator. We then estimate
+the object’s 6D pose with FoundationPose [41], transform
+it into the robot base frame B using calibrated camera ex-
+trinsics to obtain TB←O, and convert the forward-kinematics
+link trajectories TB←e(t) (e ∈E) into the reusable object-
+centric representation TO←e(t) via Eq. (2) of the main paper.
+7.2. Construction and Annotation of the Digital
+Twin
+To relocate the extracted object-centric motions across di-
+verse viewpoints and contact configurations, we construct
+an interactive digital twin that tightly couples photorealistic
+rendering with physics simulation. Below, we detail the
+3DGS appearance reconstruction and workspace annotation,
+the aligned collision geometry for MuJoCo simulation, and
+the depth-aware visual compositing pipeline.
+3DGS Reconstruction and Annotation.
+Using smart-
+phone scans in the real environment, we reconstruct a pho-
+torealistic 3D Gaussian Splatting (3DGS) scene via DN-
+Splatter [37] with depth and normal supervision, exporting
+the model at metric scale (shown in the top row of Fig. 6).
+The construction process takes about 45 minutes. We then
+calibrate the ground plane, world origin, and coordinate axes
+to establish a rigid transformation between the 3DGS frame
+1
+
+
+White table
+White subregions
+Brown subregion
+Brown table
+Ground 2
+Ground 1
+Walkable area
+X
+Y
+Z
+Figure 7. Workspace annotations in the digital twin. Within the
+aligned world frame, we annotate the walkable area on the floor and
+feasible object workspaces across the tabletops and floor regions
+for loco-manipulation synthesis.
+and the simulator world frame, and annotate walkable areas
+and object workspaces within this coordinate system (shown
+in Fig. 7). Because the extracted object-centric motions are
+invariant to global coordinates, these annotated workspaces
+define the feasible domains where the reconstructed objects
+can be freely relocated and randomly sampled during trajec-
+tory synthesis.
+Physics Simulation and Scene Geometry.
+We use Mu-
+JoCo [36] as our physics simulator, loading the humanoid
+model, reconstructed object assets Mobj, and the static scene
+collision mesh Mscene in the aligned world frame (shown
+in the bottom row of Fig. 6). To construct Mscene from the
+same RGB-D scans, we fuse sensor depth into a TSDF vol-
+ume via VDBFusion [38], extract the surface mesh, clean
+the ground plane, remove isolated fragments, and apply
+V-HACD convex decomposition for contact and collision
+resolution. From the same TSDF volume, we also build a
+Euclidean Signed Distance Field (ESDF), which provides
+obstacle distances and gradients for reachability checks and
+collision-free trajectory optimization in cuRoboV2 [35].
+State Recording and Visual Compositing.
+During physi-
+cal rollouts in MuJoCo, we directly record per-frame robot
+proprioceptive states, actions, and object poses. To synthe-
+size matching visual observations, we render the foreground
+robot and object meshes alongside the 3DGS background
+under identical calibrated camera parameters. At each pixel,
+we compare the foreground mesh depth against the ray-cast
+depth of the static scene mesh so that tables and walls prop-
+erly occlude the robot and objects, while taking all visible
+background colors from the 3DGS rendering.
+7.3. Coarse-Scale Locomotion Synthesis
+Below, we detail how we generate locomotion reference
+motions qref within the digital twin, covering reachable goal
+pose sampling, collision-free path planning, and Kimodo
+conditioning.
+Reachable Goal Pose Sampling.
+Given a sampled target
+object pose within its annotated workspace, we first identify
+robot base configurations from which the upcoming manip-
+ulation segment is kinematically feasible. Specifically, we
+discretize the surrounding walkable area on a 2 cm grid and
+assign each candidate 2D location (x, y) a yaw heading ψ
+facing the target object. For each candidate (x, y, ψ), we
+run inverse kinematics (IK) on the active link set E across
+three representative keyframes of the manipulation segment:
+its initial, middle, and final frames. Candidates that admit
+valid IK solutions across all three frames are retained to-
+gether with their solved base height z, forming a feasible
+set of reachable goal poses (x, y, z, ψ). For each rollout, we
+randomly select one pose from this set as the locomotion
+target Pgoal.
+Path Planning and Kimodo Conditioning.
+With Pgoal
+selected, we plan a collision-free route and convert it into
+conditioning constraints for Kimodo [33] to generate the
+locomotion reference qref. Starting from either a randomized
+initial state or the terminal state of the preceding manipula-
+tion phase, we project ground-level obstacles onto the 2D
+floor plane, inflate them for safety clearance, and perform A∗
+search within the walkable area to obtain a collision-free 2D
+path to Pgoal. We simplify this path into a polyline and retime
+it at a constant speed of 0.4 m/s to construct two Kimodo
+constraints: (i) sparse 2D position and heading constraints,
+specifying (x, y, ψ) at the start, turning vertices, and end-
+point; and (ii) boundary full-body poses, anchoring the start
+to the current simulated state and the end to a pre-sampled
+standing pose matching the target height z and (x, y, ψ) of
+Pgoal, while preserving holding-arm joints when carrying
+an object. Conditioned on these constraints, Kimodo out-
+puts the whole-body locomotion reference qref, which is
+subsequently executed by our fine-tuned SONIC controller
+(Sec. 7.5) under closed-loop replanning until reaching Pgoal
+within tolerance ϵloco = 7 cm.
+7.4. Fine-Scale Manipulation Synthesis
+We generate whole-body manipulation reference motions
+qref via regularized kinematic optimization once the robot
+reaches a target workspace. Upon arriving at Pgoal from the
+locomotion phase, we map the extracted object-centric mo-
+tion TO←e(t) into the robot’s current base frame for the sam-
+pled target object pose T tar
+B←O, obtaining desired link trajec-
+tories T goal
+B←e(t) = T tar
+B←OTO←e(t) for e ∈E. As described
+in Sec. 3.2, generating the manipulation reference qref com-
+prises two sequential stages: a collision-free motion-planned
+approach to the initial frame of the segment, followed by
+frame-wise inverse kinematics (IK) to track T goal
+B←e(t). Both
+stages share the unified optimization formulation:
+q∗= arg min
+q∈Q Lstd(q) + λbalLbal(q)
++ λpostLpost(q) + λfovLfov(q),
+(6)
+2
+
+
+Table 9. Group-wise posture weights wg(E) for upper-body and
+lower-body tasks.
+Joint Group
+DoF
+Upper-Body
+Lower-Body
+Arm (active)
+7
+0.1
+–
+Arm (inactive)
+7
+0.5
+10,000
+Waist
+3
+10
+10
+Leg (active)
+6
+–
+0.1
+Leg (inactive)
+6
+10,000
+4
+where Lstd(q) denotes standard trajectory-planning costs dur-
+ing the approach stage and link-pose tracking costs during
+frame-wise IK. The three regularization terms and their im-
+plementation are detailed below.
+Whole-Body Balance Constraints.
+To maintain physical
+balance during manipulation, we constrain the horizontal
+projection of the upper-body center of mass cxy(q) ∈R2
+to stay within a circular region of radius r centered at the
+midpoint between the two feet, pmid(q) ∈R2. Defining the
+horizontal distance from the center of mass to this midpoint
+as dsup
+ cxy(q)
+
+=
+cxy(q) −pmid(q)
+
+2, we penalize any
+excursion beyond radius r via:
+Lbal(q) = max
+
+0, dsup
+ cxy(q)
+
+−r
+2
+,
+(7)
+where r = 10 cm in our implementation.
+Group-wise Posture Constraints.
+To reduce whole-body
+tracking error during execution, we penalize deviations from
+the initial posture at the joint-group level. Specifically, Gjoint
+consists of five joint groups covering all 29 DoFs: two 7-DoF
+arm groups and two 6-DoF leg groups associated with the
+four candidate task-relevant links, along with a 3-DoF waist
+group. The group-wise posture cost is defined as:
+Lpost(q) =
+X
+g∈Gjoint
+wg(E)
+qg −qg,0
+2
+2,
+(8)
+where qg is the joint configuration of group g, qg,0 is its
+starting configuration before the current planning or IK stage,
+and wg(E) > 0 is its task-dependent weight. For each
+manipulation segment, an arm or leg group is active if its
+corresponding wrist or ankle link belongs to E, and inactive
+otherwise. We assign wg(E) according to this distinction
+as listed in Table 9, lightly regularizing active groups while
+imposing stronger penalties on inactive groups.
+Field-of-View Constraints.
+To ensure egocentric visual
+observability during synthesis, we construct a 3D keypoint
+set P consisting of the task-relevant links e ∈E and the 3D
+bounding-box vertices of the target object. Using forward
+kinematics and the calibrated camera parameters, each point
+x ∈P is projected onto the egocentric image plane to obtain
+its 2D pixel coordinate ux(q). Let dborder(ux(q)) denote the
+Table 10. PPO hyperparameters for fine-tuning the residual SONIC
+policy.
+Hyperparameter
+Value
+Number of environments
+5,120
+Steps per environment
+24
+Learning epochs
+5
+Number of mini-batches
+4
+Iterations
+50,000
+Discount factor (γ)
+0.99
+GAE parameter (λ)
+0.95
+Clip ratio (ϵ)
+0.2
+Initial learning rate
+2 × 10−5
+Adaptive learning rate range
+[1 × 10−5, 2 × 10−4]
+Target KL divergence
+0.01
+Entropy coefficient
+0.01
+Max gradient norm
+0.1
+Initial exploration std
+0.05
+signed distance from ux(q) to the nearest image boundary,
+which is positive inside the frame and negative outside. We
+penalize any keypoint with dborder(ux(q)) < m via:
+Lfov(q) =
+X
+x∈P
+max
+
+0, m −dborder
+ ux(q)
+2
+,
+(9)
+where m = 80 pixels in our implementation.
+Optimization Implementation and Execution.
+We build
+our kinematic optimizer on top of cuRoboV2 [35], integrat-
+ing Lbal, Lpost, and Lfov directly into its objective for both
+the motion-planned approach and frame-wise IK stages. In
+Eq. 6, we set λbal = 1, λpost = 5, and λfov = 500. We
+further optimize the solver, enabling it to solve the motion-
+planned approach and frame-wise IK stages in 2.6 s and
+0.9 s on average, respectively. The resulting whole-body ref-
+erence qref is executed by our fine-tuned SONIC controller
+(Sec. 7.5) under closed-loop replanning, synchronized with
+the recorded hand open/close commands. Finally, to enrich
+local interaction diversity without redundant locomotion roll-
+outs, we resample target object poses M = 4 times within
+the local workspace from the reached base state and repeat
+this manipulation synthesis procedure.
+7.5. Fine-tuning SONIC
+Below, we detail how we fine-tune SONIC [25] in its latent
+space to accurately execute the locomotion and manipulation
+reference motions qref from Sec. 7.3 and Sec. 7.4.
+Residual Policy.
+To improve the global root-tracking ac-
+curacy of pretrained SONIC, we freeze its original en-
+coder, finite scalar quantizer (FSQ), and decoder, and train
+a lightweight residual adaptor policy πφ in the 64-D latent
+space. As shown in Fig. 8, given a 247-D input concatenat-
+ing the original encoder latent zt, a 10-frame root reference
+trajectory rbase
+t
+expressed in the current pelvis frame, and the
+3
+
+
+Reference Motion
+Whole Body Control Policy
+Tracking Outputs
+Kinematic
+reference
+𝑞ref
+Base reference
+𝑟𝑡
+base
+Proprioception
+𝑠𝑡
+Encoder
+SONIC
+Latent
+𝑧𝑡
++
+Decoder
+SONIC
+Residual Policy 𝜋𝜑
+Δ𝑧𝑡
+𝑧𝑡+ Δ𝑧𝑡
+Locomotion
+Manipulation
+FSQ
+Figure 8. Overview of SONIC fine-tuning. The pretrained SONIC encoder, FSQ, and decoder remain frozen while a lightweight adaptor
+policy πφ is trained in the latent space. Given the kinematic reference qref and proprioception st, the frozen encoder produces the latent zt.
+Conditioned on zt, st, and the base reference rbase
+t
+, πφ predicts a latent residual ∆zt to modulate zt before passing through FSQ and the
+frozen decoder, enabling accurate whole-body tracking across both locomotion and manipulation.
+current proprioceptive state st, πφ predicts the 64-D residual
+mean µres ∈R64 and standard deviation σres ∈R64. The pol-
+icy samples latent corrections ∆zt using µres and σres during
+training and uses µres directly at inference. The modulated
+latent ˜zt = zt + 0.1 ∆zt is then passed through the frozen
+FSQ and decoder to generate 29-DoF whole-body actions.
+We implement πφ as a three-hidden-layer MLP with hidden
+dimensions (512, 256, 128) and SiLU activations.
+Reward and PPO Training.
+We train πφ with PPO on
+SONIC’s training dataset, augmenting the original tracking
+rewards with a fine-grained pelvis position reward:
+rfine(t) = 0.5 exp
+ 
+−
+pref
+t −pt
+2
+2
+0.12
+!
+,
+(10)
+where pref
+t , pt ∈R3 denote the reference and measured pelvis
+positions in the world frame. The PPO objective combines
+policy, value, and entropy terms with an L2 penalty on the
+residual mean µres:
+L = LPPO + Lvalue −0.01 H(πφ) + 0.1
+64 ∥µres∥2
+2.
+(11)
+All training hyperparameters are summarized in Table 10.
+7.6. Implementation Details of BACA
+Below, we provide the architectural details of Body-
+Anchored Cross-View Alignment.
+Before encoding, the egocentric observation Oego, the
+rendered whole-body pose image Obody, and the visibility-
+aware exocentric target ˜Ocross are cropped and resized to
+the same spatial resolution. Passing each image through
+the shared frozen vision encoder E of the VLM backbone
+produces an identical sequence of N visual tokens of di-
+mension d, yielding zego, zbody, zcross ∈RN×d. Within the
+Cross-View Imaginator, zbody serves as the query tokens and
+zego serves as the keys and values across L = 2 alternat-
+ing self-attention and cross-attention layers, preserving the
+N × d token shape throughout. Each self-attention layer
+uses bidirectional attention over all N body tokens. The
+resulting tokens ˆzcross ∈RN×d are aligned patch-wise with
+the corresponding tokens of zcross via Eq. (4) of the main
+paper, and then concatenated with zego and language tokens
+for the VLM backbone (Fig. 9).
+8. Experiment Details
+8.1. Datasets in Locomotion-to-Manipulation Ratio
+Evaluation
+We construct four Sim-800 variants on the Water pouring
+task with unique locomotion-to-manipulation ratios of 4:1,
+1:1, 1:4, and 1:8. The 1:1 baseline pairs 800 unique loco-
+motion phases one-to-one with 800 unique manipulation
+phases. For 1:4 and 1:8, we reuse 200 and 100 unique lo-
+comotion rollouts across 4 and 8 resampled manipulation
+phases each, respectively, still totaling 800 complete trajec-
+tories. Because distinct locomotion rollouts terminate at
+different robot states and cannot share an identical manip-
+ulation phase, we build 4:1 by removing the manipulation
+phase from 600 of the 800 unique trajectories, leaving 800
+4
+
+
+(a) Cross-View Imaginator
+(b) Patch-wise alignment
+Egocentric tokens 𝑧𝑒𝑔𝑜
+𝐾, 𝑉
+𝐾, 𝑉
+Block 1
+Self-attn.
+Cross-attn.
+Block 2
+Self-attn.
+Cross-attn.
+𝑄0 = 𝑧𝑏𝑜𝑑𝑦
+Ƹ𝑧𝑐𝑟𝑜𝑠𝑠
+Predicted tokens
+Ƹ𝑧𝑐𝑟𝑜𝑠𝑠
+Target tokens
+𝑧𝑐𝑟𝑜𝑠𝑠
+1
+1
+2
+2
+3
+3
+…
+…
+N
+N
+Figure 9. Overview of the BACA architecture. (a) Cross-View Imaginator: Whole-body pose tokens zbody (Q0) attend to egocentric
+tokens zego (K, V ) through two alternating self-attention and cross-attention blocks to synthesize exocentric tokens ˆzcross. (b) Patch-wise
+alignment: Each predicted token in ˆzcross is aligned patch-by-patch with the corresponding exocentric target token in zcross.
+Table 11. Real-world model performance of BACA with Ψ0.
+Model
+Pick and
+place
+Water
+pouring
+Trash
+throwing
+Ball
+kicking
+Ψ0
+5/10
+7/10
+6/10
+7/10
+Ψ0 + BACA
+7/10
+8/10
+7/10
+9/10
+unique locomotion and 200 unique manipulation phases.
+We then adjust training sampling weights on 4:1 to match
+the locomotion-to-manipulation sampling frequencies of the
+other variants.
+8.2. Simulation Evaluation
+As shown in Fig. 10, for each task, we sample 20 robot
+starting poses and 20 object placement configurations from
+the same robot initialization and object workspace ranges
+used during dataset construction, forming 400 test cases per
+task. In each trial, the robot is initialized at the sampled
+starting pose and allowed to stabilize in a standing posture
+before policy inference begins. Throughout the rollout, all
+physics computation runs in the digital twin’s simulator, and
+the visual observation at each inference step is rendered
+using the same depth-aware compositing pipeline as during
+data recording.
+9. Additional Evaluation
+9.1. More Real-World Evaluation of BACA
+We further evaluate the real-world performance of Ψ0 [40]
+integrated with BACA across the same four tasks over 10
+trials each. Both Ψ0 and Ψ0 + BACA are trained on the
+same Sim-800 dataset and deployed on the real robot using
+only onboard egocentric observations and proprioception.
+As shown in Table 11, equipping Ψ0 with BACA improves
+real-world success rates across tasks, confirming that body-
+anchored exocentric imagination transfers effectively across
+VLA architectures.
+Table 12. Ablation on query input and exocentric supervision for
+the Cross-View Imaginator, with the vision encoder E frozen.
+Configuration
+Cos. Sim. ↑
+MSE ↓
+Learnable + Unmasked
+0.8645
+0.1261
+Learnable + Masked
+0.8944
+0.0971
+Body anchor + Unmasked
+0.8644
+0.1326
+Body anchor + Masked (Ours)
+0.9095
+0.0857
+9.2. Ablation Study on BACA Design
+To validate our body-anchored query design and visibility-
+aware exocentric supervision, we conduct a 2 × 2 ablation
+study in the digital twin by training only the Cross-View
+Imaginator while keeping the vision encoder E [1] frozen.
+Specifically, we ablate two design choices: (1) using the
+rendered whole-body pose features zbody = E(Obody) as
+queries versus standard learnable queries, and (2) supervis-
+ing with the visibility-aware masked target ˜Ocross versus the
+raw unmasked exocentric view Ocross. For each configura-
+tion, we measure latent reconstruction accuracy between the
+predicted exocentric representation ˆzcross and its correspond-
+ing target feature using cosine similarity and mean squared
+error (MSE).
+As shown in Table 12, using the rendered whole-body
+pose Obody as queries improves both cosine similarity and
+MSE over learnable queries. This confirms that the body
+anchor effectively bridges the cross-view gap between the
+egocentric and exocentric views. In contrast, the unmasked
+target Ocross cannot be reliably learned under either query
+type, as background regions outside the egocentric field of
+view are uninferable from Oego. This validates our visibility-
+aware supervision, and combining the body anchor with
+˜Ocross achieves the best latent reconstruction performance.
+5
+
+
+A   Pick and place
+Robot start
+Bottle
+Box
+B   Water pouring
+Robot start
+Bottle
+Bowl
+C   Ball kicking
+Robot start
+Ball
+D   Trash throwing
+Robot start
+Trash
+Bin
+Figure 10. Spatial sampling distributions for simulation evaluation across the four tasks. Top-down views of the digital twin illustrate
+the evaluation layouts for (A) Pick and place, (B) Water pouring, (C) Ball kicking, and (D) Trash throwing. Green + markers within each
+dashed region indicate the 20 sampled robot starting positions, while yellow and blue × markers denote the 20 sampled object placement
+configurations.
+Table 13. Ablation on closed-loop replanning for trajectory synthe-
+sis success rate (%).
+Synthesis Strategy
+Success Rate (%) ↑
+Open-loop (w/o replanning)
+70.18
+Closed-loop (Ours)
+75.39 (↑5.21)
+9.3. Ablation Study on Closed-Loop Synthesis
+To evaluate the impact of closed-loop replanning during
+coarse-fine data synthesis, we compare trajectory synthesis
+success rates with and without closed-loop execution in the
+digital twin. In the open-loop baseline, the fine-tuned SONIC
+controller executes the planned locomotion and manipulation
+references once without monitoring tracking errors or replan-
+ning. In contrast, our closed-loop pipeline checks goal-pose
+and link-tracking errors against the tolerance thresholds and
+triggers regeneration or replanning when needed. As shown
+in Table 13, closed-loop replanning improves the overall
+synthesis success rate from 70.18% to 75.39%, confirming
+its effectiveness in improving execution reliability during
+data generation.
+10. More Visualizations
+Fig. 11 provides additional visualizations of our synthetic
+data. Fig. 12 shows our real world deployment with BACA.
+6
+
+
+Figure 11. Visualization of synthesized multi-view observations
+in the digital twin. We show two sequential frames for each of the
+four tasks: (a) Ball kicking, (b) Trash throwing, (c) Water pouring,
+and (d) Pick and place. Each frame displays three aligned views
+from left to right: the onboard egocentric observation Oego, the
+raw exocentric rendering Ocross from the virtual camera, and the
+visibility-aware masked exocentric target ˜Ocross used for BACA
+supervision.
+Figure 12. Qualitative real-world rollouts on the physical Uni-
+tree G1. We show six sequential frames (left to right, top to bot-
+tom) for each of the four tasks: (a) Ball kicking, (b) Trash throwing,
+(c) Water pouring, and (d) Pick and place. Trained exclusively on
+synthetic trajectories with BACA, the policy transfers zero-shot
+to the real robot using only onboard egocentric observations and
+proprioception.
+7
