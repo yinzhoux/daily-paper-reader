@@ -1,0 +1,4057 @@
+From Foresight to Insight
+GRIP
+From Foresight to Insight:
+Grounding Robotic Manipulation in Physical Dynamics
+Zican Hu1∗
+Jinmei Liu1∗
+Xuyang Hu2
+Xinyi Xie1
+Zhimin Gao3
+Linjie Li4
+Zhiqiang Tao3
+Zhenhong Sun5
+Hongbo Liu6
+Xiaozhe Li6
+Wei Liu7
+Weibo Gu7
+Xing Sun7
+Zhi Wang1
+1Nanjing University
+2Shanghai AI Laboratory
+3Rochester Institute of Technology
+4University of Washington
+5Australian National University
+6Tongji University
+7Tencent
+∗Equal contribution
+World Action Models (WAMs) learn to act by predicting how scenes evolve, yet what this predic-
+tion contributes to action learning remains unclear. Our diagnosis shows that removing future
+modeling barely affects in-domain performance but substantially degrades out-of-domain gener-
+alization. This motivates revisiting what prediction teaches the policy, as standard onboard-view
+targets leave manipulation-relevant structure implicit. GRIP (Grounding Robotic ManIpulation in
+Physical Dynamics) is a general framework that turns visual foresight into physical insight through
+explicit, manipulation-relevant future-prediction supervision. GRIP decouples future-prediction
+targets from policy observations: from unchanged onboard inputs, the policy learns to predict syn-
+chronized global-view futures augmented with task-object annotations and whole-arm kinematics.
+These targets make task-relevant entities, spatial relationships, and motion-action coordination
+explicit. It further emphasizes object and arm regions in the prediction loss, focusing supervision
+on manipulation-relevant interactions. GRIP preserves each WAM’s video-action coupling, accom-
+modating different WAM architectures. The policy continues to act from onboard observations,
+requiring no additional sensing or annotations at sim-to-real deployment. Across three representa-
+tive WAMs, GRIP improves clean-to-randomized success on RoboTwin 2.0 by up to 11.25 points,
+with gains on LIBERO-PRO concentrated on scene perturbations. In real-robot experiments, GRIP
+improves average success by 31.25 points.
+Project: https://huzican.github.io/GRIP-Project-Page/
+# Contact: {zicanhu, jmliu}@smail.nju.edu.cn, zhiwang@nju.edu.cn
+1
+Introduction
+Stack blue on red.
+Task­relevant objects
+Spatial relationships
+Motion­action
+(a) Standard WAM: Local­view futures
+Head
+Right
+Left
+t + 1
+Partial arm visibility
+Head
+Right
+Left
+t + 3
+Implicit clearance
+Head
+Right
+Left
+t + 5
+Implicit contact
+(b) GRIP: Grounded global­view futures
+Approach (open)
+clear
+Lift (closed)
+on
+Release (open)
+Figure 1. Standard WAM supervision vs. GRIP. (a) Stan-
+dard WAMs predict onboard-view futures, leaving whole-
+arm motion and task-relevant spatial relationships implicit.
+(b) GRIP predicts grounded global-view futures that make
+them explicit.
+World models build on the idea that intelligent be-
+havior benefits from anticipating the consequences
+of actions [9]. For example, when reversing into a
+parking space, a driver must anticipate how steer-
+ing and backward motion will change the car’s
+position and orientation relative to the curb and
+nearby vehicles. World Action Models (WAMs)
+apply this idea to robotic manipulation by cou-
+pling future visual prediction with action genera-
+tion [1, 18, 19, 41, 45]. Recent studies suggest that
+future prediction can benefit action learning even
+when used only during training. Fast-WAM [45]
+retains video co-training without generating fu-
+tures at inference, while training-only auxiliary
+prediction also improves a VLA policy [10]. These
+developments highlight the potential of future pre-
+diction, yet what this prediction contributes to ac-
+tion learning remains unclear.
+1
+arXiv:2612.09072v2  [cs.RO]  8 Dec 2026
+
+
+From Foresight to Insight
+GRIP
+To examine this contribution, we conduct a con-
+trolled diagnosis of Motus [1] and LingBot-VA [19], comparing each full WAM with an action-only variant
+that disables future modeling (Sec. 3). We find that removing future modeling leaves in-domain (ID) success
+almost unchanged but reduces out-of-domain (OOD) success by 54% and 63% in relative terms, respectively.
+This contrast highlights the value of future modeling for generalization under distribution shift. Even
+with future modeling, however, the full WAMs still exhibit failures involving precise object alignment and
+contact [15, 48]. Together, these observations motivate revisiting what prediction teaches the policy: what
+physical information should future-prediction supervision convey to better support OOD generalization?
+Future prediction provides a learning signal for action generation, but standard visual supervision is
+still limited. First, the prediction targets leave manipulation-relevant structure implicit [24]. Onboard views
+(Fig. 1a) only partially capture whole-arm configurations and object–target relationships [7], while RGB
+prediction leaves task entities and motion–action correspondence implicit [12, 39]. Even visually plausible
+futures can misrepresent gripper configurations and interaction geometry [15, 48]. Second, the prediction loss
+weights all spatial locations equally. The extensive background can therefore dominate the loss, leaving arms
+and objects with a smaller share of supervision despite their importance for motion and contact [14]. These
+limitations motivate reconsidering future-prediction supervision of (i) what is predicted: future targets
+should make task-relevant entities, spatial relationships, and whole-arm motion explicit; and (ii) where
+supervision is emphasized: the prediction loss should assign greater weight to regions where interactions
+unfold. Such targets need not match the policy’s onboard observations at deployment, but can instead be
+constructed using privileged views and physical information available during training [28, 36].
+To provide this supervision, we propose GRIP (Grounding Robotic ManIpulation in Physical Dynamics),
+a framework that turns visual foresight into physical insight. GRIP retains the policy’s onboard observations
+while replacing future onboard-view targets with synchronized global-view futures constructed from
+simulation, thereby decoupling prediction targets from policy observations (Fig. 1b). To ground these futures
+in manipulation, GRIP incorporates task-object annotations and whole-arm kinematics, making task-relevant
+spatial relationships and motion-action coordination explicit. It further emphasizes the corresponding object
+and arm regions in the prediction loss, focusing supervision on manipulation-relevant dynamics. GRIP
+preserves each WAM’s video-action coupling, accommodating different WAM architectures. The policy
+continues to act from onboard observations, requiring no global-view camera or grounding annotations at
+inference.
+Across Motus [1], LingBot-VA [19], and Fast-WAM [45], GRIP improves average clean-to-randomized
+success on RoboTwin 2.0 [6] by 5.00 to 11.25 percentage points, while changing in-domain success by at most
+2.60 points. On LIBERO-PRO [51], gains concentrate on position, environment, and object perturbations,
+with little change under semantic perturbations. GRIP also improves Fast-WAM without test-time future
+generation and raises average success on a dual-arm real robot by 31.25 points across four tasks. Task-type
+ablations further show how different grounding components benefit different manipulation demands. In
+summary, our main contributions are threefold:
+• Diagnosis. We conduct a controlled diagnosis of future modeling in WAMs, revealing its contribution to
+OOD generalization despite limited impact on ID performance.
+• Method. We introduce GRIP, which decouples prediction targets from policy observations and combines
+physically grounded global-view futures with focused supervision on manipulation-relevant regions.
+• Evidence. We demonstrate OOD generalization gains across three WAM families and on a real robot,
+with task-type analyses revealing how different grounding components benefit distinct manipulation
+demands.
+2
+Related Work
+World Action Models. WAMs couple future prediction with action generation. Early video-based policies
+recover actions from predicted visual trajectories via inverse dynamics [11], whereas joint architectures
+model video and actions [1, 18]. Subsequent joint models explore temporal structure through autoregressive
+video-action generation in DreamZero [41] and causal modeling of observation history in LingBot-VA [19].
+For efficient inference, Fast-WAM bypasses test-time future prediction while retaining video co-training [45],
+and Simple-WAM predicts the future in one pass without iterative video denoising [50]. These works
+2
+
+
+From Foresight to Insight
+GRIP
+(a) Removing future modeling
+(b) Rollouts on an OOD scene
+stack_blocks_two · same seed · clean demo for reference
+RoboTwin 2.0
+Success (%)
+0
+20
+40
+60
+80
+100
+80.3 79.1
+Motus
+88.1 89.6
+LingBot-VA
+ID
+46.9
+21.8
+Motus
+26.5
+9.8
+LingBot-VA
+OOD
+WAM
+Act-only
+WAM
+Stack green
+on red.
+2.5 s
+Grasp green
+6.0 s
+Center green
+18.0 s
+Re-grasp green
+26.0 s
+Aligned
+43.0 s
+Off-center
+Act-only
+Stack green
+on red.
+3.0 s
+Grasp red
+9.5 s
+Center red
+10.5 s
+Arms collide
+15.0 s
+Beside red
+80.0 s
+Timeout
+Clean
+demo
+Stack red
+on green.
+15.0 s
+Grasp green
+24.0 s
+Center green
+44.0 s
+Bring red (left)
+50.0 s
+Align red
+55.7 s
+Red on green
+Figure 2. Diagnosing the role of future modeling. (a) Success rates (%) of two WAMs and their action-only variants on
+RoboTwin 2.0. Models are trained on randomized (ID) or clean (OOD) data and evaluated on the same randomized
+episodes. (b) Rollouts on a randomized stack_blocks_two episode by the WAM (top) and its action-only variant
+(middle), both trained on clean data, and a clean training demonstration (bottom, for the reverse instruction “stack red
+on green”). The WAM aligns the green block over the red one but releases it off-center, whereas the action-only policy
+collides its two arms and places the green block beside the red one. Red borders mark failures.
+mainly vary how future prediction couples with action generation, while GRIP keeps this coupling fixed
+and changes what is predicted and where prediction is emphasized.
+Predictive Supervision and Physical Grounding. Auxiliary objectives have long been used to shape
+representations for control [13], but the role of predictive supervision in WAM action learning remains unclear.
+Existing studies report limited transfer from familiar-task modeling, improved transfer from unseen-task
+video supervision, and limitations in spatial reasoning, contact prediction, and physical consistency [4, 10, 15].
+Beyond WAMs, prior work explores unified visual understanding and generation [49], semantic and
+geometric correspondence [34], and spatial grounding [5, 8, 40]. In robot learning, multi-view representations,
+3D spatial reasoning, affordances, and task-specific perceptual guidance support policy learning [30, 32, 44,
+46, 47], while kinematic and motion-derived representations inform embodied world modeling [17, 33, 38].
+Within WAMs, physical grounding has been explored through semantic and geometric targets [24, 43], spatial
+relationships and 3D motion modeling [12, 16, 26, 39], object-centric affordances [42], interaction-focused
+supervision [14], and action-grounded representation alignment [29]. In contrast, GRIP uses privileged
+global views available only during training to make whole-arm motion and task-relevant spatial relationships
+explicit in future targets, while emphasizing corresponding regions in the prediction loss.
+3
+Diagnosing Future Modeling in WAMs: Fitting or Generalization?
+WAMs couple future prediction with action generation based on the hypothesis that modeling scene evolu-
+tion benefits robotic control. Yet how future modeling contributes to policy learning remains unclear. To
+investigate its role, we compare existing WAMs with action-only variants that retain the action objective and
+model structure, but remove future-prediction supervision and replace future-video tokens with Gaussian
+noise, under both in-domain and out-of-domain settings. Using two WAMs with different video-action
+coupling schemes allows us to examine whether the contribution of future modeling persists across ar-
+chitectures. The ID/OOD comparison further distinguishes its role in in-domain fitting from its role in
+generalization under scene shifts. We first formalize the WAM setting (Sec. 3.1) and describe the diagnostic
+protocol (Sec. 3.2), before presenting our findings (Sec. 3.3).
+3.1
+Preliminaries
+Problem setup and training objective. We consider language-conditioned robotic manipulation. At each
+time step t, the policy takes a context ct = (ot, ℓ, st), comprising onboard camera views ot (e.g., head and
+wrist cameras), a language instruction ℓ, and robot state st, and predicts an H-step action chunk at:t+H−1.
+Both robot states and actions are represented in end-effector (EEF) space, with each arm described by its
+3
+
+
+From Foresight to Insight
+GRIP
+position p, orientation quaternion q, and gripper opening g, concatenated as [p, q, g] across arms. This
+embodiment-agnostic representation accommodates different robot kinematics.
+In addition to action generation, WAMs predict future observations xt+1:t+K [1, 18, 19, 41, 45]. Represen-
+tative architectures encode future videos into the VAE latent space z = E(x) of a pretrained video diffusion
+model and couple video and action experts through attention in a Mixture-of-Transformers (MoT) architec-
+ture [20]. Both experts are trained with flow matching [21, 23]: given a clean target y ∈{zt+1:t+K, at:t+H−1},
+Gaussian noise ϵ ∼N (0, I), and a time τ ∈[0, 1], the network takes yτ = (1 −τ) y + τ ϵ and regresses the
+velocity v = ϵ −y:
+Lact = E
+∥ˆvθ(aτ
+t:t+H−1, τ | ct) −(ϵ −at:t+H−1)∥2
+,
+Lfut = E
+∥ˆvθ(zτ
+t+1:t+K, τ | ct) −(ϵ −zt+1:t+K)∥2
+,
+(1)
+where the conditioning and timestep sampling vary across architectures. The overall objective is
+L = Lact + λ Lfut,
+(2)
+with λ balancing the action and future-prediction losses.
+3.2
+Diagnostic Protocol
+Action-only variants. We study two representative WAMs with different video-action coupling schemes.
+Motus [1] is a joint model that denoises future video and actions together through shared attention, with
+independent noise levels per modality. LingBot-VA [19] is an autoregressive inverse-dynamics model that
+generates future frames and then infers actions from them. For each model, we construct an action-only
+variant by setting λ = 0 in Eq. (2) and replacing future-video tokens with Gaussian noise during both
+training and inference. This removes future-prediction supervision and prevents action generation from
+using predicted future content, while preserving the architecture and action objective.
+Training and evaluation setup. We conduct the study on RoboTwin 2.0 [6], which comprises 50 manipulation
+tasks. All models are evaluated on the same 100 held-out randomized episodes per task, covering variations
+in clutter, textures, lighting, and table height. The two settings differ only in the 500 training episodes per
+task: ID training uses randomized episodes matching the evaluation distribution, whereas OOD training
+uses clean episodes, exposing models to these variations only at test time.
+3.3
+Observations
+Observation 1
+Future-Video Modeling Matters More for Generalization.
+As shown in Fig. 2(a), removing future modeling barely changes ID success (−1.2 points for Motus and
++1.5 for LingBot-VA), but sharply reduces OOD success, by 25.1 points (46.9 →21.8) and 16.7 points
+(26.5 →9.8), i.e., relative drops of 54% and 63%. Thus, future modeling contributes little to in-domain fitting
+but substantially to generalization under distribution shift.
+Observation 2
+Future Modeling Helps Policies Adapt Beyond Demonstrated Motions.
+Figure 2(b) shows an OOD episode with the instruction “stack green on red”, whose reverse appears in
+the clean training data. The two tasks share the same motion structure but swap the block roles, so success
+requires anticipating how the familiar motions should unfold. The WAM adapts accordingly, bringing the
+green block over the red one with its right arm. In contrast, the action-only policy centers the red block but
+then repeats the demonstrated left-arm motion, intruding into the right arm’s workspace; the arms collide,
+and the green block lands beside the red one. This contrast suggests that, without future modeling, the
+policy tends to fall back on demonstrated motion patterns, whereas future modeling helps it adapt to the
+current instruction.
+4
+
+
+From Foresight to Insight
+GRIP
+Simulation Data
+RoboTwin 2.0
+dual-arm PiperX
+LIBERO
+single-arm Franka
+Head View
+Left Wrist
+Right Wrist
+Head View
+Wrist View
+re-render
+SAPIEN
+Global View
+50 tasks × 50 demos
+MuJoCo
+Global View
+4 suites × 10 tasks
+qpos (joints) vs. EEF (end-eﬀector)
+qpos
+joint angles θ ∈ ℝ⁶
+EEF (ours)
+gripper pose (p, q)
+FK
+RoboTwin st = [p, q, g]L ⊕ [p, q, g]R ∈ ℝ16
+LIBERO  at = [Δp, Δr, g]  ∈ ℝ7
+GRIP Data Engine ·  same pipeline for RoboTwin & LIBERO
+Semantic Grounding
+what to act on
+Motion–Action Grounding how the arm moves
+Consistency Check is the label valid?
+VLM
+scene & task
+understanding
+task entities
+large block
+medium block
+SAM
+open-vocabulary
+segmentation
+model
+model
+RoboTwin
+LIBERO
+instance masks 𝑀!
+Kinematics
+URDF FK + local IK
+ﬁt to recorded EEF
+3D keypoints
+joints · links
+ﬁngertips
+Projection
+𝑢= 𝐾𝑅𝑡𝑋
+known sim camera
+geometry
+geometry
+RoboTwin
+LIBERO
+2D arm skeleton 𝑀"
+Δ
+Measure
+EEF & mask
+changes
+quality cues
+kinematic ﬁt
+mask quality
+Filter
+keep consistent
+demonstrations
+rule
+rule
+wrong mask
+arm misaligned
+veriﬁed demonstrations →training targets  ·  inconsistent →dropped
+Grounded future x̃t+k
+RoboTwin
+LIBERO
+ROI weights W
+∪
+objects
+arm
+W
+W = 1 + α(Mo + Ma)  bg = 1
+WAM Training ·  architecture-agnostic, drop-in for any WAM
+Inputs at step t
+Head
+L
+R
+ot
+ℓ
+“Place the 
+large block by 
+the medium 
+one.”
+st ∈ ℝ16
+EEF
+×2
+WAM Backbone
+× N
+MoT Joint Attention
+backbone-speciﬁc coupling
+Video Expert
+future frames
+Action Expert
+EEF action chunk
+Plug-and-play variants (attention: obs · future · action)
+Motus(Joint)
+joint denoising
+LingBot-VA(IDM)
+inverse dyn.
+Fast-WAM
+no future at test
+x̃ t+k
+ℒfut ROI-weighted ﬂow matching
+ℒfut = mean[W ⊙ (v̂ − v)²]
+v = ε − ̃𝑧future latents only
+ℒact EEF action chunk at:t+H-1
+plain MSE, no ROI weighting
+Inference
+(𝑶𝒕, 𝓵, 𝑺𝒕) → EEF actions
+no extra camera, no annotation
+targets
+Generalization & Real World
+RoboTwin 2.0 · clean →randomized
+clean
+randomized
+clutter · textures · lighting · table height
+LIBERO →LIBERO-Pro
+Original
+source scene
+Object
+cabinet & bowl
+Position
+bowl/plate swap
+Env.
+study room
+Semantic “slide open the top drawer and place the bowl in it”
+Task
+“Open the top layer … put the cream cheese inside”
+Real World · AgileX PiperX (dual-arm)
+pick dual bottles
+stack blocks
+place mouse pad
+move pill bottle
+Real-robot adaptation · 50 demos/task · action expert only
+Video Expert frozen
+Action Expert ﬁne-tuned
+Global view + object boxes /+ arm skeleton
+stitched views
+Figure 3. Overview of GRIP. Simulation Data: For RoboTwin 2.0 and LIBERO, we render a synchronized global view
+alongside the onboard views and represent states and actions in EEF space. GRIP Data Engine: Semantic grounding
+(VLM and SAM 3.1) segments task-relevant objects, motion-action grounding projects URDF-based whole-arm keypoints
+onto the global view, and a consistency check removes inconsistent windows, yielding grounded future targets ˜x and ROI
+weights W. WAM Training: From the unchanged inputs (ot, ℓ, st), the WAM predicts grounded future latents under
+an ROI-weighted loss Lfut and EEF actions under Lact; this applies to joint, IDM, and Fast-WAM variants and requires
+no global view or annotation at inference. Evaluation and Real-World Transfer: We evaluate on RoboTwin 2.0 and
+LIBERO-PRO, and transfer to a dual-arm AgileX PiperX robot by fine-tuning only the action expert.
+Observation 3
+A Substantial Generalization Gap Remains Even with Future Modeling.
+Even with future modeling, OOD success remains 33.4 and 61.6 points below ID success for Motus and
+LingBot-VA, respectively. In the rollouts we examine, many remaining failures occur in fine-grained physical
+interactions, such as off-target placement (e.g., the off-center release in Fig. 2b), missed gripper contact, and
+collisions with surrounding objects. These interactions depend on the relative configuration of the arms,
+objects, and surroundings, which standard supervision leaves underemphasized: onboard views capture
+only part of the arms and the vicinity of the grippers (Fig. 1a), and a spatially uniform loss falls mostly on the
+background, since these elements occupy only a small part of each frame. This raises the question of whether
+the benefit of future modeling can be strengthened by revisiting what is predicted and where prediction is
+emphasized, which motivates GRIP (Sec. 4) and is examined in Sec. 5.3.
+4
+GRIP: Grounding Robotic Manipulation in Physical Dynamics
+Building on these observations, we propose GRIP (Fig. 3), an architecture-agnostic framework that turns
+visual foresight into physical insight by grounding future prediction in the physical dynamics of robotic
+manipulation. GRIP revisits both what future prediction targets and where it is emphasized. Rather than
+predicting what the onboard cameras will see, a GRIP-trained policy learns to predict futures that make
+global scene context, motion-action coordination, and task-relevant spatial relationships explicit (Sec. 4.1).
+Both designs act on training supervision alone, so the policy still acts from onboard views at test time and
+transfers to real robots with minimal adaptation (Sec. 4.3).
+5
+
+
+From Foresight to Insight
+GRIP
+4.1
+Physically Grounded Future Targets
+GRIP keeps the onboard views as the input ot but replaces the prediction target with a grounded global-
+view future ˜xt+1:t+K. The Data engine (Fig. 3) automatically constructs these targets offline from simulated
+demonstrations, exploiting their additional viewpoints and exact kinematics.
+Global-view rendering. To expose global scene context, we replay each demonstration in its simulator,
+namely SAPIEN [37] for RoboTwin 2.0 [6] and MuJoCo [35] for LIBERO [22], and render a time-synchronized
+third-person view of the full robot and workspace.
+Semantic grounding. To highlight task-relevant spatial relationships, Qwen3.8-27B [31] identifies the
+relevant entities (e.g., the manipulated object and the placement target) from the instruction and key frames,
+and SAM 3.1 [25], prompted with their names, segments them in the global view to produce object masks
+Mo.
+Motion–action grounding. To connect actions with what is predicted, we render each EEF action visible as
+the whole-arm motion that realizes it. Specifically, we recover joint configurations matching the recorded
+EEF poses from the robot’s URDF, using forward kinematics for initialization and local inverse kinematics
+for refinement, and project the joint, link, and fingertip keypoints into the global view via u = K[R | t] X. The
+resulting 2D skeleton also encodes the gripper state via fingertip separation and defines an arm mask Ma
+weighting joints and fingertips above links.
+Verification and target composition. After discarding the few demonstrations with inconsistent kinematic
+fits or unstable object masks (0.25% on RoboTwin and 0.53% on LIBERO), we overlay the labeled object
+boxes and arm skeleton onto the global view to obtain the target ˜xt+1:t+K, while (Mo, Ma) define the ROI
+weights in Sec. 4.2.
+4.2
+Physically Focused Future Supervision
+Having defined what the model predicts in Sec. 4.1, we now specify where future supervision is emphasized
+and how it integrates with different WAM coupling schemes.
+ROI weights. Using the object masks Mo and arm mask Ma obtained in Sec. 4.1, we construct a spatial
+weight map
+W = 1 + α (Mo + Ma),
+(3)
+where the background keeps unit weight and α ≥0 controls the emphasis on task-relevant objects and the
+robot arms. We downsample W to the spatial and temporal resolution of the VAE latents by averaging, and
+normalize it to unit mean per sample. The resulting ¯W redistributes supervision toward the foreground
+without changing the overall loss scale, and reduces to uniform weighting when α = 0.
+Training objective. Conditioned on the unchanged onboard context ct = (ot, ℓ, st), the video expert performs
+cross-view prediction of the grounded global-view future latents ˜zt+1:t+K = E( ˜xt+1:t+K), with velocity target
+v = ϵ −˜zt+1:t+K. We use the normalized weights ¯W to compute the ROI-weighted flow-matching loss:
+Lfut = E
+h
+mean
+  ¯W ⊙( ˆv −v)2i
+,
+(4)
+where ⊙denotes element-wise multiplication, and the squared error is averaged over latent channels
+before applying ¯W. The loss is applied only to future latents ˜zt+1:t+K. The action expert is trained with the
+unweighted loss Lact in Eq. (1), and the two losses are combined using Eq. (2).
+Compatibility across WAM paradigms. As a supervision-level design, GRIP applies to WAMs regardless of
+how prediction and action are coupled: the grounded future is denoised jointly with actions in Motus [1],
+generated before actions in the autoregressive inverse-dynamics model LingBot-VA [19], and used only as a
+training signal in Fast-WAM [45]. In each case, grounded future supervision shapes the representations that
+action generation draws on, without requiring architecture-specific designs. To obtain an action interface
+independent of arm kinematics, we adapt the state and action heads of Motus and Fast-WAM, which
+originally operate in joint space, to the EEF space natively used by LingBot-VA via forward and inverse
+kinematics.
+6
+
+
+From Foresight to Insight
+GRIP
+Table 1. Simulation results. Success rates (%) on RoboTwin 2.0 and LIBERO-PRO. GRIP is applied to three WAMs with
+different coupling schemes, and ∆denotes the change over the corresponding backbone. The best result in each column
+is in bold.
+Method
+RoboTwin 2.0
+LIBERO-PRO
+clean2clean
+clean2random
+Avg.
+Position
+Semantic
+Environment
+Object
+Avg.
+Vision-Language-Action Models
+π0 [2]
+46.42
+16.34
+31.38
+0.00
+89.75
+38.75
+80.50
+52.25
+π0.5 [27]
+70.70
+46.00
+58.35
+20.75
+95.75
+52.75
+86.00
+63.81
+World Action Models (+ GRIP)
+Motus [1]
+78.20
+45.90
+62.05
+16.25
+95.50
+46.75
+86.75
+61.31
++ GRIP
+79.65
+56.85
+68.25
+24.75
+95.25
+55.00
+88.50
+65.88
+∆
++1.45
++10.95
++6.20
++8.50
+−0.25
++8.25
++1.75
++4.56
+LingBot-VA [19]
+79.65
+37.75
+58.70
+6.00
+98.00
+45.50
+84.25
+58.44
++ GRIP
+80.20
+42.75
+61.48
+20.50
+97.25
+50.00
+88.75
+64.13
+∆
++0.55
++5.00
++2.78
++14.50
+−0.75
++4.50
++4.50
++5.69
+Fast-WAM [45]
+71.95
+1.50
+36.73
+0.50
+82.25
+31.75
+73.00
+46.88
++ GRIP
+74.55
+12.75
+43.65
+2.25
+82.75
+40.00
+80.25
+51.31
+∆
++2.60
++11.25
++6.93
++1.75
++0.50
++8.25
++7.25
++4.44
+4.3
+Inference and Real-Robot Transfer
+Inference. At test time, the policy acts from the onboard context ct = (ot, ℓ, st) alone, requiring neither a
+global camera nor VLM or SAM annotations. Motus and LingBot-VA still generate grounded global-view
+futures as part of their native inference procedures, whereas Fast-WAM generates actions without predicting
+the future.
+Real-robot transfer. Real-robot transfer requires no grounded targets, which would otherwise call for
+calibrated global cameras and per-frame annotations. We freeze the video expert and fine-tune only the
+action expert with Lact on a few onboard-view real demonstrations (Sec. 5.1), retaining the predictive
+representation learned with GRIP while adapting action generation to the real-world domain.
+Stack
+blocks
+Place
+mouse pad
+Pick dual
+bottles
+Move pill
+bottle
+Avg.
+0
+25
+50
+75
+100
+Success rate (%)
+(a) Target only
+20
+40
+10
+50
+30
+60
+70
+50
+70
+62.5
+50
+70
+40
+60
+55
+80
+100
+80
+90
+87.5
++32.5
++32.5
+Stack
+blocks
+Place
+mouse pad
+Pick dual
+bottles
+Move pill
+bottle
+Avg.
+(b) With distractors
+10
+20
+0
+20
+12.5
+60
+40
+30
+50
+45
+20
+50
+10
+60
+35
+50
+80
+60
+60
+62.5
++32.5
++27.5
+Fast-WAM
+Fast-WAM + GRIP
+Motus
+Motus + GRIP
+Figure 4. Real-world results on the dual-arm AgileX PiperX robot. Success rates (%) over 10 paired trials per task and
+setting. Shaded groups show four-task averages, and brackets indicate GRIP gains (percentage points). Exact success
+counts and task setups are in tab. 5.
+5
+Experiments
+We evaluate GRIP in simulation and the real world to answer three questions: (1) Does turning visual fore-
+sight into physical insight improve generalization across WAMs with different coupling schemes (Sec. 5.2)?
+(2) Do the gains from simulated grounded supervision transfer to real robots with only onboard views
+(Sec. 5.2.2)? (3) Where do the gains come from, and how do they manifest in the policy’s predictions and
+7
+
+
+From Foresight to Insight
+GRIP
+−20
+−10
+0
++10
+Baseline
+w/o global view
+w/o semantic grounding
+w/o motion-action
+w/o ROI
+−10.95
+−7.80
++1.50
+−6.70
+−11.75
+All 50
+(a) Motus
+full GRIP 56.85%
+−10.2
+−13.7
+−16.2
+−20
+−10
+0
++10
+−11.25
++3.35
+−6.20
+−3.75
+−5.60
+All 50
+(b) Fast-WAM
+full GRIP 12.75%
+−5.6
+−7.8
+−7.1
+All 50 tasks
+A: Spatial alignment (19)
+B: Target identification (12)
+C: Motion process (19)
+Figure 5. Component ablations on RoboTwin 2.0 (clean2random). Changes in success relative to full GRIP (points):
+bars average all 50 tasks, and markers average three task types: spatial alignment (A, 19), target identification (B, 12),
+and motion process (C, 19). Baseline removes all components; outlined markers mark each component’s matched type.
+Task assignments and per-task results are in Suppl. C.
+Motus + GRIP
+Lift targets
+22.0 s
+Withdraw
+25.5 s
+Pass distractors
+28.0 s
+Continue withdrawal
+30.0 s
+Distractors upright
+31.4 s
+Motus
+Lift targets
+26.0 s
+Withdraw
+28.0 s
+Approach distractor
+29.7 s
+Distractor tilts
+30.6 s
+Distractor topples
+31.4 s
+Figure 6. Real-world execution on pick_dual_bottles with distractors. Both policies lift the target bottles, but Motus
+topples the orange distractor during withdrawal, whereas Motus + GRIP keeps both distractors upright. More cases are
+in Suppl. B.2.
+behavior (Secs. 5.3 and 5.4)?
+5.1
+Experimental Setup
+Simulation Benchmarks. We evaluate generalization on two complementary benchmarks. RoboTwin 2.0 [6]
+tests bimanual manipulation: models are trained on 200 clean demonstrations per task across 50 tasks and
+evaluated in clean (clean2clean) and randomized (clean2random) scenes. LIBERO-PRO [51] tests single-arm
+manipulation under four perturbation types, separating scene shifts (Position, Object, and Environment) from
+instruction shifts (Semantic). Models are trained on 1,693 LIBERO demonstrations. We report success rates
+(%) and gains in points.
+Real-world. We deploy policies on a dual-arm AgileX PiperX robot with one overhead and two wrist
+cameras, covering two single-arm tasks (place_mouse_pad, move_pillbottle_pad) and two bimanual tasks
+(stack_blocks_two, pick_dual_bottles). Each policy is fine-tuned on 50 demonstrations per task and eval-
+uated over 10 trials, with and without task-irrelevant distractors, from matched initial object poses. During
+execution, consecutive action chunks are blended with real-time chunking [3] and EEFs are interpolated to
+30 Hz.
+Baselines and adaptation. We compare with the VLA models π0 [2] and π0.5 [27], and three WAMs with
+different couplings: Motus [1] (joint denoising), LingBot-VA [19] (autoregressive inverse dynamics), and
+Fast-WAM [45] (training-only video prediction). To ensure a controlled comparison, we apply GRIP to each
+WAM while keeping the backbone, training data, and training schedule identical to those of its corresponding
+baseline. The same protocol holds on real robots, where both GRIP and the baselines freeze the video expert
+and fine-tune only the action expert. All implementation and evaluation details are in Suppl. F.
+5.2
+Main Results
+8
+
+
+From Foresight to Insight
+GRIP
+5.2.1
+Simulation Results
+Table 1 summarizes the results on both benchmarks, with per-task results in Suppl. Tab. 4. GRIP improves
+the average success of all three WAMs, by 6.20, 2.78, and 6.93 points on RoboTwin 2.0 and by 4.56, 5.69, and
+4.44 points on LIBERO-PRO for Motus, LingBot-VA, and Fast-WAM, respectively. Motus + GRIP achieves
+the best average on both benchmarks (68.25% and 65.88%), surpassing the representative VLA baseline, π0.5,
+by 9.90 and 2.07 points.
+Gains concentrate under scene shift. On RoboTwin 2.0, GRIP leaves in-domain performance largely intact
+but substantially improves robustness to randomized scenes: the clean2random gains (5.00 to 11.25 points) are
+four to nine times the clean2clean changes (0.55 to 2.60 points). The clean-to-randomized gap thus shrinks for
+every backbone, by 9.50, 4.45, and 8.65 points for Motus, LingBot-VA, and Fast-WAM, and GRIP improves
+Motus on 34 of 50 tasks under clean2random. LIBERO-PRO, which evaluates different perturbation types
+separately, further supports this finding: GRIP improves performance across perturbation settings, with
+the largest gains under object-position changes (up to +14.50 points). These results mirror the diagnosis in
+Sec. 3.3 that future modeling matters mainly out of domain.
+Gains persist even without test-time future prediction. Fast-WAM does not generate futures at inference,
+so the grounded targets affect it only through training. GRIP still raises its clean2random success by 11.25
+points and its LIBERO-PRO average by 4.44 points, and 33 of its 46 zero-success clean2random tasks achieve
+nonzero success.
+5.2.2
+Real-World Results
+Table 2. Real-robot inference cost on an RTX 4090 (24 GB).
+Method
+Future
+Latency
+Memory
+Success
+gen.
+(ms)
+(GB)
+(%)
+Fast-WAM [45]
+✗
+322
+15.70
+21.25
++ GRIP
+✗
+331
+15.70
+53.75
+Motus [1]
+✓
+595
+21.94
+45.00
++ GRIP
+✓
+598
+22.33
+75.00
+Figure 4 reports the real-world results, with exact
+success counts in Suppl. Tab. 5. Although deploy-
+ment uses neither a global camera nor grounding
+annotations, GRIP improves on the baseline in 15
+of the 16 task–setting–backbone combinations and
+matches it in the other, a mean gain of 31.25 points.
+With target objects only, GRIP raises average suc-
+cess from 30.0% to 62.5% for Fast-WAM and from
+55.0% to 87.5% for Motus. Distractors lower the success of every policy, yet GRIP retains its advantage
+(12.5% →45.0% for Fast-WAM and 35.0% →62.5% for Motus), and with distractors present both GRIP
+variants even exceed their baselines evaluated without distractors. The gains are largest on the bimanual
+tasks, averaging 38.75 points compared with 23.75 points on the single-arm tasks. Since GRIP and the
+baselines share the same real-world fine-tuning protocol with a frozen video expert, these improvements
+suggest that the predictive representation learned with GRIP in simulation transfers to real hardware. GRIP
+adds negligible inference overhead on a single RTX 4090 (Tab. 2).
+5.3
+Ablation Study
+We ablate each of GRIP’s four components on Motus and Fast-WAM under RoboTwin 2.0 clean2random
+(Fig. 5; per-task results in Suppl. Tabs. 7 and 8). Beyond the 50-task mean, we group tasks by their primary
+demand into spatial alignment (A, 19 tasks), target identification (B, 12), and motion process (C, 19), as detailed in
+Suppl. D.
+Components contribute differently across backbones. Removing ROI weighting causes the largest drop on
+Motus (−11.75 points), bringing it slightly below the baseline, and lowers Fast-WAM by 5.60 points. Re-
+moving motion–action grounding degrades both backbones (−6.70 and −3.75), whereas removing semantic
+grounding lowers Fast-WAM by 6.20 points but leaves Motus nearly unchanged (+1.50). The global view
+shows the strongest dependence on the backbone: it is important for Motus, which generates futures jointly
+with actions (−7.80 without it), but not for Fast-WAM, which uses future prediction only during training
+(+3.35 without it). Overall, no single component accounts for GRIP’s gains, and their contributions vary
+with how each backbone couples prediction and action.
+Components address distinct manipulation demands. Since the 50-task mean aggregates these effects,
+we compare component removals within each task type. Spatial-alignment tasks suffer most without ROI
+9
+
+
+From Foresight to Insight
+GRIP
+weighting (−16.2 on Motus and −7.1 on Fast-WAM), target-identification tasks without semantic grounding
+(−10.2 and −5.6), and motion-process tasks without motion–action grounding (−13.7 and −7.8). Each task
+type thus relies most on the component that makes its primary demand explicit in the predicted future. This
+correspondence also explains the flat Motus average without semantic grounding, as its target-identification
+losses, e.g., blocks_ranking_rgb dropping from 60.0% to 15.0%, are offset by changes on the other two
+types. The pattern is largely insensitive to ambiguous task assignments: across all 511 reassignments of the 9
+ambiguous tasks, four of the six pairings hold in every case, and the other two hold in 77% and 50% of cases.
+5.4
+Analysis
+To understand how grounded supervision translates into improved control, we examine the video expert’s
+predictions in simulation and the policy’s rollouts on the real robot.
+Motus + GRIP
+3.00 s
+4.75 s
+7.50 s
+8.75 s
+Motus (head)
+3.00 s
+4.75 s
+7.50 s
+8.75 s
+Figure 7.
+Predicted futures for shoe placement on
+RoboTwin 2.0. GRIP global-view crop (top) and Motus head
+view (bottom). Full views and more cases are Fig. 19 in Suppl. E.
+Grounded predictions depict how interactions
+unfold. Figure 7 compares video-expert out-
+puts from paired RoboTwin 2.0 rollouts with
+matched initial poses. In the Motus head-view
+prediction, the grippers move toward the box
+while the shoe remains beside it.
+GRIP in-
+stead predicts a global view in which the arm
+carries the shoe into the box, so arm motion
+and object placement appear together. Food-
+placement, object-scanning, and microphone-
+handover cases (Suppl. E) show the contrast: GRIP predictions keep the arms, manipulated object, and
+target in a common view, whereas Motus predictions mainly capture local appearance changes, making task
+progress less clear.
+GRIP improves physical interactions in real-world execution. Figure 6 shows pick_dual_bottles with
+distractors. Both policies grasp and lift the two target bottles, but during withdrawal the Motus baseline
+knocks over the orange distractor, whereas Motus + GRIP keeps clear of both distractors. Additional exam-
+ples in Suppl. B.2 show related baseline failures, such as grasping a pill bottle off-center and withdrawing
+without the block, which GRIP completes. These failures, namely collisions and imprecise contact, match
+the failure modes identified in Sec. 3.3, and their reduction is consistent with GRIP’s real-world gains (e.g.,
+1/10 →6/10 on this task with distractors).
+6
+Conclusions, Limitations, and Future Work
+We revisited what future prediction contributes to WAMs. Our diagnosis suggests that it acts largely as a
+training signal for generalization, freeing the prediction target from the policy’s observations. GRIP grounds
+future prediction in the physical dynamics of manipulation, turning visual foresight into physical insight.
+Across WAMs with different paradigm, in simulation and on real robots, this yields more robust policies
+without extra sensing at deployment. We hope this perspective encourages treating the prediction target as a
+design choice.
+GRIP targets the physical side of manipulation and builds on pretrained WAMs, so language under-
+standing and the fidelity of generated futures remain largely inherited from the backbone, consistent with
+the limited changes under semantic perturbations. Our evaluation also focuses on single tasks, leaving
+compositional instructions and longer task sequences for future study. Combining grounded supervision
+with stronger multimodal backbones and larger-scale, instruction-diverse robot data is a natural next step.
+10
+
+
+From Foresight to Insight
+GRIP
+References
+[1] Hongzhe Bi, Hengkai Tan, Shenghao Xie, Zeyuan Wang, Shuhe Huang, et al. Motus: A unified latent action world
+model. arXiv preprint arXiv:2512.13030, 2025.
+[2] Kevin Black, Noah Brown, Danny Driess, Adnan Esmail, Michael Equi, et al. π0: A vision-language-action flow
+model for general robot control. arXiv preprint arXiv:2410.24164, 2024.
+[3] Kevin Black, Manuel Y. Galliker, and Sergey Levine. Real-time execution of action chunking flow policies. arXiv
+preprint arXiv:2506.07339, 2025.
+[4] Jun Cen, Yubo Guo, Hao Li, Liangkai Li, Yaoxu Lyu, Meng Wei, Zeqi Xiao, Sizhe Yang, Yuqiang Yang, Yifan Ye,
+Shanghang Zhang, and Duo Zheng. Worldbridge: Bridging video and action for task generalization in world action
+models, 2026.
+[5] Boyuan Chen, Zhuo Xu, Sean Kirmani, Brian Ichter, Dorsa Sadigh, Leonidas Guibas, and Fei Xia. Spatialvlm:
+Endowing vision-language models with spatial reasoning capabilities. In Proceedings of the IEEE/CVF conference on
+computer vision and pattern recognition, pages 14455–14465, 2024.
+[6] Tianxing Chen, Zanxin Chen, Baijun Chen, Zijian Cai, Yibin Liu, et al. RoboTwin 2.0: A scalable data generator
+and benchmark with strong domain randomization for robust bimanual robotic manipulation. arXiv preprint
+arXiv:2506.18088, 2025.
+[7] Wenbo Chen, Tianfu Li, Haoxuan Xu, Zhihao Cao, Zhenghan Chen, Zhengming Zhu, Zizhou Luo, Guosheng
+Yang, Yuan Liu, Lujia Wang, Wen Chen, and Haoang Li. MVG-WAM: Multiple view geometry-aware world-action
+modeling for robotic manipulation, 2026.
+[8] An-Chieh Cheng, Hongxu Yin, Yang Fu, Qiushan Guo, Ruihan Yang, Jan Kautz, Xiaolong Wang, and Sifei Liu.
+Spatialrgpt: Grounded spatial reasoning in vision-language models. In Advances in Neural Information Processing
+Systems, pages 135062–135093, 2024.
+[9] Kenneth J. W. Craik. The Nature of Explanation. Cambridge University Press, 1943.
+[10] Hanwen Cui, Yuanyuan Li, Qing Guo, Zhida Zhang, Chao Chen, Xi Chen, and Jie Cao. What does world modeling
+actually improve in robot action learning?, 2026.
+[11] Yilun Du, Sherry Yang, Bo Dai, Hanjun Dai, Ofir Nachum, Josh Tenenbaum, Dale Schuurmans, and Pieter Abbeel.
+Learning universal policies via text-guided video generation. In Advances in Neural Information Processing Systems,
+2023.
+[12] Xu Hu, Changjie Wu, Linzhe Shi, Hang Zhang, Chen Yang, Lingjun Zhang, Guowen Zhang, Mu Xu, Junran
+Peng, Qing Li, et al. Trace-wam: Learning to act via 3d motion prediction for world action models. arXiv preprint
+arXiv:2610.36840, 2026.
+[13] Max Jaderberg, Volodymyr Mnih, Wojciech Marian Czarnecki, Tom Schaul, Joel Z. Leibo, David Silver, and Koray
+Kavukcuoglu. Reinforcement learning with unsupervised auxiliary tasks. In International Conference on Learning
+Representations, 2017.
+[14] Haoyuan Ji, Lingxiang Fan, Shang Su, Yinqiao Lu, Mengkai Shi, Jun Gao, and Shuo Feng. DC-WAM: Dynamic-
+centric visual supervision and reasoning for world-action models. arXiv preprint arXiv:2607.25918, 2026.
+[15] Feng Jiang, Yang Chen, Kyle Xu, Yuchen Liu, Haifeng Wang, Zhenhao Shen, Jasper Lu, Shengze Huang, Yuanfei
+Wang, Chen Xie, and Ruihai Wu. Robowm-bench: A benchmark for evaluating world models in robotic manipula-
+tion. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) Workshops, pages
+4455–4460, 2026.
+[16] Jiahao Jiang, Jianing Zhang, Xuanhan Wang, Duo Peng, Ruidong Chen, Zhenhan Yin, Sen Wang, Zhaoshu Yu,
+Pengpeng Zeng, Xiaofeng Cao, Jingkuan Song, and Heng Tao Shen. WSA1: A 3D-centric world-spatial-action
+model for generalizable robot control, 2026.
+[17] Byungjun Kim, Taeksoo Kim, Hyunsoo Cha, and Hanbyul Joo. Robot-factored world models via robot rendering.
+arXiv preprint arXiv:2607.22535, 2026.
+11
+
+
+From Foresight to Insight
+GRIP
+[18] Moo Jin Kim, Yihuai Gao, Tsung-Yi Lin, Yen-Chen Lin, Yunhao Ge, Grace Lam, Percy Liang, Shuran Song, Ming-Yu
+Liu, Chelsea Finn, and Jinwei Gu. Cosmos Policy: Fine-tuning video models for visuomotor control and planning.
+arXiv preprint arXiv:2601.16163, 2026.
+[19] Lin Li, Qihang Zhang, Yiming Luo, Shuai Yang, Ruilin Wang, Fei Han, Mingrui Yu, Zelin Gao, Nan Xue, Xing Zhu,
+Yujun Shen, and Yinghao Xu. Causal world modeling for robot control. arXiv preprint arXiv:2601.21998, 2026.
+[20] Weixin Liang, Lili Yu, Liang Luo, Srinivasan Iyer, Ning Dong, et al. Mixture-of-transformers: A sparse and scalable
+architecture for multi-modal foundation models. arXiv preprint arXiv:2411.04996, 2024.
+[21] Yaron Lipman, Ricky T. Q. Chen, Heli Ben-Hamu, Maximilian Nickel, and Matt Le. Flow matching for generative
+modeling. In International Conference on Learning Representations, 2023.
+[22] Bo Liu, Yifeng Zhu, Chongkai Gao, Yihao Feng, Qiang Liu, Yuke Zhu, and Peter Stone. LIBERO: Benchmarking
+knowledge transfer for lifelong robot learning. In Advances in Neural Information Processing Systems, 2023.
+[23] Xingchao Liu, Chengyue Gong, and Qiang Liu. Flow straight and fast: Learning to generate and transfer data with
+rectified flow. In International Conference on Learning Representations, 2023.
+[24] Fulong Ma, Daojie Peng, Wenjun Yue, Jiahang Cao, Bintao Wang, Qiang Zhang, and Jun Ma. GeoSem-WAM:
+Geometry- and semantic-aware world action models. arXiv preprint arXiv:2606.03188, 2026.
+[25] Meta AI. SAM 3.1. https://huggingface.co/facebook/sam3.1, 2026.
+[26] Chunghyun Park, Beomjun Kim, Seungcheol Park, Heeseung Kwon, Yashu Shukla, Seunghoon Sim, Jinwoo Shin,
+and Minsu Cho. PointWAM: 3D world action modeling for dexterous robotic manipulation, 2026.
+[27] Physical Intelligence, Kevin Black, Noah Brown, James Darpinian, Karan Dhabalia, et al. π0.5: A vision-language-
+action model with open-world generalization. arXiv preprint arXiv:2504.16054, 2025.
+[28] Lerrel Pinto, Marcin Andrychowicz, Peter Welinder, Wojciech Zaremba, and Pieter Abbeel. Asymmetric actor critic
+for image-based robot learning. In Proceedings of Robotics: Science and Systems, 2018.
+[29] Lu Qiu, Yizhuo Li, Yi Chen, Yuying Ge, Yixiao Ge, and Xihui Liu. Making foresight actionable: Repurposing
+representation alignment in world action models, 2026.
+[30] Delin Qu, Haoming Song, Qizhi Chen, Yuanqi Yao, Xinyi Ye, Yan Ding, Zhigang Wang, JiaYuan Gu, Bin Zhao,
+Dong Wang, and Xuelong Li. SpatialVLA: Exploring spatial representations for visual-language-action model. In
+Proceedings of Robotics: Science and Systems, 2025.
+[31] Qwen Team. Qwen3.8. https://huggingface.co/Qwen/Qwen3.8-27B, 2026.
+[32] Pierre Sermanet, Corey Lynch, Yevgen Chebotar, Jasmine Hsu, Eric Jang, Stefan Schaal, and Sergey Levine. Time-
+contrastive networks: Self-supervised learning from video. In 2018 IEEE International Conference on Robotics and
+Automation (ICRA), 2018.
+[33] Ziying Song, Yuchen Liu, Zhuoran Xu, Ziyang Liu, Jian Jin, Jiangtao Su, Haibao Yu, Lei Yang, and Yuanpei Chen.
+Kineworld: Action-induced transport fields for embodied world modeling. arXiv preprint arXiv:2610.06349, 2026.
+[34] Luming Tang, Menglin Jia, Qianqian Wang, Cheng Perng Phoo, and Bharath Hariharan. Emergent correspondence
+from image diffusion. In Advances in neural information processing systems, pages 1363–1389, 2023.
+[35] Emanuel Todorov, Tom Erez, and Yuval Tassa. Mujoco: A physics engine for model-based control. In 2012 IEEE/RSJ
+international conference on intelligent robots and systems, pages 5026–5033. IEEE, 2012.
+[36] Vladimir Vapnik and Akshay Vashist. A new learning paradigm: Learning using privileged information. Neural
+Networks, 22(5–6):544–557, 2009.
+[37] Fanbo Xiang, Yuzhe Qin, Kaichun Mo, Yikuan Xia, Hao Zhu, Fangchen Liu, Minghua Liu, Hanxiao Jiang, Yifu Yuan,
+He Wang, et al. Sapien: A simulated part-based interactive environment. In 2020 IEEE/CVF Conference on Computer
+Vision and Pattern Recognition (CVPR), pages 11094–11104. IEEE, 2020.
+[38] Mutian Xu, Tianbao Zhang, Tianqi Liu, Zhaoxi Chen, Xiaoguang Han, and Ziwei Liu. Kinema4d: Kinematic 4d
+world modeling for spatiotemporal embodied simulation. In Proceedings of the IEEE/CVF Conference on Computer
+Vision and Pattern Recognition (CVPR) Workshops, pages 4495–4500, 2026.
+12
+
+
+From Foresight to Insight
+GRIP
+[39] Yuan Xu, Yixiang Chen, Qisen Ma, Jiabing Yang, Peiyan Li, Kai Wang, Jianhua Yang, Jianlou Si, Jun Huang, Jing
+Liu, Nianfeng Liu, Yan Huang, and Liang Wang. Relational geometry forcing for world action models, 2026.
+[40] Jianwei Yang, Hao Zhang, Feng Li, Xueyan Zou, Chunyuan Li, and Jianfeng Gao. Set-of-mark prompting unleashes
+extraordinary visual grounding in gpt-4v. arXiv preprint arXiv:2310.11441, 2023.
+[41] Seonghyeon Ye, Yunhao Ge, Kaiyuan Zheng, Shenyuan Gao, Sihyun Yu, et al. World action models are zero-shot
+policies. arXiv preprint arXiv:2602.15922, 2026.
+[42] Jiadi You, Qize Yu, Yue Chen, Minghong Cai, Zhide Zhong, Yuran Wang, Bowen Ping, Jiaqi Liang, Zhenhao Shen,
+Haodong Yan, et al. Affordancewam: Affordance-aware joint world-action modeling for robot manipulation. arXiv
+preprint arXiv:2609.22332, 2026.
+[43] Hanyang Yu, Haitao Lin, Jingbo Zhang, Wenyao Zhang, Chenghao Gu, Heng Li, and Ping Tan. MaskWAM:
+Unifying mask prompting and prediction for world-action models. arXiv preprint arXiv:2606.13515, 2026.
+[44] Qize Yu, Jiadi You, Yuran Wang, Jiaqi Liang, Bowen Ping, Yang Tian, Yue Chen, Bohan Zhou, Wenxuan Song,
+Minghong Cai, et al. Affordancevla: A vision-language-action model empowering action generation through
+affordance-aware understanding. arXiv preprint arXiv:2606.06155, 2026.
+[45] Tianyuan Yuan, Zibin Dong, Yicheng Liu, and Hang Zhao. Fast-WAM: Do world action models need test-time
+future imagination? arXiv preprint arXiv:2603.16666, 2026.
+[46] Gehao Zhang, Weikai Huang, Shailesh Shailesh, Yiyan Peng, Jiafei Duan, and Ranjay Krishna. Grounded action
+model: 3D grounding as a foundation for robotics, 2026.
+[47] Shengzhe Zhang, Qi Zhang, Dazhong Shen, Chao Wang, Shaopeng Zhai, and Hui Xiong. a3-vla: Automatic
+perception-guided attention alignment for robot manipulation. arXiv preprint arXiv:2611.06447, 2026.
+[48] Chen Zhao, Zipeng Ye, Yihan Lin, Yuchen Xie, and Jing Zhang. What limits cross-task generalization in world
+action models?, 2026.
+[49] Chunting Zhou, Lili Yu, Arun Babu, Kushal Tirumala, Michihiro Yasunaga, Leonid Shamis, Jacob Kahn, Xuezhe Ma,
+Luke Zettlemoyer, and Omer Levy. Transfusion: Predict the next token and diffuse images with one multi-modal
+model. In International Conference on Learning Representations, pages 6446–6469, 2025.
+[50] Renping Zhou, Zanlin Ni, Zihao Fan, Guohao Fu, Zeyu Liu, Hao Shi, Jie Zhang, Chi Bene Chen, Yang Yue, Xueyang
+Fu, and Gao Huang. What makes world action models generalize? an empirical study of test-time future modeling,
+2026.
+[51] Xueyang Zhou, Yangming Xu, Guiyao Tie, Yongchao Chen, Guowen Zhang, et al. LIBERO-PRO: Towards robust
+and fair evaluation of vision-language-action models beyond memorization. arXiv preprint arXiv:2510.03827, 2025.
+13
+
+
+From Foresight to Insight
+GRIP
+From Foresight to Insight: Grounding Robotic Manipulation in Physical
+Dynamics
+Supplementary Material
+A Per-Task Simulation Results
+1
+B
+Detailed Real-World Results
+1
+B.1
+Setup and Evaluation Protocol
+. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+1
+B.2
+Qualitative Real-World Comparisons . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+5
+C Detailed Component Ablations
+7
+D Task Types for Ablation Analysis
+7
+E
+Additional Predicted-Future Comparisons
+13
+F
+Experimental Details
+16
+F.1
+Simulation Protocols . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+16
+F.2
+Model Training and GRIP Targets . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+17
+A
+Per-Task Simulation Results
+We report the complete per-task success rates (%) across all 50 tasks on RoboTwin 2.0 [6] for the diagnostic
+pre-study (Tab. 3) and the main simulation evaluation (Tab. 4). The two studies follow separate protocols,
+detailed in Sec. F.
+B
+Detailed Real-World Results
+Table 5 provides the exact success counts underlying the real-world results in Fig. 4, and Fig. 8 shows the
+task setups. The platform, demonstrations, execution, and evaluation protocol are described in Sec. B.1.
+stack_blocks_two
+place_mouse_pad
+pick_dual_bottles
+move_pillbottle_pad
+Target only
+With distractors
+Figure 8: Real-world task setups. The four manipulation tasks on the dual-arm AgileX PiperX robot, shown in target-
+only scenes (top) and scenes with distractors (bottom).
+B.1
+Setup and Evaluation Protocol
+Platform.
+Real-world experiments use a dual-arm AgileX PiPER-X platform. Each arm has six rotational
+joints with a spherical wrist and a parallel gripper (opening range 0–100 mm), a payload of 1.5 kg, a working
+radius of about 669 mm, and a repeatability of ±0.1 mm; both arms are commanded and read out over
+CAN buses, and embedded controllers track the position targets. An overhead camera observes the shared
+1
+
+
+From Foresight to Insight
+GRIP
+Table 3. Per-task diagnostic pre-study results on RoboTwin 2.0. Success rates (%) across 50 tasks comparing full WAMs
+and their action-only variants in both in-domain (ID, trained on randomized scenes) and out-of-domain (OOD, trained
+on clean scenes) settings. ID corresponds to random2random and OOD to clean2random; models are trained on 500
+episodes per task and evaluated on the same 100 held-out randomized episodes per task, aligned across models. Within
+each backbone and evaluation setting, the higher score is in bold.
+Task
+Motus
+LingBot-VA
+WAM
+Act-only
+WAM
+Act-only
+ID
+OOD
+ID
+OOD
+ID
+OOD
+ID
+OOD
+adjust_bottle
+87
+68
+82
+18
+98
+85
+96
+40
+beat_block_hammer
+78
+70
+77
+20
+96
+21
+92
+13
+blocks_ranking_rgb
+95
+56
+92
+3
+95
+11
+93
+0
+blocks_ranking_size
+48
+25
+50
+8
+88
+30
+71
+0
+click_alarmclock
+98
+94
+98
+88
+100
+44
+100
+48
+click_bell
+100
+94
+100
+93
+100
+91
+100
+44
+dump_bin_bigbin
+84
+81
+69
+10
+98
+35
+94
+11
+grab_roller
+100
+89
+99
+23
+100
+77
+100
+42
+handover_block
+59
+20
+62
+0
+80
+2
+97
+5
+handover_mic
+81
+56
+79
+3
+94
+24
+98
+5
+hanging_mug
+34
+7
+31
+0
+41
+1
+39
+0
+lift_pot
+96
+27
+94
+0
+99
+15
+100
+0
+move_can_pot
+55
+0
+60
+0
+86
+2
+88
+4
+move_pillbottle_pad
+86
+44
+92
+5
+96
+5
+98
+0
+move_playingcard_away
+98
+58
+98
+13
+100
+45
+100
+4
+move_stapler_pad
+76
+10
+76
+0
+71
+1
+82
+0
+open_laptop
+75
+53
+78
+13
+96
+52
+86
+52
+open_microwave
+80
+2
+79
+9
+60
+28
+96
+38
+pick_diverse_bottles
+84
+63
+84
+18
+83
+13
+83
+5
+pick_dual_bottles
+86
+64
+85
+40
+99
+12
+90
+9
+place_a2b_left
+66
+19
+77
+3
+88
+36
+93
+0
+place_a2b_right
+78
+17
+68
+5
+89
+18
+91
+0
+place_bread_basket
+95
+65
+95
+45
+92
+28
+92
+8
+place_bread_skillet
+80
+59
+70
+35
+87
+18
+93
+0
+place_burger_fries
+97
+69
+98
+20
+94
+37
+98
+4
+place_can_basket
+71
+17
+70
+15
+71
+5
+81
+0
+place_cans_plasticbox
+97
+55
+93
+30
+97
+16
+100
+0
+place_container_plate
+96
+70
+96
+55
+98
+66
+96
+25
+place_dual_shoes
+51
+0
+45
+0
+82
+4
+88
+0
+place_empty_cup
+100
+63
+97
+28
+100
+39
+100
+17
+place_fan
+83
+6
+85
+0
+86
+9
+96
+0
+place_mouse_pad
+47
+9
+49
+8
+87
+6
+80
+0
+place_object_basket
+80
+50
+90
+5
+80
+19
+90
+0
+place_object_scale
+76
+27
+77
+5
+86
+11
+93
+0
+place_object_stand
+92
+71
+90
+38
+88
+19
+98
+0
+place_phone_stand
+79
+27
+75
+3
+87
+9
+84
+0
+place_shoe
+99
+71
+96
+30
+97
+26
+99
+13
+press_stapler
+99
+74
+98
+70
+93
+47
+98
+0
+put_bottles_dustbin
+62
+30
+45
+3
+79
+3
+75
+0
+put_object_cabinet
+43
+27
+47
+0
+73
+6
+46
+0
+rotate_qrcode
+67
+8
+64
+0
+79
+24
+86
+4
+scan_object
+45
+27
+53
+28
+86
+12
+90
+0
+shake_bottle
+91
+96
+93
+98
+99
+90
+100
+46
+shake_bottle_horizontally
+94
+96
+94
+100
+99
+88
+99
+29
+stack_blocks_three
+91
+27
+89
+0
+98
+4
+82
+0
+stack_blocks_two
+96
+79
+95
+0
+100
+7
+100
+0
+stack_bowls_three
+83
+65
+74
+18
+79
+14
+86
+0
+stack_bowls_two
+96
+80
+97
+43
+95
+59
+96
+13
+stamp_seal
+91
+15
+86
+3
+91
+4
+85
+0
+turn_switch
+71
+46
+64
+38
+44
+9
+61
+9
+Avg.
+80.32
+46.92
+79.10
+21.80
+88.08
+26.54
+89.58
+9.76
+workspace, and two wrist cameras observe the regions near the grippers; these three views form the onboard
+observation ot. Consistent with simulation, states and actions are expressed in EEF space, with [p, q, g] (3D
+position, quaternion, and gripper opening) per arm, giving a 16-dimensional vector for the two arms.
+Data and fine-tuning.
+We collect 50 demonstrations for each of four tasks, stack_blocks_two,
+place_mouse_pad, pick_dual_bottles, and move_pillbottle_pad (200 in total), using leader–follower
+teleoperation and trajectory replay. All demonstrations contain only the task objects; distractors appear
+only at evaluation. For both GRIP and the baselines, the video expert is frozen and only the action expert is
+2
+
+
+From Foresight to Insight
+GRIP
+Table 4. Per-task main simulation results on RoboTwin 2.0. Success rates (%) across 50 tasks under clean2clean (c2c)
+and clean2random (c2r) evaluation, corresponding to Tab. 1. Models are trained on 200 clean demonstrations per task,
+and each c2r entry is evaluated on 40 randomized episodes. For each backbone and setting, the higher score between the
+baseline and +GRIP is in bold.
+Task
+Motus
+LingBot-VA
+Fast-WAM
+Baseline
++ GRIP
+Baseline
++ GRIP
+Baseline
++ GRIP
+c2c
+c2r
+c2c
+c2r
+c2c
+c2r
+c2c
+c2r
+c2c
+c2r
+c2c
+c2r
+adjust_bottle
+87.50
+67.50
+87.50
+45.00
+87.50
+70.00
+80.00
+90.00
+95.00
+0.00
+60.00
+17.50
+beat_block_hammer
+57.50
+65.00
+80.00
+35.00
+75.00
+17.50
+62.50
+67.50
+45.00
+0.00
+87.50
+20.00
+blocks_ranking_rgb
+95.00
+62.50
+95.00
+60.00
+85.00
+0.00
+95.00
+7.50
+92.50
+0.00
+42.50
+2.50
+blocks_ranking_size
+60.00
+22.50
+57.50
+30.00
+87.50
+0.00
+77.50
+5.00
+65.00
+0.00
+97.50
+7.50
+click_alarmclock
+100.00
+95.00
+100.00
+100.00
+90.00
+97.50
+100.00
+77.50
+100.00
+60.00
+100.00
+7.50
+click_bell
+100.00
+92.50
+100.00
+100.00
+100.00
+100.00
+100.00
+87.50
+100.00
+5.00
+75.00
+2.50
+dump_bin_bigbin
+87.50
+55.00
+95.00
+32.50
+97.50
+32.50
+100.00
+60.00
+87.50
+0.00
+90.00
+10.00
+grab_roller
+95.00
+62.50
+95.00
+67.50
+100.00
+85.00
+97.50
+82.50
+92.50
+0.00
+87.50
+22.50
+handover_block
+90.00
+32.50
+85.00
+2.50
+80.00
+0.00
+82.50
+22.50
+57.50
+0.00
+50.00
+0.00
+handover_mic
+60.00
+27.50
+85.00
+82.50
+92.50
+22.50
+42.50
+42.50
+85.00
+0.00
+97.50
+2.50
+hanging_mug
+30.00
+15.00
+25.00
+12.50
+40.00
+10.00
+40.00
+27.50
+20.00
+0.00
+17.50
+0.00
+lift_pot
+97.50
+35.00
+97.50
+62.50
+87.50
+5.00
+67.50
+82.50
+65.00
+0.00
+67.50
+0.00
+move_can_pot
+35.00
+0.00
+32.50
+35.00
+85.00
+7.50
+82.50
+47.50
+40.00
+0.00
+72.50
+0.00
+move_pillbottle_pad
+80.00
+52.50
+80.00
+40.00
+75.00
+12.50
+60.00
+60.00
+50.00
+0.00
+62.50
+5.00
+move_playingcard_away
+100.00
+62.50
+100.00
+80.00
+90.00
+40.00
+100.00
+32.50
+97.50
+0.00
+87.50
+12.50
+move_stapler_pad
+45.00
+2.50
+40.00
+25.00
+70.00
+20.00
+82.50
+17.50
+37.50
+0.00
+72.50
+0.00
+open_laptop
+85.00
+55.00
+75.00
+60.00
+65.00
+85.00
+77.50
+82.50
+87.50
+0.00
+60.00
+12.50
+open_microwave
+82.50
+15.00
+82.50
+2.50
+60.00
+20.00
+82.50
+60.00
+40.00
+0.00
+80.00
+7.50
+pick_diverse_bottles
+80.00
+75.00
+82.50
+60.00
+82.50
+50.00
+77.50
+52.50
+75.00
+0.00
+95.00
+17.50
+pick_dual_bottles
+100.00
+72.50
+97.50
+97.50
+97.50
+72.50
+97.50
+77.50
+95.00
+0.00
+97.50
+40.00
+place_a2b_left
+67.50
+10.00
+65.00
+50.00
+67.50
+37.50
+60.00
+17.50
+52.50
+0.00
+62.50
+2.50
+place_a2b_right
+65.00
+12.50
+67.50
+60.00
+47.50
+40.00
+77.50
+20.00
+70.00
+0.00
+85.00
+5.00
+place_bread_basket
+82.50
+57.50
+85.00
+72.50
+60.00
+35.00
+75.00
+40.00
+82.50
+0.00
+92.50
+45.00
+place_bread_skillet
+82.50
+65.00
+85.00
+75.00
+75.00
+27.50
+82.50
+52.50
+87.50
+0.00
+97.50
+35.00
+place_burger_fries
+92.50
+32.50
+97.50
+95.00
+92.50
+60.00
+80.00
+32.50
+90.00
+0.00
+50.00
+20.00
+place_can_basket
+75.00
+40.00
+80.00
+70.00
+70.00
+15.00
+100.00
+12.50
+52.50
+0.00
+50.00
+15.00
+place_cans_plasticbox
+85.00
+50.00
+95.00
+62.50
+95.00
+2.50
+95.00
+10.00
+87.50
+0.00
+100.00
+30.00
+place_container_plate
+95.00
+67.50
+100.00
+67.50
+97.50
+85.00
+92.50
+92.50
+95.00
+0.00
+10.00
+0.00
+place_dual_shoes
+12.50
+0.00
+42.50
+2.50
+82.50
+2.50
+87.50
+15.00
+25.00
+0.00
+90.00
+0.00
+place_empty_cup
+97.50
+47.50
+97.50
+85.00
+60.00
+45.00
+92.50
+60.00
+75.00
+0.00
+47.50
+27.50
+place_fan
+45.00
+10.00
+50.00
+35.00
+65.00
+22.50
+50.00
+22.50
+50.00
+0.00
+40.00
+0.00
+place_mouse_pad
+40.00
+7.50
+40.00
+30.00
+75.00
+20.00
+62.50
+10.00
+52.50
+0.00
+82.50
+7.50
+place_object_basket
+82.50
+47.50
+97.50
+65.00
+60.00
+42.50
+65.00
+37.50
+75.00
+0.00
+60.00
+5.00
+place_object_scale
+77.50
+17.50
+65.00
+57.50
+85.00
+25.00
+75.00
+30.00
+80.00
+0.00
+100.00
+5.00
+place_object_stand
+95.00
+72.50
+87.50
+90.00
+80.00
+67.50
+87.50
+37.50
+92.50
+0.00
+62.50
+37.50
+place_phone_stand
+72.50
+30.00
+65.00
+60.00
+85.00
+25.00
+60.00
+32.50
+47.50
+0.00
+82.50
+2.50
+place_shoe
+92.50
+72.50
+90.00
+77.50
+95.00
+55.00
+80.00
+42.50
+77.50
+0.00
+92.50
+30.00
+press_stapler
+95.00
+67.50
+92.50
+90.00
+92.50
+92.50
+97.50
+37.50
+90.00
+0.00
+75.00
+0.00
+put_bottles_dustbin
+50.00
+12.50
+60.00
+62.50
+77.50
+35.00
+62.50
+10.00
+75.00
+0.00
+65.00
+2.50
+put_object_cabinet
+70.00
+20.00
+72.50
+20.00
+32.50
+7.50
+67.50
+40.00
+35.00
+0.00
+42.50
+0.00
+rotate_qrcode
+40.00
+0.00
+60.00
+47.50
+77.50
+42.50
+62.50
+52.50
+52.50
+0.00
+85.00
+0.00
+scan_object
+95.00
+40.00
+92.50
+70.00
+85.00
+42.50
+77.50
+40.00
+62.50
+0.00
+100.00
+27.50
+shake_bottle
+100.00
+97.50
+100.00
+90.00
+87.50
+100.00
+100.00
+97.50
+100.00
+5.00
+100.00
+37.50
+shake_bottle_horizontally
+100.00
+97.50
+100.00
+97.50
+97.50
+97.50
+100.00
+95.00
+100.00
+5.00
+75.00
+30.00
+stack_blocks_three
+92.50
+60.00
+72.50
+17.50
+97.50
+0.00
+92.50
+5.00
+62.50
+0.00
+97.50
+0.00
+stack_blocks_two
+100.00
+87.50
+100.00
+12.50
+90.00
+0.00
+100.00
+22.50
+100.00
+0.00
+85.00
+0.00
+stack_bowls_three
+80.00
+57.50
+77.50
+60.00
+77.50
+15.00
+77.50
+2.50
+62.50
+0.00
+90.00
+17.50
+stack_bowls_two
+92.50
+85.00
+100.00
+82.50
+95.00
+5.00
+100.00
+17.50
+97.50
+0.00
+65.00
+27.50
+stamp_seal
+92.50
+27.50
+70.00
+42.50
+90.00
+47.50
+70.00
+35.00
+72.50
+0.00
+67.50
+2.50
+turn_switch
+75.00
+35.00
+82.50
+65.00
+42.50
+47.50
+75.00
+35.00
+67.50
+0.00
+75.00
+37.50
+Avg.
+78.20
+45.90
+79.65
+56.85
+79.65
+37.75
+80.20
+42.75
+71.95
+1.50
+74.55
+12.75
+fine-tuned with Lact on the same demonstrations for 5 epochs, with a batch size of 64 and a learning rate of
+2 × 10−5.
+Execution.
+The policy predicts EEF action chunks of 16 steps for Motus and 32 steps for Fast-WAM, with
+consecutive targets spaced 0.1 s apart, by integrating the learned velocity from noise (τ = 1) to clean actions
+(τ = 0) in 10 Euler steps. Actions are executed from a queue, and a new chunk is inferred in the background
+from the latest observation before the queue is exhausted. To keep consecutive chunks consistent, we apply
+inference-time real-time chunking (RTC) [3] without retraining. Given the inference latency ℓ, the not-yet-
+3
+
+
+From Foresight to Insight
+GRIP
+Table 5. Real-world results on a dual-arm AgileX PiperX robot. Each entry is the number of successes out of 10 trials;
+the final row reports the average success rate across the four tasks.
+Target only
+With distractors
+Task
+Fast-WAM
++GRIP
+Motus
++GRIP
+Fast-WAM
++GRIP
+Motus
++GRIP
+stack_blocks_two
+2/10
+6/10
+5/10
+8/10
+1/10
+6/10
+2/10
+5/10
+place_mouse_pad
+4/10
+7/10
+7/10
+10/10
+2/10
+4/10
+5/10
+8/10
+pick_dual_bottles
+1/10
+5/10
+4/10
+8/10
+0/10
+3/10
+1/10
+6/10
+move_pillbottle_pad
+5/10
+7/10
+6/10
+9/10
+2/10
+5/10
+6/10
+6/10
+Avg. (%)
+30.0
+62.5
+55.0
+87.5
+12.5
+45.0
+35.0
+62.5
+executed actions of the previous chunk serve as a prefix with weights equal to 1 for the first d = ⌈ℓ/0.1 s⌉
+steps, which are executed during inference, decaying to 0 at an execution horizon of half the chunk (8 steps
+for Motus and 16 for Fast-WAM), and 0 afterward; each chunk is thus executed for its first half before the
+next one takes over. At each denoising step, the weighted error between this prefix and the estimated clean
+actions ˆa0|τ = aτ −τ ˆvτ corrects the velocity before the Euler update, while the video branch is left unguided.
+The first d steps of the returned chunk are discarded, and the remainder is merged into the queue; the first
+chunk is generated without a prefix. Finally, consecutive 10 Hz EEF waypoints are linearly interpolated
+in position and gripper opening, p(s) = p0 + s (p1 −p0) for s ∈(0, 1], and spherically interpolated (slerp)
+in orientation, and the resulting targets are sent to the arms at 30 Hz. This interpolation only densifies the
+determined waypoints and does not affect inference or chunk blending.
+Table 6: Real-robot setup and evaluation protocol.
+Setting
+Specification
+Robot
+Dual-arm AgileX PiPER-X; 6-DoF arms with parallel grippers; one overhead
+and two wrist cameras.
+Tasks
+Single-arm:
+place_mouse_pad,
+move_pillbottle_pad;
+bimanual:
+stack_blocks_two, pick_dual_bottles (Fig. 8).
+Demonstrations
+50 per task (200 in total), collected via teleoperation and trajectory replay; target
+objects only; shared by all methods.
+Fine-tuning
+Frozen video expert; action expert fine-tuned with Lact for 5 epochs; batch size
+64; learning rate 2 × 10−5.
+Action chunk
+16 (Motus) or 32 (Fast-WAM) EEF steps spaced 0.1 s apart; 10 Euler denoising
+steps.
+Image inputs
+Head view 320×240 (Motus) or 320×256 (Fast-WAM) and wrist views 160×120
+or 160×128, stitched into a 320×384 canvas (Motus pads 12 pixels at the top
+and bottom).
+RTC
+Inference-time only; delay d = ⌈ℓ/0.1 s⌉; execution horizon of half the chunk (8
+for Motus, 16 for Fast-WAM).
+Interpolation
+10 Hz waypoints to 30 Hz commands; linear for position and gripper, slerp for
+orientation.
+Trial design
+10 trials per task, method, and setting (target only and with distractors), from
+distinct initial object poses matched across methods.
+Distractors
+Task-irrelevant objects placed in the workspace at evaluation only (Fig. 8).
+Success criteria
+Judged by a human observer; a trial succeeds if the instructed task is completed
+and is terminated as a failure if no progress toward completion is observed for
+more than 1 min.
+Inference hardware
+A single NVIDIA RTX 4090 (24 GB).
+4
+
+
+From Foresight to Insight
+GRIP
+B.2
+Qualitative Real-World Comparisons
+Figures 9 to 12 compare Motus with and without GRIP on four real-world tasks. For each method, frames 1–8
+follow a separate recording from left to right across two rows. Keyframes are selected independently to show
+the main execution stages; timestamps refer to clip time, and the recordings differ in viewpoint and duration.
+The examples illustrate representative execution behaviors and are not paired trials or execution-speed
+comparisons.
+Picking two bottles with distractors
+Motus
+Targets lifted; contact topples the front bottle
+0.0 s
+1
+Initial scene
+12.0 s
+2
+Approach
+19.0 s
+3
+Grasp targets
+26.0 s
+4
+Lift targets
+28.0 s
+5
+Withdraw
+29.7 s
+6
+Contact
+30.6 s
+7
+Distractor tilts
+31.4 s
+8
+Distractor topples
+Motus + GRIP
+Targets lifted; front bottles remain upright
+0.0 s
+1
+Initial scene
+10.0 s
+2
+Approach
+17.5 s
+3
+Grasp targets
+22.0 s
+4
+Lift targets
+25.5 s
+5
+Withdraw
+28.0 s
+6
+Pass distractors
+30.0 s
+7
+Continue withdrawal
+31.4 s
+8
+Distractors upright
+Figure 9: Picking two bottles with distractors. Instruction: “Simultaneously grasp and lift the dark drink bottle with
+logo and the medium green bottle with capped neck.” Both policies grasp and lift the two target bottles. In the Motus
+recording, the carried cola bottle contacts the orange distractor during withdrawal, knocking it over (red box). With
+GRIP, both distractors remain upright.
+5
+
+
+From Foresight to Insight
+GRIP
+Moving a pill bottle to the blue pad
+Motus
+Gripper closes off-center; bottle remains on the table
+0.0 s
+1
+Initial scene
+3.0 s
+2
+Approach
+5.0 s
+3
+Off-center approach
+7.0 s
+4
+Reposition gripper
+9.0 s
+5
+Close near cap
+12.0 s
+6
+Bottle not lifted
+14.0 s
+7
+Bottle remains
+16.6 s
+8
+Clip ends
+Motus + GRIP
+Bottle grasped, lifted, and moved onto the blue pad
+0.0 s
+1
+Initial scene
+5.0 s
+2
+Approach
+10.0 s
+3
+Align gripper
+15.5 s
+4
+Grasp bottle
+18.5 s
+5
+Lift bottle
+22.0 s
+6
+Move toward pad
+26.0 s
+7
+Lower onto pad
+29.5 s
+8
+Bottle at blue pad
+Figure 10: Moving a pill bottle to a pad. Instruction: “Move the white bottle with screw-on lid onto the blue pad using
+the left arm.” Motus approaches the bottle with an off-center gripper and does not lift it within the recording. With GRIP,
+the bottle is grasped, lifted, and moved onto the blue pad. The final frame shows the bottle at the pad with the gripper
+still around it.
+Stacking the blue block on the red block
+Motus
+Red block remains on the table after the grasp attempt
+0.0 s
+1
+Initial scene
+1.8 s
+2
+Approach red
+2.6 s
+3
+Lower gripper
+3.5 s
+4
+Grasp attempt
+4.5 s
+5
+Grasp attempt
+6.0 s
+6
+Withdraw empty
+7.5 s
+7
+Red remains
+9.2 s
+8
+Clip ends
+Motus + GRIP
+Red block repositioned; blue block stacked and released
+0.0 s
+1
+Initial scene
+10.0 s
+2
+Grasp red
+17.0 s
+3
+Lift red
+29.0 s
+4
+Reposition red
+40.0 s
+5
+Grasp blue
+51.0 s
+6
+Lift blue
+59.0 s
+7
+Place blue on red
+64.3 s
+8
+Release blue
+Figure 11: Stacking two blocks. Instruction: “Place red block and blue block in the center, then stack blue block above
+red block.” In the Motus recording, the gripper withdraws without the red block, which remains on the table. With GRIP,
+the red block is repositioned before the blue block is lifted, aligned, placed on top, and released.
+6
+
+
+From Foresight to Insight
+GRIP
+Placing the mouse on the black pad
+Motus
+Mouse placed off-center, extending past the pad edge
+0.0 s
+1
+Initial scene
+4.5 s
+2
+Approach
+9.0 s
+3
+Grasp mouse
+12.0 s
+4
+Lift mouse
+18.0 s
+5
+Transport
+22.5 s
+6
+Lower to pad
+26.0 s
+7
+Off-center placement
+30.2 s
+8
+Mouse past pad edge
+Motus + GRIP
+Mouse placed within the black pad
+0.0 s
+1
+Initial scene
+4.5 s
+2
+Approach
+9.0 s
+3
+Grasp mouse
+12.0 s
+4
+Lift mouse
+18.0 s
+5
+Transport
+22.5 s
+6
+Lower to pad
+25.0 s
+7
+Place on pad
+31.9 s
+8
+Mouse on pad
+Figure 12: Placing the mouse on the black pad. Instruction: “Using the right arm, pick the plastic mouse with smooth
+texture and position it on Black colored mat.” Both policies grasp the mouse and carry it to the pads. Motus places it
+off-center, with the mouse extending past the edge of the black pad (red box). With GRIP, the mouse is placed within the
+black pad.
+C
+Detailed Component Ablations
+Tables 7 and 8 report the full task-level results for the clean2random ablations in Sec. 5.3. All averages are
+unweighted means over the same 50 tasks, and the changes in Fig. 5 are computed against the GRIP column.
+Variant definitions.
+Each variant removes only the named component and keeps all other components and
+settings of full GRIP:
+(1) w/o global view predicts onboard-view futures instead of the global-view target.
+(2) w/o semantic grounding removes the object annotations and the object weights Mo.
+(3) w/o motion–action grounding removes the projected arm skeleton and the arm weights Ma.
+(4) w/o ROI weighting keeps the grounded targets but applies uniform weights in the future-prediction loss.
+D
+Task Types for Ablation Analysis
+Table 9 specifies the partition used in Fig. 5: A, spatial alignment (19 tasks), B, target identification (12), and
+C, motion process (19). These author-defined groups emphasize one demand per task and are not official
+RoboTwin categories. Demands overlap: two-block stacking is assigned to alignment, whereas three-block
+stacking emphasizes color-conditioned ordering; both require accurate placement. The group averages
+describe this partition rather than isolate individual capabilities; its sensitivity to ambiguous assignments is
+analyzed below. Objectives follow the official task documentation. Figures 13 to 15 show matched initial
+frames from the official Aloha-AgileX head-camera demonstrations. These clean-scene illustrations are not
+our clean2random evaluation rollouts.
+Task partition sensitivity.
+Nine tasks plausibly fit a second type: stack_blocks_two (A→B), stack_blocks_three
+(B→A), place_dual_shoes (A→C), adjust_bottle (A→C), move_playingcard_away (A→B), pick_diverse_bottles
+7
+
+
+From Foresight to Insight
+GRIP
+Table 7. Motus ablations on RoboTwin 2.0 (clean2random). Success rates (%) on all 50 tasks. Each ablation removes
+one component from full GRIP. Bold marks the best nonzero result in each row, including ties; Avg. is the unweighted
+task mean.
+Task
+Baseline
+GRIP
+w/o global
+view
+w/o semantic
+grounding
+w/o motion–
+action
+w/o ROI
+adjust_bottle
+67.5
+45.0
+55.0
+67.5
+37.5
+55.0
+beat_block_hammer
+65.0
+35.0
+57.5
+45.0
+22.5
+42.5
+blocks_ranking_rgb
+62.5
+60.0
+62.5
+15.0
+52.5
+52.5
+blocks_ranking_size
+22.5
+30.0
+20.0
+10.0
+27.5
+27.5
+click_alarmclock
+95.0
+100.0
+90.0
+100.0
+97.5
+92.5
+click_bell
+92.5
+100.0
+97.5
+100.0
+100.0
+92.5
+dump_bin_bigbin
+55.0
+32.5
+45.0
+55.0
+25.0
+37.5
+grab_roller
+62.5
+67.5
+62.5
+80.0
+42.5
+57.5
+handover_block
+32.5
+2.5
+17.5
+30.0
+0.0
+7.5
+handover_mic
+27.5
+82.5
+57.5
+82.5
+52.5
+65.0
+hanging_mug
+15.0
+12.5
+5.0
+22.5
+7.5
+7.5
+lift_pot
+35.0
+62.5
+37.5
+65.0
+32.5
+42.5
+move_can_pot
+0.0
+35.0
+12.5
+25.0
+40.0
+32.5
+move_pillbottle_pad
+52.5
+40.0
+37.5
+47.5
+45.0
+30.0
+move_playingcard_away
+62.5
+80.0
+62.5
+80.0
+85.0
+65.0
+move_stapler_pad
+2.5
+25.0
+12.5
+25.0
+30.0
+15.0
+open_laptop
+55.0
+60.0
+62.5
+80.0
+42.5
+42.5
+open_microwave
+15.0
+2.5
+7.5
+22.5
+2.5
+2.5
+pick_diverse_bottles
+75.0
+60.0
+70.0
+60.0
+42.5
+52.5
+pick_dual_bottles
+72.5
+97.5
+82.5
+95.0
+77.5
+77.5
+place_a2b_left
+10.0
+50.0
+27.5
+30.0
+57.5
+47.5
+place_a2b_right
+12.5
+60.0
+27.5
+32.5
+62.5
+52.5
+place_bread_basket
+57.5
+72.5
+62.5
+85.0
+80.0
+67.5
+place_bread_skillet
+65.0
+75.0
+67.5
+80.0
+82.5
+62.5
+place_burger_fries
+32.5
+95.0
+67.5
+82.5
+77.5
+80.0
+place_can_basket
+40.0
+70.0
+50.0
+75.0
+75.0
+57.5
+place_cans_plasticbox
+50.0
+62.5
+47.5
+65.0
+42.5
+52.5
+place_container_plate
+67.5
+67.5
+77.5
+87.5
+77.5
+55.0
+place_dual_shoes
+0.0
+2.5
+7.5
+12.5
+2.5
+0.0
+place_empty_cup
+47.5
+85.0
+62.5
+85.0
+92.5
+52.5
+place_fan
+10.0
+35.0
+22.5
+40.0
+22.5
+17.5
+place_mouse_pad
+7.5
+30.0
+17.5
+32.5
+37.5
+17.5
+place_object_basket
+47.5
+65.0
+52.5
+62.5
+45.0
+52.5
+place_object_scale
+17.5
+57.5
+42.5
+50.0
+57.5
+35.0
+place_object_stand
+72.5
+90.0
+75.0
+85.0
+92.5
+65.0
+place_phone_stand
+30.0
+60.0
+42.5
+55.0
+37.5
+30.0
+place_shoe
+72.5
+77.5
+72.5
+77.5
+57.5
+52.5
+press_stapler
+67.5
+90.0
+77.5
+97.5
+97.5
+62.5
+put_bottles_dustbin
+12.5
+62.5
+37.5
+55.0
+62.5
+50.0
+put_object_cabinet
+20.0
+20.0
+12.5
+20.0
+10.0
+17.5
+rotate_qrcode
+0.0
+47.5
+25.0
+37.5
+32.5
+30.0
+scan_object
+40.0
+70.0
+50.0
+67.5
+42.5
+42.5
+shake_bottle
+97.5
+90.0
+87.5
+97.5
+77.5
+90.0
+shake_bottle_horizontally
+97.5
+97.5
+87.5
+97.5
+77.5
+92.5
+stack_blocks_three
+60.0
+17.5
+27.5
+10.0
+15.0
+12.5
+stack_blocks_two
+87.5
+12.5
+52.5
+12.5
+20.0
+7.5
+stack_bowls_three
+57.5
+60.0
+52.5
+70.0
+42.5
+32.5
+stack_bowls_two
+85.0
+82.5
+70.0
+95.0
+67.5
+52.5
+stamp_seal
+27.5
+42.5
+37.5
+35.0
+32.5
+22.5
+turn_switch
+35.0
+65.0
+57.5
+77.5
+67.5
+47.5
+Avg.
+45.90
+56.85
+49.05
+58.35
+50.15
+45.10
+8
+
+
+From Foresight to Insight
+GRIP
+Table 8. Fast-WAM ablations on RoboTwin 2.0 (clean2random). Success rates (%) on all 50 tasks. Each ablation removes
+one component from full GRIP. Bold marks the best nonzero result in each row, including ties; Avg. is the unweighted
+task mean.
+Task
+Baseline
+GRIP
+w/o global
+view
+w/o semantic
+grounding
+w/o motion–
+action
+w/o ROI
+adjust_bottle
+0.0
+17.5
+25.0
+10.0
+10.0
+10.0
+beat_block_hammer
+0.0
+20.0
+22.5
+10.0
+7.5
+7.5
+blocks_ranking_rgb
+0.0
+2.5
+2.5
+0.0
+2.5
+2.5
+blocks_ranking_size
+0.0
+7.5
+5.0
+0.0
+5.0
+2.5
+click_alarmclock
+60.0
+7.5
+15.0
+10.0
+20.0
+2.5
+click_bell
+5.0
+2.5
+7.5
+5.0
+10.0
+0.0
+dump_bin_bigbin
+0.0
+10.0
+7.5
+5.0
+2.5
+7.5
+grab_roller
+0.0
+22.5
+27.5
+15.0
+10.0
+12.5
+handover_block
+0.0
+0.0
+0.0
+0.0
+0.0
+0.0
+handover_mic
+0.0
+2.5
+5.0
+2.5
+0.0
+0.0
+hanging_mug
+0.0
+0.0
+0.0
+0.0
+0.0
+0.0
+lift_pot
+0.0
+0.0
+2.5
+0.0
+0.0
+0.0
+move_can_pot
+0.0
+0.0
+0.0
+0.0
+2.5
+0.0
+move_pillbottle_pad
+0.0
+5.0
+10.0
+2.5
+5.0
+2.5
+move_playingcard_away
+0.0
+12.5
+17.5
+5.0
+15.0
+10.0
+move_stapler_pad
+0.0
+0.0
+2.5
+0.0
+0.0
+0.0
+open_laptop
+0.0
+12.5
+25.0
+7.5
+5.0
+5.0
+open_microwave
+0.0
+7.5
+12.5
+5.0
+2.5
+2.5
+pick_diverse_bottles
+0.0
+17.5
+27.5
+7.5
+10.0
+10.0
+pick_dual_bottles
+0.0
+40.0
+50.0
+25.0
+20.0
+27.5
+place_a2b_left
+0.0
+2.5
+0.0
+0.0
+2.5
+2.5
+place_a2b_right
+0.0
+5.0
+2.5
+0.0
+5.0
+2.5
+place_bread_basket
+0.0
+45.0
+50.0
+20.0
+42.5
+35.0
+place_bread_skillet
+0.0
+35.0
+40.0
+15.0
+32.5
+22.5
+place_burger_fries
+0.0
+20.0
+22.5
+7.5
+10.0
+15.0
+place_can_basket
+0.0
+15.0
+20.0
+5.0
+17.5
+10.0
+place_cans_plasticbox
+0.0
+30.0
+27.5
+15.0
+15.0
+20.0
+place_container_plate
+0.0
+0.0
+2.5
+0.0
+2.5
+0.0
+place_dual_shoes
+0.0
+0.0
+0.0
+0.0
+0.0
+0.0
+place_empty_cup
+0.0
+27.5
+32.5
+15.0
+25.0
+10.0
+place_fan
+0.0
+0.0
+2.5
+0.0
+0.0
+0.0
+place_mouse_pad
+0.0
+7.5
+12.5
+2.5
+10.0
+5.0
+place_object_basket
+0.0
+5.0
+2.5
+0.0
+0.0
+2.5
+place_object_scale
+0.0
+5.0
+7.5
+2.5
+5.0
+0.0
+place_object_stand
+0.0
+37.5
+42.5
+12.5
+35.0
+17.5
+place_phone_stand
+0.0
+2.5
+5.0
+0.0
+0.0
+0.0
+place_shoe
+0.0
+30.0
+35.0
+12.5
+17.5
+12.5
+press_stapler
+0.0
+0.0
+7.5
+0.0
+5.0
+0.0
+put_bottles_dustbin
+0.0
+2.5
+5.0
+0.0
+2.5
+2.5
+put_object_cabinet
+0.0
+0.0
+0.0
+0.0
+0.0
+0.0
+rotate_qrcode
+0.0
+0.0
+5.0
+0.0
+0.0
+0.0
+scan_object
+0.0
+27.5
+22.5
+12.5
+7.5
+10.0
+shake_bottle
+5.0
+37.5
+47.5
+27.5
+20.0
+32.5
+shake_bottle_horizontally
+5.0
+30.0
+42.5
+20.0
+12.5
+25.0
+stack_blocks_three
+0.0
+0.0
+0.0
+0.0
+0.0
+0.0
+stack_blocks_two
+0.0
+0.0
+0.0
+0.0
+0.0
+0.0
+stack_bowls_three
+0.0
+17.5
+20.0
+10.0
+7.5
+5.0
+stack_bowls_two
+0.0
+27.5
+30.0
+17.5
+20.0
+10.0
+stamp_seal
+0.0
+2.5
+5.0
+0.0
+0.0
+0.0
+turn_switch
+0.0
+37.5
+50.0
+22.5
+27.5
+15.0
+Avg.
+1.50
+12.75
+16.10
+6.55
+9.00
+7.15
+9
+
+
+From Foresight to Insight
+GRIP
+(B→C), place_bread_basket (B→C), put_bottles_dustbin (B→C), and place_object_basket (B→C).
+We enumerate all 29 −1 = 511 alternative partitions obtained by reassigning any nonempty subset of these
+tasks and record, for each type, whether the matched component removal still causes the largest drop. The
+correspondence holds in all 511 partitions for Motus on A and C and for Fast-WAM on A and B, in 77%
+for Motus on B, where removing the global view is a close runner-up (−10.0 vs. −10.2), and in 50% for
+Fast-WAM on C, where removing semantic grounding is a close runner-up (−7.2 vs. −7.8).
+Table 9. Complete task partition used in the ablation analysis. Each task appears once. The focus column explains the
+assignment without excluding other task demands. Scene IDs link to the initial-scene galleries.
+Scene
+Task
+Focus of the assignment
+A: Spatial alignment (19 tasks)
+A01
+adjust_bottle
+Upright bottle pose and grasp orientation
+A02
+click_alarmclock
+Contact at the top-center button
+A03
+click_bell
+Contact at the bell center
+A04
+move_can_pot
+Placement relative to the pot
+A05
+move_pillbottle_pad
+Bottle placement within the pad
+A06
+move_playingcard_away
+Outward displacement relative to the table
+A07
+place_container_plate
+Container placement on the plate
+A08
+place_dual_shoes
+Shoe placement and target orientation
+A09
+place_empty_cup
+Cup placement on the coaster
+A10
+place_fan
+Placement and orientation toward the robot
+A11
+place_object_scale
+Object placement on the scale
+A12
+place_object_stand
+Object placement on the support
+A13
+place_phone_stand
+Phone pose relative to the stand
+A14
+place_shoe
+Shoe placement on the mat
+A15
+press_stapler
+Contact location and pressing direction
+A16
+stack_blocks_two
+Alignment of the two fixed-color blocks
+A17
+stack_bowls_three
+Alignment across three bowl layers
+A18
+stack_bowls_two
+Alignment of bowl centers
+A19
+turn_switch
+Contact location and actuation direction
+B: Target identification (12 tasks)
+B01
+blocks_ranking_rgb
+Color identity and prescribed ordering
+B02
+blocks_ranking_size
+Size identity and prescribed ordering
+B03
+move_stapler_pad
+Identification of the target mat
+B04
+pick_diverse_bottles
+Distinct bottle identities and arm roles
+B05
+place_a2b_left
+Object/reference roles and left relation
+B06
+place_a2b_right
+Object/reference roles and right relation
+B07
+place_bread_basket
+Coverage of the bread instances
+B08
+place_mouse_pad
+Identification of the target mat
+B09
+place_object_basket
+Identification of the instructed object
+B10
+put_bottles_dustbin
+Identification and coverage of bottle targets
+B11
+stack_blocks_three
+Color-conditioned three-block order
+B12
+stamp_seal
+Identification of the specified-color mat
+C: Motion process (19 tasks)
+C01
+beat_block_hammer
+Tool-use trajectory and striking direction
+C02
+dump_bin_bigbin
+Bin tilting and pouring trajectory
+C03
+grab_roller
+Coordinated grasp with both arms
+C04
+handover_block
+Transfer timing between the two grippers
+C05
+handover_mic
+Transfer timing between the two grippers
+C06
+hanging_mug
+Rotation, regrasping, and hanging sequence
+C07
+lift_pot
+Synchronized lifting with both arms
+C08
+open_laptop
+Motion along the lid hinge
+C09
+open_microwave
+Motion along the door hinge
+C10
+pick_dual_bottles
+Simultaneous grasping with both arms
+C11
+place_bread_skillet
+Holding the skillet while placing bread
+C12
+place_burger_fries
+Coordinated manipulation of both foods
+C13
+place_can_basket
+Can placement followed by basket lifting
+C14
+place_cans_plasticbox
+Coordinated transport and placement of cans
+C15
+put_object_cabinet
+Drawer opening coordinated with insertion
+C16
+rotate_qrcode
+Rotation to expose the code face
+C17
+scan_object
+Scanner-object coordination across arms
+C18
+shake_bottle
+Repeated shaking while maintaining the grasp
+C19
+shake_bottle_horizontally
+Horizontal posture and repeated shaking
+10
+
+
+From Foresight to Insight
+GRIP
+A  Spatial alignment
+19 tasks
+Placement, orientation, and contact geometry
+A01
+adjust_bottle
+A02
+click_alarmclock
+A03
+click_bell
+A04
+move_can_pot
+A05
+move_pillbottle_pad
+A06
+move_playingcard_away
+A07
+place_container_plate
+A08
+place_dual_shoes
+A09
+place_empty_cup
+A10
+place_fan
+A11
+place_object_scale
+A12
+place_object_stand
+A13
+place_phone_stand
+A14
+place_shoe
+A15
+press_stapler
+A16
+stack_blocks_two
+A17
+stack_bowls_three
+A18
+stack_bowls_two
+A19
+turn_switch
+Figure 13: Initial scenes for type A: spatial alignment. Frames are taken from the official RoboTwin task demonstrations
+(Aloha-AgileX, head camera, clean scenes). IDs correspond to Tab. 9; colors match Fig. 5. These scenes illustrate task
+objects and layouts, not the outcomes of the evaluated policies.
+11
+
+
+From Foresight to Insight
+GRIP
+B  Target identification
+12 tasks
+Object identity, attributes, and target roles
+B01
+blocks_ranking_rgb
+B02
+blocks_ranking_size
+B03
+move_stapler_pad
+B04
+pick_diverse_bottles
+B05
+place_a2b_left
+B06
+place_a2b_right
+B07
+place_bread_basket
+B08
+place_mouse_pad
+B09
+place_object_basket
+B10
+put_bottles_dustbin
+B11
+stack_blocks_three
+B12
+stamp_seal
+Figure 14: Initial scenes for type B: target identification. Frames are taken from the official RoboTwin task demonstra-
+tions (Aloha-AgileX, head camera, clean scenes). IDs correspond to Tab. 9; colors match Fig. 5. These scenes illustrate
+task objects and layouts, not the outcomes of the evaluated policies.
+12
+
+
+From Foresight to Insight
+GRIP
+C  Motion process
+19 tasks
+Trajectories, articulation, and bimanual coordination
+C01
+beat_block_hammer
+C02
+dump_bin_bigbin
+C03
+grab_roller
+C04
+handover_block
+C05
+handover_mic
+C06
+hanging_mug
+C07
+lift_pot
+C08
+open_laptop
+C09
+open_microwave
+C10
+pick_dual_bottles
+C11
+place_bread_skillet
+C12
+place_burger_fries
+C13
+place_can_basket
+C14
+place_cans_plasticbox
+C15
+put_object_cabinet
+C16
+rotate_qrcode
+C17
+scan_object
+C18
+shake_bottle
+C19
+shake_bottle_horizontally
+Figure 15: Initial scenes for type C: motion process. Frames are taken from the official RoboTwin task demonstrations
+(Aloha-AgileX, head camera, clean scenes). IDs correspond to Tab. 9; colors match Fig. 5. These scenes illustrate task
+objects and layouts, not the outcomes of the evaluated policies.
+E
+Additional Predicted-Future Comparisons
+We inspect selected native video-expert outputs from paired RoboTwin 2.0 rollouts with matching initial
+object poses, aligned by action index. GRIP predicts a grounded global view; Motus predicts onboard views.
+For readability, we select nonconsecutive key frames and omit severely blurred transition frames; the images
+retain their original generated appearance and cues. Timestamps refer to playback time in the comparison
+13
+
+
+From Foresight to Insight
+GRIP
+videos rather than robot wall-clock time. These selected examples illustrate predictive representations and
+do not isolate the effect of an individual GRIP component.
+3.00 s
+4.75 s
+6.50 s
+8.25 s
+Motus
++ GRIP
+Motus
+head
+Motus
+wrists
+Figure 16: Food placement. In these selected prediction frames, Motus keeps the burger beside the tray as its gripper
+moves inward. GRIP depicts an object-shaped region moving toward the tray. The first row is a fixed crop of the GRIP
+global prediction; the remaining rows show the Motus head and both wrist predictions. Generated appearance and
+grounding artifacts are retained.
+4.50 s
+5.00 s
+6.25 s
+7.00 s
+Motus
++ GRIP
+Motus
+head
+Motus
+wrists
+Figure 17: Object scanning. GRIP depicts a box-shaped region near one gripper and the tool near the other. The target
+box is less clearly represented in the corresponding Motus head prediction. Both wrist views are retained. GRIP’s
+background mismatch and imperfect generated cues are visible; these frames are not evidence of uniformly higher
+reconstruction fidelity.
+14
+
+
+From Foresight to Insight
+GRIP
+4.50 s
+5.75 s
+6.50 s
+9.00 s
+Motus
++ GRIP
+Motus
+head
+Motus
+wrists
+Figure 18: Microphone handover. Selected predictions show the lifted object and the arm-convergence phase. The
+cropped GRIP global view places the object and both grippers in a common region; the Motus head and wrist predictions
+provide local views of the same action indices. Original shape changes and generated cues are retained.
+3.00 s
+4.75 s
+7.50 s
+8.75 s
+Motus
++ GRIP
+Motus
+head
+Motus
+wrists
+Figure 19: Shoe placement: full prediction views. The rows show the uncropped GRIP global prediction and the Motus
+head and wrist predictions corresponding to Fig. 7. Generated appearance and grounding cues are retained; Motus
+images have no added annotations.
+15
+
+
+From Foresight to Insight
+GRIP
+F
+Experimental Details
+F.1
+Simulation Protocols
+The diagnostic study (Sec. 3.2) and the main experiments (Sec. 5.1) use separate RoboTwin 2.0 protocols,
+summarized in Tab. 10.
+Diagnostic study.
+Each task uses 500 training episodes. In the ID (random2random) setting, models are
+trained on randomized episodes; in the OOD (clean2random) setting, they are trained on clean episodes. All
+models are evaluated on the same 100 held-out randomized episodes per task, which are disjoint from the
+training episodes and aligned across models, so that every model faces identical initial states.
+Main experiments.
+Each of the 50 tasks uses 200 clean demonstrations for training, and models are
+evaluated on 40 episodes per task in each setting: randomized episodes for clean2random and clean episodes
+for clean2clean, aligned across methods. On LIBERO-PRO, models are trained on 1,693 demonstrations
+covering the 40 tasks of the four LIBERO suites (29 to 50 per task) and evaluated on 20 episodes per task
+under each perturbation type, i.e., 800 episodes per perturbation.
+Table 10: Simulation training and evaluation protocols. The diagnostic study and the main experiments use different
+training sets and evaluation episodes.
+Setting
+Specification
+Diagnostic study (Sec. 3.2, Tab. 3)
+Training data
+50 RoboTwin 2.0 tasks; 500 episodes per task, randomized for ID (random2random)
+and clean for OOD (clean2random).
+Evaluation
+The same 100 held-out randomized episodes per task for all models, disjoint from
+training and aligned across models.
+Main experiments (Sec. 5.1, Tabs. 1 and 4)
+RoboTwin training
+50 tasks; 200 clean demonstrations per task, generated with the official RoboTwin 2.0
+pipeline and kept only if their replay succeeds.
+RoboTwin evaluation
+40 episodes per task and setting (randomized for clean2random, clean for clean2clean),
+aligned across methods.
+LIBERO training
+1,693 demonstrations over 40 tasks from four suites: Spatial (432), Object (454), Goal
+(428), and LIBERO-10 (379); 29 to 50 per task.
+LIBERO-PRO evaluation
+Position, Object, Environment, and Semantic perturbations, each evaluated separately
+over the same 40 tasks; 20 episodes per task and perturbation (800 per perturbation).
+16
+
+
+From Foresight to Insight
+GRIP
+F.2
+Model Training and GRIP Targets
+Table 11 lists the training hyperparameters for each backbone together with the settings used to construct
+the GRIP targets.
+Table 11: Training hyperparameters and GRIP target settings. GRIP and its baseline share the backbone, initialization,
+training data, and all hyperparameters; only the future-prediction target and its spatial weighting differ.
+Hyperparameter
+Motus
+LingBot-VA
+Fast-WAM
+Pretrained checkpoint
+Motus Stage 2a
+LingBot-VA Baseb
+Fast-WAMc
+Optimizer
+AdamW
+AdamW
+AdamW
+Learning rate
+10−5
+10−5
+10−5
+LR schedule / warmup
+Linear / 200
+Constant / 200
+Cosine / 200
+Weight decay
+0.01
+0.1
+0.01
+Batch size (global)
+256
+256
+256
+Training steps (RoboTwin / LIBERO)
+150k / 100k
+150k / 100k
+150k / 100k
+Precision
+BF16
+BF16
+BF16
+Image resolution (h × w)
+384 × 320
+384 × 320
+384 × 320
+Action horizon H
+16
+32d
+32
+Future horizon K (frames)
+8
+8d
+8
+Future-loss weight λ
+1.0
+1.0
+1.0
+Denoising steps at inference
+10
+10
+10
+GRIP targets (shared across backbones)
+ROI weights
+Background 1, task objects and arm links 2, arm joints 3, gripper tips 4;
+pooled to the latent resolution and normalized to unit mean per sample.
+Grounding
+Entities
+identified
+with
+Qwen3.8-27B
+[31]
+and
+segmented
+with
+SAM 3.1 [25].
+Filtering
+25 of 10,000 RoboTwin 2.0 and 9 of 1,693 LIBERO demonstrations discarded
+by the consistency check.
+a https://huggingface.co/motus-robotics/Motus
+b https://huggingface.co/robbyant/lingbot-va-base
+c https://huggingface.co/yuanty/fastwam
+d For LingBot-VA, the initial chunk predicts 16 actions and 4 future frames; subsequent chunks predict 32 actions and 8 future frames. K
+excludes the current conditioning frame.
+17

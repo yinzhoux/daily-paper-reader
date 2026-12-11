@@ -1,0 +1,783 @@
+ContactForge: Amortizing Dexterous Skill Learning
+via a Shared Contact-Centric World Model
+https://contactforge.github.io
+Lifang Liang∗
+HEC Future Lab
+Leiyao Cui∗
+HEC Future Lab
+Lecheng Ruan†
+HEC Future Lab
+Zihang Zhao†
+HEC Future Lab
+Prior Skills
+Dexterous Skill Learning Amortization
+Contact-Centric
+Dynamics
+Imagination
+Average GPU Time to Termination (In-Hand Rotation)
+ContactForge
+Training from Scratch
+2 mins
+24 mins
+Iteration
+100
+150
+200
+250
+ContactForge
+Training from Scratch
+Reference
+Object
+Human
+Reference
+Fig. 1: Amortizing dexterous skill learning via shared contact dynamics. ContactForge accumulates physical knowledge
+from previously acquired skills into a shared contact-centric world model, which in turn enables efficient acquisition of novel
+dexterous skills by reusing this knowledge through differentiable imagination.
+Abstract—Learning from human demonstrations is a promis-
+ing approach to acquiring dexterous robotic skills. However,
+conventional model-free approaches implicitly encode physical
+interaction knowledge within policy parameters, limiting its reuse
+for subsequent skill acquisition. Our key insight is that diverse
+demonstrations share underlying hand-object contact dynamics
+that can be leveraged to amortize skill learning. Motivated
+by this insight, we propose ContactForge, a framework that
+enables knowledge sharing across demonstration-specific policies
+through a shared contact-centric differentiable world model. By
+explicitly forecasting contact evolution, the world model captures
+reusable hand-object dynamics from interactions collected across
+policies. Each policy, in turn, is independently optimized by
+backpropagating through imagined trajectories in the shared
+model, thereby benefiting from experience acquired by other
+policies. This design decouples reusable physical knowledge from
+demonstration-specific control strategies, facilitating subsequent
+skill acquisition. Experiments on 100 pick-and-place and 60
+in-hand rotation trajectories demonstrate that ContactForge
+reduces the computational cost of dexterous skill acquisition, with
+more pronounced benefits in complex, contact-rich manipulation
+tasks. Furthermore, reusing learned contact dynamics substan-
+tially accelerates policy learning for unseen demonstrations
+compared to training from scratch. These results highlight shared
+contact dynamics as a promising foundation for scalable human-
+to-robot dexterous skill transfer.
+* Equal contributors
+† Corresponding authors.
+I. INTRODUCTION
+Developing control strategies for dexterous robotic hands
+has been a longstanding pursuit in robotics, driven by their
+substantially richer manipulation capabilities compared to con-
+ventional parallel-jaw grippers [1, 19]. However, realizing their
+full potential remains challenging, as their high-dimensional
+action spaces and complex hand-object interactions (HOIs)
+make dexterous skill acquisition particularly difficult.
+Learning from human demonstrations offers a promising
+avenue for addressing these challenges by leveraging the rich
+repertoire of human manipulation skills. Recent advances in
+HOI capture [3, 17, 2] and motion retargeting [9, 16, 14, 8]
+have made it increasingly feasible to transfer human demon-
+strations to robotic hands. The resulting motion references
+provide structured guidance for policy learning, alleviating the
+need to discover desired manipulation behaviors from scratch.
+Despite these advances, translating retargeted demonstra-
+tions into physically feasible robot behaviors remains com-
+putationally expensive. Existing approaches predominantly
+employ model-free reinforcement learning to optimize tracking
+policies for either individual or multiple demonstrations [15,
+4, 7, 6]. While effective, these approaches implicitly encode
+physical interaction knowledge within policy parameters, en-
+arXiv:2612.11705v1  [cs.RO]  7 Dec 2026
+
+
+tangling it with learned control strategies and limiting its
+reuse for subsequent skill acquisition. Consequently, similar
+interaction dynamics may need to be learned repeatedly,
+resulting in redundant computation and limiting the scalability
+of dexterous skill learning.
+We argue that hand-object contact dynamics provide a
+natural basis for such knowledge sharing, as contacts constitute
+the primary mechanism through which hand actions influence
+object motion [11, 20]. Although demonstrations may differ
+considerably in their motion trajectories and manipulation
+strategies, they often involve recurring contact processes,
+such as contact establishment, maintenance, and release. This
+common structure suggests that the physical knowledge gov-
+erning HOIs can potentially be reused across demonstrations.
+We therefore hypothesize that sharing contact dynamics can
+facilitate more effective cross-demonstration learning.
+Motivated by this hypothesis, we propose ContactForge, a
+framework that amortizes the computational cost of dexterous
+skill learning through shared contact dynamics. Building upon
+a differentiable world model [5], ContactForge introduces
+a shared contact-centric world model trained on interaction
+experiences pooled across demonstration-specific policies, as
+shown in Fig. 1. Meanwhile, each policy is independently
+optimized by backpropagating through imagined trajectories
+generated by the shared world model. This design enables
+individual policies to benefit from physical knowledge accu-
+mulated across demonstrations while preserving their special-
+ization in tracking individual demonstrations.
+We evaluate ContactForge on 100 pick-and-place and 60
+in-hand rotation trajectories in both joint and incremental skill
+acquisition settings. Compared to independent proximal policy
+optimization (PPO) training and joint training with a shared
+world model without explicit contact modeling [10, 4, 5],
+ContactForge reduces the computational cost of acquiring
+demonstration-specific skills. Furthermore, previously learned
+contact dynamics can be reused to accelerate policy learning
+for unseen demonstrations, reducing the marginal cost of
+subsequent skill acquisition.
+Our main contributions are threefold:
+• We propose contact dynamics as a reusable knowledge
+source across diverse manipulation demonstrations, facil-
+itating cross-demonstration knowledge sharing.
+• We introduce ContactForge, a framework that amortizes
+the computational cost of dexterous skill learning by shar-
+ing a contact-centric world model across demonstration-
+specific policy optimization processes.
+• We demonstrate the effectiveness of ContactForge in both
+joint and incremental skill acquisition settings, showing
+reduced computational costs and accelerated policy learn-
+ing for unseen demonstrations.
+II. THE CONTACTFORGE METHOD
+A. Problem Formulation
+Let D = {τ ref
+i
+}N
+i=1 denote a collection of N retargeted
+manipulation demonstrations, each specifying a reference tra-
+jectory of hand configurations and object poses. We formulate
+dexterous skill acquisition as a goal-conditioned partially
+observable Markov decision process (POMDP) with shared
+physical dynamics but distinct tracking objectives [12].
+We decompose the observable physical state into hand and
+object states,
+st = [sh
+t , so
+t],
+(1)
+where sh
+t
+comprises the global hand pose, velocity, and
+acceleration, together with joint positions and velocities, and
+so
+t comprises the object pose and velocity. Let ξ denote the
+physical context, including object mass, inertia, and friction
+coefficients, which remains fixed within an episode but may
+vary across episodes. The complete physical state is thus given
+by (st, ξ), whereas the policy observes only ot = st.
+Each demonstration is associated with an independently
+parameterized tracking policy,
+ai
+t = πθi(oi
+t, gi
+t),
+(2)
+where gi
+t denotes the reference goal derived from τ ref
+i
+. Each
+policy aims to reproduce the corresponding reference motion
+by maximizing its expected return, with demonstration-specific
+reward ri
+t+1 and termination indicator di
+t+1.
+While each policy directly controls the hand, its influence
+on object motion is mediated by hand-object contacts. Let ct
+denote the contact state characterizing the current hand-object
+interaction configuration. We decompose the contact-mediated
+dynamics into two complementary mechanisms:
+pphys(so
+t+1, ct+1 | st, at, ct, ξ)
+= pphys(ct+1 | st, at, ct, ξ)
+|
+{z
+}
+Contact evolution
+pphys(so
+t+1 | st, at, ct+1, ξ)
+|
+{z
+}
+Contact-conditioned object evolution
+. (3)
+Although demonstration-specific policies induce distinct inter-
+action distributions, both mechanisms are governed by the con-
+tact dynamics, independent of the demonstration index given
+the physical context. This decomposition motivates explicit
+contact modeling as a means of sharing physical knowledge
+across policies while preserving policy specialization.
+B. Hand-Centric Contact Representation
+To facilitate contact dynamics learning across demonstra-
+tions, we adopt a hand-centric representation that captures
+the continuous geometric proximity between the hand and the
+object [13]. Let Vh
+t = {vh
+t,k}K
+k=1 denote the hand mesh vertices
+and Mo
+t denote the object mesh surface at time t. We represent
+the contact state as a vertex-wise distance field
+ct = [ct,1, . . . , ct,K]⊤,
+ct,k = min
+x∈Mo
+t
+∥vh
+t,k −x∥2.
+(4)
+Unlike binary contact representations, the continuous distance
+field captures geometric variations both within and beyond
+contact regions, implicitly encoding local object geometry
+relative to the hand. By anchoring the representation to the
+hand surface, it preserves consistent spatial semantics across
+demonstrations while remaining sensitive to variations in ob-
+ject geometry, facilitating shared contact dynamics learning
+across diverse objects and manipulation skills.
+
+
+Trainable
+Frozen
+Data flow
+Policy gradient
+Simulation
+Replay Buffer
+World Model Learning
+Demonstration-specific policies
+Shared Contact-Centric World Model
+Independent policy updates
+Update
+Update
+Update
+Policy
+Policy
+Policy
+Policy rollouts
+Initialize
+Reward and termination
+Current
+Predicted contact
+Next imagined step
+0
+40 mm
+Return
+Critic
+Return
+Critic
+Return
+Critic
+Collect with updated policies
+Fig. 2: Framework of ContactForge. Demonstration-specific policies collectively generate interaction experiences to train a
+shared contact-centric differentiable world model. Each policy is independently optimized by backpropagating through imagined
+rollouts of the frozen world model, enabling cross-demonstration knowledge sharing while preserving policy specialization.
+C. Contact-Centric Differentiable World Model
+Following SuperMimic [5], we learn a differentiable surro-
+gate of the simulator to enable efficient policy optimization
+through imagined rollouts, as shown in Fig. 2. To explicitly
+capture contact-mediated hand-object interactions, we incorpo-
+rate the contact state into both the conditioning and prediction
+spaces of the world model:
+(ˆst+1, ˆct+1) = fϕ(ˆst, at, ˆct, ξ),
+(5)
+where ϕ denotes the shared world model parameters. Both
+predicted physical and contact states are autoregressively prop-
+agated, allowing the model to explicitly capture the continuous
+evolution of hand-object interactions. Since the policy directly
+observes the hand and object states, imagined observations are
+obtained as ˆot = ˆst.
+To exploit the shared nature of contact-mediated dynam-
+ics, we train a single world model on interaction experi-
+ences pooled across demonstration-specific policies, forming
+a shared replay buffer B = SN
+i=1 Bi.
+Given a trajectory segment of length L sampled from B,
+we recursively predict physical and contact states using the
+recorded actions and minimize the multi-step prediction loss:
+Lwm(ϕ) = EB
+"
+L
+X
+j=1
+
+Lt+j
+s
++λcLt+j
+c
++Lt+j
+aux
+#
+,
+(6)
+where Ls penalizes physical state prediction errors, Laux
+supervises auxiliary prediction heads, and
+Lt
+c = ∥ˆct −ct∥2
+2
+(7)
+supervises contact forecasting. Explicitly conditioning on and
+forecasting continuous contact states introduces a contact-
+centric inductive bias into shared dynamics learning.
+D. Demonstration-Specific Policy Optimization
+With
+the
+shared
+contact-centric
+world
+model,
+each
+demonstration-specific
+policy
+is
+independently
+optimized
+through differentiable imagined rollouts. For policy πθi, we
+initialize each imagined rollout with physical and contact
+states sampled from its replay buffer Bi. At each imagined
+step, the policy generates an action conditioned on the pre-
+dicted observation and reference goal, and the shared world
+model propagates both physical and contact states:
+ai
+t = πθi(ˆoi
+t, gi
+t),
+(ˆsi
+t+1, ˆci
+t+1) = fϕ(ˆsi
+t, ai
+t, ˆci
+t, ξi).
+(8)
+The tracking reward encourages the policy to reproduce
+the global hand pose, velocity, and acceleration, hand joint
+positions and velocities, as well as the object pose and
+velocity specified by the reference trajectory. The reference
+hand motion is obtained through inverse kinematics (IK)-based
+retargeting of human hand motion [18].
+Following SuperMimic [5], we optimize each policy by
+maximizing the critic-bootstrapped return over an imagination
+horizon H:
+ˆJi(θi) = E
+" H−1
+X
+t=0
+γtwi
+tˆri
+t+1 +γHwi
+HVψi(ˆsi
+H, ˆci
+H, gi
+H, ξi)
+#
+,
+(9)
+where Vψi denotes the demonstration-specific critic, γ is the
+discount factor, and wi
+t is the differentiable survival weight
+initialized with wi
+0 = 1 and recursively updated as wi
+t+1 =
+wi
+t(1−ˆdi
+t+1), with ˆdi
+t+1 denoting the predicted termination
+probability. The critic is trained on generalized advantage
+estimation (GAE) targets computed from imagined rollouts.
+During policy optimization, the world model parameters ϕ
+remain fixed, and policy gradients are obtained by backpropa-
+gating the imagined return through the shared contact-centric
+dynamics. Training alternates between simulator experience
+collection, shared world model learning, and demonstration-
+specific policy optimization. This design enables each policy
+
+
+0
+0.3
+0.6
+0.9
+1.2
+1.5
+0.5
+0.6
+0.7
+0.8
+0.9
+Object tracking reward
+0.04
+0.08
+0.12
+0.16
+0.20
+0.5
+0.6
+0.7
+0.8
+0.9
+Early training
+ManipTrans
+SuperMimic
+Ours w/o Contact
+Ours
+Average TTT
+(a)
+0
+0.1
+0.2
+0.3
+0.4
+0.5
+GPU-hours per sequence
+0.4
+0.5
+0.6
+0.7
+0.8
+Object tracking reward
+(b)
+Fig. 3: Computational efficiency of joint skill acquisition.
+Object tracking rewards as a function of GPU time per
+trajectory for (a) 80 pick-and-place and (b) 52 in-hand rotation
+demonstrations. Stars, colored to match each method, indi-
+cate the average GPU time to termination. Sharing dynamics
+accelerates skill acquisition, with contact modeling further
+improving computational efficiency.
+to exploit physical knowledge accumulated across demonstra-
+tions without sharing policy parameters or requiring explicit
+contact tracking objectives.
+III. EXPERIMENTAL SETUP
+We evaluate ContactForge in two complementary settings
+to investigate whether shared contact dynamics can amortize
+the cost of dexterous skill learning: (1) joint skill acquisition,
+which evaluates the benefits of sharing contact dynamics
+across concurrently learned skills, and (2) incremental skill
+acquisition, which examines whether previously learned con-
+tact dynamics can accelerate the acquisition of unseen skills.
+Dataset. We use human manipulation demonstrations from the
+DexHOI dataset [2], which we segment into 100 pick-and-
+place and 60 in-hand rotation trajectories. The human hand
+TABLE I: Joint skill success rate (SR, %) and average GPU
+time to termination (TTT, GPU-h).
+Method
+Pick-and-Place
+In-Hand Rotation
+SR ↑
+TTT ↓
+SR ↑
+TTT ↓
+ManipTrans [4]
+97.5
+1.37
+–
+–
+SuperMimic [5]
+100
+0.18
+84.6
+0.43
+ContactForge w/o Contact
+100
+0.12
+80.8
+0.12
+ContactForge (ours)
+100
+0.06
+88.5
+0.10
+0
+100
+200
+300
+400
+500
+600
+700
+800
+900
+1000
+Training iterations
+0.00
+0.05
+0.10
+0.15
+0.20
+Object pose prediction error
+Pick-and-Place
+Pick-and-Place w/o contact
+In-Hand Rotation
+In-Hand Rotation w/o contact
+Fig. 4: Object pose prediction errors. Contact modeling
+reduces prediction errors for both tasks, with more pronounced
+improvements in the challenging in-hand rotation task.
+motions are retargeted to the robotic hand through inverse
+kinematics to obtain reference trajectories for policy learning.
+Baselines. We consider three baselines to disentangle the
+benefits of differentiable policy optimization, shared dynamics
+learning, and explicit contact modeling:
+• ManipTrans: independently optimizes a tracking policy
+for each demonstration using PPO [10, 4].
+• SuperMimic: independently trains a differentiable world
+model and tracking policy for each demonstration, with-
+out sharing dynamics across policies [5].
+• ContactForge w/o Contact: independently optimizes
+each policy but through a shared differentiable world
+model without contact dynamics.
+Evaluation Metrics. We evaluate skill acquisition in terms of
+success rate (SR) and computational efficiency. A trajectory
+is considered successfully tracked if the translational and
+rotational object tracking errors are below 20 mm and 30◦,
+respectively. To quantify computational efficiency, we measure
+the average GPU time to termination (TTT) per trajectory. For
+independent and joint skill acquisition, TTT is defined as
+TTTind = 1
+N
+N
+X
+i=1
+Ti,
+TTTjoint = Tjoint
+N
+,
+(10)
+where Ti denotes the GPU time required to independently
+acquire the i-th skill, and Tjoint denotes the total GPU time
+required to jointly acquire all N skills. Both metrics account
+for the entire training process.
+Training Protocol. For world-model-based methods, indepen-
+dent training terminates once the policy satisfies the success
+criterion in two successive evaluations, whereas joint training
+terminates only when every policy has satisfied the criterion
+twice. Both settings are capped at 1,000 iterations, with early
+stopping based on relative improvement.
+
+
+Pick-and-Place
+In-Hand Rotation
+Reference Object
+Fig. 5: Qualitative results. Representative pick-and-place and in-hand rotation skills learned by ContactForge.
+IV. RESULTS
+A. Joint Skill Acquisition
+To investigate the benefits of sharing contact dynamics
+across demonstrations, we jointly optimize demonstration-
+specific policies for 80 pick-and-place and 52 in-hand rotation
+trajectories. We compare joint skill acquisition against inde-
+pendent skill learning on the same trajectories.
+Quantitative Results. As shown in Tab. I, all methods
+achieve near-perfect success rates on pick-and-place tasks,
+while world-model-based methods substantially reduce com-
+putational costs compared with PPO-based ManipTrans. Shar-
+ing dynamics across demonstrations reduces TTT from 0.18 to
+0.12 GPU-h, demonstrating the benefit of amortized dynamics
+learning. Explicit contact modeling further halves TTT to 0.06
+GPU-h. Given the high computational cost of ManipTrans, we
+restrict its evaluation to pick-and-place tasks. For the more
+challenging in-hand rotation tasks, ContactForge achieves the
+highest success rate of 88.5% with the lowest TTT of 0.10
+GPU-h, outperforming shared dynamics learning without con-
+tact modeling in both effectiveness and efficiency.
+The learning curves in Fig. 3 and object pose prediction er-
+rors in Fig. 4 provide further insights into these improvements.
+For pick-and-place, the contact-centric world model converges
+faster in terms of prediction accuracy but eventually achieves
+comparable errors to its counterpart without contact modeling,
+consistent with the reduced TTT at the same success rate. For
+in-hand rotation, explicit contact modeling improves both con-
+vergence speed and final prediction accuracy, consistent with
+the improvements in both TTT and success rate. These findings
+suggest that contact-centric dynamics modeling is particularly
+beneficial for complex manipulation skills involving frequent
+contact establishment and release, supporting our formulation
+TABLE II: Incremental skill success rate (SR, %) and average
+GPU time to termination (TTT, GPU-h).
+Method
+Pick-and-Place
+In-Hand Rotation
+SR ↑
+TTT ↓
+SR ↑
+TTT ↓
+SuperMimic [5]
+100
+0.095
+87.5
+0.393
+ContactForge w/o Contact
+100
+0.035
+87.5
+0.064
+ContactForge (ours)
+100
+0.033
+100
+0.034
+of object evolution as a contact-mediated process (Eq. (3)).
+Qualitative Results. Fig. 5 presents representative dexterous
+manipulation skills acquired by ContactForge. The learned
+policies exhibit diverse interaction behaviors, ranging from
+grasping to object reorientation. Despite variations in object
+geometry and contact configurations, the manipulated objects
+closely follow their reference trajectories. These examples
+illustrate how a single shared contact-centric world model
+supports diverse manipulation strategies while preserving
+demonstration-specific policy specialization.
+B. Incremental Skill Acquisition
+We further investigate whether accumulated physical knowl-
+edge can reduce the marginal computational cost of acquiring
+new skills. To this end, we evaluate ContactForge on the re-
+maining 20 pick-and-place and 8 in-hand rotation trajectories,
+none of which are used during joint training.
+For each unseen demonstration, we initialize a new policy
+and reuse the world model obtained from joint skill acqui-
+sition. We initially freeze the pretrained world model and
+optimize only the policy for 100 training iterations, allowing
+the policy to exploit previously acquired physical knowledge.
+Subsequently, we follow the independent training protocol,
+updating both the world model and policy to accommodate
+previously unseen interactions.
+As shown in Tab. II, reusing previously learned dynamics
+substantially accelerates skill acquisition compared with train-
+ing from scratch. For pick-and-place, both pretrained world
+models provide comparable acceleration, achieving a success
+rate of 100 % with TTT of 0.033 and 0.035 GPU-h with and
+without contact modeling, respectively. For in-hand rotation,
+contact modeling improves the success rate from 87.5 % to
+100 % while reducing TTT from 0.064 to 0.034 GPU-h.
+These improvements are consistent with the object pose pre-
+diction errors in Fig. 4. For pick-and-place, both world models
+eventually achieve comparable prediction accuracy, explaining
+their similar effectiveness in subsequent skill acquisition. For
+in-hand rotation, the contact-centric world model retains a
+clear advantage in prediction accuracy, which translates into
+more effective knowledge reuse. These results suggest that
+explicitly modeled contact dynamics provide more transferable
+physical knowledge, particularly for complex manipulation
+skills involving frequent contact establishment and release.
+
+
+V. CONCLUSION
+We presented ContactForge, a framework that amortizes
+dexterous skill learning through a shared contact-centric differ-
+entiable world model. By decoupling reusable physical knowl-
+edge from demonstration-specific control strategies, Contact-
+Forge reduces the computational cost of joint skill acquisition
+and accelerates subsequent learning of unseen skills. Our
+results highlight hand-object contact dynamics as an effective
+knowledge-sharing interface, offering a promising foundation
+for scalable human-to-robot dexterous skill transfer.
+REFERENCES
+[1] Shan An, Ziyu Meng, Chao Tang, Yuning Zhou, Tengyu
+Liu, Fangqiang Ding, Shufang Zhang, Yao Mu, Ran
+Song, Wei Zhang, et al. Dexterous manipulation through
+imitation learning: A survey.
+IEEE Transactions on
+Automation Science and Engineering (T-ASE), 23:1760–
+1792, 2025.
+[2] Leiyao Cui, Lifang Liang, Lecheng Ruan, and Zihang
+Zhao.
+Dexhoi: A dataset of high-speed hand-object
+interactions for understanding and learning dexterous
+manipulation. arXiv preprint arXiv:2611.39826, 2026.
+[3] Zicong
+Fan,
+Omid
+Taheri,
+Dimitrios
+Tzionas,
+Muhammed Kocabas, Manuel Kaufmann, Michael J
+Black, and Otmar Hilliges.
+Arctic: A dataset for
+dexterous
+bimanual
+hand-object
+manipulation.
+In
+Proceedings of the IEEE/CVF Conference on Computer
+Vision and Pattern Recognition (CVPR), pages 12943–
+12954. IEEE, 2023.
+[4] Kailin Li, Puhao Li, Tengyu Liu, Yuyang Li, and Siyuan
+Huang.
+Maniptrans: Efficient dexterous bimanual ma-
+nipulation transfer via residual learning. In Proceedings
+of the IEEE/CVF Conference on Computer Vision and
+Pattern Recognition (CVPR), pages 6991–7003. IEEE,
+2025.
+[5] Qiayuan Liao, Yiyang Shao, Junfeng Long, Kevin Zakka,
+Roberto Horowitz, Pieter Abbeel, and Koushil Sreenath.
+Supermimic: Scaling humanoid whole-body control with
+one differentiable world model. In Conference on Robot
+Learning (CoRL), 2026.
+[6] Zhexi Luo, Zhixuan Xu, Rui Yang, Zeyu Xiao, Yiwen
+Hou, and Lin Shao. Dexmimic: A generalist dexterous
+hand-object tracking policy via value-guided reset allo-
+cation. arXiv preprint arXiv:2610.19089, 2026.
+[7] Zhao Mandi, Yifan Hou, Dieter Fox, Yashraj Narang,
+Ajay Mandlekar, and Shuran Song. DexMachina: Func-
+tional retargeting for bimanual dexterous manipulation.
+In Proceedings of the International Conference on Ma-
+chine Learning (ICML), pages 86198–86213. PMLR,
+2026.
+[8] Chaoyi Pan, Changhao Wang, Haozhi Qi, Julen Urain,
+Zixi Liu, Homanga Bharadhwaj, Akash Sharma, Tingfan
+Wu, Guanya Shi, Jitendra Malik, et al. Spider: Scalable
+physics-informed dexterous retargeting. In IEEE/RSJ In-
+ternational Conference on Intelligent Robots and Systems
+(IROS), pages 8827–8834. IEEE, 2026.
+[9] Yuzhe Qin, Yueh-Hua Wu, Shaowei Liu, Hanwen Jiang,
+Ruihan Yang, Yang Fu, and Xiaolong Wang. Dexmv: Im-
+itation learning for dexterous manipulation from human
+videos.
+In European Conference on Computer Vision
+(ECCV), pages 570–587. Springer, 2022.
+[10] John Schulman, Filip Wolski, Prafulla Dhariwal, Alec
+Radford, and Oleg Klimov. Proximal policy optimization
+algorithms. arXiv preprint arXiv:1707.06347, 2017.
+[11] Bruno Siciliano, Oussama Khatib, and Torsten Kr¨oger.
+Springer handbook of robotics, volume 200. Springer,
+2008.
+[12] Richard S Sutton and Andrew G. Barto. Reinforcement
+learning: An introduction, volume 1. MIT Press, Cam-
+bridge, 1998.
+[13] Omid Taheri, Nima Ghorbani, Michael J Black, and
+Dimitrios Tzionas.
+Grab: A dataset of whole-body
+human grasping of objects.
+In European Conference
+on Computer Vision (ECCV), pages 581–600. Springer,
+2020.
+[14] Jielin Wu, Shenzhe Yao, Guanqi He, Xiaohan Liu, Zhao-
+qing Zeng, Xiangrui Jiang, Han Yang, Wentao Zhang,
+and Hang Zhao. Toporetarget: Interaction-centric retarget
+for dexterous manipulation.
+In Conference on Robot
+Learning (CoRL), 2026.
+[15] Sirui Xu, Yu-Wei Chao, Liuyu Bian, Arsalan Mousavian,
+Yu-Xiong Wang, Liangyan Gui, and Wei Yang. Dexplore:
+Scalable neural control for dexterous manipulation from
+reference scoped exploration. In Conference on Robot
+Learning (CoRL), pages 2184–2199. PMLR, 2025.
+[16] Zhao-Heng Yin, Changhao Wang, Luis Pineda, Krishna
+Bodduluri, Tingfan Wu, Pieter Abbeel, and Mustafa
+Mukadam. Geometric retargeting: A principled, ultrafast
+neural hand retargeting algorithm. In IEEE/RSJ Inter-
+national Conference on Intelligent Robots and Systems
+(IROS), pages 17376–17382. IEEE, 2025.
+[17] Xinyu Zhan, Lixin Yang, Yifei Zhao, Kangrui Mao,
+Hanlin Xu, Zenan Lin, Kailin Li, and Cewu Lu. Oakink2:
+A dataset of bimanual hands-object manipulation in com-
+plex task completion. In Proceedings of the IEEE/CVF
+Conference on Computer Vision and Pattern Recognition
+(CVPR), pages 445–456. IEEE, 2024.
+[18] Zihang Zhao, Leiyao Cui, Sirui Xie, Saiyao Zhang, Zhi
+Han, Lecheng Ruan, and Yixin Zhu.
+B*: Efficient
+and optimal base placement for fixed-base manipulators.
+IEEE Robotics and Automation Letters (RA-L), 10(10):
+10634–10641, 2025.
+[19] Zihang Zhao, Wanlin Li, Yuyang Li, Tengyu Liu, Boren
+Li, Meng Wang, Kai Du, Hangxin Liu, Yixin Zhu, Qining
+Wang, et al.
+Embedding high-resolution touch across
+robotic hands enables adaptive human-like grasping. Na-
+ture Machine Intelligence, 7(6):889–900, 2025.
+[20] Zihang Zhao, Yuyang Li, Wanlin Li, Zhenghao Qi,
+Lecheng Ruan, Yixin Zhu, and Kaspar Althoefer. Tac-
+man: Tactile-informed prior-free manipulation of articu-
+lated objects. IEEE Transactions on Robotics (T-RO), 41:
+538–557, 2025.

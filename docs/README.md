@@ -48,7 +48,7 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-11-30 ~ 2026-12-09</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-02 ~ 2026-12-11</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
     <strong class="dpr-home-dashboard-count">共 17 篇</strong>
@@ -58,7 +58,7 @@
     <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>6</dd></div>
     <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>11</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-09 08:42:33 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-11 07:45:57 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,7 +69,7 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>2026年11月30日至12月9日共筛出17篇机器人操作与具身决策论文，精读6篇、速读11篇，其中《OneExo》以9.0分领跑。最值得看的是从单次示范泛化到人形移动操作（《OneExo》）与相位感知两阶段训练（《StriPE》）两个方向，二者都在用更少数据换更稳的策略。普通读者可先读这两篇精读，再用《JAM》《Control-centric Representation Learning》补充视觉控制与表征学习的背景。</p>
+<p>2026-12-11 日报收录 17 篇机器人世界模型与具身智能论文，精读 6 篇、速读 11 篇。最值得关注的是精读中 9.0 分的 SealWM 结构化视觉世界模型，以及 8.0 分的机器人形态连接任务意图与原生动作研究。普通读者可先看这两篇精读论文，再按需浏览速读中的策略自改进与物理动态方向。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -81,7 +81,7 @@
     <strong class="dpr-home-dashboard-count">6 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="OneExo: From One Demonstration to Generalizable Humanoid Loco-Manipulation with Exocentric Imagination">OneExo: From One Demonstration to Generalizable Humanoid Loco-Manipulation with Exocentric Imagination</span></li><li><span class="dpr-home-dashboard-paper-title" title="StriPE: A Phase-Aware Two-Stage Training Framework for Effective and Efficient Robotic Manipulation">StriPE: A Phase-Aware Two-Stage Training Framework for Effective and Efficient Robotic Manipulation</span></li><li><span class="dpr-home-dashboard-paper-title" title="MaD-WAM: Unified Masked Discrete World-Action Modeling">MaD-WAM: Unified Masked Discrete World-Action Modeling</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="SealWM: Structured Visual World Model for Reinforcement Learning">SealWM: Structured Visual World Model for Reinforcement Learning</span></li><li><span class="dpr-home-dashboard-paper-title" title="Robot morphology bridges task intent and robot-native action for embodied intelligence">Robot morphology bridges task intent and robot-native action for embodied intelligence</span></li><li><span class="dpr-home-dashboard-paper-title" title="ContactForge: Amortizing Dexterous Skill Learning via a Shared Contact-Centric World Model">ContactForge: Amortizing Dexterous Skill Learning via a Shared Contact-Centric World Model</span></li></ul>
   </div>
   <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid-rl <strong>6</strong></span></div>
 </section>
@@ -94,7 +94,7 @@
     <strong class="dpr-home-dashboard-count">11 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Control-centric Representation Learning using Action-free Datasets with Distinct Policies">Control-centric Representation Learning using Action-free Datasets with Distinct Policies</span></li><li><span class="dpr-home-dashboard-paper-title" title="JAM: A Joint-Embedding Predictive Action Model for Visual Robot Control">JAM: A Joint-Embedding Predictive Action Model for Visual Robot Control</span></li><li><span class="dpr-home-dashboard-paper-title" title="From World Dynamics to Task Progress: Task-State World Models for Embodied Decision-Making">From World Dynamics to Task Progress: Task-State World Models for Embodied Decision-Making</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="AOPSI: Assisted On-Policy Self-Improvement for World Action Models">AOPSI: Assisted On-Policy Self-Improvement for World Action Models</span></li><li><span class="dpr-home-dashboard-paper-title" title="From Foresight to Insight: Grounding Robotic Manipulation in Physical Dynamics">From Foresight to Insight: Grounding Robotic Manipulation in Physical Dynamics</span></li><li><span class="dpr-home-dashboard-paper-title" title="JEV-WAM: In-Context Learning from Human Ego Demonstrations">JEV-WAM: In-Context Learning from Human Ego Demonstrations</span></li></ul>
   </div>
   <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid-rl <strong>11</strong></span></div>
 </section>

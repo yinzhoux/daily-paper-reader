@@ -1,0 +1,1360 @@
+NeuRobot: Self-Discovery-Driven
+Policy Evolution for Robot Manipulation with
+a Fully Autonomous Practice Loop
+Huaiyuan Xu1,♢, Junliang Chen1,♢,B, Yixiong Jing2, Hao LU4, Sixu Lin5,
+Xuebin Sun6, Yi Wang1, Brian Sheil2,3, Guangming Wang2,3, Lap-Pui Chau1,B
+1Hong Kong Polytechnic University, 2University of Cambridge,
+3University of Galway, 4The Hong Kong University of Science and Technology,
+5The Chinese University of Hong Kong Shenzhen, 6Tianjin University
+♢Equal contribution, BCorresponding authors
+Abstract
+Self-evolution for robot manipulation policies requires a robot to determine both what
+to practice and how to evaluate its attempts.
+Existing policy self-evolution methods
+typically learn from interactions constrained by predefined tasks and scene-dependent
+supervision, limiting their applicability to unfamiliar environments. In this paper, we
+present NeuRobot, a general paradigm that couples task self-discovery, execution, self-
+verification, and policy optimization in a propose–act–verify–improve cognitive loop. A
+shared vision–language model serves two complementary roles: a task proposer and an
+execution verifier. The proposer produces executable tasks from scene observations and a
+vague goal, while the verifier assesses task completion from visual manipulation trajectories.
+These verified trajectories provide learning signals to drive policy updates, allowing the
+robot to internalize its interaction experience and automate self-improvement without
+human assistance. NeuRobot accommodates diverse environments and policy architectures.
+Experiments on ManiSkill and RoboTwin simulations with OpenVLA, OpenVLA-OFT,
+and π0 policies show average success-rate gains of 7.90–12.35% and 5.76–13.70% under
+standard and open-ended instructions, respectively. On a real robot, NeuRobot achieves a
+34.5% relative improvement in π0.5’s average success rate across eight tasks, with gains
+extending to out-of-distribution scenes.
+Date: December 8, 2026
+Correspondence:
+Junliang Chen@jun-liang.chen@connect.polyu.hk,
+Lap-Pui Chau@lap-pui.chau@polyu.edu.hk
+Project Page: https://metarobo.github.io/NeuRobot/
+1
+arXiv:2612.10197v1  [cs.RO]  7 Dec 2026
+
+
+74.4
+Figure 1 NeuRobot: manipulation policy self-evolution. (A) In contrast to task-constrained
+practice and verification based on human labels or scene-specific rules, NeuRobot can propose scene-
+grounded tasks and verify policy rollouts. Verified experience updates the robot policy through RL
+or rejection-sampling SFT, without additional human demonstrations. (B) Simulation and real-robot
+performance comparison of the base policy (Base), verifier-only variant (Base + Ver.), and full
+proposer–verifier loop (Base + Ver. + Pro.) on ManiSkill, RoboTwin, and real-world scenes. (C)
+Real-world examples with completion-aware verification: placing the banana on the plate succeeds,
+whereas placing the wrong object fails the instruction to place the apple.
+1
+Introduction
+Generalist robot policies acquire foundational manipulation capabilities through pretraining on
+large-scale human demonstration datasets [1, 7, 15, 16]. Nevertheless, reliable manipulation in target
+environments still requires further post-training [8, 20]. This data-driven adaptation is typically
+supervised by predefined criteria in simulation [11] or by additional human demonstrations in the
+real world [8]. However, such supervisions are costly to obtain for complex manipulations, such
+as long-horizon tasks [17], dexterous operations [6], and fluid handling [9]. Besides, dependence
+on human participation constrains extension to new scenes [20], where the robot is incapable of
+discovering what to practice, and human-defined criteria feedback is also unavailable.
+To reduce this reliance on human supervision, recent embodied research has turned to robot self-
+evolution [4, 17, 28], inspired by self-improvement in large language models [5, 24, 27]. The goal
+is to promote robots’ manipulation abilities through learning from autonomous interaction with
+environments. Existing approaches broadly fall into two categories: harness evolution and policy
+2
+
+
+Figure 2 Architecture of NeuRobot. Top: A shared frozen VLM proposes scene-grounded
+tasks and verifies policy rollouts through two-query consensus. Verified outcomes drive policy
+evolution via GRPO in simulation and SFT in the real world, with uncertain rollouts excluded.
+Bottom: An example illustrates task proposal, policy rollouts, and verification of successful and
+failed attempts.
+evolution. Harness evolution freezes a pretrained policy and instead optimizes the external execution
+strategy, such as task decomposition and skill invocation, to better exploit the existing capabilities of
+the policy [12, 25, 26]. By contrast, policy evolution uses reinforcement or supervised learning to
+internalize interaction experiences in policy parameters, directly improving the policy’s manipulation
+capabilities [17, 20, 28].
+Nevertheless, existing policy evolution methods remain short of full autonomy [21]. Predominant
+policy-based methods follow an interact–evaluate–train pipeline: the policy rolls out trajectories,
+each outcome receives a supervisory signal, and labeled data is used to update the policy [20, 28].
+As illustrated in the first two columns of Fig. 1a, human participation constrains this pipeline at
+two stages: (i) Task constraint. Practice instructions are specified in advance or retrieved from
+a fixed task library, so what the robot learns is determined before training begins [4, 28]. (ii)
+Supervision constraint. To avoid annotation of individual rollouts, some methods train value models
+3
+
+
+to assess them [17] or use simulator checks to determine success [19, 20]. However, the training
+of value models requires human-labeled data, and the simulator checks rely on manually designed,
+scene-specific rules [13, 19].
+To automate both task discovery and interaction verification, we introduce NeuRobot, a general
+self-evolution framework for robot manipulation policies. NeuRobot enables a robot to self-discover
+feasible tasks in its environment, practice them, self-verify its own outcomes, and learn from the
+verified experience, without additional human labeling or demonstrations. Specifically, a shared
+vision–language model (VLM) serves two complementary roles: a task proposer grounds executable
+tasks in the current scene, while a trajectory verifier assesses task completion from the instruction
+and execution trajectory. Together with the robot policy, these roles form a cognitive propose–act–
+verify–improve loop, serving as an autonomous engine for manipulation policy evolution (Fig. 1a,
+right). Extensive experiments demonstrate that NeuRobot is compatible with diverse environments
+and policy architectures, and that its manipulation improvement can generalize to out-of-distribution
+(OOD) scenes and open-ended task instructions. In ManiSkill [19] and RoboTwin [13] simulations,
+NeuRobot improves the average success of OpenVLA [7], OpenVLA-OFT [8], and π0 [1] by
+7.90–12.35% over their base policies, and by 5.76–13.70% under the open-ended setting. On a real
+robot, NeuRobot improves manipulation performance of the base π0.5 policy [16] by 7.69–33.33%
+across 8 tasks and by 10% in the average success rate in OOD scenes.
+Our contributions are fourfold:
+• We introduce NeuRobot, a general paradigm for self-discovery-driven policy evolution for robot
+manipulation. It enables robots to learn from self-discovered tasks and internalize interaction
+experiences into policy parameters. The paradigm accommodates diverse environments and
+policy architectures, and supports both reinforcement and supervised learning modes.
+• We establish fully autonomous practice through a propose–act–verify–improve cognitive loop.
+Robots self-propose and execute tasks, self-verify outcomes, and update their policies without
+additional human assistance during self-evolution.
+• We develop a scene-grounded task proposer and a completion-aware verifier using a single
+VLM. The proposer converts vague goals into executable tasks grounded in the observed scene.
+The verifier assesses task completion from the execution trajectory, providing signals for policy
+learning.
+• Extensive simulation experiments on ManiSkill and RoboTwin show consistent success-rate gains
+over OpenVLA, OpenVLA-OFT, and π0 baselines under standard and open-ended instructions.
+Real-robot experiments demonstrate a 34.5% relative improvement in average success across
+eight manipulation tasks, and this gain can generalize to out-of-distribution scenes.
+2
+Related Work
+2.1
+Generalist Policy Pre- and Post-Training
+Robot foundation models learn transferable policy priors from diverse human demonstrations of
+manipulation. RT-X scales policy learning across robot embodiments [15], while RT-2 [2] and
+OpenVLA [7] transfer vision-language pretraining to robotic control through action-token prediction.
+π0 [1] integrates flow-based control into a pretrained VLM. Building on π0, π0.5 [16] broadens
+generalization through co-training on heterogeneous robotic and semantic tasks. These pretrained
+4
+
+
+capabilities of robot foundation models can be strengthened and adapted to target environments
+through supervised fine-tuning (SFT) or reinforcement learning (RL).
+SFT adapts manipulation policies by imitating target-domain demonstrations, using action-token
+prediction [7], continuous-action regression [8], or diffusion objectives [14]. These adaptation
+pipelines typically depend on additional human demonstrations. RL offers an alternative when
+demonstrations are expensive, either directly optimizing pretrained policies through interaction [11,
+17] or collecting improved trajectories for subsequent SFT [20]. Supporting both SFT and RL,
+NeuRobot investigates whether robots can autonomously propose practice tasks, collect interaction
+experience, and generate learning feedback to post-train their policies without additional human
+assistance.
+2.2
+Self-Evolving Robot Manipulation
+Robotic manipulation self-evolution broadly follows two routes: harness evolution and policy
+evolution. Harness evolution keeps the base model weights fixed while improving the runtime
+scaffold through memory abstraction [10], reusable skill acquisition [12, 25], and failure-driven skill
+repair [23]. Policy evolution updates policy parameters from self-generated experience, spanning
+success-filtered self-training [28], residual-policy distillation [20], RL with learned rewards [17],
+and model-based refinement [3, 22]. Agentic frameworks further automate task selection for residual
+RL [4] and policy optimization [21]. Nevertheless, policy improvement is commonly organized
+around given downstream tasks: SOAR and FIND select from predefined task sets [4, 28], while
+ENPIRE constructs task-specific verifiers with human input [21]. These dependencies leave practice
+objectives or feedback construction partly specified by humans. In contrast, our NeuRobot presents
+a fully autonomous paradigm for policy evolution in which a scene-grounded proposer and a
+trajectory verifier serve as evolution infrastructure for autonomous task and feedback generation.
+Verified interaction experience is then internalized in the same generalist robot policy to improve its
+manipulation capabilities, while the framework accommodates different policy architectures.
+3
+Methodology
+3.1
+Overview
+Problem setup. Given an instruction-conditioned robot policy πθ0 and a resettable environment E ,
+we seek an improved policy πθK after K rounds of autonomous practice. The robot should discover
+practice tasks and evaluate its attempts without additional human demonstrations, human-provided
+labels, or externally supplied scene-specific rewards.
+Autonomous practice loop. NeuRobot realizes this improvement through a propose–act–verify–
+improve loop (Fig. 2). A shared VLM serves as a scene-grounded task proposer Pφ and a completion-
+aware trajectory verifier Vφ through distinct role prompts. At round k, the proposer generates task
+candidates gi from the initial visual observation o0
+i of scene state ei. After validity filtering, the
+current policy πθk executes accepted tasks, collecting trajectories τi j, where j indexes execution
+attempts. The verifier assesses task completion using gi and visual evidence spanning τi j. It evaluates
+task completion twice and assigns a label ˆyi j: success, failure, or uncertain. Tasks, trajectories, and
+labels form the verifiable interaction experience Dk = (gi,τi j, ˆyi j), which supports policy updates
+through reinforcement learning in simulation or success-filtered supervised fine-tuning in the real
+world. Starting from θ0, we repeat the following loop for k = 0,...,K −1 to obtain a self-improved
+5
+
+
+θK:
+gi ∼Pφ(· | o0
+i ),
+τi j ∼pE
+θk(· | ei,gi),
+ˆyi j = Vφ(gi,τi j),
+θk+1 = Update(θk,Dk).
+(1)
+Here, pE
+θk denotes the distribution of trajectories generated by executing πθk in E .
+3.2
+Scene-Grounded Task Proposal
+Autonomous practice requires turning a vague goal into a concrete manipulation task grounded in the
+current scene. For example, a vague goal such as sorting leaves the participating objects, destinations,
+and action order unspecified. We therefore give the proposer a cognitive role: It resolves these
+choices through visual reasoning, turning the goal into explicit manipulation instructions.
+As illustrated in Fig. 2, the frozen proposer Pφ receives the initial observation o0
+i and a role prompt
+specifying the goal and manipulation context. Its structured outputs are parsed and checked for
+format consistency to obtain candidate natural-language instructions. The selected gi conditions
+policy execution and provides the task reference for trajectory verification. This language interface
+supports both locally deployed VLMs and agentic backends without tying task proposal to a
+particular backend implementation.
+In simulation, an optional dictionary standardizes object names and manipulation templates for
+quantitative comparison with native benchmark tasks, while the proposer grounds template slots in
+the observed scene. Without a dictionary, object names and task wording are generated from the
+observation and goal (details are in Appendix B).
+3.3
+Completion-Aware Trajectory Verification
+Autonomous practice requires determining whether the proposed task was completed. However, a
+locally plausible action does not establish task completion: grasping an object may not lead to the
+requested placement, and moving the wrong object fails the instruction (Fig. 1c). We therefore assess
+each complete attempt against gi, using trajectory-level evidence to distinguish partial progress from
+task fulfillment.
+Specifically, the verifier Vφ receives gi and visual observations sampled across τi j, covering the
+initial scene, intermediate execution, and final state (Fig. 2). This temporal context helps resolve
+object identity and reveal task-relevant state changes, allowing the verifier to assess whether the
+instructed manipulation was completed during the rollout.
+Moreover, false success verification would reinforce failed behavior through rewards or imitation.
+To this end, we apply a double-verification strategy, in which we query the same verifier twice with
+the same prompt and visual evidence, without supplying the first response to the second query. Let
+v(r)
+i j ∈{yes,no,unknown} denote the parsed completion decision from query r ∈{1,2}. We assign
+the trajectory label by consensus:
+ˆyij =
+
+
+
+
+
+SUCCESS,
+v(1)
+i j = v(2)
+i j = yes,
+FAILURE,
+v(1)
+i j = v(2)
+i j = no,
+UNCERTAIN,
+otherwise.
+(2)
+6
+
+
+3.4
+Policy Evolution from Verifiable Interaction
+Learning from autonomous practice requires converting task-level judgments into policy updates
+while accounting for uncertainty and interaction cost. We therefore use agreed verification outcomes
+as rewards in simulation and success-filtered trajectories as supervision in the real world (Fig. 2).
+The proposer and verifier remain frozen throughout.
+Simulation: online evolution with masked GRPO. In simulation, the current policy collects
+a group of rollouts for each proposed task from the same initial scene, allowing outcomes to be
+compared under identical conditions. The trajectory verification ˆyi j defines a binary completion
+reward Ri j and a validity mask mij:
+Rij = 1[ˆyi j = SUCCESS],
+mij = 1[ˆyi j̸ = UNCERTAIN].
+(3)
+Only rewards with mij = 1 contribute to the group mean µi and standard deviation σi, yielding the
+trajectory advantage
+Ai j = mi j
+Ri j −µi
+σi +ε ,
+(4)
+where ε > 0 stabilizes normalization. Uncertain rollouts receive zero advantage; groups with no
+agreed outcomes or no reward variation are likewise assigned zero advantage. These advantages are
+shared across valid rollout steps in a clipped GRPO update [18].
+Real world: offline evolution with selected trajectories. Physical interaction is costly,
+motivating an offline update that reuses collected experience. We retain the proposal-execution-
+verification interface and use the verifier’s decisions to select training trajectories D+
+k :
+D+
+k =
+
+(gi,τi j)
+ ˆyi j = SUCCESS
+	
+.
+(5)
+From these trajectories, we extract training windows W (D+
+k ), each pairing the observation context
+h, original instruction g, and executed action chunk a. We fine-tune the policy θ by minimizing
+Lreal(θ) = E(h,g,a)∼W (D+
+k )
+
+ℓsup(θ;h,g,a)
+
+,
+(6)
+where ℓsup is the policy’s native supervised loss. As a result, the collected experience will be
+internalized in the policy to achieve manipulation evolution.
+4
+Experiments
+4.1
+Experimental Setup
+Platforms and baselines. We evaluate in the ManiSkill simulation [19] with OpenVLA [7] and
+π0 [1], and in the RoboTwin simulation [13] with OpenVLA-OFT [8] and π0. For each policy back-
+bone, we compare Base, the initialized policy before autonomous practice; NeuRobot-Verifier,
+which practices benchmark-supplied tasks using the same verification and policy-update procedure;
+and NeuRobot, which additionally proposes scene-grounded tasks. Real-world experiments use
+a Piper arm with a parallel gripper and RealSense cameras in a tabletop workspace and on the
+robot wrist (Fig. 3). We compare an SFT-initialized π0.5 [16] policy with its evolved counterpart on
+single-step, sorting, and chemistry tasks.
+7
+
+
+Figure 3 Real-world experimental platform. A Piper arm has a parallel gripper and a wrist-
+mounted camera. It supports tabletop pick-and-place, object sorting, and laboratory manipulation.
+Implementation and evaluation. The default simulation implementation uses a shared frozen
+Qwen3.5-4B for task proposal and verification, with distinct role prompts and two-query consensus.
+Policies are updated with masked GRPO using groups of eight rollouts. The real-robot deployment
+uses local or agentic backends to provide task proposals and verification. The verifier-selected
+trajectories provide supervision for π0.5’s native flow-matching SFT. Both routes keep the proposal
+and verification models fixed during evolving robot policies. Simulation evaluation crosses standard
+and open-ended instructions in in-domain scenes; ManiSkill additionally tests visual, semantic, and
+execution shifts. Real-robot evaluation covers eight tasks and four out-of-distribution conditions,
+including changes in objects, containers, both, and object counts. The primary metric is task success
+rate (%): simulator state checks determine simulation outcomes, while humans judge real-robot
+completion. We further assess verification quality using positive and negative predictive values (PPV
+and NPV), accuracy, and recall. Appendix C provides more details.
+4.2
+Simulation Experiments
+We assess NeuRobot’s effectiveness and generality by comparing it with base policies and its
+verifier-only variant on ManiSkill and RoboTwin.
+ManiSkill: self-evolution and generalization. We first test whether autonomous practice
+improves different policy architectures and whether these gains extend to language and scene shifts.
+Table 1 compares Base, NeuRobot-Verifier, and NeuRobot with autoregressive OpenVLA and
+flow-based π0, using standard and open-ended instructions in in-domain and out-of-distribution
+8
+
+
+Table 1 Success rates (%, ↑) in ManiSkill under language and scene shifts. Std. and OE
+denote standard and open-ended instructions. Each condition reports mean ± standard deviation
+over three seeds. Avg. is the unweighted mean across in-domain and out-of-distribution scenes.
+NeuRobot-Verifier uses verification only; NeuRobot adds autonomous task proposal. Bold marks
+the best performance.
+Backbone
+Method
+Instr.
+In-domain
+Out-of-distribution
+Avg.
+Vision
+Semantics
+Execution
+Base
+Std.
+54.86±6.87
+39.86±2.21
+32.92±2.57
+39.35±4.40
+41.75
+OE
+32.78±2.83
+32.17±2.18
+26.52±1.78
+30.42±0.52
+30.47
+Std.
+62.50±7.80
+42.08±2.36
+37.08±3.35
+44.21±1.64
+46.47
+NeuRobot-Verifier
+OE
+38.19±4.06
+35.89±1.82
+30.14±1.27
+34.72±1.18
+34.74
+Std.
+68.75±4.50
+45.42±0.90
+39.44±2.05
+47.69±1.43
+50.32
+OpenVLA
+NeuRobot (ours)
+OE
+46.67±3.02
+42.56±0.98
+34.47±1.37
+42.96±2.81
+41.66
+Base
+Std.
+42.71±6.83
+35.56±3.44
+25.28±1.19
+14.81±1.18
+29.59
+OE
+34.44±3.16
+33.03±1.38
+24.28±1.24
+14.21±0.46
+26.49
+Std.
+52.08±1.70
+48.75±2.38
+31.67±0.59
+18.06±1.13
+37.64
+NeuRobot-Verifier
+OE
+44.72±2.89
+43.42±1.41
+30.36±1.43
+16.30±1.16
+33.70
+Std.
+61.81±1.96
+51.39±2.55
+35.83±1.77
+18.75±2.04
+41.94
+π0
+NeuRobot (ours)
+OE
+51.81±2.64
+48.33±3.40
+32.92±0.68
+17.22±0.45
+37.57
+Table 2 Success rates (%, ↑) in RoboTwin on three manipulation tasks. Each task is
+evaluated with standard (Std.) and open-ended (OE) instructions. Values are mean ± standard
+deviation over three seeds. Bold marks the best performance.
+Backbone
+Method
+Beat block with hammer
+Place container on plate
+Place empty cup
+Avg.
+Std.
+OE
+Std.
+OE
+Std.
+OE
+Base
+21.88±1.10
+17.62±0.14
+62.76±6.03
+61.92±2.08
+73.18±3.51
+68.69±3.30
+51.01
+NeuRobot-Verifier
+26.56±1.91
+20.80±1.95
+81.25±2.30
+78.41±1.34
+79.17±1.47
+78.01±2.01
+60.70
+OpenVLA-
+OFT
+NeuRobot (ours)
+26.82±0.74
+26.59±0.71
+88.02±2.58
+84.38±0.61
+79.43±2.42
+78.36±0.66
+63.93
+Base
+37.76±1.97
+35.97±1.54
+72.66±2.71
+74.97±1.92
+74.22±1.69
+75.29±2.43
+61.81
+NeuRobot-Verifier
+41.15±2.51
+40.12±3.21
+73.70±3.52
+77.92±2.22
+77.60±1.61
+80.34±1.59
+65.14
+π0
+NeuRobot (ours)
+50.52±3.16
+40.68±1.81
+75.00±3.41
+78.27±3.53
+82.81±1.10
+84.55±1.41
+68.64
+scenes. Averaged over the four scene regimes, NeuRobot improves OpenVLA and π0 over Base
+by 8.57% and 12.35% under standard instructions, and by 11.19% and 11.08% under open-ended
+instructions, respectively. The gains extend to every OOD condition: 5.56–12.54% for OpenVLA
+and 3.01–15.83% for π0 across both instruction modes. NeuRobot exceeds NeuRobot-Verifier by
+3.85–6.92% across the four averages, supporting the contribution of discovering scene-grounded
+tasks alongside learning from verified outcomes. These results support self-evolution across policy
+architectures, with gains extending to open-ended instructions and OOD scenes.
+RoboTwin: applicability across simulation platforms. We next test whether the same
+autonomous practice loop remains effective on another simulation platform. We evaluate OpenVLA-
+OFT and π0 on three manipulation tasks under standard and open-ended instructions in RoboTwin
+(Table 2). Average success across the six task-instruction conditions increases from 51.01% to
+9
+
+
+Figure 4 Qualitative performance of real-robot policy evolution. Frame sequences com-
+pare π0.5 before (left) and after (right) autonomous practice with NeuRobot on (a) single-step
+manipulation, (b) object sorting, and (c) laboratory manipulation. Final frames show task outcomes.
+Table 3 Quantitative performance of Real-robot policy evolution. We evaluate success
+rates (%, ↑) before and after autonomous practice with NeuRobot on eight real-world tasks. Bold
+marks the higher success rate.
+Task
+Base policy
+(π0.5)
+NeuRobot
+Gain
+(%)
+Single-step manipulation
+Apple
+60.00
+93.33
++33.33
+Orange
+46.67
+66.67
++20.00
+Banana
+66.67
+80.00
++13.33
+Laboratory manipulation
+Test tube
+40.00
+68.00
++28.00
+Graduated Cylinder
+60.00
+72.00
++12.00
+Sorting manipulation
+2 objects
+61.54
+84.62
++23.08
+3 objects
+61.54
+69.23
++7.69
+4 objects
+46.15
+61.54
++15.39
+Overall average
+55.32
+74.42
++19.10
+63.93% for OpenVLA-OFT and from 61.81% to 68.64% for π0, gains of 12.92% and 6.83% over
+Base and 3.23% and 3.50% over NeuRobot-Verifier. These results support the applicability of our
+method across simulation platforms.
+4.3
+Real-World Experiments
+We test whether autonomous practice improves physical manipulation and whether the gains extend
+to OOD scenes. On the Piper platform, we compare the SFT-initialized π0.5 policy with its evolved
+10
+
+
+Table 4 Verification quality ablation (%, ↑). Experiments use OpenVLA-OFT in RoboTwin.
+PPV and NPV denote positive and negative predictive values. Positive/negative denote success-
+ful/failed trajectories; overall recall averages the two class recalls. Bold marks the best in each
+column.
+Configuration
+Predictive value
+Accuracy
+Recall
+PPV
+NPV
+Positive
+Negative
+Overall
+Terminal Frame
+74.44
+50.84
+62.10
+58.02
+68.54
+63.28
+Initial + Terminal
+78.11
+47.78
+62.31
+57.91
+70.35
+64.13
+Single Query
+78.40
+42.91
+61.54
+60.27
+64.26
+62.27
+NeuRobot
+83.23
+51.14
+68.45
+66.62
+72.24
+69.43
+counterpart.
+Policy self-evolution in the physical world. To test the practice loop beyond simulation, we
+retain task proposal and trajectory verification, and fine-tune π0.5 on verifier-accepted executions
+using its native flow-matching objective. We evaluate eight real-world tasks spanning single-step,
+sorting, and laboratory manipulation (Table 3). NeuRobot raises average success from 55.32% to
+74.42%, a gain of 19.10%, with improvements in all eight tasks. Improvement ranges are 13.33–
+33.33% for single-step manipulation, 7.69–23.08% for sorting manipulation, and 12.00–28.00% for
+laboratory manipulation. Figure 4 complements these results with examples of failed base-policy
+attempts and successful completion after evolution across all three manipulation families. Together
+with the simulation results, these gains support the applicability of our policy self-evolution pipeline
+across simulated and physical environments, with reinforcement and supervised policy updates,
+respectively.
+Generalization to OOD scenes in the physical world. To test generalization beyond nominal
+scenes, we compare the base and evolved policies under changes in scene semantics, including
+object identities, receiving containers, and both jointly. We also test the change in instance counts.
+Quantitative results are shown in Figure 5. NeuRobot improves success in all four OOD conditions,
+raising the mean from 46.67% to 56.67% (+10.00%). Success increases from 33.33% to 46.67%
+under simultaneous object and container changes, and from 40.00% to 53.33% under changes in
+instance counts. The gains under object and container substitutions and changes in scene composition
+support generalization of the self-evolved policy beyond nominal configurations. Joint object and
+container changes remain the hardest condition, indicating that generalization to combined shifts is
+challenging.
+4.4
+Ablation Study
+We ablate temporal evidence, double verification, verification granularity, and VLM choice using
+OpenVLA-OFT in RoboTwin. Tables 4 and 5 report verifier quality and policy success, respec-
+tively. By default, NeuRobot uses initial, intermediate, and terminal frames, double trajectory-level
+verification, and Qwen3.5-4B for both VLM roles.
+Temporal evidence. To test whether process observations provide better evidence of completion,
+we compare three temporal inputs. Initial, intermediate, and terminal frames yield 78.89% average
+policy success, versus 69.10% with the terminal frame alone and 75.82% with both endpoints.
+Intermediate frames expose task-relevant interactions and state changes omitted by endpoint images,
+helping the verifier distinguish partial progress from completed execution.
+11
+
+
+Figure 5 Real-world OOD performance and evaluation scenes. (a) Success rates (%) of
+the base π0.5 policy and NeuRobot under changes in objects, containers, both, and instance counts.
+Average denotes the mean over these four conditions. (b) Representative in-domain and OOD
+scenes.
+Table 5 Policy success rates under ablations (%, ↑). All results use OpenVLA-OFT in
+RoboTwin. Values under standard and open-ended instructions are mean ± standard deviation; Avg.
+summarizes the two instruction settings. Bold is the highest mean.
+Comparison
+Configuration
+Standard
+Open-ended
+Avg.
+Temporal
+Evidence
+Terminal Frame
+70.83±1.33
+67.36±1.35
+69.10
+Initial + Terminal
+77.34±2.30
+74.31±1.97
+75.82
+Verification
+Strategy
+Single Query
+75.00±3.98
+73.84±1.82
+74.42
+Chunk Level
+68.49±4.15
+66.90±1.86
+67.69
+VLM
+Choice
+Qwen3-VL-4B-Instruct
+69.79±3.15
+64.73±2.97
+67.26
+Qwen3.5-2B
+73.70±2.58
+70.02±2.77
+71.86
+NeuRobot
+79.43±2.42
+78.36±0.66
+78.89
+Double verification. To analyze the influence of unreliable reward labels, we compare a single
+query with two queries using the same input, retaining only agreeing judgments. Double verification
+raises PPV from 78.40% to 83.23%, while policy success increases from 74.42% to 78.89%. The
+higher PPV indicates a lower fraction of false positives among accepted successes, limiting erroneous
+rewards that could reinforce failed attempts.
+12
+
+
+Verification granularity. To test how the verification granularity affects learning, we compare
+chunk-level and trajectory-level judgments. Trajectory-level verification improves average success
+from 67.69% to 78.89%, a gain of 11.20%. Chunk-level verification might accept intermediate false
+positives, corrupting the trajectory score for GPRO reinforcement learning. In contrast, assessing
+the complete attempt provides a stronger basis.
+VLM choice. To examine dependence on the shared VLM, we replace the backbone for both
+proposer and verifier, while retaining the policy backbone. The 4B variant improves over 2B within
+Qwen3.5, while Qwen3.5-2B outperforms Qwen3-VL-4B, indicating that both model family and
+scale matter. We adopt locally deployed Qwen3.5-4B as a practical balance between downstream
+performance and training cost.
+5
+Conclusion
+We presented NeuRobot, an autonomous practice paradigm that couples task discovery and trajectory-
+level verification with robot policy learning. Its propose–act–verify–improve cognitive loop pairs
+a shared frozen VLM with an evolving policy, enabling the policy to internalize the verifiable
+experience through reinforcement learning in simulation or success-filtered fine-tuning in the
+real world. Experiments on ManiSkill, RoboTwin, and the real robot show gains across policy
+architectures, extending to open-ended instructions and OOD scenes. These findings mark a step
+toward embodied recursive self-improvement, motivating future robots that autonomously discover
+practice tasks and improve their manipulation policies through experience.
+Acknowledgments
+We thank Haozhe Liu of NVIDIA Research in Singapore for sharing his insights. The work he and
+his colleagues presented in Neural Computers helped inspire NeuRobot.
+References
+[1] Kevin Black, Noah Brown, Danny Driess, Adnan Esmail, Michael Equi, Chelsea Finn, Niccolo
+Fusai, Lachy Groom, Karol Hausman, Brian Ichter, Szymon Jakubczak, Tim Jones, Liyiming
+Ke, Sergey Levine, Adrian Li-Bell, Mohith Mothukuri, Suraj Nair, Karl Pertsch, Lucy Xiaoyang
+Shi, James Tanner, Quan Vuong, Anna Walling, Haohuan Wang, and Ury Zhilinsky. π0: A
+vision-language-action flow model for general robot control. arXiv preprint arXiv:2410.24164,
+2026.
+[2] Anthony Brohan, Noah Brown, Justice Carbajal, Yevgen Chebotar, Xi Chen, Krzysztof Choro-
+manski, Tianli Ding, Danny Driess, Avinava Dubey, Chelsea Finn, Pete Florence, Chuyuan Fu,
+Montse Gonzalez Arenas, Keerthana Gopalakrishnan, Kehang Han, Karol Hausman, Alexander
+Herzog, Jasmine Hsu, Brian Ichter, Alex Irpan, Nikhil Joshi, Ryan Julian, Dmitry Kalashnikov,
+Yuheng Kuang, Isabel Leal, Lisa Lee, Tsang-Wei Edward Lee, Sergey Levine, Yao Lu, Henryk
+Michalewski, Igor Mordatch, Karl Pertsch, Kanishka Rao, Krista Reymann, Michael Ryoo,
+Grecia Salazar, Pannag Sanketi, Pierre Sermanet, Jaspiar Singh, Anikait Singh, Radu Soricut,
+Huong Tran, Vincent Vanhoucke, Quan Vuong, Ayzaan Wahid, Stefan Welker, Paul Wohlhart,
+Jialin Wu, Fei Xia, Ted Xiao, Peng Xu, Sichun Xu, Tianhe Yu, and Brianna Zitkovich. RT-2:
+Vision-language-action models transfer web knowledge to robotic control. arXiv preprint
+arXiv:2307.15818, 2023.
+13
+
+
+[3] Hanzhi Chen, Anran Zhang, Simon Schaefer, Kejia Chen, Shi Chen, Daniel Cremers, Oier
+Mees, and Stefan Leutenegger. Robot Self-Improvement via Human-Video Dynamics Models.
+arXiv preprint arXiv:2606.21406, 2026.
+[4] Yuan Fang, Zechu Li, Haolei Tong, Puze Liu, and Georgia Chalvatzaki. Find Something You
+Can’t Do: Agentic Real-World Reinforcement Learning for Self-Improving VLA Models.
+arXiv preprint arXiv:2609.32069, 2026.
+[5] Chengsong Huang, Wenhao Yu, Xiaoyang Wang, Hongming Zhang, Zongxia Li, Ruosen Li,
+Jiaxin Huang, Haitao Mi, and Dong Yu. R-Zero: Self-evolving reasoning LLM from zero data.
+arXiv preprint arXiv:2508.05004, 2026.
+[6] Hao Jiang, Yue Wu, Yue Wang, Gaurav S. Sukhatme, and Daniel Seita. Concurrent prehensile
+and nonprehensile manipulation: A practical approach to multi-stage dexterous tasks. arXiv
+preprint arXiv:2603.11655, 2026.
+[7] Moo Jin Kim, Karl Pertsch, Siddharth Karamcheti, Ted Xiao, Ashwin Balakrishna, Suraj
+Nair, Rafael Rafailov, Ethan Foster, Grace Lam, Pannag Sanketi, Quan Vuong, Thomas
+Kollar, Benjamin Burchfiel, Russ Tedrake, Dorsa Sadigh, Sergey Levine, Percy Liang, and
+Chelsea Finn. OpenVLA: An open-source vision-language-action model. arXiv preprint
+arXiv:2406.09246, 2024.
+[8] Moo Jin Kim, Chelsea Finn, and Percy Liang. Fine-tuning vision-language-action models:
+Optimizing speed and success. arXiv preprint arXiv:2502.19645, 2025.
+[9] Kimin Lee, Laura Smith, and Pieter Abbeel. PEBBLE: Feedback-efficient interactive rein-
+forcement learning via relabeling experience and unsupervised pre-training. arXiv preprint
+arXiv:2106.05091, 2021.
+[10] Haoyang Li, Yang You, Hao Su, and Leonidas Guibas. PhysMem: Scaling Test-time Physical
+Memory for Robot Manipulation. arXiv preprint arXiv:2602.20323, 2026.
+[11] Guanxing Lu, Wenkai Guo, Chubin Zhang, Yuheng Zhou, Haonan Jiang, Zifeng Gao, Yansong
+Tang, and Ziwei Wang. VLA-RL: Towards masterful and general robotic manipulation with
+scalable reinforcement learning. arXiv preprint arXiv:2505.18719, 2025.
+[12] Runyu Lu, Yubo Wu, Ethan Kou, Haotian Lin, Letian Fu, Wenli Xiao, Ajay Mandlekar,
+Yinzhen Xu, Guanya Shi, Ken Goldberg, Ang Chen, Mosharaf Chowdhury, Jan Kautz, Yuke
+Zhu, Linxi "Jim" Fan, and Guanzhi Wang. ASPIRE: Agentic /Skills Discovery for Robotics.
+arXiv preprint arXiv:2607.00272, 2026.
+[13] Yao Mu, Tianxing Chen, Zanxin Chen, Shijia Peng, Zhiqian Lan, Zeyu Gao, Zhixuan Liang,
+Qiaojun Yu, Yude Zou, Mingkun Xu, Lunkai Lin, Zhiqiang Xie, Mingyu Ding, and Ping
+Luo. RoboTwin: Dual-arm robot benchmark with generative digital twins. arXiv preprint
+arXiv:2504.13059, 2025.
+[14] Octo Model Team, Dibya Ghosh, Homer Walke, Karl Pertsch, Kevin Black, Oier Mees, Sudeep
+Dasari, Joey Hejna, Tobias Kreiman, Charles Xu, Jianlan Luo, You Liang Tan, Lawrence Yun-
+liang Chen, Pannag Sanketi, Quan Vuong, Ted Xiao, Dorsa Sadigh, Chelsea Finn, and Sergey
+Levine. Octo: An open-source generalist robot policy. arXiv preprint arXiv:2405.12213, 2024.
+[15] Open X-Embodiment Collaboration, Abby O’Neill, Abdul Rehman, Abhinav Gupta, Abhiram
+Maddukuri, Abhishek Gupta, Abhishek Padalkar, Abraham Lee, Acorn Pooley, Agrim Gupta,
+14
+
+
+Ajay Mandlekar, Ajinkya Jain, Albert Tung, Alex Bewley, Alex Herzog, Alex Irpan, Alexander
+Khazatsky, Anant Rai, Anchit Gupta, Andrew Wang, Andrey Kolobov, Anikait Singh, Animesh
+Garg, Aniruddha Kembhavi, Annie Xie, Anthony Brohan, Antonin Raffin, Archit Sharma,
+Arefeh Yavary, Arhan Jain, Ashwin Balakrishna, Ayzaan Wahid, Ben Burgess-Limerick,
+Beomjoon Kim, Bernhard Schölkopf, Blake Wulfe, Brian Ichter, Cewu Lu, Charles Xu, Char-
+lotte Le, Chelsea Finn, Chen Wang, Chenfeng Xu, Cheng Chi, Chenguang Huang, Christine
+Chan, Christopher Agia, Chuer Pan, Chuyuan Fu, Coline Devin, Danfei Xu, Daniel Morton,
+Danny Driess, Daphne Chen, Deepak Pathak, Dhruv Shah, Dieter Büchler, Dinesh Jayaraman,
+Dmitry Kalashnikov, Dorsa Sadigh, Edward Johns, Ethan Foster, Fangchen Liu, Federico Ceola,
+Fei Xia, Feiyu Zhao, Felipe Vieira Frujeri, Freek Stulp, Gaoyue Zhou, Gaurav S. Sukhatme,
+Gautam Salhotra, Ge Yan, Gilbert Feng, Giulio Schiavi, Glen Berseth, Gregory Kahn, Guang-
+wen Yang, Guanzhi Wang, Hao Su, Hao-Shu Fang, Haochen Shi, Henghui Bao, Heni Ben
+Amor, Henrik I Christensen, Hiroki Furuta, Homanga Bharadhwaj, Homer Walke, Hongjie
+Fang, Huy Ha, Igor Mordatch, Ilija Radosavovic, Isabel Leal, Jacky Liang, Jad Abou-Chakra,
+Jaehyung Kim, Jaimyn Drake, Jan Peters, Jan Schneider, Jasmine Hsu, Jay Vakil, Jeannette
+Bohg, Jeffrey Bingham, Jeffrey Wu, Jensen Gao, Jiaheng Hu, Jiajun Wu, Jialin Wu, Jiankai
+Sun, Jianlan Luo, Jiayuan Gu, Jie Tan, Jihoon Oh, Jimmy Wu, Jingpei Lu, Jingyun Yang,
+Jitendra Malik, João Silvério, Joey Hejna, Jonathan Booher, Jonathan Tompson, Jonathan Yang,
+Jordi Salvador, Joseph J. Lim, Junhyek Han, Kaiyuan Wang, Kanishka Rao, Karl Pertsch, Karol
+Hausman, Keegan Go, Keerthana Gopalakrishnan, Ken Goldberg, Kendra Byrne, Kenneth
+Oslund, Kento Kawaharazuka, Kevin Black, Kevin Lin, Kevin Zhang, Kiana Ehsani, Kiran
+Lekkala, Kirsty Ellis, Krishan Rana, Krishnan Srinivasan, Kuan Fang, Kunal Pratap Singh,
+Kuo-Hao Zeng, Kyle Hatch, Kyle Hsu, Laurent Itti, Lawrence Yunliang Chen, Lerrel Pinto,
+Li Fei-Fei, Liam Tan, Linxi "Jim" Fan, Lionel Ott, Lisa Lee, Luca Weihs, Magnum Chen,
+Marion Lepert, Marius Memmel, Masayoshi Tomizuka, Masha Itkina, Mateo Guaman Castro,
+Max Spero, Maximilian Du, Michael Ahn, Michael C. Yip, Mingtong Zhang, Mingyu Ding,
+Minho Heo, Mohan Kumar Srirama, Mohit Sharma, Moo Jin Kim, Muhammad Zubair Irshad,
+Naoaki Kanazawa, Nicklas Hansen, Nicolas Heess, Nikhil J Joshi, Niko Suenderhauf, Ning Liu,
+Norman Di Palo, Nur Muhammad Mahi Shafiullah, Oier Mees, Oliver Kroemer, Osbert Bastani,
+Pannag R Sanketi, Patrick "Tree" Miller, Patrick Yin, Paul Wohlhart, Peng Xu, Peter David
+Fagan, Peter Mitrano, Pierre Sermanet, Pieter Abbeel, Priya Sundaresan, Qiuyu Chen, Quan
+Vuong, Rafael Rafailov, Ran Tian, Ria Doshi, Roberto Martín-Martín, Rohan Baijal, Rosario
+Scalise, Rose Hendrix, Roy Lin, Runjia Qian, Ruohan Zhang, Russell Mendonca, Rutav Shah,
+Ryan Hoque, Ryan Julian, Samuel Bustamante, Sean Kirmani, Sergey Levine, Shan Lin,
+Sherry Moore, Shikhar Bahl, Shivin Dass, Shubham Sonawani, Shubham Tulsiani, Shuran
+Song, Sichun Xu, Siddhant Haldar, Siddharth Karamcheti, Simeon Adebola, Simon Guist,
+Soroush Nasiriany, Stefan Schaal, Stefan Welker, Stephen Tian, Subramanian Ramamoorthy,
+Sudeep Dasari, Suneel Belkhale, Sungjae Park, Suraj Nair, Suvir Mirchandani, Takayuki Osa,
+Tanmay Gupta, Tatsuya Harada, Tatsuya Matsushima, Ted Xiao, Thomas Kollar, Tianhe Yu,
+Tianli Ding, Todor Davchev, Tony Z. Zhao, Travis Armstrong, Trevor Darrell, Trinity Chung,
+Vidhi Jain, Vikash Kumar, Vincent Vanhoucke, Vitor Guizilini, Wei Zhan, Wenxuan Zhou,
+Wolfram Burgard, Xi Chen, Xiangyu Chen, Xiaolong Wang, Xinghao Zhu, Xinyang Geng,
+Xiyuan Liu, Xu Liangwei, Xuanlin Li, Yansong Pang, Yao Lu, Yecheng Jason Ma, Yejin
+Kim, Yevgen Chebotar, Yifan Zhou, Yifeng Zhu, Yilin Wu, Ying Xu, Yixuan Wang, Yonatan
+Bisk, Yongqiang Dou, Yoonyoung Cho, Youngwoon Lee, Yuchen Cui, Yue Cao, Yueh-Hua
+Wu, Yujin Tang, Yuke Zhu, Yunchu Zhang, Yunfan Jiang, Yunshuang Li, Yunzhu Li, Yusuke
+15
+
+
+Iwasawa, Yutaka Matsuo, Zehan Ma, Zhuo Xu, Zichen Jeff Cui, Zichen Zhang, Zipeng Fu, and
+Zipeng Lin. Open X-embodiment: Robotic learning datasets and RT-X models. arXiv preprint
+arXiv:2310.08864, 2025.
+[16] Physical Intelligence, Kevin Black, Noah Brown, James Darpinian, Karan Dhabalia, Danny
+Driess, Adnan Esmail, Michael Equi, Chelsea Finn, Niccolo Fusai, Manuel Y. Galliker, Dibya
+Ghosh, Lachy Groom, Karol Hausman, Brian Ichter, Szymon Jakubczak, Tim Jones, Liyiming
+Ke, Devin LeBlanc, Sergey Levine, Adrian Li-Bell, Mohith Mothukuri, Suraj Nair, Karl
+Pertsch, Allen Z. Ren, Lucy Xiaoyang Shi, Laura Smith, Jost Tobias Springenberg, Kyle
+Stachowicz, James Tanner, Quan Vuong, Homer Walke, Anna Walling, Haohuan Wang, Lili
+Yu, and Ury Zhilinsky. π0.5: a vision-language-action model with open-world generalization.
+arXiv preprint arXiv:2504.16054, 2025.
+[17] Seyed Kamyar Seyed Ghasemipour, Ayzaan Wahid, Jonathan Tompson, Pannag Sanketi,
+and Igor Mordatch. Self-improving embodied foundation models. In Advances in Neural
+Information Processing Systems, 2025.
+[18] Zhihong Shao, Peiyi Wang, Qihao Zhu, Runxin Xu, Junxiao Song, Xiao Bi, Haowei Zhang,
+Mingchuan Zhang, Y. K. Li, Y. Wu, and Daya Guo. DeepSeekMath: Pushing the limits of
+mathematical reasoning in open language models. arXiv preprint arXiv:2402.03300, 2024.
+[19] Stone Tao, Fanbo Xiang, Arth Shukla, Yuzhe Qin, Xander Hinrichsen, Xiaodi Yuan, Chen Bao,
+Xinsong Lin, Yulin Liu, Tse-kai Chan, Yuan Gao, Xuanlin Li, Tongzhou Mu, Nan Xiao, Arnav
+Gurha, Viswesh Nagaswamy Rajesh, Yong Woo Choi, Yen-Ru Chen, Zhiao Huang, Roberto
+Calandra, Rui Chen, Shan Luo, and Hao Su. ManiSkill3: GPU parallelized robotics simulation
+and rendering for generalizable embodied AI. arXiv preprint arXiv:2410.00425, 2025.
+[20] Wenli Xiao, Haotian Lin, Andy Peng, Haoru Xue, Tairan He, Yuqi Xie, Fengyuan Hu, Jimmy
+Wu, Zhengyi Luo, Linxi "Jim" Fan, Guanya Shi, and Yuke Zhu. Self-improving vision-
+language-action models with data generation via residual RL. arXiv preprint arXiv:2511.00091,
+2025.
+[21] Wenli Xiao, Jia Xie, Tonghe Zhang, Haotian Lin, Letian "Max" Fu, Haoru Xue, Jalen Lu, Yi
+Yang, Cunxi Dai, Zi Wang, Jimmy Wu, Guanzhi Wang, S. Shankar Sastry, Ken Goldberg,
+Linxi "Jim" Fan, Yuke Zhu, and Guanya Shi. ENPIRE: Agentic Robot Policy Self-Improvement
+in the Real World. arXiv preprint arXiv:2606.19980, 2026.
+[22] Jiazhi Yang, Kunyang Lin, Jinwei Li, Wencong Zhang, Tianwei Lin, Longyan Wu, Zhizhong
+Su, Hao Zhao, Ya-Qin Zhang, Li Chen, Ping Luo, Xiangyu Yue, and Hongyang Li. RISE: Self-
+Improving Robot Policy with Compositional World Model. arXiv preprint arXiv:2602.11075,
+2026.
+[23] Yue Yu, Bin Zhu, Junhui Li, Jiayu Wang, Shijie Zhou, and Jingjing Chen. ReTrace: Cross-Stage
+Failure Attribution for Self-Improving Robotic Manipulation. arXiv preprint arXiv:2610.15814,
+2026.
+[24] Zhenrui Yue, Kartikeya Upasani, Xianjun Yang, Suyu Ge, Shaoliang Nie, Yuning Mao, Zhe
+Liu, and Dong Wang. Dr. zero: Self-evolving search agents without training data. arXiv
+preprint arXiv:2601.07055, 2026.
+[25] Junyi Zhang, Jiaxin Ge, Hanjun Yoo, Letian Fu, Zihan Yang, Yaowei Liu, Raj Saravanan,
+Shaofeng Yin, Justin Yu, Dantong Niu, Zirui Wang, Roei Herzig, Ken Goldberg, Yutong Bai,
+16
+
+
+David M. Chan, Ion Stoica, Angjoo Kanazawa, Jiahui Lei, Haiwen Feng, and Trevor Darrell.
+Playful Agentic Robot Learning. arXiv preprint arXiv:2606.19419, 2026.
+[26] Yixian Zhang, Huanming Zhang, Feng Gao, Xiao Li, Zhihao Liu, Yi Nie, Chunyang Zhu,
+Jiaxing Qiu, Yuchen Yan, Jiyuan Liu, Wenhao Tang, Jiaji Rao, Zhengru Fang, Changxu Wei,
+Yu Wang, Wenbo Ding, and Chao Yu. Harness VLA: Steering frozen VLAs into reliable
+manipulation primitives via memory-guided agents. arXiv preprint arXiv:2607.08448, 2026.
+[27] Andrew Zhao, Yiran Wu, Yang Yue, Tong Wu, Quentin Xu, Matthieu Lin, Shenzhi Wang,
+Qingyun Wu, Zilong Zheng, and Gao Huang. Absolute zero: Reinforced self-play reasoning
+with zero data. arXiv preprint arXiv:2505.03335, 2025.
+[28] Zhiyuan Zhou, Pranav Atreya, Abraham Lee, Homer Walke, Oier Mees, and Sergey Levine.
+Autonomous Improvement of Instruction Following Skills via Foundation Models. arXiv
+preprint arXiv:2407.20635, 2024.
+17
+
+
+NeuRobot: Self-Discovery-Driven Policy Evolution for Robot
+Manipulation with a Fully Autonomous Practice Loop
+Appendix
+A
+Autonomous Practice Loop Algorithm
+Algorithm 1 summarizes the propose-act-verify-improve loop. The policy executes the proposed
+task, and the verifier assesses its completion from visual trajectory evidence. Agreed judgments
+supply rewards in simulation and select trajectories are used for imitation in the real world.
+Algorithm 1
+Autonomous practice with NeuRobot
+Input
+Current policy πθ, practice environment E , goal prompt, and a frozen VLM serving as proposer and verifier.
+Output
+Improved policy.
+1. Propose. Given the initial scene observation and goal prompt, obtain a concrete task instruction g from the proposer.
+2. Act. Execute πθ conditioned on g and record the trajectory τ. In simulation, collect a group of rollouts for g from the same initial
+scene.
+3. Verify. Query the verifier twice for g, using identical ordered frames covering the initial, intermediate, and final states. Assign
+SUCCESS for two yes responses, FAILURE for two no responses, and UNCERTAIN otherwise.
+4. Update the policy.
+Simulation. Within each scene-task group, normalize rewards (1 for success, 0 for failure) over agreed outcomes. Exclude
+UNCERTAIN rollouts from the reward mean and standard deviation, and assign them zero advantage. Groups with no agreed
+outcomes or no reward variation also receive zero advantage. Update πθ with clipped GRPO and repeat practice.
+Real robot. Fine-tune πθ offline on valid SUCCESS trajectories using the recorded observations, instructions, and executed action
+chunks.
+B
+Proposer and Verifier Prompt Examples
+We provide examples of the role prompts used for task proposal and trajectory verification.
+B.1
+Scene-Grounded Proposer
+The proposer converts the initial scene and a goal into executable task instructions. In simulation, a
+single frozen Qwen3.5-4B serves as the proposer. On the real robot platform (Figure 3), we use a
+local Qwen service or the Codex agentic backend as the proposer.
+(1) Real robot
+Single-step manipulation prompt:
+Observe the image and propose one task.
+Choose just one concrete step that the single-arm robot can perform
+now.
+Use only visible objects.
+Return JSON with "task" containing the complete task instruction in English.
+Return {"task":
+null} if
+there is no task to perform.
+Sorting manipulation prompt:
+Observe the image and propose a complete sorting task as brief ordered steps.
+Choose category destinations
+from the image unless they are explicitly provided.
+Return only the requested JSON, or a null task if none is feasible.
+Do not use tools, inspect files, or
+execute commands.
+Laboratory manipulation prompt:
+Observe the image, analyze whether an object has content, then propose a single-arm task of pouring in a
+short sentence within 8 words.
+Return JSON {"tasks":
+["..."]}, or {"tasks":
+[]} if none are feasible.
+18
+
+
+(2) Simulation
+ManiSkill system prompt:
+You are a Task Proposer for a robot arm.
+Return strict JSON only (no markdown, no extra text).
+Use
+provided vocab exactly, keep tasks grounded, avoid duplicates, and return at most <<MAX_TASK_INSTRUCTIONS>>
+tasks.
+Schema:
+{ "status":
+"ok" | "reject", "tasks":
+["..."] }
+Use status="reject" when no valid task can be formed.
+ManiSkill user prompt:
+Use ONLY the following fixed vocabulary.
+All strings must match EXACTLY (case/spacing).
+vocab.manipulable = <<VOCAB_MANIPULABLE>>
+vocab.support = <<VOCAB_SUPPORT>>
+vocab.manipulation = <<VOCAB_MANIPULATION_SHUFFLED>>
+Return at most <<MAX_TASK_INSTRUCTIONS>> executable instructions in tasks.
+Keep output compact.
+Directly
+generate ONLY JSON output WITHOUT ANY THINKING. /no_think
+(3) Dictionary for ManiSkill
+{
+# $C$ is a placeholder for "manipulable" object
+# $P$ is a placeholder for "support" object
+"manipulation":
+["put $C$ on $P$", "Place the $C$ on the $P$", ...],
+"manipulable":
+["carrot", "kitchen shovel", "bread", ...],
+"support":
+["plate", "cloth", "carpet", ...],
+}
+B.2
+Completion-Aware Verifier
+The verifier assesses task completion against the original instruction using chronological rollout
+frames.
+Prompt:
+Review the chronological images and determine whether the task was fully and correctly completed.
+Partial
+completion does not count as success.
+If the evidence is insufficient, return "unknown".
+Return JSON only
+with "decision":
+"yes", "no", or "unknown", and "reason":
+a brief explanation based on visible evidence.
+C
+Evaluation Details
+Simulation. For each evaluation seed, we sample 128 scenes per RoboTwin task and 48 scenes per
+ManiSkill setting. In RoboTwin, we combine up to three task templates with up to three descriptions
+of the same object to obtain at most nine instructions per scene. In ManiSkill, up to five templates
+use the target object’s name from the vocabulary.
+Verifier Evaluation. For Table 4, we compare verifier judgments with simulator outcomes.
+Positive and negative predictive values (PPV and NPV) are defined below. Accuracy is the fraction
+of correct judgments. Success and failure recall measure the fraction correctly identified within each
+simulator-labeled group; overall recall is their mean.
+PPV = #correct success predictions
+#success predictions
+,
+NPV = #correct failure predictions
+#failure predictions
+.
+(7)
+Real Robot. For the eight tasks in Table 3, each policy is evaluated on 134 trials, with 15 per
+fruit, 25 per laboratory task, and 13 per sorting condition (two, three, or four objects). For out-of-
+distribution (OOD) evaluation (Figure 5), we conduct 60 trials per policy, with 15 trials under each
+of the four conditions. Human assessment of task completion is used solely to compute the reported
+real-robot success rates.
+19
+
+
+D
+Ablation on Uncertain Sample Handling
+Under both instruction settings, full NeuRobot achieves the highest mean success rate, followed by
+Keep and Base (Table 6). Keep includes UNCERTAIN rollouts in group reward normalization using
+the midpoint reward (0.5), so unresolved outcomes can influence the advantages of other rollouts in
+the group. NeuRobot assigns uncertain rollouts zero advantage and normalizes rewards over agreed
+successes and failures alone. This lets the policy learn from resolved outcomes without assigning
+credit to attempts the verifier could not judge.
+Table 6 In-domain ManiSkill success rates (%) for OpenVLA. Values are means ± standard
+deviations over three evaluation seeds. Base and full NeuRobot results are from Table 1.
+Method
+Standard
+Open-ended
+Base
+54.86±6.87
+32.78±2.83
+NeuRobot (Keep)
+57.64±6.44
+38.47±3.57
+NeuRobot (full)
+68.75±4.50
+46.67±3.02
+E
+Real-World Autonomous Practice
+Figures 6, 7, and 8 illustrate the real-world autonomous practice loop. Here, a vague goal conveys
+the user’s manipulation intent through a role prompt while leaving scene-specific choices unresolved.
+Across the three settings, the prompts provide increasingly specific guidance, from single-step
+manipulation to sorting and laboratory manipulation (Appendix B). The proposer grounds this
+intent in the initial observation to generate an executable instruction g. The policy executes g,
+and the verifier assesses the resulting trajectory against the same instruction using chronological
+frames. Trajectories accepted as successful provide training examples pairing observations and g
+with recorded action chunks for offline flow-matching SFT. The updated policy is then used for a
+subsequent practice round.
+F
+Qualitative Results
+F.1
+Real-World Scene Diversity
+Figures 9, 10, 11, and 12 illustrate the diversity of real-world scenes in our experiments, covering
+single-step manipulation, object sorting, laboratory manipulation, and OOD conditions, respectively.
+These qualitative examples complement the quantitative evaluation in Section 4.3 by visualizing
+variations in object identities, receiving containers, and instance counts.
+F.2
+Before and After Evolution
+We provide additional qualitative comparisons between the base and evolved policies on the real
+robot (Figure 13) and in the ManiSkill simulation under standard (Figure 14) and open-ended (Figure
+15) instructions. In these examples, the base policies fail to complete the tasks, whereas their evolved
+counterparts succeed. Real-robot SFT encourages imitation of verifier-selected successful behaviors,
+while masked GRPO in simulation favors successful rollouts through group-relative advantages.
+20
+
+
+Single-step manipulation
+1 Proposer
+2 Policy
+3 Verifier
+4 Policy update (SFT)
+Initial scene
++
+Role prompt
+Observe the image and propose one task.
+Choose just one concrete step that the
+single-arm robot can perform now. Use only
+visible objects. Return JSON with "task"
+containing the complete task instruction in
+English. Return {"task": null} if there is
+no task to perform.
+Task g
+Pick up the apple and place it on the white plate.
+Initial scene
+Task
++
+g
+Robot actions
+a₀
+a₁ …
+Rollout τ
+Next practice round
+Chronological frames
+Task g
+Role prompt
+Review the chronological images and
+determine whether the task was fully and
+correctly completed. Partial completion does
+not count as success. If the evidence is
+insufficient, return "unknown". Return JSON
+only with "decision": "yes", "no", or
+"unknown", and "reason": a brief explanation
+based on visible evidence.
+Success
+Reason
+The robot picks 
+up the apple, 
+places it on the 
+white plate, and 
+releases it. The 
+apple remains on 
+the plate in the 
+final images.
+Successful rollouts
+Observation + task g
+Recorded
+actions
+Flow-matching SFT
+θₖ₊₁
+θₖ
+Figure 6 Real-world single-step autonomous practice loop.
+Sorting manipulation
+1 Proposer
+2 Policy
+3 Verifier
+4 Policy update (SFT)
+Initial scene
++
+Role prompt
+Observe the image and propose a complete
+sorting task as brief ordered steps. Choose
+category destinations from the image unless
+they are explicitly provided. Return only
+the requested JSON, or a null task if none
+is feasible. Do not use tools, inspect
+files, or execute commands.
+Task g
+1. Place the banana in the basket.
+2. Place the apple in the basket.
+Initial scene
+Task
++
+g
+Robot actions
+a₀
+a₁ …
+Rollout τ
+Next practice round
+Chronological frames
+Task g
+Role prompt
+Review the chronological images and
+determine whether the task was fully and
+correctly completed. Partial completion does
+not count as success. If the evidence is
+insufficient, return "unknown". Return JSON
+only with "decision": "yes", "no", or
+"unknown", and "reason": a brief explanation
+based on visible evidence.
+Success
+Reason
+The robot placed 
+the banana in the 
+basket, then 
+placed the apple 
+beside it. Both 
+remain in the 
+basket in the 
+final images.
+Successful rollouts
+Observation + task g
+Recorded
+actions
+Flow-matching SFT
+θₖ₊₁
+θₖ
+Figure 7 Real-world sorting autonomous practice loop.
+21
+
+
+Laboratory manipulation
+1 Proposer
+2 Policy
+3 Verifier
+4 Policy update (SFT)
+Initial scene
++
+Role prompt
+Observe the image, analyze whether an
+object has content, then propose a
+single-arm task of pouring in a short
+sentence within 8 words. Return JSON
+{"tasks": ["..."]}, or {"tasks": []} if
+none are feasible.
+Task g
+Pour the test tube contents into the beaker.
+Initial scene
+Task
++
+g
+Robot actions
+a₀
+a₁ …
+Rollout τ
+Next practice round
+Chronological frames
+Task g
+Role prompt
+Review the chronological images and
+determine whether the task was fully and
+correctly completed. Partial completion does
+not count as success. If the evidence is
+insufficient, return "unknown". Return JSON
+only with "decision": "yes", "no", or
+"unknown", and "reason": a brief explanation
+based on visible evidence.
+Success
+Reason
+The robot lifts 
+the test tube and 
+tips it over the 
+beaker. The 
+contents appear 
+in the beaker, 
+and the test tube 
+appears empty 
+afterward.
+Successful rollouts
+Observation + task g
+Recorded
+actions
+Flow-matching SFT
+θₖ₊₁
+θₖ
+Figure 8 Real-world laboratory autonomous practice loop.
+(a) Single-Step Manipulation: Apple
+(b) Single-Step Manipulation: Banana
+(c) Single-Step Manipulation: Orange
+tstart
+tend
+tstart
+tend
+tstart
+tend
+Success
+Success
+Success
+Figure 9 Real-world single-step manipulation scenes.
+(a) Sorting Manipulation: 2 Objects
+tstart
+tend
+Success
+(b) Sorting Manipulation: 3 Objects
+tstart
+tend
+Success
+(c) Sorting Manipulation: 4 Objects
+tstart
+tend
+Success
+Figure 10 Real-world sorting manipulation scenes.
+22
+
+
+(a) Laboratory Manipulation: Test Tube
+tstart
+tend
+Success
+(b) Laboratory Manipulation: Graduated Cylinder
+tstart
+tend
+Success
+Figure 11 Real-world laboratory manipulation scenes.
+(a) OOD: Objects
+(b) OOD: Containers
+(c) OOD: Objects + Containers
+(d) OOD: Instance Counts
+tstart
+tend
+tstart
+tend
+tstart
+tend
+tstart
+tend
+Success
+Success
+Success
+Success
+Figure 12 Real-world OOD manipulation scenes.
+23
+
+
+(a) Single-Step Manipulation: Place the apple on the white plate
+(b) Laboratory Manipulation
+(c) Sorting Manipulation
+Base (𝝅𝝅𝟎𝟎.𝟓𝟓)
+NeuRobot
+Fail
+Fail
+Fail
+Success
+Success
+Success
+tstart
+tend
+tstart
+tend
+tstart
+tend
+tstart
+tend
+tstart
+tend
+tstart
+tend
+Figure 13 Qualitative comparisons between base model (π0.5) and NeuRobot on real-world scenes.
+ManiSkill Standard Instruction: Put hamburger on plate
+ManiSkill Standard Instruction: Put toy bear on plate
+tstart
+tend
+Fail
+Success
+Base (OpenVLA)
+NeuRobot
+tstart
+tend
+tstart
+tend
+tstart
+tend
+Fail
+Success
+Figure 14 Qualitative comparisons between base model (OpenVLA) and NeuRobot on ManiSkill with standard
+instructions.
+ManiSkill Open-ended Instruction: Position 7up can above plate and release it
+ManiSkill Open-ended Instruction: Bring plastic bottle to plate and set it 
+there
+tstart
+tend
+Fail
+Success
+Base (OpenVLA)
+NeuRobot
+tstart
+tend
+tstart
+tend
+tstart
+tend
+Fail
+Success
+Figure 15 Qualitative comparisons between base model (OpenVLA) and NeuRobot on ManiSkill with open-ended
+instructions.
+24

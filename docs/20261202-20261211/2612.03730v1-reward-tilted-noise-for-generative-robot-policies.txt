@@ -1,0 +1,3187 @@
+Reward-Tilted Noise for Generative Robot Policies
+Orin Pechler1,†
+Pedro M. P. Curvo1,2,†
+Abhi Gupta4,5
+Cees G. M. Snoek1,2
+Jan-Willem van de Meent1,3
+Floor Eijkelboom1,3
+1University of Amsterdam
+2VISLab
+3AMLab
+4MIT, ORC
+5MIT, CSAIL
+Abstract
+A pretrained robot policy may produce successful behav-
+iors yet sample them too rarely. We introduce Reward-Tilted
+Noise (RTN), which learns an observation-conditioned dis-
+tribution over a frozen policy’s input noise.
+An action-
+space critic learns from logged or newly collected transi-
+tions without requiring the noise inputs that generated them.
+Critic values define a noise target that induces a reward-
+tilted action distribution. We approximate this target with a
+Gaussian noise actor, trained using score-function updates
+and KL regularization toward the prior. Training requires
+no differentiation through the generator or critic, and de-
+ployment uses one actor pass and one generator call with-
+out critic evaluation or candidate selection. Task-specific
+RTN actors improve the frozen π0.5 policy’s average success
+†Equal contribution.
+Corresponding author: orin.pechler@student.uva.nl
+across MetaWorld’s 50 tasks from 55.3% to 67.6%, com-
+pared with 65.7% for DSRL-SAC. On LIBERO-10, a shared
+RTN noise actor achieves 46.8% success, compared with
+45.2% for DSRL-SAC and 42.6% for π0.5.
+1. Introduction
+Diffusion and flow models have emerged as powerful ap-
+proaches to robot policy learning, from task-specific meth-
+ods such as Diffusion Policy [5] to large pretrained policies
+such as Octo [18], RDT-1B [13], and π0.5 [2]. These mod-
+els represent rich, multimodal distributions over action se-
+quences by progressively transforming samples from a sim-
+ple noise distribution into actions conditioned on the robot’s
+observations. While pretrained policies can provide a strong
+starting point for downstream tasks, their behavior may still
+need to be adapted to achieve reliable task performance. In
+this work, we focus on policies with deterministic sampling
+Observation
++ task
+e.g., pick up
+the block
+Shared input to actor, generator and critic
+Noise actor
+Frozen generator
+Action candidates
+Action critic
+Learned Gaussian
+1
+2
+3
+Draw noise samples
+One run per sample
+1
+2
+3
+Different action chunks
+Estimated task return
+Make higher-scoring noise more likely
+Scores guide the actor; the generator stays frozen
+Shape the noise distribution
+Original prior
+Value-weighted target
+Gaussian fit
+Stay close to the original prior
+Learn from experience
+r
+Logged data or new rollouts
+fit
+Figure 1. Reward-Tilted Noise (RTN). An action-space critic learns from transitions without noise labels. Its scores train an observation-
+conditioned Gaussian noise actor to favor higher-value actions while regularizing toward the noise prior. Actor updates use multiple
+generated candidates without differentiating through the frozen generator or critic. At deployment, the actor’s noise produces an action
+chunk with one generator call and no critic evaluation.
+1
+arXiv:2612.03730v1  [cs.LG]  2 Dec 2026
+
+
+procedures, such as flow-based policies.
+Adapting these policies typically involves fine-tuning
+their parameters on task-specific data. Reinforcement learn-
+ing methods such as Diffusion-QL [28] and Diffusion Pol-
+icy Policy Optimization (DPPO) [20] improve generative
+policies by updating the models themselves. However, up-
+dating large generative models can require substantial com-
+putation and GPU memory, particularly when optimization
+involves backpropagation through multiple sampling steps.
+Repeating this process across many downstream tasks fur-
+ther increases training and model-storage costs.
+Task-
+specific weight updates can also degrade previously learned
+skills, as observed when fine-tuning pretrained robot poli-
+cies on individual tasks [16]. These computational and re-
+tention concerns motivate adapting behavior while keeping
+the pretrained generator fixed.
+A promising alternative is to adapt the generator’s input-
+noise distribution: if successful behavior is already avail-
+able, sampling the corresponding noise more often can
+improve performance. We introduce Reward-Tilted Noise
+(RTN), a simple actor–critic method that learns which noise
+to sample directly from the values of the generated actions.
+RTN separates value learning in action space from policy
+improvement in noise space, so its critic can learn from or-
+dinary transitions without requiring the noise that generated
+them. Building on control as inference [11] and recent work
+on noise-space reward alignment [6, 23, 26], we use these
+action values to define a target distribution over noise. For a
+deterministic generator, reweighting noise samples accord-
+ing to the value of their generated actions induces exactly
+the corresponding reward-tilted action distribution.
+This
+correspondence allows us to formulate policy improvement
+directly in noise space, while estimating action values in the
+original action space.
+Concretely,
+RTN
+fits
+a
+lightweight,
+observation-
+conditioned Gaussian noise actor to this target using score-
+function gradients and an analytic KL penalty toward the
+original noise prior. Actor updates use scalar critic scores,
+requiring no differentiation through either the generator or
+the critic. We reuse generated noise–action pairs across ac-
+tor updates through importance sampling, avoiding repeated
+generation for cached samples. At deployment, RTN re-
+quires a single noise sample and one execution of the un-
+changed generative sampler, without online optimization,
+critic evaluation, or candidate selection.
+RTN shares the noise-adaptation interface of Diffusion
+Steering via Reinforcement Learning (DSRL) [27], but dif-
+fers in how action values reach the noise actor. DSRL-SAC
+learns its critic in noise space, so its transitions must record
+the generating noise; demonstrations and logged data with-
+out these noise labels cannot be used directly. Its noise-
+aliasing variant accepts ordinary transitions by first learning
+an action-space critic, then distilling its predictions into a
+separate noise-space critic whose gradients guide the actor.
+RTN uses the action values directly, avoiding the intermedi-
+ate critic while retaining the ability to learn from transitions
+without noise labels.
+We evaluate RTN on MetaWorld [30] and LIBERO-
+10 [12], considering both task-specific and shared noise ac-
+tors. We compare against π0.5 and DSRL-SAC, and inves-
+tigate the effects of noise sampling at deployment, KL reg-
+ularization, and demonstrations without noise labels.
+2. Background
+2.1. Frozen Generative Robot Policies
+A generative robot policy produces actions conditioned on
+the robot’s observations and a task instruction, which we
+denote together by s. We consider policies that generate
+an action chunk a: a short sequence of control commands,
+such as end-effector displacements and gripper commands.
+The policy transforms Gaussian noise into an action chunk
+conditioned on s, so different noise samples can produce
+different behavior for the same observation and task.
+Flow-based policies perform this transformation by inte-
+grating a learned velocity field [2],
+dxt
+dt = vθ
+t (xt | s),
+(1)
+where xt is the intermediate action chunk, t indexes the
+flow, and θ denotes the pretrained parameters. Starting from
+Gaussian noise, the numerical sampler follows this field to
+produce the action chunk. We write the complete sampling
+procedure as a = G(s, z), where z is the input noise. With
+the parameters and sampling procedure fixed, G is deter-
+ministic: the same observation and noise produce the same
+action chunk.
+This lets us change the policy’s behavior
+by changing its noise inputs while keeping the generator
+frozen.
+2.2. Off-Policy Action-Value Learning
+We seek to maximize the expected discounted sum of task
+rewards. The action-value function Qπ(s, a) is the expected
+discounted return from executing chunk a at observation s,
+then following policy π. We record interactions as transi-
+tions (s, a, r, s′, γc), where r is the accumulated discounted
+reward during the chunk and s′ is the next observation. For
+a chunk of H control steps, γc = γH, where γ is the per-
+step discount. We set γc = 0 at episode termination.
+An action critic Qψ(s, a) learns to estimate action values
+from these transitions. Off-policy learning allows it to com-
+bine new interactions with previously collected experience,
+including demonstrations. These data need not record the
+noise inputs that generated the actions.
+We use the value-learning updates of Implicit Q-
+Learning (IQL) [10]. Given recorded transitions D, IQL fits
+2
+
+
+x
+x
+x
+Distribution p
+Reward R
+Tilt p∗∝p eR
++
+Figure 2. The Gibbs principle. Exponential tilting shifts proba-
+bility toward higher reward. The dashed curve shows the reference
+distribution p; here, R = Q/τ.
+a state-value function Vν to an upper expectile of the action
+values:
+LV (ν) = E(s,a)∼D
+h
+Lβ
+2
+ Q ¯
+ψ(s, a) −Vν(s)
+i
+,
+(2)
+where Lβ
+2(u) = |β −1(u < 0)| u2, β ∈(0.5, 1), and Q ¯
+ψ
+is a slowly updated target critic. This asymmetric loss pe-
+nalizes underestimating an action value more strongly than
+overestimating it, giving greater weight to higher-value ac-
+tions in the data. The critic then learns from the chunk re-
+ward and the estimated value of the next observation:
+y = r + γcVν(s′),
+LQ(ψ) = ED
+
+(Qψ(s, a) −y)2
+,
+(3)
+with y held fixed during the critic update. These targets use
+recorded transitions and the value function, so they require
+no generator calls or samples from the noise actor. RTN
+uses the learned action values to guide its own actor updates.
+2.3. Control as Inference
+Control as inference views policy improvement as inference
+over actions [11]. A reference policy πref(a | s) serves as a
+prior, describing which actions are likely before accounting
+for the task objective. For a fixed action-value function Q
+and temperature τ > 0, exponential reweighting gives the
+reward-tilted target
+π⋆(a | s) = πref(a | s)
+Z(s)
+exp
+Q(s, a)
+τ
+
+,
+(4)
+where Z(s) = Ea∼πref(·|s)[exp(Q(s, a)/τ)] is the normal-
+izing constant, assumed positive and finite. This target plays
+the role of a posterior over actions, combining the reference
+policy’s preferences with estimated returns.
+Reweighting increases the relative probability of higher-
+value actions. For two actions with equal reference density,
+the action with the higher value receives greater density un-
+der the target. Actions outside the reference policy’s sup-
+port remain unavailable. Smaller temperatures favor high-
+value actions more strongly; larger temperatures keep the
+target closer to the reference policy (Fig. 2). The Gibbs
+variational principle makes this tradeoff explicit: π⋆maxi-
+mizes
+Fs(π) = Ea∼π(·|s)[Q(s, a)] −τDKL(π(· | s)∥πref(· | s)) .
+(5)
+The first term rewards higher action values, while the KL
+penalty discourages departure from the reference policy.
+The temperature τ sets the strength of this penalty.
+Substituting the reward-tilted target into the KL diver-
+gence gives
+Fs(π) = τ log Z(s) −τDKL(π(· | s)∥π⋆(· | s)) .
+(6)
+For fixed Q, Z(s) does not depend on π, so the objective
+is maximized at π = π⋆. Within a restricted policy family,
+maximizing it is equivalent to minimizing KL to the tilted
+target. We use this equivalence to fit a noise distribution
+whose generated actions approximate that target.
+3. Reward-Tilted Noise
+Reward-Tilted Noise (RTN) adapts a frozen generative pol-
+icy by learning which noise inputs to sample.
+An ac-
+tion critic scores generated actions, and an observation-
+conditioned noise actor learns to favor inputs with higher
+scores. We derive the target noise distribution and fit the
+actor using only forward evaluations of the generator and
+critic.
+3.1. Problem Setup
+Let p0 = N(0, I) be the prior over the noise z ∈RT ×dz,
+one dz-dimensional vector per chunk step.
+Passing this
+noise through the frozen generator defines the reference pol-
+icy πref:
+z ∼p0,
+a = G(s, z).
+(7)
+We adapt this policy by replacing the prior with an
+observation-conditioned noise actor qϕ(z | s). Its samples
+pass through the same generator, inducing the adapted pol-
+icy πϕ:
+z ∼qϕ(· | s),
+a = G(s, z).
+(8)
+The generator’s parameters and its mapping from noise to
+actions remain fixed.
+An action critic Qψ(s, a) learns from replayed transi-
+tions and optional demonstrations using the IQL updates
+in Sec. 2.2. Its data need not record the generating noise.
+The critic scores actions produced by G, supplying the sig-
+nal for learning the noise actor. Figure 1 summarizes this
+workflow.
+3.2. Tilting the Action Distribution Through Noise
+Holding Qψ fixed, we seek the reward-tilted action distri-
+bution in Eq. (4) with Q = Qψ. This target favors actions
+3
+
+
+low value
+high value
+target
+Gaussian fit
+target
+induced policy
+Base model
+Reward Tilted
+Learned
+Noise
+Actions
+tilt
+tilt
+fit a
+Gaussian
+approx.
+frozen generator
+same generator
+same generator
+Figure 3. Reweighting the noise reweights the actions, while the generator stays frozen. Left: the Gaussian noise prior (blue) produces
+a bimodal action distribution (orange) through the frozen generator. Middle: darker curves show the reward-tilted targets; tilting noise
+according to the value of its generated action gives the same action distribution as tilting the actions directly. Right: a Gaussian fitted by
+minimizing reverse KL to the noise target induces an approximate action policy, with solid target curves overlaid for comparison with the
+dashed approximations.
+with higher critic values while retaining the reference pol-
+icy’s preferences. We seek to realize it by changing the gen-
+erator’s noise inputs.
+Each noise input z produces an action G(s, z), so we
+can score the noise by the value of that action. Applying
+the same exponential reweighting to the noise prior gives
+q⋆(z | s) = p0(z)
+Z(s) exp
+Qψ(s, G(s, z))
+τ
+
+.
+(9)
+This target favors noise inputs that produce higher-value ac-
+tions while retaining the prior’s influence.
+Sampling z ∼q⋆(· | s) and passing it through G pro-
+duces exactly the action distribution π⋆[6, 23, 26]. To see
+why, consider all noise inputs that generate a given action:
+each receives the same exponential weight, so their com-
+bined contribution to that action is reweighted by the same
+factor. Averaging these weights over the noise prior is also
+equivalent to averaging them over the reference action dis-
+tribution, which gives the same normalizer Z(s). This cor-
+respondence holds even when several noise inputs produce
+the same action; it does not require an invertible generator
+(Fig. 3; Supp. A.1).
+By the same Gibbs variational principle used in Sec. 2.3,
+the tilted noise distribution solves
+q⋆= arg max
+q
+n
+Ez∼q(·|s)[Qψ(s, G(s, z))]
+−τDKL(q(· | s)∥p0)
+o
+.
+(10)
+We can therefore pursue the desired action distribution by
+optimizing an objective in noise space. The critic rewards
+noise inputs through the actions they generate, while the KL
+penalty keeps the noise distribution close to its prior.
+Regularizing the noise also limits how far the action pol-
+icy moves from the reference. Passing distributions through
+the same generator cannot increase their KL divergence [6]:
+DKL(πϕ(· | s)∥πref(· | s)) ≤DKL(qϕ(· | s)∥p0) .
+(11)
+The noise penalty can be stricter when different inputs pro-
+duce the same action. The bound holds for samples from the
+trained actor; deploying its mean or a narrowed distribution
+is a separate choice that it does not cover.
+3.3. Fitting the Noise Actor and Action Critic
+We approximate the tilted noise target with an observation-
+conditioned Gaussian,
+qϕ(z | s) = N
+ µϕ(s), diag(σ2
+ϕ(s))
+
+,
+(12)
+whose mean and positive standard deviations are predicted
+from s. We fit the actor by minimizing the reverse KL diver-
+gence DKL(qϕ∥q⋆) [17, 19]. For a fixed critic, substituting
+the tilted target gives the equivalent maximization objective
+Js(ϕ) = Ez∼qϕ(·|s)
+
+Qψ(s, G(s, z))
+
+−τRϕ(s)
+= τ [log Z(s) −DKL(qϕ∥q⋆)] ,
+(13)
+where Rϕ(s) = DKL(qϕ(· | s)∥p0). The first line bal-
+ances higher action values against departure from the noise
+prior. The second shows that this balance fits the tilted tar-
+get: because Z(s) does not depend on ϕ, maximizing Js
+minimizes the KL to q⋆without computing the normalizer
+(Supp. A.2). The second line also identifies Js/τ as an evi-
+dence lower bound (ELBO) on log Z(s), with the gap given
+by the KL divergence to the target [17, 25].
+For the diagonal Gaussian actor and standard normal
+prior, the penalty has the closed form
+Rϕ(s) = 1
+2
+X
+j
+ µ2
+ϕ,j + σ2
+ϕ,j −1 −log σ2
+ϕ,j
+
+,
+(14)
+4
+
+
+with j indexing the coordinates of z, and means and stan-
+dard deviations evaluated at s. We can compute both the
+penalty and its gradient directly from the actor’s outputs,
+without evaluating the generator or critic. This leaves the
+expected action-value term to estimate from samples.
+We estimate its gradient using a score-function estimator,
+also known as REINFORCE [29]. For each observation,
+draw K ≥2 independent noise samples from the current
+actor, generate their actions, and compare each score with
+the average of the others [9]:
+zi ∼qϕ(· | s),
+vi = Qψ(s, G(s, zi)),
+bi =
+1
+K −1
+X
+j̸=i
+vj,
+i = 1, . . . , K.
+(15)
+The leave-one-out baseline bi gives a relative score vi −
+bi, indicating how a candidate compares with the others.
+Combining these scores with the analytic KL gradient gives
+\
+∇ϕJs = 1
+K
+K
+X
+i=1
+(vi −bi)∇ϕ log qϕ(zi | s)
+−τ∇ϕRϕ(s).
+(16)
+The value term encourages the actor to assign more prob-
+ability to noise with higher relative scores. We hold the
+sampled noise, scores, and baselines fixed during differen-
+tiation: gradients pass only through the actor’s log density
+and KL penalty. The generator and critic therefore need
+only forward evaluations.
+Leaving each sample out of its own baseline makes the
+baseline independent of that sample, so subtracting it pre-
+serves the expected gradient. For a fixed critic and indepen-
+dent fresh samples, the estimator is unbiased under standard
+regularity conditions (Supp. A.5). We average it across ob-
+servations for each update. The resulting policy still de-
+pends on critic accuracy and the Gaussian actor’s ability to
+represent the target (Supp. A.4). Each fresh group requires
+K generator and critic evaluations; Sec. 3.4 explains how
+we reuse generated candidates across updates.
+The critic learns from transitions collected by the
+adapted policy and, when available, offline demonstrations.
+We use the IQL updates in Sec. 2.2, with target r+γcVν(s′)
+from Eq. (3). This lets both data sources contribute with-
+out recorded noise inputs or generator calls during critic
+updates. As new interactions enter replay, the critic learns
+from the adapted policy’s experience and supplies updated
+scores for actor training.
+3.4. Noise Replay, Training, and Deployment
+During online collection, the actor draws K noise samples
+and the generator produces their action chunks. We execute
+the first chunk, store its transition for critic learning, and
+cache all candidates for actor updates. Only the executed
+chunk has an observed outcome; the others rely on critic
+estimates.
+For a fixed observation, the frozen generator always
+maps a given noise input to the same action, so cached ac-
+tions remain valid across actor updates. We store each noise
+sample’s log probability under the collecting actor. As the
+actor changes, we correct for the earlier sampling distribu-
+tion qold using the importance ratio
+wϕ(z, s) = qϕ(z | s)
+qold(z | s).
+(17)
+We rescore cached actions with the current critic and recom-
+pute their leave-one-out baselines. Weighting each score-
+function contribution by this ratio gives
+\
+∇ϕJs = 1
+K
+K
+X
+i=1
+wϕ(zi, s)(vi −bi)∇ϕ log qϕ(zi | s)
+−τ∇ϕRϕ(s).
+(18)
+The weights account for the change in noise probabilities;
+the analytic KL term is unchanged.
+Rescoring requires
+critic evaluations but no new generator calls. As with fresh
+samples, gradients pass only through the actor’s log density
+and KL penalty (Supp. A.5).
+In practice, we use a PPO-style clipped surrogate [21] to
+discourage large changes from the collecting actor. Clip-
+ping limits the incentive to move probability ratios farther
+in the direction favored by each relative score, so the im-
+plemented update approximates the unclipped importance-
+weighted gradient. Training alternates critic updates from
+transitions with actor updates from cached candidates; Al-
+gorithm 1 in Supp. A.8 gives the full procedure.
+At deployment, the actor supplies one noise input, ei-
+ther a sample or its predicted mean, to the frozen generator.
+Producing an action chunk requires one actor pass and one
+generator call, with no critic evaluation, candidate selection,
+or online optimization.
+4. Experiments
+We evaluate RTN using a separate noise actor for each task
+(specialist) or one shared across tasks (generalist), while
+keeping π0.5 frozen. We compare both settings with π0.5
+and DSRL-SAC, then examine the effects of deployment
+noise, KL regularization, and offline expert data. Supp. B
+gives further implementation details.
+4.1. Experimental Setup
+Benchmarks and frozen policies.
+We evaluate special-
+ists and a generalist on MetaWorld’s 50 manipulation
+tasks [30], and a generalist on LIBERO-10’s ten long-
+horizon tasks [12].
+We use frozen π0.5 checkpoints re-
+leased by RLinf [4]: one fine-tuned on 2,500 demonstra-
+5
+
+
+21.0
+63.3
+77.0
+Door Lock (easy)
+57.5
+69.6
+86.7
+Sweep Into (medium)
+29.5
+40.5
+70.0
+Push Back (hard)
+20.0
+31.9
+91.4
+Stick Push (very hard)
+0
+20
+40
+60
+80
+100
+Easy (28)
+69.5
+80.2
+80.9
+Medium (11)
+38.5
+47.5
+45.9
+Hard (6)
+31.7
+44.7
+48.0
+Very hard (5)
+41.3
+49.4
+64.4
+π0.5
+DSRL
+RTN
+All tasks (50)
+55.3
+65.7
+67.6
++12.3 pp
+over π0.5
++1.9 pp
+over DSRL
+Success rate (%)
+Figure 4. Specialist noise actors on MetaWorld. Success rates (%) with sampled noise, evaluated on 200 episodes per task. Top: one
+example task per difficulty group, selected after inspecting the results, with its scene below; the best value in each row is bold. Bottom:
+averages across every task in each group and across all 50 tasks; the shaded panel gives RTN’s gain on the 50-task average in percentage
+points (pp). RTN uses expert transitions in critic training; DSRL uses online transitions only. Values for DSRL and RTN are means over
+five training seeds; error bars show the range (minimum to maximum) across seeds.
+0
+0.1
+0.215
+0.464
+1
+α
+60
+65
+70
+Success rate (%)
+Specialists (50 tasks)
+69.1
+70.1
+69.4
+68.7
+59.8
+0
+0.1
+0.215
+0.464
+1
+α
+50
+55
+60
+Generalist (50 tasks)
+61.1
+60.9
+61.1
+59.9
+50.2
+Figure 5.
+Deployment noise scale.
+RTN’s average success
+rate (%) over the 50 MetaWorld tasks when sampling z
+∼
+N
+ µϕ(s), diag(α2 σ2
+ϕ(s))
+
+, for the specialists and for the gen-
+eralist. α = 0 uses the mean noise and α = 1 the learned standard
+deviation. Results are from one training run, with 200 evaluation
+episodes per task drawn with a held-out evaluation seed.
+tions covering all MetaWorld tasks, and one on 40 demon-
+strations across the four LIBERO suites. Following Seo
+et al. [22], we group MetaWorld results by task difficulty:
+easy, medium, hard, and very hard.
+Baselines.
+We compare RTN with π0.5 and DSRL-
+SAC [27], which trains a noise actor using a noise-space
+critic. We use DSRL-SAC’s original hyperparameters, add
+the task instruction to its observations, and disable image
+augmentation. We refer to DSRL-SAC as DSRL below.
+Both RTN and DSRL predict a dz-dimensional noise vec-
+tor repeated across the action chunk and use networks of
+matched size; RTN additionally trains a value network.
+Training budgets and data. Both methods use 50k envi-
+ronment steps per specialist and 500k steps for the Meta-
+World and LIBERO-10 generalists. Generalist budgets are
+shared across tasks. For the MetaWorld specialists we re-
+port the main results across five training seeds, whereas we
+use three training seeds for the MetaWorld generalists and
+one training run for the LIBERO-10 generalist. On Meta-
+World, RTN mixes online and expert transitions equally for
+critic training [1], using 48 demonstrations per task from
+the generator’s fine-tuning dataset. DSRL uses only online
+data. We also evaluate RTN without expert data on Meta-
+World.
+On LIBERO-10, both methods adapt using only
+online data. RTN uses approximately 5% fewer training
+FLOPs than DSRL (Supp. B.5).
+Evaluation. We evaluate each task over 200 episodes on
+MetaWorld and all 50 initial states on LIBERO-10, report-
+ing success rates averaged equally across tasks.
+Meta-
+World evaluations use matched environment and noise
+seeds across methods. Further evaluation details are pro-
+vided in Supp. B.4.
+Deployment noise. We evaluate mean-noise and sampled
+deployment without retraining.
+Mean-noise deployment
+uses µϕ(s) for RTN, tanh(µϕ(s)) for DSRL, and zero noise
+for π0.5. For sampling, RTN scales its learned standard de-
+viation by α = 0.1, DSRL retains its learned distribution
+and tanh squashing, and π0.5 uses standard Gaussian noise.
+We selected RTN’s scale using the deployment-noise sweep
+across a separate evaluation seed.
+6
+
+
+0
+20
+40
+60
+80
+100
+Easy (28)
+69.5
+76.1
+73.2
+Medium (11)
+38.5
+39.1
+41.6
+Hard (6)
+31.7
+38.8
+36.5
+Very hard (5)
+41.3
+48.6
+55.1
+All tasks (50)
+55.3
+60.7
+60.0
+Subset (10)
+23.4
+39.6
+46.3
+Success rate (%)
+π0.5
+DSRL
+RTN
+Figure 6. Generalist noise actor on MetaWorld. Success rate (%) after 500k environment steps, by difficulty and over all 50 tasks, for
+one actor shared across all tasks. Each method uses its deployment noise for sampling, with 200 evaluation episodes per task. Values for
+DSRL and RTN are means over three training seeds; error bars show the range (minimum to maximum) across seeds. Subset: a separate
+actor trained on the ten tasks of Supp. D.
+Table 1. Effect of KL regularization. Average success (%) over
+all 50 MetaWorld specialist tasks, for one training run, with 200
+evaluation episodes per task. Mean uses mean-noise deployment;
+Sampled uses α = 0.1. The default temperature is τ = 2 × 10−4.
+Training setting
+Mean
+Sampled
+Default KL penalty
+69.9
+69.9
+No KL penalty
+67.2
+66.9
+4.2. Specialist Noise Actors
+We first test how much RTN can improve a frozen base pol-
+icy by learning a separate noise actor for each task. Across
+all 50 MetaWorld tasks, sampled RTN achieves 67.6% av-
+erage success, compared with 55.3% for π0.5 and 65.7%
+for DSRL (Fig. 4). This gives a 12.3 percentage-point im-
+provement over π0.5 and a 1.9-point gain over DSRL, while
+keeping the generator’s weights fixed.
+RTN achieves the highest average success in three of the
+four difficulty groups. The largest gain occurs on the five
+very hard tasks, where RTN reaches 64.4%, compared with
+49.4% for DSRL and 41.3% for π0.5. On stick-push, one of
+the examples in Fig. 4, RTN reaches 91.4% success, com-
+pared with 31.9% for DSRL and 20.0% for π0.5.
+4.3. Generalist Noise Actors
+We next test whether RTN can improve a frozen base pol-
+icy using a single noise actor shared across all tasks of a
+benchmark. On MetaWorld, sampled RTN reaches 60.0%
+average success across 50 tasks, compared with 55.3% for
+π0.5 and 60.7% for DSRL (Fig. 6). RTN improves on π0.5
+by 4.7 percentage points and is 0.7 points below DSRL.
+RTN outperforms both baselines on the medium and very
+hard task groups. On the five very hard tasks, RTN reaches
+55.1% success, compared with 48.6% for DSRL and 41.3%
+for π0.5. DSRL performs better on the easy and hard tasks,
+Table 2. Offline expert data. Average success rate (%) of RTN
+with and without offline expert transitions in the critic’s training
+data, with 200 evaluation episodes per task. Mean uses mean-
+noise deployment; Sampled uses α = 0.1. The results are means
+over three training seeds; their standard deviations across seeds all
+lie between 1.0 and 2.0 percentage points.
+Mean
+Sampled
+Setting
+With
+Without
+With
+Without
+Specialists (50 tasks)
+67.8
+65.1
+67.9
+65.2
+Generalist (50 tasks)
+60.1
+60.3
+60.0
+60.1
+reaching 76.1% and 38.8% compared with RTN’s 73.2%
+and 36.5%.
+We also train generalists on a subset of ten MetaWorld
+tasks, drawn from the easy, medium and very hard groups,
+on which π0.5 struggles. On this subset, π0.5 alone reaches
+23.4% average success. RTN reaches 46.3% with α = 0.1,
+compared with 39.6% for DSRL (Fig. 6, Subset). Supp. D
+reports further results and ablation studies on these ten
+tasks.
+On LIBERO-10, we evaluate adaptation without expert
+replay for either method. After 500k environment steps,
+RTN with α = 0.1 reaches 46.8% average success, com-
+pared with 45.2% for DSRL and 42.6% for π0.5 (Fig. 7).
+These correspond to gains of 1.6 and 4.2 percentage points,
+respectively.
+4.4. Ablation Studies
+Deployment noise scale. We test how noise affects perfor-
+mance while keeping the trained actors fixed. For RTN, we
+scale the learned standard deviations by α, so that α = 0
+uses the learned mean.
+At α = 0.1, specialists reach 70.1% average success
+and the generalist reaches 60.9%, compared with 69.1%
+and 61.1% using the mean. Sampling from the full learned
+7
+
+
+distribution reduces these scores to 59.8% and 50.2%, re-
+spectively (Fig. 5). These results favor deployment at the
+learned mean or with a reduced noise scale. For DSRL, the
+noise scale has little effect: across all five scales, its suc-
+cess varies by at most 0.4 percentage points in both settings
+(Supp. C.3). We therefore evaluate DSRL with its learned
+distribution (α = 1), as in its original deployment.
+KL regularization. Removing the KL penalty reduces av-
+erage success across all 50 MetaWorld tasks from 69.9%
+to 67.2% with mean noise and from 69.9% to 66.9% at
+α = 0.1 (Table 1). KL regularization therefore improves
+sampled success by 3.0 percentage points in this compari-
+son.
+Offline expert data.
+Removing expert transitions from
+RTN’s critic training reduces MetaWorld specialist success
+from 67.8% to 65.1% with mean noise, and from 67.9% to
+65.2% at α = 0.1 (Table 2). For the MetaWorld generalist,
+the corresponding values change from 60.1% to 60.3% and
+from 60.0% to 60.1%. The no-expert variant uses only on-
+line transitions for adaptation. Expert demonstrations thus
+raise specialist success by 2.7 percentage points, whereas
+the 50-task generalist is unchanged within 0.2 points.
+5. Related Work
+Noise-space robot adaptation. DSRL improves a frozen
+robot policy by learning which input noise to use [27].
+DSRL-SAC trains a noise-space critic from transitions that
+record the sampled noise. DSRL-NA also accepts transi-
+tions without recorded noise: it learns an action-space critic,
+then fits a noise-space critic to its predictions on generated
+noise–action pairs. Both variants require only forward calls
+to the generator. CANDO’s noise-adaptation component in-
+stead propagates action-critic gradients through the frozen
+generator to learn noise corrections [7]. FlowDAgger [16],
+UniSteer [14] and Flow Reversal Steering [24] invert the
+flow sampler to map human- or VLM-provided actions back
+to noise and train a noise policy on the recovered noise.
+RTN trains its noise actor directly from scalar action-critic
+scores using score-function gradients. It therefore needs
+only forward access to the generator and, like DSRL-NA,
+can use transitions without recorded noise. It does so with-
+out fitting an additional noise-space critic.
+Learning noise distributions. Image-generation methods
+also learn noise distributions while keeping the generator
+frozen.
+FIND fits a separate Gaussian for each prompt
+using policy gradients [3].
+Noise PPO learns a prompt-
+conditioned Gaussian noise policy with a KL penalty to-
+ward the standard normal prior [15]. Noise Hypernetworks
+learns a reward-tilted noise distribution using reward gradi-
+ents through the generator and an approximate noise-space
+KL penalty [6]. RTN uses an action-space critic to esti-
+mate future task return from replayed transitions through
+temporal-difference updates, providing the noise actor with
+0
+20
+40
+60
+80
+100
+Success rate (%)
+LIBERO-10 (10 tasks)
+42.6
+45.2
+46.8
+π0.5
+DSRL
+RTN
+Figure 7. Generalist noise actor on LIBERO-10. Both RTN and
+DSRL adapt without expert replay. Success rate (%) over ten tasks
+with one actor sampling the noise, from one training run after 500k
+environment steps and 50 evaluation episodes per task.
+scores for sequential decision-making.
+Reward tilting and inference. KL-regularized policy im-
+provement reweights a reference policy according to re-
+turn or value estimates [11]. Black-box variational infer-
+ence fits tractable distributions to such targets using score-
+function gradients, without computing their normalizing
+constants [19]. Outsourced Diffusion Sampling transfers
+output reweighting to the generator’s input noise and learns
+a diffusion sampler for the resulting target [26]. Noise Pol-
+icy Optimization fits a flow-based noise policy to a reward-
+tilted target, using a variational bound as a surrogate for its
+log density [23]. RTN fits a diagonal Gaussian to a target
+scored by a learned action-space critic. The Gaussian gives
+an exact log density and an analytic KL penalty, but limits
+the distributions the actor can represent.
+6. Conclusion
+RTN adapts a frozen generative policy by learning a
+distribution over its input noise.
+We view this as an
+inference problem, where an action-space critic defines
+a reward-tilted target in noise space.
+An observation-
+conditioned Gaussian actor approximates this target using
+score-function updates, without differentiating through the
+generator or critic. Deployment requires one actor forward
+pass and one generator call per action chunk. On Meta-
+World, task-specific RTN actors raise π0.5’s average suc-
+cess from 55.3% to 67.6%, above the 65.7% of DSRL-SAC.
+A single actor shared across tasks also improves π0.5 on
+MetaWorld and LIBERO-10, though by less than the task-
+specific actors on MetaWorld (60.0% versus 67.6%).
+Limitations. RTN depends on the accuracy of the critic and
+on the useful actions available through the frozen generator.
+A Gaussian actor may also be too restrictive to capture the
+target distribution. Under the evaluated budgets, shared ac-
+tors achieve smaller gains than task-specific actors. Train-
+ing requires multiple generator evaluations to collect candi-
+date actions, which are reused across actor updates. Future
+work could explore more expressive noise actors, ways to
+reduce this collection cost, and better use of shared actors.
+8
+
+
+Acknowledgements
+This project was supported by the ELLIS Unit Amsterdam
+and by SURF through access to the Snellius supercomputer.
+PMPC is supported by the Dutch Research Council (NWO)
+through the OpenBots project (Grant No.
+20442, DOI:
+10.61686/TYGTC51084), under the Applied and Engineer-
+ing Sciences (TTW) research programme.
+LLM Usage Statement
+We used LLMs to refine the wording and grammar
+of author-written text throughout the main body of the
+manuscript, assist with code generation, generate Figures
+1, 2, and 3, and write plotting code for the experimental fig-
+ures. LLMs were not used to originate the research ideas
+or contributions of this work. All LLM-generated code and
+figures were reviewed by the authors and edited or approved
+as appropriate. The authors take full responsibility for all
+submitted content.
+References
+[1] Philip J. Ball, Laura Smith, Ilya Kostrikov, and Sergey
+Levine. Efficient online reinforcement learning with offline
+data. In Proceedings of the 40th International Conference on
+Machine Learning, pages 1577–1594. PMLR, 2023. 6
+[2] Kevin Black, Noah Brown, James Darpinian, Karan Dha-
+balia, Danny Driess, Adnan Esmail, Michael Robert Equi,
+Chelsea Finn, Niccolo Fusai, Manuel Y. Galliker, Dibya
+Ghosh, Lachy Groom, Karol Hausman, brian ichter, Szy-
+mon Jakubczak, Tim Jones, Liyiming Ke, Devin LeBlanc,
+Sergey Levine, Adrian Li-Bell, Mohith Mothukuri, Suraj
+Nair, Karl Pertsch, Allen Z. Ren, Lucy Xiaoyang Shi, Laura
+Smith, Jost Tobias Springenberg, Kyle Stachowicz, James
+Tanner, Quan Vuong, Homer Walke, Anna Walling, Haohuan
+Wang, Lili Yu, and Ury Zhilinsky. π0.5: a vision-language-
+action model with open-world generalization. In Proceed-
+ings of The 9th Conference on Robot Learning, pages 17–40.
+PMLR, 2025. 1, 2
+[3] Changgu Chen, Libing Yang, Xiaoyan Yang, Lianggangxu
+Chen, Gaoqi He, Changbo Wang, and Yang Li. FIND: Fine-
+tuning initial noise distribution with policy optimization for
+diffusion models. In Proceedings of the 32nd ACM Interna-
+tional Conference on Multimedia, 2024. 8
+[4] Kang Chen, Zhihao Liu, Tonghe Zhang, Zhen Guo, Si Xu,
+Hao Lin, Hongzhi Zang, Xiang Li, Bingwen Wei, Jiakai
+Zhou, Quanlu Zhang, Zhaofei Yu, Guoliang Fan, Tiejun
+Huang, Yu Wang, and Chao Yu.
+πRL: Online rl fine-
+tuning for flow-based vision-language-action models. arXiv
+preprint arXiv:2510.25889, 2025. 5
+[5] Cheng Chi, Siyuan Feng, Yilun Du, Zhenjia Xu, Eric
+Cousineau, Benjamin Burchfiel, and Shuran Song. Diffu-
+sion policy: Visuomotor policy learning via action diffusion.
+In Proceedings of Robotics: Science and Systems, 2023. 1
+[6] Luca Eyring, Shyamgopal Karthik, Alexey Dosovitskiy,
+Nataniel Ruiz, and Zeynep Akata.
+Noise hypernetworks:
+Amortizing test-time compute in diffusion models. In Ad-
+vances in Neural Information Processing Systems, pages
+95429–95462, 2025. 2, 4, 8
+[7] Zeyu Gao, Chengkai Hou, Chaoyue Li, Zhuangzhe Wu, Ji-
+aming Liu, Yao Mu, Peng Jia, Li Zhang, and Shanghang
+Zhang. CANDO: Conservative action-noise directional opti-
+mization for residual reinforcement learning. arXiv preprint
+arXiv:2611.04543, 2026. 8
+[8] E. T. Jaynes. Information theory and statistical mechanics.
+Physical Review, 106(4):620–630, 1957. 12
+[9] Wouter Kool, Herke van Hoof, and Max Welling. Estimating
+gradients for discrete random variables by sampling without
+replacement. In International Conference on Learning Rep-
+resentations, 2020. 5
+[10] Ilya Kostrikov, Ashvin Nair, and Sergey Levine. Offline rein-
+forcement learning with implicit Q-learning. In International
+Conference on Learning Representations, 2022. 2, 14
+[11] Sergey Levine. Reinforcement learning and control as prob-
+abilistic inference:
+Tutorial and review.
+arXiv preprint
+arXiv:1805.00909, 2018. 2, 3, 8, 12
+[12] Bo Liu, Yifeng Zhu, Chongkai Gao, Yihao Feng, Qiang Liu,
+Yuke Zhu, and Peter Stone. Libero: Benchmarking knowl-
+edge transfer for lifelong robot learning. Advances in Neural
+Information Processing Systems, 36:44776–44791, 2023. 2,
+5
+[13] Songming Liu, Lingxuan Wu, Bangguo Li, Hengkai Tan,
+Huayu Chen, Zhengyi Wang, Ke Xu, Hang Su, and Jun Zhu.
+RDT-1B: A diffusion foundation model for bimanual manip-
+ulation. In International Conference on Learning Represen-
+tations, 2025. 1
+[14] Junjie Lu, Xinyao Qin, Yuhua Jiang, Kaixin Wang, Chuheng
+Zhang, Bin Liang, Jun Yang, Min Xu, and Li Zhao. UniS-
+teer: Unified noise steering for efficient human-guided VLA
+adaptation. arXiv preprint arXiv:2605.10821, 2026. 8
+[15] Yanting Miao, William Loh, Pascal Poupart, and Suraj
+Kothawade.
+A minimalist method for fine-tuning text-to-
+image diffusion models. arXiv preprint arXiv:2506.12036,
+2025. 8
+[16] Michael Murray, Daphne Chen, Simran Bagaria, Dean
+Fortier, Tess Hellebrekers, Galen Mullins, Harshavardhan
+Gajarla, Oier Mees, Maya Cakmak, and Andrey Kolobov.
+FlowDAgger: Human-in-the-loop adaptation of generative
+robot policies in latent space. In Proceedings of the 10th
+Conference on Robot Learning, 2026. 2, 8
+[17] Gerhard Neumann. Variational inference for policy search in
+changing situations. In Proceedings of the 28th International
+Conference on Machine Learning, 2011. 4, 11
+[18] Octo Model Team, Dibya Ghosh, Homer Walke, Karl
+Pertsch, Kevin Black, Oier Mees, Sudeep Dasari, Joey
+Hejna, Charles Xu, Jianlan Luo, Tobias Kreiman, You
+Liang Tan, Lawrence Yunliang Chen, Pannag Sanketi, Quan
+Vuong, Ted Xiao, Dorsa Sadigh, Chelsea Finn, and Sergey
+Levine.
+Octo:
+An open-source generalist robot policy.
+In Proceedings of Robotics: Science and Systems, Delft,
+Netherlands, 2024. 1
+[19] Rajesh Ranganath, Sean Gerrish, and David M. Blei. Black
+box variational inference.
+In Proceedings of the Seven-
+9
+
+
+teenth International Conference on Artificial Intelligence
+and Statistics, pages 814–822, 2014. 4, 8
+[20] Allen Z. Ren, Justin Lidard, Lars L. Ankile, Anthony
+Simeonov, Pulkit Agrawal, Anirudha Majumdar, Benjamin
+Burchfiel, Hongkai Dai, and Max Simchowitz.
+Diffusion
+policy policy optimization. In The Thirteenth International
+Conference on Learning Representations, 2025. 2
+[21] John Schulman, Filip Wolski, Prafulla Dhariwal, Alec Rad-
+ford, and Oleg Klimov. Proximal policy optimization algo-
+rithms. arXiv preprint arXiv:1707.06347, 2017. 5, 14, 15
+[22] Younggyo Seo, Danijar Hafner, Hao Liu, Fangchen Liu,
+Stephen James, Kimin Lee, and Pieter Abbeel.
+Masked
+world models for visual control. In Proceedings of The 6th
+Conference on Robot Learning, pages 1332–1344, 2023. 6
+[23] Woocheol Shin, Taeyoung Yun, Jiwon Sung, Hyeongyu
+Kang, Jeongmin Park, Jaewoo Lee, Kyuil Sim, Dohyun
+Kim, Yutong He, and Jinkyoo Park.
+Noise-space reward
+alignment for few-step generative models.
+arXiv preprint
+arXiv:2610.21125, 2026. 2, 4, 8
+[24] Andy Tang, William Chen, Andrew Wagenmaker, Chelsea
+Finn, and Sergey Levine.
+Improving robotic general-
+ist policies via flow reversal steering.
+arXiv preprint
+arXiv:2606.13675, 2026. 8
+[25] Jan-Willem van de Meent, Brooks Paige, David Tolpin, and
+Frank Wood. Black-box policy search with probabilistic pro-
+grams. In Proceedings of the 19th International Conference
+on Artificial Intelligence and Statistics, pages 1195–1204,
+2016. 4, 11
+[26] Siddarth Venkatraman, Mohsin Hasan, Minsu Kim, Luca
+Scimeca, Marcin Sendera, Yoshua Bengio, Glen Berseth,
+and Nikolay Malkin. Outsourced diffusion sampling: Effi-
+cient posterior inference in latent spaces of generative mod-
+els. In Proceedings of the 42nd International Conference on
+Machine Learning, pages 61212–61239. PMLR, 2025. 2, 4,
+8
+[27] Andrew Wagenmaker, Yunchu Zhang, Mitsuhiko Nakamoto,
+Seohong Park, Waleed Yagoub, Anusha Nagabandi, Ab-
+hishek Gupta, and Sergey Levine. Steering your diffusion
+policy with latent space reinforcement learning. In Proceed-
+ings of The 9th Conference on Robot Learning, pages 258–
+282. PMLR, 2025. 2, 6, 8, 16
+[28] Zhendong Wang, Jonathan J. Hunt, and Mingyuan Zhou.
+Diffusion policies as an expressive policy class for offline
+reinforcement learning. In The Eleventh International Con-
+ference on Learning Representations, 2023. 2
+[29] Ronald J. Williams. Simple statistical gradient-following al-
+gorithms for connectionist reinforcement learning. Machine
+Learning, 8:229–256, 1992. 5, 12
+[30] Tianhe Yu, Deirdre Quillen, Zhanpeng He, Ryan Julian,
+Karol Hausman, Chelsea Finn, and Sergey Levine. Meta-
+world: A benchmark and evaluation for multi-task and meta
+reinforcement learning.
+In Conference on robot learning,
+pages 1094–1100. PMLR, 2020. 2, 5
+10
+
+
+Reward-Tilted Noise for Generative Robot Policies
+Supplementary Material
+Contents
+A. Method Details
+11
+B. Implementation Details
+13
+C. Additional Experimental Results
+15
+D. Ten-Task Diagnostics
+17
+A. Method Details
+A.1. Reward Tilting and the Frozen Sampler
+Fix an observation s, write Gs(z) = G(s, z), and hold the
+real-valued function Q(s, a) fixed. Let Gs be measurable
+and deterministic, and let πref be the distribution of Gs(z)
+for z ∼p0. For τ > 0, define w(a) = exp(Q(s, a)/τ).
+Then
+Z(s) = Ea∼πref[w(a)]
+= Ez∼p0[w(Gs(z))].
+(A.1)
+We assume 0 < Z(s) < ∞. The tilted action distribution is
+defined by reweighting πref by w/Z(s), and
+q⋆(z | s) = p0(z)w(Gs(z))
+Z(s)
+.
+(A.2)
+Conditioning on s is suppressed in expectations below.
+For every bounded measurable test function f,
+Eq⋆[f(Gs(z))] = Ep0[w(Gs(z))f(Gs(z))]
+Z(s)
+= Eπref[w(a)f(a)]
+Z(s)
+= Eπ⋆[f(a)].
+(A.3)
+Thus Gs maps q⋆exactly to π⋆. This proof does not require
+action densities, invertibility, or a continuous-time flow. It
+applies to the actual finite-step numerical sampler, includ-
+ing deterministic action extraction.
+Any additional sam-
+pling randomness must be included in z for this determinis-
+tic formulation.
+A.2. The Fixed-Value Variational Objective
+For
+the
+identities
+below,
+assume
+additionally
+that
+Eπref[w(a)|Q(s, a)|]
+<
+∞, and restrict candidate dis-
+tributions to finite value expectations and finite reference
+KL. The statewise action objective is
+Fs(π) = Eπ[Q(s, a)] −τDKL(π∥πref)
+= τ log Z(s) −τDKL(π∥π⋆).
+(A.4)
+The second equality follows by substituting the reweight-
+ing factor w/Z(s) into the KL divergence. Consequently,
+π⋆uniquely maximizes this objective over distributions ab-
+solutely continuous with respect to πref, with optimum
+τ log Z(s).
+Likewise, substituting log(q⋆/p0) = Q(s, Gs(z))/τ −
+log Z(s) gives, for Q = Qψ,
+τDKL(qϕ∥q⋆)
+= τRϕ(s) −Eqϕ[Qψ(s, Gs(z))]
++ τ log Z(s)
+= −Js(ϕ) + τ log Z(s),
+(A.5)
+where Rϕ(s) = DKL(qϕ(· | s)∥p0). Dividing by τ iden-
+tifies Js(ϕ)/τ as an ELBO on log Z(s) [17, 25], with gap
+DKL(qϕ∥q⋆). The unrestricted noise objective therefore has
+the same optimum, attained at q⋆, whose induced actions
+follow π⋆even when Gs is noninvertible. A Gaussian fam-
+ily generally cannot attain this optimum. These are fixed-
+Q, statewise identities, not a guarantee of monotonic task-
+return improvement with an approximate, changing critic.
+A.3. KL Control and the Gaussian Regularizer
+Applying the same sampler to two noise distributions can-
+not increase their KL divergence. In particular,
+DKL(πϕ(· | s)∥πref(· | s)) ≤Rϕ(s).
+(A.6)
+To see this, let ℓ(z) = qϕ(z | s)/p0(z).
+Under z ∼
+p0 and a = Gs(z), the induced action likelihood ra-
+tio is r(a) = E[ℓ(z) | a].
+Conditional Jensen gives
+E[r(a) log r(a)] ≤E[ℓ(z) log ℓ(z)], which is Eq. (A.6).
+A bijection with measurable inverse preserves the likeli-
+hood ratio and yields equality. The same argument gives
+DKL(πϕ∥π⋆) ≤DKL(qϕ∥q⋆).
+For the diagonal Gaussian actor and standard normal
+prior,
+Rϕ(s) = 1
+2
+X
+j
+ µ2
+ϕ,j + σ2
+ϕ,j −1 −log σ2
+ϕ,j
+
+,
+(A.7)
+where µϕ,j and σϕ,j > 0 are evaluated at s. This regularizer
+and its gradient require no generator or critic evaluation.
+A.4. Separating Score and Actor Approximation
+When the desired task score F(s, a) is not directly avail-
+able, a learned critic Qψ(s, a) introduces the first approx-
+imation.
+Its scores implicitly define an estimated target
+11
+
+
+alongside the ideal one:
+π⋆
+F (a | s) ∝πref(a | s)eF (s,a)/τ,
+π⋆
+ψ(a | s) ∝πref(a | s)eQψ(s,a)/τ.
+(A.8)
+Learning Qψ changes this target without updating the gen-
+erator or explicitly fitting a new action distribution.
+As
+score error decreases, the estimated tilt can approach the
+ideal tilt. If the desired score is already available exactly,
+this first approximation is absent.
+The second approximation is the actor’s fit to the esti-
+mated target. Eq. (9) defines a corresponding noise distri-
+bution q⋆
+ψ whose image through G is exactly π⋆
+ψ. The actor
+qϕ approximates this noise target, amortizing the work of
+finding useful noise into a learned sampling rule. Its gen-
+erated actions therefore approximate the critic-defined tilt.
+Improving the critic changes the target; improving the actor
+changes how closely the deployed policy follows it.
+Our critic estimates future task return. It amortizes re-
+turn estimation from transitions, while the actor amortizes
+sampling from its induced target. The IQL updates from
+Sec. 2.2 do not directly evaluate the current actor, and con-
+vergence to an ideal return function is not assumed.
+A.5. Gradient Estimation
+Fix s and the critic parameters, and let vi and bi be as
+in Eq. (15). Under differentiability and integrability con-
+ditions allowing differentiation under the expectation, the
+score-function identity gives the value gradient [29]. Since
+bi depends only on the other samples, it is independent of
+zi, and the score has zero expectation,
+E[bi∇ϕ log qϕ(zi | s)]
+= E[bi] E[∇ϕ log qϕ(zi | s)] = 0.
+(A.9)
+Adding the exact gradient −τ∇ϕRϕ(s) therefore makes
+Eq. (16) unbiased for ∇ϕJs, with replay observations held
+fixed. Unbiasedness does not imply that the baseline always
+reduces variance.
+For cached candidates drawn from a fixed collecting ac-
+tor qold, the identity qold(z | s)wϕ(z, s) = qϕ(z | s) ex-
+presses the objective in Eq. (13) as
+Js(ϕ) = Ez∼qold(·|s)
+
+wϕ(z, s)Qψ(s, G(s, z))
+
+−τRϕ(s),
+(A.10)
+provided qold covers the support of qϕ, which holds for
+Gaussian actors with positive standard deviations. Differ-
+entiating gives Eq. (18). The baseline still contributes zero
+in expectation: all K candidates come from the same qold
+and bi depends only on zj for j̸ = i, so
+Eqold[wϕ(zi, s) bi∇ϕ log qϕ(zi | s)]
+= E[bi] Eqϕ[∇ϕ log qϕ(zi | s)] = 0.
+(A.11)
+Eq. (18) is therefore unbiased for a fixed collecting actor
+and critic; the clipped implementation is given in Sec. B.3.
+In an automatic-differentiation implementation, detach
+zi, vi, and bi, and evaluate log qϕ(sg[zi] | s) even when the
+samples were obtained by reparameterization. No pathwise
+derivative through Gs or the critic is needed.
+A.6. Gibbs Interpretation and Temperature
+Figure 2 illustrates exponential reweighting of a refer-
+ence distribution.
+With a standard normal prior, q⋆is a
+Gibbs distribution with dimensionless energy ∥z∥2/2 −
+Q(s, Gs(z))/τ. Its reverse-KL approximation is a varia-
+tional free-energy problem, connecting the statewise update
+to statistical mechanics and inference-based control [8, 11].
+If Q is bounded, τ →∞recovers the reference distri-
+bution. As τ ↓0, π⋆concentrates on actions whose values
+are arbitrarily close to M = ess supa∼πref Q(s, a): for ev-
+ery ϵ > 0, its probability of Q(s, a) ≤M −ϵ tends to
+zero. This concerns values available under the reference,
+not unconstrained global maximization or convergence to a
+particular action. A restricted Gaussian approximation need
+not inherit these limits.
+A.7. Reweighted Candidates and Their Limits
+Draw N independent candidates zi ∼p0, set ai = Gs(zi),
+and select index I with probability proportional to w(ai).
+At fixed τ > 0, the conditional expectation of any bounded
+test function is
+E[f(aI) | a1:N] =
+PN
+i=1 w(ai)f(ai)
+PN
+i=1 w(ai)
+a.s.
+−−−−→
+N→∞Eπ⋆[f(a)].
+(A.12)
+The strong law applies because Eπref[w] = Z(s) < ∞and
+f is bounded. Bounded convergence also gives convergence
+of the unconditional expectation. Finite-N weighted selec-
+tion is generally an approximation, not an exact tilted sam-
+ple.
+For a fixed realized candidate set with finite values,
+the different limit τ ↓0 selects a maximal-value candi-
+date, splitting probability uniformly across tied maximiz-
+ing indices. This is best-of-N selection among the sam-
+pled actions.
+It should not be identified with the fixed-
+temperature, infinite-candidate limit above; neither state-
+ment makes finite-N selection an exact sampler for π⋆.
+Supp. D.4 compares RTN with this best-of-N selection, us-
+ing the critic trained in each RTN run; it requires N gen-
+erator calls per chunk at deployment, whereas RTN makes
+one.
+A.8. Training Algorithm
+Algorithm 1 outlines the training procedure. Each itera-
+tion updates the state-value function and critic with IQL
+12
+
+
+Algorithm 1 Reward-Tilted Noise
+Require: Frozen G, prior p0, τ > 0, K ≥2
+1: Initialize qϕ, Qψ, Vν, and ¯ψ ←ψ
+2: Initialize replay D with expert transitions, if available
+3: Initialize candidate cache Z
+4: for each training iteration do
+5:
+Sample zi ∼qϕ(· | s), i = 1, . . . , K
+6:
+ai ←G(s, zi), ℓi ←log qϕ(zi | s)
+7:
+Cache (zi, ai, ℓi)K
+i=1 for s in Z
+8:
+Execute a1; add the transition to D
+9:
+Sample a minibatch B from D
+10:
+Update Vν and Qψ on B with IQL
+11:
+¯ψ ←(1 −ρ) ¯ψ + ρψ
+12:
+Sample actor states Bπ from recent online replay
+13:
+for each state s ∈Bπ do
+14:
+Retrieve (zi, ai, ℓi)K
+i=1 from Z
+15:
+vi ←Qψ(s, ai)
+16:
+bi ←(K −1)−1 P
+j̸=i vj
+17:
+wi ←exp
+ log qϕ(zi | s) −ℓi
+
+18:
+end for
+19:
+Update ϕ with Eq. (B.1), averaged over Bπ
+(detach zi, vi, bi)
+20: end for
+(Sec. 2.2) and then updates the noise actor by maximizing
+the clipped objective on cached samples (Eq. (B.1)). During
+collection, the actor draws K noise samples at every visited
+state and the generator decodes all of them; the first chunk
+is executed, and all K candidates are cached with their log
+probabilities and reused in later actor updates without new
+generator calls.
+A.9. Deployment Noise Scale
+To interpret inference-time noise scaling, consider the the-
+oretical objective
+Js,α(q) = Eq[Qψ(s, Gs(z))]
+−τ
+2Eq[∥z∥2] + α2τ H(q),
+(A.13)
+where H denotes differential entropy. At α = 1, the value
+used in training, this objective equals the actor objective of
+Eq. (13) up to an additive constant, as p0 = N(0, I). Max-
+imizing it therefore minimizes DKL(q∥q⋆) to the reward-
+tilted noise target q⋆of Eq. (9). For general α > 0, the
+unrestricted optimizer is
+q⋆
+α(z | s) ∝[q⋆(z | s)]1/α2
+∝exp
+Qψ(s, Gs(z)) −τ
+2∥z∥2
+α2τ
+
+.
+(A.14)
+Thus, α controls the effective temperature Tα = α2τ: re-
+ducing it lowers the entropy bonus while preserving the
+quadratic prior penalty and the target’s modes.
+Equiva-
+lently, this is a reward tilt with temperature α2τ relative
+to the narrower prior N(0, α2I), rather than a temperature
+change with the original prior held fixed.
+We vary α only at inference. After training, the actor
+parameters remain fixed, and scaling its standard deviation
+produces
+qϕ,α(z | s) = N
+ µϕ(s), diag(α2σ2
+ϕ(s))
+
+∝qϕ(z | s)1/α2.
+(A.15)
+This exactly tempers the learned Gaussian and recovers q⋆
+α
+when qϕ = q⋆; with an imperfect fit, it need not optimize
+the theoretical objective above. As α →0, inference con-
+centrates at the learned mean, also the Gaussian’s mode,
+and produces Gs(µϕ(s)). Scaling therefore changes the de-
+ployed action distribution without retraining, but does not
+guarantee selection of a mode of the true target or a highest-
+value action.
+B. Implementation Details
+Table 3 lists the hyperparameters of RTN. Unless stated oth-
+erwise, values refer to the specialist MetaWorld runs.
+B.1. Generator and Environments
+Generator.
+On MetaWorld, G is the π0.5 checkpoint
+released by RLinf, fine-tuned on LeRobot’s MetaWorld
+demonstrations of all 50 tasks.
+On LIBERO-10, it is
+RLinf’s few-shot π0.5 checkpoint for LIBERO. The gener-
+ator receives 224×224 camera images and the task instruc-
+tion, without proprioception. It produces chunks of T = 5
+(MetaWorld) or T = 10 (LIBERO) actions by integrating
+its velocity field with 5 (MetaWorld) or 10 (LIBERO) Euler
+steps from the input noise. The robot executes each chunk
+in full, so H = T, and the chunk stops early only on success
+or at the time limit.
+Noise parameterization. RTN’s actor, like DSRL-SAC,
+outputs a single 32-dimensional noise vector, which is re-
+peated over the T steps of the chunk to form the generator’s
+input noise. Log densities and the KL penalty of Eq. (A.7)
+are computed over these 32 dimensions, so dz = 32.
+Environments. On MetaWorld we use the v2 tasks, render-
+ing the corner2 camera at 480 × 480 as in the LeRobot
+MetaWorld dataset π0.5 was fine-tuned on. Object and goal
+positions are randomized at every reset, and an episode lasts
+at most 150 steps and ends at the first successful step. On
+LIBERO-10, π0.5 receives the third-person and wrist cam-
+eras; an episode lasts at most 520 steps after 10 uncounted
+settling steps and ends when the task’s goal predicates hold.
+B.2. Observations and Expert Data
+Observation encoder. The actor, critic and value function
+each have their own encoder, trained from scratch. We use
+this design to match DSRL’s observation-processing archi-
+tecture. A 64 × 64 RGB camera image passes through four
+13
+
+
+Table 3. Hyperparameters of RTN. Specialist MetaWorld runs; differences for generalists and LIBERO-10 are given in parentheses.
+Generator and environment
+Generator
+RLinf π0.5 SFT checkpoints, frozen; Euler sampler with N = 5 (LIBERO: 10) steps
+Chunk length T = executed steps H
+5 (LIBERO: 10)
+Episode limit
+150 steps (LIBERO: 520 steps)
+Noise dimension dz
+32, repeated over the T chunk steps
+Discount γ per step
+0.999 (γc = γH); success is terminal, time limits bootstrap
+Environment steps
+50k per specialist; 500k per generalist (MetaWorld and LIBERO-10)
+Networks
+Observation encoder
+CNN on 64 × 64 RGB + proprioception + instruction embedding (86-d; LIBERO 90-d)
+Actor
+MLP 3 × 128 (generalist: 3 × 1449); outputs Gaussian µ = 3 tanh(·/3), log σ ∈[−20, 2]
+Critic
+10 heads, 3 × 128 + LayerNorm (generalist: 3 × 540), input: executed action chunk
+Value function
+3 × 128 + LayerNorm (generalist: 3 × 1454)
+Parameters (actor / critic / value)
+1.09M / 1.51M / 1.08M (generalist: 5.46M / 7.50M / 5.40M)
+Learning
+Reward
+1 at success, else 0
+Critic objective
+IQL [10], expectile β = 0.7, V onto mean of target heads
+Actor objective
+Eq. (B.1): K = 64, leave-one-out baseline, PPO clip [21] ϵ = 0.2, log-ratio cap 20
+Regularization
+KL to N(0, I), τ = 2 × 10−4
+Learning rates
+actor 10−4, critic 3 × 10−4, value 3 × 10−4
+Optimizer, gradient clipping
+Adam, no weight decay; norm 1.0
+Batch size
+256 (critic: 128 online + 128 expert on MetaWorld, 256 online on LIBERO); actor: 256 states
+× 64 candidates
+Updates
+2 critic updates per transition; 8 actor updates per episode
+Warm-up
+500 transitions collected by the initial actor
+Target update rate ρ
+0.005
+Replay
+all episodes; actor draws from newest 160 online episodes per task
+Offline data
+48 expert demonstrations per task (LIBERO: none)
+3 × 3 convolutions with 32 channels and a linear projec-
+tion to 50 dimensions, followed by LayerNorm and a tanh.
+The result is concatenated with the raw proprioceptive state
+(4 values on MetaWorld, 8 on LIBERO) and a learned 32-
+dimensional byte-level embedding of the task instruction.
+We use no image augmentation.
+Expert data. On MetaWorld, the offline transitions come
+from the same LeRobot demonstrations the generator was
+fine-tuned on, with 48 of the 50 demonstrations per task
+used for training; the last two are held out for validation.
+Each transition holds the next H demonstration actions and
+a reward of 1 on the final frame of a successful demonstra-
+tion. Specialists use only their own task’s demonstrations.
+The variant without expert data trains on online transitions
+only. On LIBERO-10, we use no expert data.
+B.3. RTN
+Networks. The actor is an MLP with three hidden lay-
+ers that predicts a mean and a log standard deviation for
+each noise dimension. The mean is bounded to (−3, 3) by
+µϕ = 3 tanh(·/3), which is close to the identity near zero,
+and the log standard deviation is clipped to [−20, 2]. Its
+output layer is initialized randomly near zero, so the actor
+starts close to the prior N(0, I). The critic is an ensemble
+of 10 heads on one encoder that score the executed chunk
+in the generator’s normalized action space. The value func-
+tion uses the same architecture as one critic head, without
+the action input. Generalists increase the network widths
+to give approximately five times as many parameters as the
+specialist networks.
+Critic. The reward is 1 at the step that reaches success and
+0 otherwise. Success is terminal; a time-limit truncation
+bootstraps from the last observation. Each critic update first
+fits Vν by expectile regression onto the mean of the target
+heads at the executed action, then regresses every head onto
+the target y of Eq. (3), and finally updates the slowly mov-
+ing target critic by Polyak averaging, ¯ψ ←(1 −ρ) ¯ψ + ρψ
+(Table 3).
+Noise cache. At every decision, the actor draws K = 64
+noise samples and the generator decodes all of them. The
+robot executes the first chunk, and all 64 triples (zi, ai, ℓi),
+with ℓi = log qϕ(zi | s), are stored with the observa-
+tion. This cache is filled once per visited state and never
+redrawn. Actor batches draw states from each task’s newest
+160 episodes; expert states enter only the critic.
+Actor update.
+For each state, the current critic scores
+the cached chunks with the mean of its heads, giving the
+scores vi and leave-one-out baselines bi of Eq. (15). The
+14
+
+
+importance weights wi = wϕ(zi, s) of Eq. (17) are com-
+puted from the log density ℓi stored at collection as wi =
+exp(min{log qϕ(zi | s)−ℓi, 20}). The actor maximizes the
+PPO clipped surrogate [21]
+Jclip(ϕ) = 1
+|B|
+X
+s∈B
+ 1
+K
+K
+X
+i=1
+min
+n
+wi(vi −bi),
+clip(wi, 1 −ϵ, 1 + ϵ) (vi −bi)
+o
+−τRϕ(s)
+
+,
+(B.1)
+with ϵ = 0.2. Its gradient equals the importance-weighted
+estimator of Eq. (18), averaged over B, except that a can-
+didate’s term is set to zero when clipping is active, that is,
+when vi −bi > 0 and wi > 1 + ϵ, or vi −bi < 0 and
+wi < 1 −ϵ. Gradients pass only through log qϕ(zi | s) and
+the KL term Rϕ.
+Schedule. Each new transition triggers two critic updates,
+and each episode is followed by eight actor updates. Both
+start once the replay holds 500 transitions. Generalists col-
+lect one episode per task in each round and keep these up-
+date ratios.
+B.4. Evaluation
+We
+evaluate
+the
+final
+checkpoint
+of
+every
+run,
+without
+checkpoint
+selection.
+RTN
+samples
+z
+∼
+N
+ µϕ(s), diag(α2 σ2
+ϕ(s))
+
+,
+repeated over the
+chunk.
+π0.5 samples from N(0, α2I) independently for
+every entry of the T × 32 chunk. On MetaWorld, every
+method faces the same 200 initial configurations and noise
+seeds per task. On LIBERO-10, episode i of a task starts
+from LIBERO’s i-th fixed initial state (i = 0, . . . , 49). Task
+averages weight tasks equally.
+B.5. Compute
+All runs used NVIDIA H100 GPUs. We estimate training
+compute from the generator’s prefix and denoising passes
+and the learner’s forward and backward passes, excluding
+simulation and rendering. RTN decodes 64 chunks per de-
+cision but performs few learner updates; DSRL decodes one
+chunk per decision but performs 20 updates per transition.
+For a specialist run of 50,000 steps, the estimates are 63
+PFLOP for RTN and 67 PFLOP for DSRL.
+C. Additional Experimental Results
+This appendix expands the results of Sec. 4. Sec. C.1 lists
+per-task success rates for the MetaWorld specialists and
+generalist, and for the LIBERO-10 generalist.
+Sec. C.2
+compares the specialists under all three deployment set-
+tings, and Sec. C.3 repeats the deployment-noise sweep for
+DSRL. Unless stated otherwise, results use 200 evaluation
+episodes per task on MetaWorld and 50 on LIBERO-10.
+C.1. Task-Level Results
+Table 10 lists per-task success rates on all 50 MetaWorld
+tasks for the specialists and the generalist, and Table 8 does
+the same for the LIBERO-10 generalist. Each table reports
+mean-noise deployment, sampling with α = 0.1, and sam-
+pling from the full learned distribution (α = 1). These are
+the per-task results behind Figs. 4, 6, and 7.
+MetaWorld specialists.
+In the main deployment set-
+ting, RTN at α = 0.1 improves over π0.5 on 34 tasks
+and lowers its success on 12, by at most 10.8 percent-
+age points (box-close).
+RTN’s largest gains over DSRL
+are on stick-push (+59.5), push-back (+29.5), dial-turn
+(+24.3), plate-slide-back-side (+22.2), sweep-into (+17.1),
+and reach (+17.0). DSRL’s largest advantages are on bin-
+picking (+24.4), assembly (+21.7), reach-wall (+16.2), and
+door-unlock (+12.5).
+Both adaptation methods gain most where π0.5 rarely
+succeeds. On the 15 tasks where π0.5 succeeds in at most
+25% of sampled episodes, RTN averages 41.3%, DSRL
+35.0%, and π0.5 12.3%. On the 16 tasks where π0.5 reaches
+at least 90%, all three average about 98%. Pick-out-of-hole
+remains essentially unsolved: no method exceeds 2.7% suc-
+cess on it in any deployment setting.
+The deployment columns show RTN’s sensitivity to sam-
+pling noise task by task. Relative to mean noise, sampling
+from the full learned distribution lowers RTN’s success on
+42 of the 50 tasks, and reduces its average from 67.6% to
+57.9%. At α = 0.1, every task stays within 2.0 points of its
+mean-noise value. DSRL’s average changes by at most 0.1
+points across the three settings.
+MetaWorld generalist. RTN at α = 0.1 improves over
+π0.5 on 23 tasks and lowers its success on 21, by at
+most 23.5 percentage points (peg-unplug-side).
+Against
+DSRL, RTN is higher on 22 tasks, lower on 23, and tied
+on five.
+RTN’s largest gains are on stick-push (+28.8),
+sweep (+28.6), bin-picking (+12.3), and reach-wall (+10.3).
+DSRL leads most on handle-pull (+24.3), plate-slide-back
+(+24.2), faucet-close (+23.3), and peg-unplug-side (+20.5).
+Relative to mean noise, sampling from the full learned dis-
+tribution lowers the generalist’s success on 40 of the 50
+tasks, by up to 55.2 points on sweep, as for the specialists.
+LIBERO-10 generalist. RTN’s average advantage comes
+from the two moka-pot tasks (tasks 3 and 9; +12.0 and
++16.0 over DSRL) and soup and cheese in basket (task 8,
++14.0), while DSRL leads on two mugs on two plates (task
+5, +14.0) and bowl in drawer (task 4, +8.0). No method
+solves book in caddy (task 6) in any setting.
+C.2. Specialist Results for All Deployment Settings
+Figure 8 compares the specialists under all three deploy-
+ment settings, mean noise, α = 0.1, and the full learned
+distribution (α = 1), for each difficulty group and for
+all 50 tasks, averaged over five training seeds. Compared
+15
+
+
+Mean
+α=0.1
+α=1
+0
+20
+40
+60
+80
+100
+Easy (28)
+72.1
+80.0 80.9
+72.1
+79.9 80.9
+69.5
+80.2
+73.3
+Mean
+α=0.1
+α=1
+Medium (11)
+42.5
+47.4 45.7
+41.9
+47.7 45.9
+38.5
+47.5
+35.9
+Mean
+α=0.1
+α=1
+0
+20
+40
+60
+80
+100
+Hard (6)
+33.2
+45.7 47.6
+32.8
+45.9 48.0
+31.7
+44.7 41.0
+Mean
+α=0.1
+α=1
+Very hard (5)
+51.7 50.1
+65.2
+53.8 50.2
+64.4
+41.3
+49.4
+39.7
+π0.5
+DSRL
+RTN
+Mean
+α=0.1
+α=1
+0
+20
+40
+60
+80
+100
+All tasks (50)
+58.9
+65.7 67.6
+58.9
+65.8 67.6
+55.3
+65.7
+57.9
+Success rate (%)
+Success rate (%)
+Figure 8. Specialist results for all deployment settings. Average success (%) of the MetaWorld specialists per difficulty group and over
+all 50 tasks, with 200 evaluation episodes per task. DSRL and RTN bars give the mean over five training seeds; error bars show the range
+(minimum to maximum) across seeds. Mean uses µϕ(s) for RTN, tanh(µ) for DSRL, and z = 0 for π0.5. For α = 0.1, RTN and
+DSRL scale their learned standard deviations by 0.1, and π0.5 samples from N(0, 0.12I). α = 1 draws from each method’s full learned
+distribution and from N(0, I) for π0.5.
+at the same setting, RTN leads DSRL by 1.9 points with
+mean noise and 1.8 points at α = 0.1. Reducing the noise
+also helps π0.5, which reaches 58.9% with zero noise or
+N(0, 0.12I) against 55.3% with N(0, I). This gain is much
+smaller than that of the learned actors: with mean noise,
+RTN and DSRL exceed zero-noise π0.5 by 8.7 and 6.8
+points, so neither method merely learns to shrink the noise.
+With the full learned distribution, RTN drops to 57.9%, be-
+low DSRL in every difficulty group and below π0.5 on the
+medium and very hard tasks, whereas DSRL changes by at
+most 0.1 points across the three settings. Across seeds, RTN
+varies most on the hard tasks (37.8% to 52.8% at α = 0.1),
+mainly because some seeds solve assembly while others
+stay below π0.5 on it.
+C.3. Deployment Noise Scale for DSRL
+Figure 9 repeats the deployment-noise sweep of Fig. 5 for
+DSRL, scaling its learned standard deviation by α before
+the tanh operation. DSRL’s success shows no clear relation-
+ship with α. Across the five scales, the specialists’ average
+varies between 66.0% and 66.3% and the generalist’s be-
+tween 62.4% and 62.8%. The learned distribution (α = 1)
+reaches 66.0% for the specialists and 62.6% for the general-
+ist, 0.3 and 0.2 points below the best scale. Since all scales
+lie within 0.4 points of each other, we report DSRL with
+its learned distribution (α = 1) throughout the main text.
+0
+0.1
+0.215
+0.464
+1
+α
+60
+65
+70
+Success rate (%)
+Specialists (50 tasks)
+66.2
+66.1
+66.0
+66.3
+66.0
+0
+0.1
+0.215
+0.464
+1
+α
+50
+55
+60
+65
+Generalist (50 tasks)
+62.5
+62.4
+62.6
+62.8
+62.6
+Figure 9. Deployment noise scale for DSRL. DSRL’s average
+success rate (%) over the 50 MetaWorld tasks when its learned
+standard deviation is scaled by α before the tanh operation. Re-
+sults are shown for the specialists and the generalist, each from
+one training run, with 200 evaluation episodes per task drawn with
+a different evaluation seed than in Figs. 4 and 6. α = 0 uses
+tanh(µ) and α = 1 the learned distribution, the setting reported
+in the main text. The α values are those of Fig. 5.
+Evaluating DSRL with its learned distribution also corre-
+sponds to its original deployment [27]. RTN, in contrast,
+loses about 10 points between α = 0.1 and α = 1 in both
+settings (Fig. 5), so a smaller α clearly improves RTN at
+inference.
+16
+
+
+Table 4. Reference results on the ten tasks. Average success (%) over the ten tasks, mean ± standard deviation over training seeds (five
+for the specialists, three for the generalist), with 200 evaluation episodes per task. Mean: mean-noise deployment, µϕ(s) for RTN, tanh(µ)
+for DSRL and z = 0 for π0.5. α = 0.1: learned standard deviations scaled by 0.1 and N(0, 0.12I) for π0.5, which is evaluated once per
+setting. α = 1: sampling from each method’s full learned distribution and from N(0, I) for π0.5. In each column, the highest value is in
+bold and the second highest is underlined.
+Specialists
+Generalist
+Method
+Mean
+α=0.1
+α=1
+Mean
+α=0.1
+α=1
+π0.5
+27.2
+27.9
+23.4
+27.2
+27.9
+23.4
+DSRL
+45.1 ± 4.0
+45.3 ± 3.8
+44.6 ± 3.6
+40.6 ± 11.6
+40.1 ± 11.9
+39.6 ± 10.5
+RTN
+50.2 ± 5.2
+50.0 ± 5.1
+38.8 ± 3.5
+46.5 ± 6.2
+46.3 ± 5.6
+33.2 ± 4.4
+RTN, no expert data
+45.9 ± 4.2
+45.9 ± 4.6
+33.4 ± 2.2
+38.2 ± 1.0
+37.8 ± 1.1
+25.8 ± 1.2
+Table 5. Replaying versus refreshing noise on the ten tasks. Average success (%) over the ten tasks of RTN specialists and the ten-task
+generalist, each from one training run, with 200 evaluation episodes per task. Refreshing redraws the candidates of the 200 oldest stored
+states at the start of every round. No refreshing replays the candidates cached at collection time, as in all other experiments. Generator
+calls count all decoded candidates during training, relative to no refreshing.
+Specialists
+Generalist
+Candidates
+Mean
+α = 0.1
+α = 1
+Gen. calls
+Mean
+α = 0.1
+α = 1
+Gen. calls
+No refreshing
+58.3
+57.8
+42.9
+1×
+53.7
+52.8
+38.3
+1×
+Refreshing
+26.3
+26.7
+24.4
+9.1×
+55.0
+53.9
+36.6
+1.8×
+D. Ten-Task Diagnostics
+We use a mixed-difficulty subset of ten MetaWorld tasks for
+additional experiments: three easy tasks (door-lock, faucet-
+close, plate-slide-back), four medium tasks (basketball, bin-
+picking, box-close, peg-insert-side), and three very hard
+tasks (pick-place-wall, shelf-place, stick-push). On all of
+these tasks, the base model π0.5 tends to struggle.
+D.1. Reference Results on the Ten Tasks
+We report RTN, DSRL and π0.5 on the ten tasks as a refer-
+ence for the diagnostics in the following sections, for task-
+specific noise actors (specialists) and for one noise actor
+shared across the ten tasks (generalist).
+Table 4 reports the average success over the ten tasks,
+with the mean and standard deviation across training seeds.
+In the main deployment settings, the RTN specialists reach
+50.0 ± 5.1% at α = 0.1, compared with 44.6 ± 3.6%
+for DSRL and 23.4% for π0.5 with their usual sampling
+procedures. The generalist shows the same ordering, with
+46.3 ± 5.6% for RTN and 39.6 ± 10.5% for DSRL. Un-
+der sampling from the full learned distribution, RTN falls to
+38.8±3.5% for the specialists and 33.2±4.4% for the gen-
+eralist, below DSRL in both cases, whereas DSRL varies by
+about one point across the three deployment settings.
+Unlike the 50-task generalist in Table 2, the ten-task gen-
+eralist depends on the expert transitions: without them it
+reaches 38.2 ± 1.0% with mean noise (Table 4), against
+46.5 ± 6.2% with them and 27.2% for π0.5, while the spe-
+cialists lose less, 45.9 ± 4.2% against 50.2 ± 5.2%.
+D.2. Learning Curves
+Figure 10 shows how the success of the RTN and DSRL
+specialists develops during training on each of the ten tasks,
+for one training run, under each method’s sampled deploy-
+ment. On the tasks where RTN ends ahead, it typically im-
+proves earlier in training: on faucet-close, door-lock and
+stick-push, it reaches high success well before DSRL, and
+on stick-push DSRL never approaches RTN’s level. DSRL
+learns more steadily on bin-picking and ends clearly higher
+there. Basketball, box-close and pick-place-wall show lit-
+tle progress for either method, and their curves stay close
+to each other. Plate-slide-back illustrates that RTN’s train-
+ing is not always monotonic: it solves the task early, drops
+sharply in the middle of training, and recovers by the end,
+whereas DSRL stays near perfect once it has learned.
+D.3. Replaying versus Refreshing Noise
+RTN reuses the K = 64 candidates cached at collection
+time for all later actor updates, reweighting them by impor-
+tance ratios (Sec. 3.4). Refreshing instead draws new can-
+didates from the current actor and decodes them with the
+generator, which reduces the importance-weight mismatch
+at the cost of additional generator calls. Table 5 compares
+RTN without refreshing to refreshing that redraws the can-
+didates of the 200 oldest stored states at the start of every
+round. The comparison is made for both the specialists and
+the generalist on the ten tasks, each from one training run.
+Refreshing multiplies the generator calls during train-
+ing by 9.1 for the specialists and by 1.8 for the gener-
+17
+
+
+0
+50
+100
+basketball
+bin-picking
+box-close
+door-lock
+faucet-close
+0
+25
+50
+Env. steps (k)
+0
+50
+100
+peg-insert-side
+0
+25
+50
+Env. steps (k)
+pick-place-wall
+0
+25
+50
+Env. steps (k)
+plate-slide-back
+0
+25
+50
+Env. steps (k)
+shelf-place
+0
+25
+50
+Env. steps (k)
+stick-push
+Success rate (%)
+RTN
+DSRL
+Figure 10. Learning curves on the ten tasks. Success rate (%) of the RTN and DSRL specialists against environment steps for one
+training run, under each method’s main-text deployment setting (RTN: α = 0.1; DSRL: its learned distribution). Each point is a 50-
+episode evaluation of a checkpoint saved during training.
+Table 6. RTN versus test-time guidance. Average success (%)
+over the ten tasks for one training run, with 200 evaluation episodes
+per task. Best-of-N samples N noise vectors from N(0, I) and
+executes the generated chunk with the highest value under the critic
+of the corresponding RTN run; N = 1 is the unguided π0.5. N is
+also the number of generator calls per chunk. The best value per
+column is in bold and the second best is underlined.
+Method
+N
+Specialists
+Generalist
+π0.5
+1
+23.4
+23.4
+π0.5 + best-of-N
+4
+31.8
+30.3
+π0.5 + best-of-N
+16
+37.4
+35.8
+π0.5 + best-of-N
+64
+40.4
+41.5
+RTN, mean noise
+1
+58.3
+53.7
+RTN, α = 0.1
+1
+57.8
+52.8
+Table 7. Tanh squashing of the noise. Average success (%) of the
+specialists over the ten tasks, averaged over three training seeds,
+with 200 evaluation episodes per task. Each method is trained with
+and without a tanh on its noise; the standard DSRL uses the tanh
+and the standard RTN does not.
+Method
+Tanh
+Mean
+α = 0.1
+α = 1
+DSRL
+yes
+47.4
+47.1
+46.3
+DSRL
+no
+2.4
+2.4
+2.4
+RTN
+yes
+50.3
+50.7
+40.9
+RTN
+no
+50.1
+49.8
+37.9
+alist.
+For the specialists it lowers average success from
+58.3% to 26.3% with mean noise and from 57.8% to 26.7%
+at α = 0.1. For the generalist, refreshing changes suc-
+cess by at most 1.7 points (55.0% versus 53.7% with mean
+noise, 53.9% versus 52.8% at α = 0.1, and 36.6% versus
+38.3% with full sampling). Since refreshing adds generator
+calls without substantially improving success, and lowers it
+sharply for the specialists, all other experiments replay the
+candidates cached at collection time. We tested only one
+refresh schedule; which states to refresh, and how often, re-
+mains open for future work.
+D.4. RTN versus Test-Time Guidance
+The critic Qψ learned during training can also steer the gen-
+erator without a noise actor. Best-of-N guidance draws N
+noise samples from the prior N(0, I) at each decision, de-
+codes each with G, and executes the chunk with the highest
+critic value. Table 6 compares this selection with RTN on
+the ten-task specialists and the ten-task generalist, using the
+critic trained in each RTN run. Best-of-N needs N genera-
+tor calls per chunk at deployment, whereas RTN draws one
+noise sample and makes one call.
+For the specialists, best-of-N improves on π0.5 as N
+grows but stays well below RTN: it reaches 31.8%, 37.4%
+and 40.4% for N = 4, 16 and 64, against 23.4% for π0.5
+and 57.8% for RTN with α = 0.1. For the generalist, it
+reaches 30.3%, 35.8% and 41.5%, against 52.8% for RTN
+with α = 0.1. Best-of-N also needs N generator calls per
+chunk, so its deployment cost grows with N. RTN amor-
+tizes this search into the noise actor during training and
+needs one noise sample and one generator call per chunk.
+D.5. Tanh Squashing of the Noise
+DSRL passes its Gaussian sample through a tanh before
+the generator, whereas RTN feeds the Gaussian sample to
+the generator directly. The tanh maps each of the 32 noise
+18
+
+
+Table 8. LIBERO-10 generalist, per task. Success rates (%) of π0.5 and of DSRL and RTN generalists across the ten tasks, each from
+one training run after 500k environment steps, with 50 evaluation episodes per task. Both methods adapt without expert replay. Mean:
+mean-noise deployment, µϕ(s) for RTN, tanh(µ) for DSRL and z = 0 for π0.5. α = 0.1: learned standard deviations scaled by 0.1 and
+N(0, 0.12I) for π0.5. α = 1: sampling from each method’s full learned distribution and from N(0, I) for π0.5. The main text (Fig. 7)
+reports full-distribution sampling for π0.5 and DSRL and α = 0.1 for RTN (column names highlighted in bold). Task names abbreviate
+the LIBERO-10 instructions in benchmark order.
+π0.5
+DSRL
+RTN
+Task
+Mean
+α=0.1
+α=1
+Mean
+α=0.1
+α=1
+Mean
+α=0.1
+α=1
+1. soup and sauce in basket
+26.0
+26.0
+28.0
+20.0
+18.0
+24.0
+24.0
+20.0
+20.0
+2. cheese and butter in basket
+80.0
+76.0
+68.0
+86.0
+86.0
+88.0
+80.0
+82.0
+78.0
+3. stove on, moka pot on it
+60.0
+56.0
+60.0
+66.0
+60.0
+64.0
+74.0
+76.0
+66.0
+4. bowl in drawer, close it
+94.0
+94.0
+94.0
+90.0
+86.0
+90.0
+86.0
+82.0
+74.0
+5. two mugs on two plates
+46.0
+52.0
+68.0
+72.0
+70.0
+74.0
+64.0
+60.0
+62.0
+6. book in caddy
+0.0
+0.0
+0.0
+0.0
+0.0
+0.0
+0.0
+0.0
+0.0
+7. mug on plate, pudding right
+62.0
+62.0
+56.0
+58.0
+50.0
+46.0
+52.0
+56.0
+50.0
+8. soup and cheese in basket
+44.0
+40.0
+34.0
+28.0
+30.0
+38.0
+46.0
+52.0
+32.0
+9. both moka pots on stove
+22.0
+22.0
+4.0
+6.0
+4.0
+2.0
+24.0
+18.0
+18.0
+10. mug in microwave, close it
+20.0
+14.0
+14.0
+24.0
+24.0
+26.0
+20.0
+22.0
+22.0
+All 10 tasks
+45.4
+44.2
+42.6
+45.0
+42.8
+45.2
+47.0
+46.8
+42.2
+Table 9. Noise aliasing for DSRL. Average success (%) of the
+specialists over the ten tasks, with 200 evaluation episodes per
+task, after 50k environment steps. DSRL-NA is one training run
+per task; DSRL-SAC and RTN are averaged over five training
+seeds (Table 4).
+Method
+Mean
+α = 0.1
+α = 1
+π0.5
+27.2
+27.9
+23.4
+DSRL-SAC
+45.1
+45.3
+44.6
+DSRL-NA
+41.0
+40.5
+39.7
+RTN
+50.2
+50.0
+38.8
+coordinates into (−1, 1), so DSRL’s noise always stays in-
+side a bounded region around the origin. Table 7 compares
+both methods with and without sample-level tanh squash-
+ing. RTN trained with tanh reaches 50.3% with mean noise,
+50.7% at α = 0.1 and 40.9% with sampling from the
+full learned distribution, compared with 50.1%, 49.8% and
+37.9% without tanh: the tanh leaves RTN’s mean-noise and
+α = 0.1 success essentially unchanged and narrows its drop
+under full sampling.
+DSRL trained without tanh fails to learn. It reaches 2.4%
+in every deployment setting: 0% on nine of the ten tasks and
+24–25% on door-lock, close to π0.5 there. In this ablation,
+removing sample-level tanh squashing from DSRL caused
+the learned standard deviations to reach their imposed up-
+per bound and the means to grow to large magnitudes. The
+resulting noise lay in regions with negligible probability un-
+der the standard-normal prior. The entropy term encourages
+larger variances but does not directly penalize mean drift.
+RTN uses an explicit KL penalty toward the prior.
+D.6. Noise Aliasing for DSRL
+DSRL-NA learns an action-space critic, like RTN, and
+then fits a noise-space critic to its predictions on gener-
+ated noise–action pairs, so it can also use transitions without
+recorded noise (Sec. 5). We train it on each of the ten tasks
+for 50k environment steps with the same update schedule as
+RTN: two critic updates per collected chunk and eight ac-
+tor updates per episode. Its entropy temperature is updated
+after every critic update. It uses the same expert demon-
+strations as RTN and the network sizes and learning rates of
+our DSRL baseline. Because DSRL-NA decodes new ac-
+tions within every critic update, the generator budget limits
+its critic batch to 32, and the noise-space critic is distilled
+after every critic update on 256 noise–action pairs.
+Table 9 reports the ten-task averages. DSRL-NA does
+improve on π0.5, but stays below DSRL-SAC in every
+deployment setting and below RTN except under full-
+distribution sampling (α = 1). DSRL-NA is also far more
+expensive to train. As it decodes fresh actions inside ev-
+ery critic update, a 50k-step run on one task takes about
+10 hours, against about 1.4 hours for RTN and 0.8 hours
+for DSRL-SAC. We therefore use DSRL-SAC as our DSRL
+baseline throughout.
+19
+
+
+Table 10. All 50 MetaWorld results per task: specialists and generalist. Success rates (%) with 200 evaluation episodes per task, for
+π0.5, the task-specific noise actors (specialists, 50k environment steps each) and one noise actor shared across all 50 tasks (generalist,
+500k steps). DSRL and RTN values are means over five training seeds for the specialists and three for the generalist. Mean: mean-noise
+deployment, µϕ(s) for RTN, tanh(µ) for DSRL and z = 0 for π0.5. α = 0.1: learned standard deviations scaled by 0.1 and N(0, 0.12I)
+for π0.5. α = 1: sampling from each method’s full learned distribution and from N(0, I) for π0.5. The main text reports full-distribution
+sampling for π0.5 and DSRL and α = 0.1 for RTN (column names highlighted in bold).
+Specialists
+Generalist
+π0.5
+DSRL
+RTN
+DSRL
+RTN
+Task
+Mean
+α=0.1
+α=1
+Mean
+α=0.1
+α=1
+Mean
+α=0.1
+α=1
+Mean
+α=0.1
+α=1
+Mean
+α=0.1
+α=1
+Easy (28 tasks)
+button-press
+100.0
+100.0 100.0
+95.5
+95.2
+95.4
+99.4
+99.4
+89.5
+99.8
+99.5
+99.0
+99.0
+98.7
+85.0
+button-press-topdown
+100.0
+100.0 100.0
+96.0
+95.8
+97.0 100.0
+100.0
+95.8
+96.7
+97.0
+99.5 100.0
+100.0
+98.0
+button-press-topdown-wall 100.0
+100.0
+97.5
+91.7
+91.9
+92.6 100.0
+100.0
+93.8
+99.0
+99.0
+99.8 100.0
+100.0
+91.3
+button-press-wall
+99.0
+99.0
+98.5
+99.4
+99.6
+99.8 100.0
+100.0
+91.4
+96.5
+96.0
+96.7
+97.0
+96.5
+83.7
+coffee-button
+98.5
+98.5
+97.5
+98.5
+98.9
+98.9
+98.0
+98.0
+90.6
+96.7
+96.7
+96.7
+96.5
+96.7
+91.7
+dial-turn
+18.0
+17.5
+7.5
+43.3
+42.4
+41.4
+65.6
+65.7
+43.5
+28.7
+28.2
+27.5
+22.8
+22.3
+7.3
+door-close
+100.0
+100.0 100.0
+100.0
+100.0 100.0 100.0
+100.0 100.0
+100.0
+100.0 100.0 100.0
+100.0 100.0
+door-lock
+25.0
+25.0
+21.0
+60.0
+60.5
+63.3
+77.4
+77.0
+50.9
+44.7
+44.7
+45.2
+48.0
+46.0
+33.5
+door-open
+95.0
+94.5
+92.0
+98.9
+98.5
+98.7
+97.2
+97.1
+81.0
+95.0
+94.8
+94.3
+91.8
+93.3
+68.3
+door-unlock
+67.5
+69.0
+46.0
+82.7
+82.2
+81.2
+69.0
+68.7
+50.8
+71.2
+70.3
+71.0
+67.0
+67.3
+41.7
+drawer-close
+100.0
+100.0
+99.5
+99.1
+98.9
+99.2
+92.1
+93.2
+95.3
+100.0
+99.8
+99.8
+98.3
+97.8
+91.8
+drawer-open
+97.5
+98.5
+98.0
+100.0
+100.0 100.0 100.0
+99.9
+96.8
+91.5
+91.3
+93.3
+96.5
+95.5
+72.2
+faucet-close
+16.5
+19.0
+24.0
+98.5
+98.5
+97.3
+98.9
+99.5
+85.1
+63.0
+61.3
+60.0
+34.8
+36.7
+53.2
+faucet-open
+98.5
+98.5
+99.0
+100.0
+100.0 100.0 100.0
+100.0
+94.4
+94.7
+94.8
+95.2
+98.7
+98.3
+89.3
+handle-press
+100.0
+100.0 100.0
+99.7
+99.6
+99.4
+93.4
+93.4
+94.5
+93.5
+94.2
+96.2
+91.2
+91.2
+92.0
+handle-press-side
+100.0
+100.0 100.0
+99.8
+99.9
+99.9
+99.2
+99.3
+95.0
+99.8
+99.8 100.0
+98.0
+97.7
+85.3
+handle-pull
+0.0
+0.0
+0.0
+21.4
+21.1
+22.1
+25.2
+25.3
+8.8
+26.3
+26.8
+24.8
+0.0
+0.5
+0.2
+handle-pull-side
+1.5
+1.5
+5.0
+21.0
+21.8
+21.3
+12.4
+12.7
+2.6
+17.5
+19.2
+18.3
+3.5
+3.8
+0.8
+lever-pull
+54.0
+55.0
+51.0
+50.7
+51.3
+50.4
+46.8
+46.4
+37.7
+35.5
+36.0
+34.2
+42.5
+43.3
+30.2
+peg-unplug-side
+33.0
+28.0
+37.5
+41.3
+42.2
+43.3
+37.0
+36.6
+28.4
+29.8
+31.7
+34.5
+15.5
+14.0
+22.3
+plate-slide
+69.5
+68.5
+53.5
+71.2
+71.0
+70.5
+62.5
+62.2
+60.1
+51.2
+52.2
+52.3
+61.2
+61.7
+42.7
+plate-slide-back
+19.0
+19.5
+20.5
+76.4
+76.1
+76.7
+67.5
+69.3
+78.9
+90.0
+91.7
+84.7
+61.0
+60.5
+68.8
+plate-slide-back-side
+100.0
+100.0
+99.0
+71.9
+70.9
+77.8 100.0
+100.0
+91.0
+99.7
+99.8
+98.7 100.0
+100.0
+92.0
+plate-slide-side
+100.0
+99.5
+94.5
+99.9
+99.7
+99.2
+99.8
+100.0
+98.1
+97.7
+97.7
+97.3 100.0
+100.0
+95.7
+reach
+29.5
+29.5
+21.0
+26.0
+26.0
+25.1
+42.1
+42.1
+37.9
+25.2
+25.5
+25.3
+31.0
+30.7
+23.2
+reach-wall
+97.5
+97.5
+83.0
+96.8
+97.1
+96.9
+80.6
+80.7
+73.0
+84.8
+84.0
+86.2
+96.3
+96.5
+64.3
+window-close
+100.0
+100.0 100.0
+100.0
+100.0 100.0 100.0
+100.0
+96.9
+100.0
+100.0 100.0 100.0
+100.0
+95.7
+window-open
+100.0
+100.0 100.0
+99.0
+99.0
+99.3
+99.8
+99.8
+91.9
+100.0
+100.0 100.0 100.0
+100.0
+98.5
+Medium (11 tasks)
+basketball
+1.0
+0.0
+1.5
+6.5
+5.9
+5.4
+4.3
+3.9
+5.8
+8.5
+8.5
+8.7
+1.0
+0.8
+4.3
+bin-picking
+44.5
+42.5
+30.5
+59.7
+60.1
+57.9
+34.0
+33.5
+30.9
+17.8
+16.0
+18.2
+30.3
+30.5
+19.7
+box-close
+22.5
+21.0
+28.0
+29.2
+30.4
+27.3
+16.5
+17.2
+11.0
+32.2
+33.8
+31.5
+27.5
+26.7
+7.7
+coffee-pull
+72.5
+70.0
+73.0
+82.1
+83.0
+82.7
+77.3
+78.5
+63.9
+76.2
+76.7
+75.3
+77.5
+74.8
+63.8
+coffee-push
+72.0
+71.0
+65.5
+81.5
+81.4
+80.9
+74.4
+74.0
+64.3
+65.7
+68.2
+67.0
+65.3
+65.0
+60.8
+hammer
+10.0
+10.5
+5.5
+15.1
+17.2
+16.9
+13.8
+15.1
+6.1
+14.3
+14.5
+11.3
+12.8
+12.7
+3.8
+peg-insert-side
+6.0
+7.0
+15.0
+4.5
+4.3
+6.9
+21.6
+21.1
+10.8
+8.5
+9.2
+10.3
+14.0
+11.7
+6.3
+push-wall
+81.5
+79.5
+82.0
+84.1
+85.2
+85.6
+83.3
+82.8
+73.3
+86.7
+87.3
+87.7
+88.8
+89.2
+64.7
+soccer
+5.5
+4.5
+8.0
+14.4
+14.3
+16.0
+3.5
+4.0
+6.1
+3.5
+4.2
+4.7
+0.0
+0.3
+1.2
+sweep
+88.0
+91.0
+57.5
+76.6
+75.9
+73.2
+88.4
+88.4
+45.9
+49.3
+48.8
+47.2
+73.7
+75.8
+18.5
+sweep-into
+64.0
+63.5
+57.5
+67.2
+67.4
+69.6
+85.9
+86.7
+77.0
+71.2
+70.5
+68.2
+69.8
+70.2
+64.7
+Hard (6 tasks)
+assembly
+41.0
+41.0
+16.5
+82.6
+82.2
+79.3
+55.6
+57.6
+45.0
+76.3
+77.3
+72.3
+67.3
+67.3
+31.5
+hand-insert
+23.5
+22.5
+19.0
+22.2
+22.7
+21.3
+34.8
+34.6
+36.7
+20.8
+20.7
+22.0
+25.7
+25.2
+26.0
+pick-out-of-hole
+0.0
+0.0
+0.0
+0.0
+0.0
+0.0
+0.0
+0.0
+2.7
+0.0
+0.0
+0.0
+0.0
+0.0
+0.3
+pick-place
+38.0
+38.5
+43.5
+43.3
+44.1
+43.0
+44.0
+44.4
+40.5
+35.8
+35.8
+35.0
+34.0
+34.0
+31.8
+push
+75.5
+75.0
+81.5
+83.4
+83.9
+84.0
+81.2
+81.2
+69.4
+75.8
+75.7
+76.7
+77.3
+76.2
+60.5
+push-back
+21.0
+20.0
+29.5
+42.4
+42.6
+40.5
+70.1
+70.0
+51.7
+31.3
+31.3
+27.0
+16.2
+16.3
+13.3
+Very hard (5 tasks)
+disassemble
+64.5
+66.5
+62.5
+74.2
+75.4
+76.7
+74.3
+73.2
+54.9
+57.8
+60.0
+56.7
+57.5
+57.7
+41.2
+pick-place-wall
+32.0
+36.0
+38.5
+39.8
+41.3
+37.5
+37.9
+36.6
+29.4
+36.7
+36.7
+36.0
+36.5
+38.3
+18.3
+shelf-place
+45.5
+48.5
+34.5
+44.2
+43.1
+41.7
+51.6
+50.7
+25.8
+43.2
+43.5
+43.0
+40.5
+41.0
+19.2
+stick-pull
+57.0
+58.0
+51.0
+60.1
+58.9
+59.3
+70.1
+69.9
+29.4
+55.3
+57.7
+56.3
+59.2
+58.8
+28.0
+stick-push
+59.5
+60.0
+20.0
+32.2
+32.3
+31.9
+91.9
+91.4
+59.1
+55.5
+54.5
+51.0
+79.8
+79.8
+36.7
+All 50 tasks
+58.9
+58.9
+55.3
+65.7
+65.8
+65.7
+67.6
+67.6
+57.9
+61.0
+61.3
+60.7
+60.1
+60.0
+48.8
+20
