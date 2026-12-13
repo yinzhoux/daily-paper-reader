@@ -1,0 +1,1921 @@
+THING: Driving Frozen Vision-Based Robot
+Policies by Active Touch
+Shahram Najam Syed1, Arthur Jakobsson1, Chien Erh Lin2, Prayuj Sachdev3 and Jeffrey Ichnowski1
+1Robotics Institute, Carnegie Mellon University
+2Amazon Robotics
+3Department of Electrical and Computer Engineering, Carnegie Mellon University
+{snsyed, ajakobss, prayujs, jichnows}@andrew.cmu.edu, chienerh@amazon.com
+Hidden objects, never
+observed by the camera
+Vision-Denied Scene
+Contact Observation ot
+t=1
+t=2
+t=T
+...
+...
+...
+...
+tactile Tt
+pose pt, wrench wt
+Tactile Encoder
+Tactile World Model
+Touch-to-Token
+Renderer
+Frozen Policy
+Belief bt
+Rendered Tokens
+Instruction g, “pick up the drill”
+Object locations µj, unlabeled
+Vision-denied tokens
+Z◦= Ev(I◦)
+next contact ct+1, selected by expected information gain
+1
+2
+3
+Actions
+Fig. 1.
+THING drives a frozen vision-based policy by touch, shown in simulation for the toolbox scene. Each contact t returns an observation ot of three
+tactile images, the end-effector pose pt (coordinate frame), and the wrench wt (purple arrows). The belief bt starts as a pose prior around each location
+µi (gray contours), each contact narrows the estimate of the object that it touches (colors), and the white outline marks the instructed target. The renderer
+composites the estimated objects onto the vision-denied tokens Z◦, and once the belief resolves the target at t = T, the policy acts on the rendered tokens
+with unchanged weights.
+Abstract—A camera-conditioned robot policy can fail in vision-
+denied scenes, where its camera cannot observe the object
+it must manipulate, even if that object remains within reach
+and touch can sense it. We hypothesize that the visual-token
+space of a frozen policy can serve as an interface for a sense
+absent from its training. To test this, we propose THING, a
+method that translates active touch into that visual-token space.
+A tactile world model fuses contact observations into a per-
+object belief over latent shape and planar pose, selects contacts
+by expected information gain, and stops once it resolves the
+task-relevant objects or spends the contact budget. A touch-to-
+token renderer then composites encoder tokens of the nearest
+training shape onto the tokens of the vision-denied scene and
+refines them, and the policy acts on these rendered tokens in
+place of its encoder’s output. THING trains on meshes, contact
+data, rendered scenes, and category names of training objects,
+without task demonstrations or policy updates. In preliminary
+simulation experiments with 21 frozen policies spanning vision-
+language-action models, world-action models, imitation policies,
+reinforcement learning policies, and latent world models with
+planners, hiding the objects from the camera reduces every
+policy to below 3% task-averaged success, and THING recovers
+47% to 70% of each policy’s full-vision success rate. On four
+retrieval scenes in which every method receives approximate
+object locations, THING retrieves the named object in 35 of
+40 trials on training objects and 25 of 40 on held-out instances,
+where the strongest of 13 baselines reaches 21 and 8. Without
+the locations, THING reaches 34 and 27 of 40. These preliminary
+results are consistent with this hypothesis.
+I. INTRODUCTION
+In 1688, William Molyneux asked John Locke whether a
+person born blind, who knew a cube from a sphere by touch,
+could tell them apart by sight alone once able to see [29]. An
+answer came three centuries later, when newly sighted children
+at first failed to match felt shapes to seen ones, yet matched
+them days later without practice on the task [15]. This result
+indicates that the correspondence between touch and sight is
+learned rather than innate, and neuroimaging suggests where
+the two senses converge. Object-selective regions of the lateral
+occipital cortex respond to the shape of an object whether it is
+seen or felt [1]. Together, these findings suggest a modality-
+independent representation of shape, into which learning maps
+each sense. Robot manipulation poses the reverse problem,
+namely whether a policy that learned its object representations
+from camera images can be conditioned on tactile input
+instead. Pretrained manipulation policies [21, 6, 35] condition
+their actions on camera images, so when a drawer front or
+murky water occludes the task-relevant objects, their visual
+tokens carry no information about them and their success
+rates degrade [25], although the objects remain within reach
+of the robot. We call this condition vision-denied. Because
+arXiv:2612.09138v1  [cs.RO]  5 Dec 2026
+
+
+the policy receives visual information only as the tokens of
+its vision encoder, we ask whether it needs to observe the
+objects at all, or only needs tokens that match what the
+encoder would output if the objects were visible. Prior work
+on touch for manipulation leaves this question open (Sec. II).
+Visuo-tactile policies [19, 55, 34, 17] retain the camera to
+localize objects, vision-to-touch generation [26, 47] requires
+the camera image, and methods that infer objects from touch
+either end at a perceptual estimate [43, 58, 40] or train a
+dedicated policy [30]. We know of no prior method that
+renders touch into the visual-token space of a frozen vision-
+based policy and executes that policy on the rendered tokens.
+We propose THING, a method that translates active touch
+into the visual-token space of a frozen policy (Fig. 1), and
+its design responds to three challenges. The first is the in-
+terface, because the frozen policy trained only on the output
+distribution of its own vision encoder. Since the policy never
+receives the camera image itself, THING substitutes tokens
+that approximate that distribution for the encoder’s output.
+The second is partial observability, because a single contact
+constrains only a patch of one surface. A tactile world model
+therefore fuses contact observations into a per-object belief
+over latent shape and planar pose, selects contacts by expected
+information gain about the task-relevant objects, and stops
+once it resolves them or spends the contact budget. The third is
+missing appearance, because touch measures geometry but not
+visual appearance. A touch-to-token renderer therefore takes
+the appearance from encoder tokens of the nearest training
+shape. It composites them onto the encoder’s tokens of the
+vision-denied scene, applies a learned residual, and normalizes
+the result to the encoder’s feature statistics. These components
+train on meshes, contact data, rendered scenes, and category
+names of training objects, so THING requires neither task
+demonstrations nor policy updates.
+This design rests on three hypotheses, H1 to H3 of Sec. V,
+which our preliminary simulation experiments test in turn.
+First, a frozen policy can complete its tasks from rendered
+tokens. On LIBERO [28], five vision-language-action (VLA)
+models fall below 2% task-averaged success under vision
+denial and recover 58% to 68% of their full-vision success
+rate with THING. Second, this ability does not depend on
+the policy class. For 16 further policies from four classes on
+LIBERO, RoboCasa [33], and Meta-World [53], the recovered
+fraction lies between 47% and 70%. Third, inference in a latent
+shape space transfers to held-out object instances. On four
+retrieval scenes in which every method receives approximate
+object locations, THING retrieves the named object in 25 of
+40 trials on such instances, where the strongest of 13 baselines
+reaches 8, and in 27 of 40 without the locations. These pre-
+liminary results are consistent with the three hypotheses, and
+component ablations, token updates during execution, unseen
+object categories, and physical-robot experiments remain for
+future work (Sec. VII).
+This paper makes the following contributions.
+• A touch interface to frozen policies. A touch-to-token
+renderer that expresses object estimates obtained by touch
+in the visual-token space of a frozen policy.
+• Active touch perception of hidden objects. A tactile
+world model integrated with the renderer, whose belief
+over hidden objects selects the contacts and supplies the
+shape and pose that the renderer needs.
+• Evidence of policy reuse. Preliminary simulation exper-
+iments with 21 frozen policies from five classes and 13
+baselines, in which THING recovers 47% to 70% of the
+full-vision success rate.
+II. RELATED WORK
+a) Touch in pretrained policies:
+Tactile-VLA [19],
+VTLA [55], and DreamTacVLA [51] fine-tune a pretrained
+VLA with tactile input, τ [9] fuses a learned tactile repre-
+sentation with the vision-language features, N0-VTLA [34]
+conditions the action expert on predicted tactile latents, VT-
+WM [17] learns a visuo-tactile world model, and TLA [14]
+trains a tactile-language-action model for peg-in-hole assem-
+bly. These methods improve contact-rich manipulation, and
+each trains its policy or world model on tactile data. A second
+group leaves the pretrained policy unchanged and corrects its
+actions. ViTaL [46] steers the actions of a frozen base policy at
+inference time, ViTaR [45] selects and scales bounded residual
+corrections on top of a frozen VLA, and VLA-Touch [5]
+refines the actions of a VLA with a tactile diffusion controller
+without fine-tuning it. In this group, the frozen policy still
+computes its actions from the camera tokens of the scene, so
+touch can correct a motion but cannot inform the policy of
+an object that those tokens do not contain. A third group, the
+closest to THING, enters the policy through its visual input.
+Visible Touch [11] renders tactile cues into the camera image,
+and TAP-VLA [44] overlays tactile shear fields as vectors
+on the RGB images that the policy consumes. Both draw
+the contact signal itself onto an image in which the camera
+observes the scene. In contrast, THING infers the shape and
+pose of the hidden objects from touch, optionally starting from
+unlabeled object locations, writes the visual tokens of those
+objects into the output of the vision encoder instead of drawing
+contact signals on its input, uses the camera image only for the
+tokens of the vision-denied scene, and never trains the policy
+on tactile data.
+b) Content injection into pretrained policies: Recent
+work adds content to a pretrained policy at its internal in-
+terfaces. PVI [57] injects auxiliary visual features into a pre-
+trained action expert through zero-initialized residual pathways
+and fine-tunes in a single stage, G3VLA [38] injects calibrated
+camera geometry into the visual-token stream of a pretrained
+VLA, IVRA [37] injects affinity hints from the policy’s own
+vision encoder into a language-model layer with all parameters
+fixed, and SPECTRA-VLA [18] adds learned hyperspectral
+residuals to the visual tokens of a VLA whose vision encoder
+and action decoder remain frozen, which supplies the model
+with a sense absent from its training. This work indicates that a
+pretrained policy can use content written into its visual tokens,
+and THING builds on that premise and uses a zero-initialized
+residual in its renderer. THING differs in three respects. First,
+
+
+each of these methods computes the injected content from an
+image of the scene or from the calibration of its cameras,
+so the content already aligns with the token grid, whereas
+a contact carries no image coordinates, and THING must
+infer which object a contact touched, its shape, and its pose
+before it can place a token. Second, these methods add content
+to tokens that already describe the object, whereas THING
+supplies the object tokens at grid positions where the encoder
+output describes only the occluder. Third, SPECTRA-VLA
+reports recognition accuracy from the outputs of the frozen
+decoder, whereas we execute frozen policies in closed loop
+on the substituted tokens.
+c) Cross-modal representation and generation:
+Uni-
+Touch [49] aligns tactile embeddings with pretrained image
+embeddings, which indicates that touch and vision share re-
+coverable structure, and passes them to frozen vision-language
+models for question answering, although no robot policy
+consumes the aligned representation. An aligned embedding
+describes what the sensor touched but not where the object
+lies in the view of a camera, which a manipulation policy
+requires. Yang et al. [48] generate images from touch with
+latent diffusion, without a robot policy. Conversely, FELT [26]
+and ViTacGen [47] generate tactile observations from camera
+images for manipulation and therefore require the image.
+THING generates in the direction from touch to vision, and it
+generates the encoder tokens of the policy, placed at the image
+positions of the estimated object poses, rather than images.
+d) Active touch perception and manipulation: Tactile
+sensing supports object inference with little or no visual
+input. Tac2Pose [4] estimates object pose from the first touch,
+MidasTouch [43] maintains a pose distribution from tactile
+observations, FingerSLAM [58] localizes and reconstructs
+unknown objects from visuo-tactile feedback, and Zheng et
+al. [60] fuse force-torque and tactile sensing in a particle filter
+for object recognition and 6D pose estimation. Active tactile
+perception selects the next contact by learned exploration [40,
+39], by tree search [56], or by the informativeness of the next
+touch under the current belief [60]. Several methods also act
+without vision. TACTFUL [20] learns an exploration policy
+that locates and identifies objects in confined workspaces by
+tactile reconstruction, GLoTouch [27] searches for an object,
+recognizes it against a given 3-D model of the target, and
+grasps it without external vision, Bartunek et al. [3] locate and
+grasp objects with a robot arm covered in sensitive skin, and
+blind dexterous grasping [30] trains a touch-only policy. The
+tactile world model of THING follows this line of belief-based
+perception and contact selection. Each of these methods ends
+at a perceptual estimate or acts through a controller designed
+or trained for touch, whereas THING renders its estimate into
+the visual tokens of a pretrained policy, which reuses the
+manipulation behavior of that policy without retraining.
+We know of no prior method that combines the three
+properties of THING, namely object tokens inferred from
+contact alone, substitution of these tokens at the output of
+the policy’s vision encoder, and closed-loop execution by a
+policy whose parameters never change.
+III. PROBLEM STATEMENT
+a) Policy and visual-token space: We consider a pre-
+trained policy π with a vision encoder Ev. At each control
+step, Ev maps the camera images I to a token map Z =
+Ev(I) ∈RN×d of N spatial tokens with dimension d, and π
+maps (Z, g, q) to an action a, where q is the proprioceptive
+state and g is the task specification. The specification g is a
+language instruction, a goal observation that enters through
+Ev, or the fixed task for which π was trained. For a policy
+whose image encoder ends in a pooled or flattened vector, we
+take Ev to be that encoder up to the last layer whose output
+is indexed by image location, and we assign the remaining
+layers to π. We call the set of token maps that Ev produces
+on the training distribution of π the visual-token space of π.
+b) Scene: The workspace contains M task-relevant ob-
+jects, and object i has shape mi and pose ξi ∈SE(3). The
+scene state is σ = {(mi, ξi)}M
+i=1. An object is either a member
+of a training set Otrain or a held-out instance, which is absent
+from all training data but belongs to a category represented in
+Otrain.
+c) Vision-denied condition: With full vision, I depends
+on σ, and π attains the success rate S⋆(π, g) that Eq. (1)
+defines. In the vision-denied condition, an occluder or an
+opaque medium removes that dependence for every camera
+input of π, including a goal observation, so that the images
+I◦satisfy p(I◦| σ) = p(I◦). The tokens Z◦= Ev(I◦) are
+then independent of σ, so π receives no information about σ
+through its visual input. We denote the resulting success rate
+by S◦(π, g). The condition holds from the start of the episode
+through exploration, and it may cease to hold once π moves
+an object into view. The images I◦and their tokens remain
+available throughout.
+d) Contact observations: The robot carries tactile sen-
+sors on its end effector and may execute exploratory con-
+tacts before π acts. The t-th contact ct is an end-effector
+motion that touches the scene, and it returns an observation
+ot = (Tt, pt, wt), which comprises the tactile images Tt from
+all sensors, the end-effector poses and gripper apertures pt, and
+the wrenches wt recorded during the motion. Two kinds of
+side information are optional, and Sec. V states when we give
+each. The first is an approximate location µi ∈R3 of each
+object, an unlabeled point that specifies neither the identity
+of the object nor its shape or orientation. The second is the
+specification g itself, which the method may receive before
+exploration to direct it.
+e) Assumptions: We make six assumptions.
+A1 Frozen policy. The weights of Ev and π are fixed. A
+method may evaluate and differentiate both, but may
+neither update them nor extend them with trainable
+parameters.
+A2 Rigid objects. Every object is rigid, and σ changes
+during exploration only through displacements that the
+exploratory contacts cause.
+A3 Contact budget. At most K exploratory contacts precede
+the first action of π, not counting the taps that locate the
+objects without the µi (Sec. IV-B).
+
+
+A4 Intact proprioception. The state q is available and uncor-
+rupted in every condition.
+A5 Task-agnostic training. Learned components may train on
+meshes, contact observations, rendered images, and cate-
+gory names of Otrain at known shape and pose, and may
+query Ev and π under A1. They use no demonstration of
+any task.
+A6 Calibrated cameras. A method receives the intrinsics of
+every camera of π and its pose relative to the robot.
+f) Objective: The problem is to make the frozen policy
+π complete its task in the vision-denied condition by touch. A
+method chooses the exploratory contacts, each ct+1 from o1:t
+and the available side information, stops within the budget of
+A3, and conditions π on the resulting contact observations.
+The task is complete when the scene state enters the set Gg
+of states that satisfy g within a horizon of kmax control steps.
+The objective is to maximize, subject to A1 to A6, the success
+rate
+S(π, g) = Pr
+
+∃k ≤kmax : σk ∈Gg
+
+,
+(1)
+where σk is the scene state at control step k under the actions
+ak of π, and the probability is over initial scene states. S⋆and
+S◦are the same probability under the actions π(Zk, g, qk) and
+π(Z◦
+k, g, qk). We report S together with S◦and S⋆, and the
+recovered fraction S/S⋆.
+IV. METHOD
+A. Overview
+To let a frozen policy act on touch, THING selects infor-
+mative contacts (Sec. IV-C) and maps their observations into
+the visual tokens on which the policy trained. The mapping Φ
+returns a token map ˆZk = Φ(o≤k, Z◦
+k, q≤k) ∈RN×d at every
+control step k, on which the policy acts as ak = π( ˆZk, g, qk),
+where o≤k denotes the contact observations up to step k, Z◦
+k
+the current vision-denied tokens, and q≤k the proprioceptive
+history. Because π is fixed, ˆZk must encode the part of σ that
+the task depends on and lie in or near the visual-token space
+of π, so that π acts as it does on the full-vision tokens of
+the same scene state. The mapping has four steps (blocks 1
+to 4 of Fig. 2). It acquires contact observations, encodes each
+one into a contact feature, fuses the features into a belief over
+the shape and pose of every object, and renders the belief
+as a token map ˆZ that replaces Ev(I) in the frozen policy
+(block 5). Two decisions shape this design. First, because a
+single contact constrains only a patch of one surface, THING
+maintains an explicit belief, which accumulates contacts and
+determines where to touch next and when to stop. Second,
+because touch measures geometry but not appearance, THING
+takes the appearance from stored tokens of training objects
+and composites them onto the tokens Z◦of the vision-denied
+image. The object tokens therefore start from outputs of Ev,
+whereas an image renderer would have to synthesize pixels
+that Ev then maps to tokens.
+B. Touch Acquisition and Tactile Encoder
+Before the policy acts, the robot explores by touch, starting
+from one candidate object per cluster Cj, j = 1, . . . , J. With
+the locations µi, each defines a cluster, the ball of radius r
+around it, so J = M and µj is the center of Cj. Without
+them, the robot taps the workspace on a lattice (in experiments,
+we use a 5 cm spacing) and takes the connected components
+of the lattice points above the support surface as clusters. We
+treat each cluster as one object, which holds for objects farther
+apart than the lattice spacing. The lattice takes T0 taps, which
+do not count toward the budget K (A3), and T0 = 0 without
+it.
+To resolve the shape and pose of each cluster, the robot
+makes contacts ct, t = T0 +1, . . . , T (Sec. IV-C), each one of
+three primitives, a tap, a stroke, or a pinch-slide along a cluster
+boundary, and records ot = (Tt, pt, wt) over F = 8 frames,
+with tactile images from three gel sensors, so that the encoder
+observes surface shape along a motion. To isolate the contact,
+the tactile encoder (block 2 of Fig. 2) embeds the difference
+between each tactile image and its no-contact reference with a
+Sparsh backbone [16] and trained low-rank adaptation (LoRA)
+adapters, and a depth head predicts the gel indentation. To
+locate that geometry in the workspace, the encoder back-
+projects the indentation through the known sensor pose into
+world-frame points, which a PointNet++ network encodes into
+geometry tokens Gf for each frame f, collected as Gt. A
+proprioception token ηf, embedded from the pose, wrench,
+aperture, and primitive of the frame, attends to the projected
+backbone tokens Af and to Gf, which yields a frame feature
+ef, and a causal transformer over the F frame features outputs
+the contact feature ft ∈R256. The other components consume
+only ft and Gt.
+C. Tactile World Model and Active Touch
+To fuse the contacts on each object, the tactile world model
+keeps one slot hj ∈R512 per cluster. When contact t touches
+cluster j, a gated recurrent unit (GRU) updates that slot by
+cross-attention (XAttn) to the encoded contact,
+ht
+j = GRU
+ ht−1
+j
+, XAttn(ht−1
+j
+, [ft; Gt])
+
+,
+(2)
+and leaves the other slots unchanged. A shape head outputs
+the mean ¯zj and diagonal covariance Σj of a Gaussian over
+a shape code zj ∈R256 in the latent space of a variational
+autoencoder trained on object meshes. A pose head outputs
+a categorical distribution over the pose ξj, which THING
+restricts to position and yaw on the support surface, on a
+64×64 grid of positions and 24 yaw bins. The belief factorizes
+over clusters,
+bt =
+J
+Y
+j=1
+bj
+t,
+bj
+t = N
+ zj; ¯zj, Σj
+
+p
+ ξj | ht
+j
+
+,
+(3)
+with a Gaussian pose prior of standard deviation σc centered
+on µj, or a uniform prior without the µi. Because a contact
+can displace an object (A2), the pose distribution diffuses by
+a process noise Q between contacts, which THING scales by
+
+
+1
+⃝Touch Acquisition
+A Location prior
+{µj}J
+j=1, std. σc
+height field skipped
+B Lattice probing
+taps on Λ
+5 cm, t ≤T0
+height field h(x)
+0
+h
+components
+{h(x) > h0}
+Cj = B(µj, r)
+Clusters {Cj}
+Cj = CCj{x ∈Λ : h(x) > h0}
+Active touch loop, t = T0 + 1, . . . , T ≤T0 + K
+Contact primitives
+tap
+stroke
+pinch-slide
+ct = (ut, x1:F ), F = 8
+ut ∈{tap, stroke, pinch-slide}
+Contact observation ot
+L
+R
+tip
+f = 1, . . . , F
+wf
+δf
+pf
+ot = (Tt, pt, wt), Tt = {Is
+f }
+pt = {(pf , δf )}, wt = {wf }
+2
+⃝Tactile Encoder
+trained
+frozen
+no weights
+Contact observation ot = (Tt, pt, wt) and primitive ut, frame f
+pf ∈R9
+wf ∈R6
+δf ∈R
+ut ∈{0, 1}3
+MLP, 19 →256
+Proprioception
+branch
+ηf ∈R256
+Reference subtraction
+∆Is
+f = Is
+f −Iref
+Is
+f
+−
+Iref
+=
+∆Is
+f
+Sparsh ViT-B/16
+LoRA, rank 8
+∆Is
+f
+→196 × 768 patch tokens per sensor
+Projection
+768 →256
+Gel-token branch
+Af ∈R588×256
+Depth
+head
+Π−1
+Point-
+Net++
+Ds
+f
+Pf + PE
+U-Net
+back-projection
+64 tokens
+Geometry branch
+Pf = {x}, x = Hs(pf ) Π−1[u, v, Ds
+f ]⊤
+Gf = PointNet(Pf ) ∈R64×256
+Cross-attention fusion
+ef = XAttn
+ ηf , [Af ; Gf ]
+
+∈R256
+Q
+K, V
+multi-head
+attention
+Temporal transformer
+ft = TF(e1:F ) ∈R256
+e1:F
+causal, ×4
+ef , one per frame
+3
+⃝Tactile World Model and Active Touch
+slots ht−1
+j
+Slot update
+XAttn, GRU
+Pose head
+Shape head
+p(ξj | ht
+j)
+N (zj; ¯zj, Σj)
+Belief update
+ht
+j = GRU
+ ht−1
+j
+, XAttn(ht−1
+j
+, [ft; Gt])
+
+, hj ∈R512
+bt = QJ
+j=1 bj
+t, bj
+t = N (zj; ¯zj, Σj) p(ξj | ht
+j)
+Instruction g: “pick up the drill”
+Etext
+Projection
+ρ
+⟨·, ·⟩
+p(j⋆= j | g, bt)
+Entropy
+Ht
+5
+Target head and uncertainty
+p(j⋆= j | g, bt) = softmaxj ⟨ρ(¯zj), Etext(g)⟩
+Ht = H[p(j⋆| g, bt)] + P
+j p(j⋆= j | g, bt) H[bj
+t]
+Stop
+gate
+Forward
+model ˆ
+fϕ
+tap
+stroke
+pinch-slide
+IGt(c) −λ costt(c)
+Active touch
+ct+1 = arg maxc IGt(c) −λ costt(c)
+IGt(c) = E(z,ξ)∼bt E(f,G)∼ˆ
+fϕ
+
+Ht −Ht+1
+
+T = min{t : H[b
+j⋆
+t
+t ] ≤τ, p(j⋆
+t | g, bt) ≥γ} ∧(T0+K)
+¯zj
+no
+yes
+4
+⃝Touch-to-Token Renderer
+Token
+bank
+Shift
++
+Z◦= Ev(I◦)
+Bk⋆
+˜
+Bj, Mj
+ˆ
+Z0
+Composite
+ˆ
+Z0 = P
+j Mj ⊙˜
+Bj +
+ 1 −P
+j Mj
+
+⊙Z◦
+Token refiner
+Rψ, 4 layers
++
+LNEv
+set S = {[ˆzj; PE(ˆξj); Gj]}J
+j=1
+Refine
+ˆ
+Z = LNEv
+  ˆ
+Z0 + Rψ( ˆ
+Z0, S)
+
+5
+⃝Frozen Policy
+ˆ
+Zk
+Projector
+Llama 2
+7B
+Action
+head
+ak
+g: “pick up the drill”
+qk
+Unchanged weights (A1)
+ak = π( ˆ
+Zk, g, qk)
+ot, ut
+{Cj}, µj
+ft, Gt
+Gt
+ct+1
+(ˆzj, ˆξj) of every resolved cluster
+ˆ
+Z
+Fig. 2.
+Architecture of THING for the toolbox scene and the OpenVLA-OFT policy. (1) Clusters are balls around the locations µj, whose uncertainty
+is the standard deviation σc of the pose prior (A), or connected components (CC) of the contact height h(x) = zcontact(x) above h0 after T0 taps on a
+lattice Λ (B). A tap descends with closed jaws, a stroke slides in the plane with closed jaws, and a pinch-slide closes on the object and slides, each through
+F waypoints x1:F along ∂Cj. A frame holds the images Is
+f, s ∈{L, R, tip}, the pose pf (position, 6D rotation), the aperture δf, and the wrench wf
+(Sec. IV-B). (2) Iref is the no-contact image, ut the one-hot primitive, Ds
+f the predicted indentation, Π the sensor intrinsics, Hs(pf) the sensor pose, Pf
+the back-projected points, and PE encodes position and frame time τf. (3) The block implements Eqs. (2) to (7). The pose prior is N (µj, σ2
+cI) or uniform,
+and a contact whose prediction error exceeds a threshold scales the process noise Q by α. ρ is an MLP, Etext a SigLIP text encoder, and ˆfϕ(f, G | z, ξ, c)
+scores candidate contacts. Resolved clusters, H[bj
+T ] ≤τ, pass arg max bj
+T to (4) (Sec. IV-C). (4) The block implements Eqs. (8) to (10). The bank holds
+patch tokens Bk, a soft mask, and the shape code zk for each training object at 24 yaws, and k⋆= arg mink∥zk −ˆzj∥. A refiner layer is a linear map
+(2176 →768), self-attention, cross-attention to S, a feed-forward network, and a zero-initialized linear output (Sec. IV-D). (5) The projector is an MLP
+(2176 →4096), and Llama 2 7B has 32 layers. The panel shows ˆZk as a PCA view as contacts accumulate (Sec. IV-E).
+a factor α after a contact whose prediction error exceeds a
+threshold.
+With an instruction g before exploration, a target head
+identifies the instructed object by scoring each cluster,
+p
+ j⋆= j | g, bt
+
+= softmaxj
+
+ρ(¯zj), Etext(g)
+
+,
+(4)
+where ρ is a trained projection and Etext is the frozen SigLIP
+text encoder [54]. The task-relevant uncertainty then combines
+the entropy of the target index with the expected entropy of
+the shape and pose of the target,
+Ht = H
+
+p(j⋆| g, bt)
+
++
+J
+X
+j=1
+p
+ j⋆= j | g, bt
+
+H
+
+bj
+t
+
+,
+(5)
+where H[bj
+t] adds the entropy of the pose distribution and
+the differential entropy of the shape Gaussian. Without an
+instruction, Ht = P
+j H[bj
+t]. To choose the next contact, a
+learned forward model ˆfϕ predicts the encoder output of a
+
+
+candidate contact c for a shape and pose sampled from the
+belief, and THING takes the candidate primitive and boundary
+location that maximizes the expected entropy reduction minus
+a motion cost,
+ct+1 = arg max
+c
+IGt(c) −λ costt(c),
+(6)
+IGt(c) = E(z,ξ)∼bt E(f,G)∼ˆ
+fϕ(·|z,ξ,c)
+
+Ht −Ht+1
+
+,
+where Ht+1 follows from Eq. (2) applied to the predicted
+output and costt(c) is the end-effector travel to c. Exploration
+stops when the belief resolves the most probable target j⋆
+t and
+the target head identifies it, or when the contacts exhaust the
+budget K (A3),
+T = min
+n
+t : H
+
+bj⋆
+t
+t
+
+≤τ,
+p
+ j⋆
+t | g, bt
+
+≥γ
+o
+∧(T0 + K),
+(7)
+where ∧denotes the minimum. Without an instruction, it stops
+when H[bj
+t] ≤τ for every cluster. The renderer receives the
+most probable shape code and pose, (ˆzj, ˆξj), of every resolved
+cluster, that is, of every cluster with H[bj
+T ] ≤τ.
+D. Touch-to-Token Renderer
+The renderer maps the estimates to a token map on the grid
+of Ev in two steps.
+a) Composite: To supply object tokens that Ev itself
+produced, the renderer retrieves them from a token bank.
+Before deployment, we render each object of Otrain alone
+at 24 yaws from the camera of π against the background of
+a vision-denied scene, pass each view through Ev, and store
+the tokens of the patches that the object covers, the covered
+fraction of each patch as a soft mask, and the shape code.
+At test time, the renderer retrieves for each resolved cluster
+the entry whose shape code is nearest to ˆzj at the yaw bin of
+ˆξj. It shifts the retrieved tokens ˜Bj and mask Mj on the grid
+to the image position of ˆξj, which follows from the camera
+calibration (A6), and composites them onto the vision-denied
+tokens,
+ˆZ0 =
+J
+X
+j=1
+Mj ⊙˜Bj +
+
+1 −
+J
+X
+j=1
+Mj
+
+⊙Z◦,
+(8)
+where ⊙multiplies each token by its mask value and the sums
+run over the resolved clusters. At a token that several masks
+cover, the renderer keeps only the mask of the object nearest
+to the camera, so that the masks sum to at most one. The
+composite represents the vision-denied scene with the objects
+placed at their estimated image positions. Because the retrieval
+key is the shape code, a held-out instance appears as its nearest
+training shape, with the appearance of that training object.
+b) Refine: A grid shift neglects perspective, the offset of
+an object within a patch, and the effect of an object on the sur-
+rounding tokens through the layers of Ev. To correct these er-
+rors, a four-layer transformer refiner Rψ attends over all tokens
+of ˆZ0 and over a conditioning set S = {[ˆzj; PE(ˆξj); Gj]}J
+j=1
+with one entry per resolved cluster, and it outputs a zero-
+initialized residual,
+ˆZ = LNEv
+  ˆZ0 + Rψ( ˆZ0, S)
+
+,
+(9)
+where PE is a positional encoding, Gj collects the geometry
+tokens of the contacts on cluster j, and LNEv is a layer
+normalization whose affine parameters are fixed to the channel
+statistics of Ev, applied separately to each backbone when
+Ev concatenates two. The refiner can change every token and
+starts from the composite. Only the token bank and the refiner
+are specific to a policy. The bank depends on Ev and on the
+camera view, and the refiner also depends on π through its
+training loss (Sec. IV-E), so adapting THING to another policy
+requires rebuilding the bank and retraining the refiner.
+E. Execution and Training
+At each control step, ˆZ replaces the output of Ev as Sec. III
+defines it, which is the projector input for a VLA, the tokenizer
+latent for a world-action model, the final feature map for
+a convolutional encoder, and the patch tokens for a vision
+transformer. The layers that follow, such as a pooling layer or
+a latent-state model, run unchanged. For a planner that requires
+a goal observation, the renderer produces the goal token map
+from the same shape estimates placed at the goal pose. In this
+paper, the object estimates remain fixed once exploration stops.
+At every control step k, the renderer composites the same
+object tokens onto the current vision-denied tokens Z◦
+k, so the
+part of the scene that the camera observes, including the robot
+arm, remains current in ˆZk, whereas the objects remain at their
+estimated poses (Sec. VII). For a policy with a wrist camera,
+THING renders the fixed cameras and passes the vision-
+denied wrist tokens unchanged. Without an instruction before
+exploration, ˆZ does not depend on g, and one exploration
+serves every instruction. Force limits and a retract-and-retry
+rule guard execution against objects that the belief did not
+capture.
+All trained components learn from task-agnostic data (A5).
+Contact observations on Otrain at known shape and pose
+supervise the tactile encoder, the shape and pose heads, and the
+forward model. We sample these contacts at random over the
+three primitives and over the cluster boundary, with the stop
+rule disabled, because the forward model must be accurate
+for every candidate that Eq. (6) scores and not only for the
+selected ones. A contrastive loss aligns the projected shape
+code of each training object with the text embedding of its
+category name to train the target head. The refiner trains on
+composites ˆZ0 that the renderer builds from the estimates of
+the belief at the end of exploration, so that it trains on the
+estimation error that it must correct at test time, against the
+tokens ZS = Ev(IS) of the same scene rendered with the
+objects visible,
+L =
+ ˆZ −ZS
+2
+2 + β1
+N
+X
+n=1
+
+1 −cos
+  ˆZn, ZS,n
+
++ β2
+π( ˆZ, g, q) −π(ZS, g, q)
+2
+2,
+(10)
+where n indexes tokens and g ranges over task specifications
+that π accepts. The third term matches the outputs of the
+frozen policy on the two token maps, so that the loss penalizes
+differences in the actions of π and not only token distance,
+
+
+and its gradient passes through π without updating it (A1).
+The shape autoencoder trains on the meshes of Otrain and then
+remains frozen, and no component uses a task demonstration.
+V. EXPERIMENTS
+THING rests on three hypotheses, which we test in simula-
+tion. For each one, we state the result that supports it and the
+insight that a negative result would give.
+H1 Token-space sufficiency. A frozen policy π completes its
+task from a token map ˆZ that Ev did not produce, when
+the renderer builds ˆZ from stored outputs of Ev at the
+estimated shapes and poses. A result supports H1 if the
+task-averaged success rate S with THING exceeds the
+vision-denied rate S◦by more than the standard error,
+and the recovered fraction S/S⋆of the full-vision rate
+measures its extent. If S remains near S◦although the
+estimated shapes and poses are accurate, this indicates
+that the rendered tokens lack properties of Ev(I) on
+which π depends.
+H2 Independence of the policy class. The sufficiency in H1
+does not depend on how a policy consumes the output
+of Ev. A result supports H2 if it supports H1 in every
+policy class, and a class in which it does not indicates a
+way of consuming Ev(I) that does not admit substituted
+tokens.
+H3 Transfer of shape inference. A belief over a latent shape
+space learned from Otrain places a held-out instance close
+enough to a training shape of its category that the tokens
+of that shape suffice for π. A result supports H3 to the
+extent that the retrieval count on held-out instances ap-
+proaches that on members of Otrain. If retrieval succeeds
+on the latter and fails on the former, the error of the
+estimated shape and pose indicates whether the shape
+space does not cover the held-out instance or the stored
+tokens do not suffice.
+H1 and H2 concern 21 frozen policies from five classes on
+48 benchmark tasks (Tables I to V), and H3 concerns four
+vision-denied retrieval scenes with 13 baselines, on training
+objects and on held-out instances (Table VI). All results are
+preliminary, and we report no ablations.
+A. Setup
+a) Policies and benchmarks: We evaluate 21 frozen
+policies in five classes (Tables I to V), each from a checkpoint
+trained with full vision. The VLA class contains OpenVLA-
+OFT, π0, π0.5, SmolVLA, and GR00T N1.7, a checkpoint
+of the GR00T N1 family, on the four LIBERO suites [28]
+of 10 tasks each. The world-action class runs on LIBERO-
+Long and on four RoboCasa [33] tasks that move an object
+from the cabinet, sink, microwave, or stove to the counter,
+and the imitation class on the same four RoboCasa tasks. The
+reinforcement learning (RL) class and the class of latent world
+models with planners run on four Meta-World [53] tasks,
+namely pick-out-of-hole, bin-picking, shelf-place, and pick-
+place. The specification g is a language instruction for the
+TABLE I
+SUCCESS RATE (%) OF VLA MODELS ON LIBERO, WITH 1 SEED AND 50
+EPISODES PER TASK (10 TASKS PER SUITE)
+Policy
+Vision
+Spatial
+Object
+Goal
+Long
+OpenVLA-OFT
+Full
+97.6±0.7
+98.4±0.6
+98.0±0.6
+94.4±1.0
+[21]
+Denied
+0.8±0.4
+0.2±0.2
+2.2±0.7
+0.0±0.0
++ THING
+81.4±1.7
+57.8±2.2
+76.2±1.9
+49.6±2.2
+π0
+Full
+96.8±0.8
+98.8±0.5
+95.8±0.9
+85.2±1.6
+[6]
+Denied
+1.2±0.5
+0.6±0.3
+0.4±0.3
+0.0±0.0
++ THING
+73.6±2.0
+51.2±2.2
+70.8±2.0
+38.4±2.2
+π0.5
+Full
+98.8±0.5
+98.2±0.6
+98.0±0.6
+92.4±1.2
+[7]
+Denied
+0.2±0.2
+1.4±0.5
+1.8±0.6
+0.4±0.3
++ THING
+78.0±1.9
+60.4±2.2
+79.4±1.8
+46.2±2.2
+GR00T N1.7
+Full
+97.6±0.7
+98.4±0.6
+97.4±0.7
+94.6±1.0
+[35]
+Denied
+0.0±0.0
+1.6±0.6
+2.8±0.7
+0.0±0.0
++ THING
+83.8±1.6
+48.6±2.2
+72.4±2.0
+51.8±2.2
+SmolVLA
+Full
+90.2±1.3
+96.6±0.8
+92.0±1.2
+71.2±2.0
+[41]
+Denied
+0.4±0.3
+0.2±0.2
+0.0±0.0
+0.0±0.0
++ THING
+64.2±2.1
+45.4±2.2
+66.8±2.1
+27.6±2.0
+Vision is full, denied, or denied with THING (+ THING). Values are
+mean ± standard error, over the 500 episodes of a suite here and over seeds
+in Tables II to V.
+TABLE II
+SUCCESS RATE (%) OF WORLD-ACTION MODELS ON LIBERO-LONG (10
+TASKS) AND ON FOUR ROBOCASA TASKS THAT MOVE AN OBJECT TO THE
+COUNTER, WITH 3 SEEDS AND 50 EPISODES PER TASK AND SEED
+Policy
+Vision
+LIBERO
+Long
+Cabinet
+Sink
+Micro-
+wave
+Stove
+Cosmos Policy
+Full
+97.6±0.4
+52.7±3.3
+54.7±5.8
+45.3±2.4
+62.7±4.8
+[22]
+Denied
+0.3±0.1
+0.0±0.0
+0.7±0.7
+0.0±0.0
+2.0±1.2
++ THING
+47.3±1.5
+34.7±3.7
+37.3±1.8
+26.0±4.6
+46.7±2.9
+UVA
+Full
+90.0±1.2
+33.3±6.4
+42.7±1.8
+29.3±4.4
+36.7±3.5
+[24]
+Denied
+0.0±0.0
+1.3±0.7
+0.0±0.0
+0.0±0.0
+0.0±0.0
++ THING
+36.9±1.9
+20.7±5.3
+24.0±2.3
+19.3±1.3
+25.3±4.1
+UWM
+Full
+86.5±1.9
+44.7±2.7
+59.3±4.1
+38.7±7.1
+50.7±1.8
+[62]
+Denied
+0.1±0.1
+0.0±0.0
+2.7±1.3
+0.7±0.7
+0.0±0.0
++ THING
+39.4±1.1
+30.7±2.4
+40.7±5.9
+21.3±3.5
+36.0±2.0
+DreamZero
+Full
+83.8±2.3
+47.3±5.3
+46.7±3.3
+26.7±1.8
+54.0±6.4
+[52]
+Denied
+0.5±0.1
+0.0±0.0
+1.3±1.3
+0.0±0.0
+2.0±0.0
++ THING
+35.8±2.6
+31.3±4.4
+32.7±3.3
+16.0±3.1
+36.7±5.8
+VLA and world-action classes, the fixed task for the imitation
+and RL classes, and a goal observation for the planner class.
+b) Conditions: Each policy runs under three conditions.
+With full vision, it receives its camera images. Under vision
+denial, the simulator excludes the task-relevant objects from
+every rendered camera image while they remain physically
+present, which satisfies the condition of Sec. III, whereas a
+physical occluder would also change the image around the
+objects. Under vision denial with THING, the robot first
+explores by touch, and ˆZ then replaces Ev(I◦) as Sec. IV-E
+describes. In the benchmark runs, we take the µi from the
+simulator state with Gaussian noise of standard deviation σc,
+which shortens exploration. Only the retrieval scenes also test
+exploration from the tap lattice. The VLA and world-action
+classes receive the instruction before exploration, whereas the
+other classes take no language instruction, so THING resolves
+every object for them. We build one token bank and train
+
+
+TABLE III
+SUCCESS RATE (%) OF IMITATION POLICIES ON THE ROBOCASA TASKS OF
+TABLE II, WITH 3 SEEDS AND 50 EPISODES PER TASK AND SEED
+Policy
+Vision
+Cabinet
+Sink
+Microwave
+Stove
+Diffusion Policy
+Full
+8.7±2.9
+12.7±4.8
+2.7±1.8
+6.0±1.2
+[10]
+Denied
+1.3±0.7
+0.0±0.0
+0.0±0.0
+2.0±1.2
++ THING
+4.7±1.8
+7.3±3.3
+1.3±0.7
+2.7±2.7
+ACT
+Full
+10.0±1.2
+24.7±5.2
+6.7±3.5
+13.3±1.8
+[59]
+Denied
+0.0±0.0
+2.7±1.3
+0.0±0.0
+2.7±1.3
++ THING
+5.3±2.4
+15.3±4.4
+3.3±1.8
+6.0±3.1
+BC-Transformer
+Full
+18.0±5.3
+42.0±7.0
+8.0±4.0
+28.0±6.4
+[32]
+Denied
+2.7±0.7
+4.0±1.2
+1.3±0.7
+1.3±0.7
++ THING
+11.3±4.1
+22.7±5.2
+4.0±2.0
+18.7±2.4
+VQ-BeT
+Full
+12.7±4.4
+20.0±2.0
+6.0±1.2
+22.0±3.1
+[23]
+Denied
+2.0±1.2
+0.0±0.0
+0.7±0.7
+4.0±1.2
++ THING
+8.0±1.2
+10.7±3.5
+2.0±1.2
+12.0±4.2
+TABLE IV
+SUCCESS RATE (%) OF RL POLICIES ON META-WORLD, WITH 5 SEEDS
+AND 50 EPISODES PER TASK AND SEED
+Policy
+Vision
+Pick-out-
+of-hole
+Bin-
+picking
+Shelf-
+place
+Pick-
+place
+PPO + VC-1
+Full
+38.4±12.7
+61.2±8.3
+14.8±6.1
+42.0±15.4
+[31]
+Denied
+0.4±0.4
+2.8±1.0
+0.0±0.0
+1.6±0.7
++ THING
+21.2±8.1
+42.8±10.6
+10.8±3.2
+32.0±11.9
+PPO + DINOv2
+Full
+45.6±9.8
+54.4±13.6
+9.2±4.5
+50.8±11.2
+[36]
+Denied
+1.6±1.2
+2.0±0.6
+0.4±0.4
+0.0±0.0
++ THING
+27.2±11.4
+36.0±7.7
+7.2±2.9
+40.8±10.1
+DrQ-v2
+Full
+27.2±16.3
+72.8±7.4
+21.6±10.9
+35.6±13.1
+[50]
+Denied
+2.8±1.5
+5.2±1.9
+0.8±0.5
+1.2±0.8
++ THING
+11.6±6.0
+40.4±9.3
+13.6±5.4
+20.4±12.6
+DreamerV3
+Full
+63.6±10.5
+80.4±5.2
+32.4±14.8
+47.2±9.7
+[12]
+Denied
+2.4±0.7
+6.0±1.4
+0.8±0.8
+2.0±1.1
++ THING
+31.6±13.8
+49.2±4.9
+17.6±8.7
+31.2±7.3
+one refiner per policy, and we train the tactile encoder, the
+tactile world model, the forward model, the target head, and
+the shape autoencoder once for all policies. Training a refiner
+takes about 1 to 5 hours for the smaller policies and 10 to
+12 hours for the larger ones. The budget is K = 50 contacts
+in every experiment, and we set γ = 0.9, λ = 0.1, α = 4,
+β1 = 1, and β2 = 0.5. Exploration stops on the entropy rule
+of Eq. (7) in 65% of episodes, after 18 contacts on average,
+and exhausts the budget in the remainder.
+c) Trials: We run 50 episodes per task and seed, with
+one seed for the VLA models, which have a single released
+checkpoint each, three for the world-action, imitation, and
+planner classes, and five for the RL class. We report the mean
+success rate with its standard error over seeds, or over the
+500 episodes of a suite for the VLA models. Tables I to V list
+every task, and the success rates and recovered fractions that
+we quote for a policy are averages over its tasks.
+d) Retrieval scenes and baselines: Four scenes hide the
+objects behind a physical occluder (Fig. 3). A toolbox stands
+behind a curtain, a drawer holds a pile of objects, the target
+stands in the second row of a pantry shelf, and opaque water
+fills a sink. The training objects come from the YCB object
+TABLE V
+SUCCESS RATE (%) OF LATENT WORLD MODELS WITH PLANNERS ON THE
+META-WORLD TASKS OF TABLE IV, WITH 3 SEEDS AND 50 EPISODES PER
+TASK AND SEED
+Policy
+Vision
+Pick-out-
+of-hole
+Bin-
+picking
+Shelf-
+place
+Pick-
+place
+DINO-WM
+Full
+34.7±5.8
+31.3±3.3
+11.3±4.4
+28.7±7.3
+[61]
+Denied
+1.3±0.7
+0.0±0.0
+0.0±0.0
+1.3±0.7
++ THING
+16.7±6.6
+19.3±1.8
+7.3±4.7
+17.3±4.1
+V-JEPA 2-AC
+Full
+26.0±8.3
+56.7±4.8
+7.3±2.9
+37.3±5.5
+[2]
+Denied
+0.0±0.0
+2.0±1.2
+0.0±0.0
+2.7±0.7
++ THING
+11.3±3.3
+32.7±6.4
+4.0±2.3
+20.0±5.0
+TD-MPC2
+Full
+71.3±6.4
+84.7±2.4
+41.3±9.6
+66.0±4.2
+[13]
+Denied
+2.7±1.3
+4.0±1.2
+0.7±0.7
+1.3±1.3
++ THING
+36.7±7.7
+56.0±3.5
+24.0±5.8
+41.3±4.4
+PLDM
+Full
+18.7±3.5
+30.0±6.9
+4.7±1.8
+20.7±3.7
+[42]
+Denied
+0.7±0.7
+1.3±0.7
+0.0±0.0
+0.0±0.0
++ THING
+8.0±1.2
+15.3±2.7
+2.0±2.0
+9.3±3.7
+set [8], and 10 held-out instances of the same categories are
+absent from every training source. Each method must retrieve
+a named object in 10 trials per scene and object set, with
+the locations µi. We also run THING without them, in which
+case it forms its clusters from the tap lattice of Sec. IV-B.
+The lattice takes about 97, 126, 60, and 105 taps on average
+in the toolbox, drawer, pantry, and sink scenes, in addition to
+the budget K. The 13 baselines form three groups (Table VI).
+The first group receives the camera image, either alone or with
+touch synthesized from it. The second receives the camera
+image and measured touch. The third receives touch, and
+FingerSLAM additionally runs with its camera input under
+vision denial. The base policy is OpenVLA-OFT with frozen
+weights. As a reference, we run it unmodified, that is, with
+its vision-denied camera images and without touch. THING
+supplies rendered tokens to this same policy, and UniTouch
+also acts through it, whereas the learned visuo-tactile and
+vision-to-touch baselines act through their own policies fine-
+tuned on the training objects, and the perception baselines pass
+their pose estimate to a scripted grasp. Every baseline has the
+same access to the training objects as THING, including their
+meshes where a method requires them.
+B. Results
+a) H1: rendered tokens recover part of the full-vision
+success: Under vision denial, the five VLA models fall to
+between 0.2% and 1.1% success on LIBERO, which is con-
+sistent with tokens that carry no information about the objects.
+With THING, the same frozen weights reach between 51.0%
+and 66.3%, which is 58% to 68% of their full-vision success
+rate and is consistent with H1. The recovered fraction depends
+on the suite. For OpenVLA-OFT it is 83% on LIBERO-Spatial
+and 78% on LIBERO-Goal, but 59% on LIBERO-Object and
+53% on LIBERO-Long, and every VLA model recovers the
+smallest fraction on one of the latter two suites. We have
+two candidate explanations, neither of which we have tested.
+LIBERO-Object asks for one of several grocery items that
+share a shape, such as two cans or three boxes, and that differ
+
+
+Toolbox
+Drawer
+Pantry
+Sink
+Vision-denied
+Occluder removed
+Fig. 3.
+The four retrieval scenes of Table VI at the start of an episode under vision denial. Each box marks the region that a physical occluder hides, and the
+inset below shows the same region from the same viewpoint with the occluder removed. The occluders are a curtain in front of the toolbox, a pile of objects
+in the drawer, the first row of the pantry shelf in front of the second, and opaque water in the sink. The occluder hides the objects that the instructions name
+from the camera, while they remain within reach of the robot. Each method retrieves a named object in 10 trials per scene on training objects and in 10 on
+held-out instances.
+Contacts
+Tokens ˆ
+Z
+Toolbox
+Drawer
+Contacts
+Tokens ˆ
+Z
+Pantry
+Sink
+Fig. 4.
+Exploration in the four retrieval scenes without the locations µi, from left to right as contacts accumulate. For each scene, the top row shows a view
+of the hidden region, which the policy does not receive, with the lattice taps (blue) and the contact points on objects (orange), and the bottom row shows the
+first three principal components of the rendered tokens ˆZ, in which object tokens appear as the belief resolves each cluster.
+mainly in their printed labels, which contact does not sense.
+A rendered object could therefore carry the appearance of
+another item of the same shape, and such items would also
+split the target probability of Eq. (4), so that exploration runs
+to the budget instead of stopping early. For LIBERO-Long, the
+candidate explanation is that the rendered object tokens remain
+at their estimated poses during execution and therefore do not
+show the objects that the policy has already moved (Sec. VII).
+b) H2: every class exceeds its vision-denied rate: Vision
+denial reduces all 21 policies to between 0.2% and 2.8%
+success, and with THING each policy recovers between 47%
+and 70% of its full-vision success rate, with a mean of 59%.
+For every policy, S exceeds S◦by more than the standard
+error, which is consistent with H2. The recovered fraction lies
+between 58% and 68% for the VLA class, 54% and 61% for
+the world-action class, 53% and 59% for the imitation class,
+55% and 70% for the RL class, and 47% and 60% for the
+planner class. It varies less across policies than the absolute
+success rate, which ranges from 4.0% for Diffusion Policy to
+66.3% for OpenVLA-OFT and follows the full-vision success
+rate of each policy. Three caveats apply. Each class runs on
+its own benchmark, so this comparison does not separate
+the policy class from the benchmark. The imitation policies
+succeed in at most 24.0% of episodes with full vision, so their
+recovered fractions rest on low absolute rates. The recovered
+fractions of the imitation and RL policies carry standard errors
+of 10 to 19 points, so the differences between these classes
+lie within the standard error, and the standard errors of the
+RL policies reach 16 points on a single task, so their per-task
+differences are imprecise.
+
+
+TABLE VI
+RETRIEVALS OF THE NAMED OBJECT ON FOUR VISION-DENIED SCENES,
+OUT OF 40 TRIALS PER OBJECT SET (10 TRIALS PER SCENE)
+Retrieved ↑
+Wrong
+Input
+Method
+Training
+Held-out
+object ↓
+Vision
+OpenVLA-OFT [21]
+1/40
+0/40
+2/40
+FELT [26]
+8/40
+1/40
+4/40
+ViTacGen [47]
+5/40
+0/40
+3/40
+Vision
+and touch
+VT-WM [17]
+3/40
+0/40
+3/40
+VTLA [55]
+8/40
+2/40
+4/40
+Tactile-VLA [19]
+12/40
+2/40
+7/40
+N0-VTLA [34]
+14/40
+2/40
+10/40
+Touch
+UniTouch [49]
+1/40
+0/40
+1/40
+Tactile MNIST [39]
+0/40
+0/40
+0/40
+MCTS touch [56]
+8/40
+–
+2/40
+AcTExplore [40]
+13/40
+6/40
+3/40
+MidasTouch [43]
+16/40
+–
+12/40
+FingerSLAM [58]
+21/40
+8/40
+4/40
+THING, locations
+35/40
+25/40
+3/40
+THING, tap lattice
+34/40
+27/40
+6/40
+Training and Held-out count retrievals on training objects and on held-out
+instances. Wrong object counts the training-object trials that retrieved another
+object. A dash marks a method that requires the object mesh. The Vision
+group receives the camera image, alone or with touch synthesized from it.
+OpenVLA-OFT is the frozen policy with its vision-denied camera images
+and no touch, and THING supplies rendered tokens to the same frozen policy.
+Every method receives the object locations, except THING in the tap-lattice
+row.
+c) H3: retrieval partly transfers to held-out instances:
+On training objects, THING retrieves the named object in 35
+of 40 trials and retrieves another object in 3. The strongest
+baseline, FingerSLAM, reaches 21 of 40, and no other baseline
+exceeds 16. Fig. 4 shows the rendered tokens of one episode
+per scene as contacts accumulate. On held-out instances,
+THING reaches 25 of 40, with 7, 3, 7, and 8 of 10 in the tool-
+box, drawer, pantry, and sink scenes, whereas FingerSLAM
+reaches 8 of 40 and no other baseline exceeds 6. The drawer
+scene, in which the objects lie in a pile, gives the lowest count
+for THING on both object sets, with 7 of 10 on training objects
+and 3 of 10 on held-out instances. A candidate explanation,
+which we have not tested, is that THING treats each cluster
+as one object and therefore merges objects that are in contact
+(Sec. VII). Without the µi, THING reaches 34 of 40 on
+training objects and 27 of 40 on held-out instances, which
+is within two retrievals of its result with them on both sets.
+The drawer scene decreases further, to 4 and 2 of 10, which is
+consistent with connected components that merge the objects
+of a pile, whereas the other three scenes reach at least 7 of
+10. On training objects, wrong retrievals are most frequent for
+MidasTouch and N0-VTLA, with 12 and 10 of 40 trials. With
+25 held-out against 35 training retrievals, these results support
+H3 in part, with two qualifications. Each cell rests on 10 trials
+per scene, so we draw no conclusion about the size of any
+difference, and every baseline receives the object locations,
+so the comparison tests shape and pose inference and token
+rendering rather than search over the workspace.
+VI. CONCLUSION
+This paper asked whether a frozen, camera-conditioned pol-
+icy needs to observe the objects it manipulates, or only needs
+tokens that match the output of its vision encoder. THING tests
+this question by translating active touch into the visual-token
+space of the policy. A tactile world model infers the shape and
+pose of hidden objects from contacts that it selects by expected
+information gain, and a touch-to-token renderer composites
+retrieved encoder tokens onto the tokens of the vision-denied
+scene and refines them. In our simulation experiments, 21
+frozen policies from five classes fall below 3% task-averaged
+success under vision denial and recover between 47% and
+70% of their full-vision success rate with THING, and on four
+retrieval scenes THING retrieves the named object in 25 of 40
+trials on held-out instances, where the strongest of 13 baselines
+reaches 8. These preliminary results suggest that the visual-
+token space of a frozen policy can serve as an interface for a
+sense absent from its training, without demonstrations in that
+sense and without any change to the policy. For the policies in
+our experiments, they are consistent with a positive answer to
+the reverse of Molyneux’s problem, namely that a policy that
+learned its object representations from camera images can be
+conditioned on tactile input through a learned mapping. Future
+work will test this interface on a physical robot, together with
+the other experiments that Sec. VII outlines.
+VII. LIMITATIONS AND FUTURE WORK
+a) Scope of the evidence: The evidence in this paper
+is preliminary in five respects. First, all experiments run in
+simulation, including the tactile sensors, so the results do not
+yet show that THING transfers to physical contact. Second,
+we report no ablations, so we cannot separate the contributions
+of contact selection, the belief, the composite, and the refiner.
+Third, the retrieval scenes use 10 trials per scene, and we test
+exploration without the µi only on these scenes and only for
+THING. Fourth, the benchmarks implement vision denial by
+excluding the objects from the rendered images, whereas a
+physical occluder also changes the image around the objects.
+Fifth, each policy class runs on its own benchmark, so the
+comparison across classes does not separate the policy class
+from the benchmark.
+b) Limitations of the method: The method has four
+limitations of its own. First, the rendered object tokens remain
+at their estimated poses during execution, so ˆZk does not show
+an object after the policy has moved it, which is a candidate
+explanation for the lower recovered fraction on long-horizon
+tasks. The wrist-camera tokens also remain vision-denied, so a
+policy receives no object information from that view. Second,
+THING restricts the pose to position and yaw on a support
+surface and treats each cluster as one object, so it renders a
+tilted or stacked object upright and merges objects that are
+in contact. Third, touch determines shape but not appearance.
+THING therefore narrows the candidates to a shape class, and
+without a second cue it cannot separate objects that share a
+shape and differ only in appearance, such as the grocery items
+of LIBERO-Object. For the same reason, a held-out instance
+
+
+appears as its nearest training shape with the appearance of that
+training object, which presumes a training object of the same
+category, and object categories absent from training remain
+untested. Fourth, THING requires calibrated cameras, rigid
+objects, and one token bank and one refiner per policy.
+c) Future work: Five experiments follow from these
+limitations. To test whether fixed object tokens explain the
+long-horizon gap, we will update the object tokens during
+execution and measure the recovered fraction as a function
+of the task horizon. To separate the contributions of the
+components, we will ablate contact selection, the belief, and
+the refiner with each term of its loss, and render ground-
+truth shapes and poses to separate estimation error from
+rendering error. To test physical transfer, we will repeat the
+retrieval scenes on a physical robot. To test exploration further,
+we will evaluate the benchmarks without the µi and with
+three-dimensional poses, and compare the tap lattice with
+alternative exploration strategies. To test generalization beyond
+the training categories, we will evaluate on object categories
+absent from training.
+
+
+REFERENCES
+[1] Amir Amedi et al. Visuo-haptic object-related activation
+in the ventral visual pathway. Nature Neuroscience, 2001.
+[2] Mido Assran et al.
+V-JEPA 2: Self-supervised video
+models enable understanding, prediction and planning.
+arXiv:2506.09985, 2025.
+[3] Karel Bartunek et al.
+No need to look! Locating and
+grasping objects by a robot arm covered with sensitive
+skin. In ICRA, 2026.
+[4] Maria Bauza et al. Tac2Pose: Tactile object pose estima-
+tion from the first touch. IJRR, 2023.
+[5] Jianxin Bi et al.
+VLA-Touch: Enhancing vision-
+language-action models with dual-level tactile feedback.
+arXiv:2507.17294, 2025.
+[6] Kevin Black et al.
+π0: A vision-language-action flow
+model for general robot control. In RSS, 2025.
+[7] Kevin Black et al. π0.5: A vision-language-action model
+with open-world generalization. In CoRL, 2025.
+[8] Berk Calli, Arjun Singh, Aaron Walsman, Siddhartha
+Srinivasa, Pieter Abbeel, and Aaron M. Dollar. The YCB
+object and model set: Towards common benchmarks for
+manipulation research. In ICAR, 2015.
+[9] Ning Cheng et al. τ: Learning touch-augmented vision-
+language-action models from future visual supervision.
+arXiv:2607.24485, 2026.
+[10] Cheng Chi et al. Diffusion policy: Visuomotor policy
+learning via action diffusion. In RSS, 2023.
+[11] Metin Alp Dogan et al. Visible Touch: Rendering contact
+for visuomotor policies. In CoRL, 2026.
+[12] Danijar Hafner et al.
+Mastering diverse control tasks
+through world models. Nature, 2025.
+[13] Nicklas Hansen et al. TD-MPC2: Scalable, robust world
+models for continuous control. In ICLR, 2024.
+[14] Peng Hao et al. TLA: Tactile-language-action model for
+contact-rich manipulation. arXiv:2503.08548, 2025.
+[15] Richard Held et al. The newly sighted fail to match seen
+with felt. Nature Neuroscience, 2011.
+[16] Carolina Higuera et al.
+Sparsh: Self-supervised touch
+representations for vision-based tactile sensing. In CoRL,
+2024.
+[17] Carolina Higuera et al.
+Visuo-tactile world models.
+arXiv:2602.06001, 2026.
+[18] Chih-Chung Hsu.
+SPECTRA-VLA: Base-fine hyper-
+spectral token transfer at frozen vision-language-action
+interfaces. arXiv:2610.19651, 2026.
+[19] Jialei Huang et al.
+Tactile-VLA: Unlocking vision-
+language-action model’s physical knowledge for tactile
+generalization. arXiv:2507.09160, 2025.
+[20] Shivani Kamtikar et al.
+TACTFUL: Tactile-driven ex-
+ploration for object localization and identification in
+confined environments. In IROS, 2026.
+[21] Moo Jin Kim et al. Fine-tuning vision-language-action
+models: Optimizing speed and success. In RSS, 2025.
+[22] Moo Jin Kim et al. Cosmos policy: Fine-tuning video
+models for visuomotor control and planning. In ICLR,
+2026.
+[23] Seungjae Lee et al.
+Behavior generation with latent
+actions. In ICML, 2024.
+[24] Shuang Li et al. Unified video action model. In RSS,
+2025.
+[25] Taishan Li et al. LIBERO-Occ: Evaluating and improv-
+ing vision-language-action models under scene-induced
+occlusion via viewpoint imagination. arXiv:2606.10862,
+2026.
+[26] Zinan Li et al. FELT: Generating tactile signals from
+vision for visuo-tactile manipulation. arXiv:2607.20683,
+2026.
+[27] Zonglin Li et al.
+GLoTouch: Global-to-local hap-
+tic
+perception
+using
+a
+parallel
+gripper
+for
+object
+search, recognition, and grasping without external vision.
+arXiv:2609.27695, 2026.
+[28] Bo Liu et al. LIBERO: Benchmarking knowledge trans-
+fer for lifelong robot learning. In NeurIPS, 2023.
+[29] John Locke. An Essay Concerning Human Understand-
+ing. London, 2nd edition, 1694.
+[30] Shengcheng Luo et al.
+Blind dexterous grasping
+via
+Real2Sim2Real
+tactile
+policy
+learning.
+arXiv:2606.11767, 2026.
+[31] Arjun Majumdar et al. Where are we in the search for
+an artificial visual cortex for embodied intelligence? In
+NeurIPS, 2023.
+[32] Ajay Mandlekar et al. What matters in learning from
+offline human demonstrations for robot manipulation. In
+CoRL, 2021.
+[33] Soroush Nasiriany et al. RoboCasa: Large-scale simu-
+lation of household tasks for generalist robots. In RSS,
+2024.
+[34] NeoteAI Team and Fudan TEAI Team.
+N0-VTLA:
+Scaling vision-tactile-language-action model with latent
+tactile tokens. arXiv:2607.23782, 2026.
+[35] NVIDIA et al. GR00T N1: An open foundation model
+for generalist humanoid robots. arXiv:2503.14734, 2025.
+[36] Maxime Oquab et al. DINOv2: Learning robust visual
+features without supervision. TMLR, 2024.
+[37] Jongwoo Park et al.
+IVRA: Improving visual-token
+relations for robot action policy with training-free hint-
+based guidance. arXiv:2601.16207, 2026.
+[38] Yue Peng et al. G3VLA: Geometric inductive bias for
+vision-language-action models. arXiv:2606.24472, 2026.
+[39] Tim Schneider et al.
+Tactile MNIST: Benchmarking
+active tactile perception. arXiv:2506.06361, 2025.
+[40] Amir-Hossein Shahidzadeh et al.
+AcTExplore: Active
+tactile exploration on unknown objects. In ICRA, 2024.
+[41] Mustafa Shukor et al.
+SmolVLA: A vision-language-
+action model for affordable and efficient robotics.
+arXiv:2506.01844, 2025.
+[42] Vlad Sobal et al. Learning from reward-free offline data:
+A case for planning with latent dynamics models.
+In
+NeurIPS, 2025.
+[43] Sudharshan Suresh et al.
+MidasTouch: Monte-carlo
+inference over distributions across sliding touch.
+In
+
+
+CoRL, 2022.
+[44] Mark Van der Merwe et al.
+TAP-VLA: Tactile an-
+notation prompting for vision language action models.
+arXiv:2606.29089, 2026.
+[45] Yi Wang et al. ViTaR: Visuo-tactile residual adaptation
+for foundation VLA manipulation.
+arXiv:2608.15816,
+2026.
+[46] Yilin Wu et al. Inference-time policy steering via vision
+and touch. arXiv:2606.14981, 2026.
+[47] Zhiyuan Wu et al.
+ViTacGen: Robotic pushing with
+vision-to-touch generation. IEEE RA-L, 2025.
+[48] Fengyu Yang et al. Generating visual scenes from touch.
+In ICCV, 2023.
+[49] Fengyu Yang et al. Binding touch to everything: Learning
+unified multimodal tactile representations.
+In CVPR,
+2024.
+[50] Denis Yarats et al. Mastering visual continuous control:
+Improved data-augmented reinforcement learning.
+In
+ICLR, 2022.
+[51] Guo Ye et al. Learning to feel the future: DreamTacVLA
+for contact-rich manipulation. arXiv:2512.23864, 2025.
+[52] Seonghyeon Ye et al. World action models are zero-shot
+policies. arXiv:2602.15922, 2026.
+[53] Tianhe Yu et al. Meta-world: A benchmark and evalua-
+tion for multi-task and meta reinforcement learning. In
+CoRL, 2019.
+[54] Xiaohua Zhai, Basil Mustafa, Alexander Kolesnikov, and
+Lucas Beyer.
+Sigmoid loss for language image pre-
+training. In ICCV, 2023.
+[55] Chaofan Zhang et al.
+VTLA: Vision-tactile-language-
+action model with preference learning for insertion ma-
+nipulation. arXiv:2505.09577, 2025.
+[56] Mabel M. Zhang et al. Active end-effector pose selection
+for tactile object recognition through Monte Carlo tree
+search. In IROS, 2017.
+[57] Zezhou Zhang et al. PVI: Plug-in visual injection for
+vision-language-action models. arXiv:2603.12772, 2026.
+[58] Jialiang Zhao et al. FingerSLAM: Closed-loop unknown
+object localization and reconstruction from visuo-tactile
+feedback. In ICRA, 2023.
+[59] Tony Z. Zhao et al.
+Learning fine-grained bimanual
+manipulation with low-cost hardware. In RSS, 2023.
+[60] Haodong Zheng et al. Bayesian active object recognition
+and 6D pose estimation from multimodal contact sensing.
+arXiv:2603.21410, 2026.
+[61] Gaoyue Zhou et al. DINO-WM: World models on pre-
+trained visual features enable zero-shot planning.
+In
+ICML, 2025.
+[62] Chuning Zhu et al.
+Unified world models: Coupling
+video and action diffusion for pretraining on large robotic
+datasets. In RSS, 2025.

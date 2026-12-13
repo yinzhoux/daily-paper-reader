@@ -1,0 +1,781 @@
+WholeDex: Whole-Body Dexterous Interaction
+Generation from Human Videos
+Hok Wai Tsui, Yinhuai Wang, Ping Tan†
+The Hong Kong University of Science and Technology
+Shenzhen Loop Area Institute (SLAI)
+{hwtsui, yinhuai.wang}@connect.ust.hk, pingtan@ust.hk
+Fig. 1.
+WholeDex. By composing video-derived whole-body motion with independently synthesized robot-specific dexterous grasps, WHOLEDEX constructs
+diverse single-hand and bimanual interactions without reconstructing object trajectories from the source video.
+Abstract—Monocular human videos capture diverse whole-
+body dexterous manipulation behaviors, yet recovering finger
+articulation and hand-object geometry remains challenging due
+to occlusion and depth ambiguity, while embodiment differ-
+ences further complicate interaction retargeting. We present
+WHOLEDEX, a framework that constructs whole-body dexter-
+ous manipulation references from monocular videos without
+reconstructing object trajectories or human finger articulation.
+Our key insight is to exploit grasp geometry as a bidirectional
+interface between robot and object motion. We formalize this
+relationship as Hand-Pose-as-Interface, where robot hand poses
+induce object motion, while object configurations and grasp
+constraints guide whole-body motion adaptation. By composing
+independently acquired motion and grasp priors in the target
+robot embodiment, WHOLEDEX preserves demonstrated whole-
+body coordination while enabling a single demonstration to be
+reused across compatible objects and grasps for compositional
+manipulation data generation. Preliminary simulation results
+on Unitree G1 show that, relative to GRAIL, WHOLEDEX
+reduces reference penetration by 76.8% and 97.7%, and object-
+position tracking errors by 96.4% and 35.8%, in single-hand and
+bimanual manipulation, respectively.
+†Corresponding author.
+I. INTRODUCTION
+Human videos offer a scalable source of whole-body dexter-
+ous manipulation demonstrations. Existing approaches acquire
+manipulation references by reconstructing human and object
+motion from videos [37, 38, 9]. Beyond the challenges of
+occlusion and depth ambiguity, even accurate reconstruction
+does not necessarily yield robot-compatible interactions, as
+human and robot embodiments differ in their kinematics and
+grasp geometry.
+For manipulation involving sustained grasps, such as car-
+rying and hammering, much of the object motion is gov-
+erned by the coordinated movement of the body and arms,
+while the grasp geometry determines how this movement
+is transmitted to the object. This observation motivates an
+alternative to reconstructing and retargeting complete human-
+object interactions: adapting demonstrated whole-body motion
+while constructing dexterous interaction geometry directly in
+the target robot embodiment. By specifying the hand-object re-
+lationship through independently synthesized dexterous grasps
+rather than estimating it from video, we avoid the need to
+arXiv:2612.13359v1  [cs.RO]  8 Dec 2026
+
+
+recover the original object poses and human finger articulation.
+To compose these independently acquired priors, we
+present WHOLEDEX, a framework centered on Hand-Pose-
+as-Interface, which couples robot and object configurations
+through object-relative hand poses. This representation allows
+object motion to be constructed from robot hand kinematics,
+while object configurations and concurrent grasp constraints
+guide robot motion adaptation. By exploiting these depen-
+dencies, WholeDex constructs object poses analytically where
+possible and restricts numerical refinement to the robot and
+object variables associated with the interaction constraints.
+Preliminary experiments on Unitree G1 demonstrate im-
+proved interaction consistency and downstream reference
+trackability over reconstruction-based baselines, along with
+compositional object reuse and real-world execution.
+a) Hypothesis.: For manipulation involving sustained
+grasps, we hypothesize that independently acquired whole-
+body motion and robot-specific dexterous grasps can be recon-
+ciled through their geometric dependencies to construct more
+consistent and trackable interactions than reconstruction-based
+retargeting, while enabling motion reuse across compatible
+objects and grasps.
+II. RELATED WORK
+a) Video-driven humanoid manipulation.: Human videos
+provide a scalable source of motion references for humanoid
+whole-body control [1, 17] and object manipulation [35, 36,
+9]. Interaction reconstruction from monocular videos, however,
+suffers from occlusion and metric-scale ambiguity [38], partic-
+ularly when estimating hand-object relationships during phys-
+ical contact. Recent approaches address reconstruction chal-
+lenges through video generation conditioned on 3D object as-
+sets and human-object scenes [11, 12, 37] and through contact-
+aware interaction reconstruction and refinement [32, 4, 33, 7].
+However, reconstruction alone does not resolve embodiment-
+specific grasp incompatibilities. This raises the question of
+how robot-specific grasp geometry can be incorporated into
+video-driven whole-body manipulation generation.
+b) Grasp synthesis and manipulation generation.: Re-
+cent approaches generate dexterous manipulation data by
+reconstructing and retargeting human-object interactions [21,
+6, 18, 15, 22, 8, 30, 23, 29], which remain challenging to
+estimate from monocular videos. Contact-aware retargeting
+methods [5, 26] refine robot configurations to preserve demon-
+strated hand-object interactions along given object trajectories.
+Beyond direct retargeting, dexterous manipulation data can
+be scaled through synthetic trajectory generation [41] and
+demonstration-driven augmentation [10, 43]. DexImit [16]
+integrates robot-specific grasp synthesis with planning guided
+by reconstructed object keyframe poses. Recent approaches
+also enable whole-body manipulation conditioned on reference
+object motion or sparse body and object targets [14, 42, 27].
+For grasp-mediated manipulation, demonstrated whole-body
+coordination provides motion cues that, together with robot-
+specific grasp geometry, can be exploited to construct object
+trajectories. HOWTransfer [25] avoids explicit object pose
+tracking by transferring human grasp intent to parallel-jaw
+grippers and propagating grasp hypotheses along recovered
+wrist trajectories. OmniContact [40] generates whole-body
+manipulation trajectories by solving robot configurations from
+object-centric contact targets. Anchor-based interaction syn-
+thesis [31] constructs whole-body interactions without re-
+constructing complete object trajectories, but requires object-
+anchor relationships estimated from reconstructed contact
+keyframes or specified manually. In contrast, we compose
+video-derived whole-body motion with independently synthe-
+sized dexterous grasps [39], exploiting their articulated fin-
+ger configurations and object-relative hand transforms. These
+transforms provide interaction constraints from the outset,
+allowing robot and object configurations to be reconciled
+without reconstructing even an initial object pose from video.
+III. METHOD
+A. Compositional Interaction Priors
+Given a monocular human video V = {It}T
+t=1, a target
+humanoid R, and a mesh MO of a target object that need
+not appear in the video, we construct a whole-body dexterous
+manipulation reference
+D = {(xt, qhand
+t
+, Ot, ct)}T ′
+t=1,
+(1)
+where xt denotes the floating-base and body configuration,
+qhand
+t
+the finger configuration, Ot ∈SE(3) the object pose,
+and ct ∈{0, 1}2 the per-hand contact state.
+a) Motion prior.:
+Human motion is estimated using
+GVHMR [24] and retargeted to the target humanoid using
+GMR [2], yielding
+¯
+X
+= {¯xt}T
+t=1. Hand-specific contact
+intervals are automatically identified using a vision-language
+model [3] and used to determine the grasp acquisition, trans-
+port, and placement phases.
+b) Grasp prior.: For the target object geometry, Ultra-
+DexGrasp [39] provides robot-specific finger configurations
+qg
+h(s), object-relative hand transforms Gh(s) ∈SE(3) and
+stable object resting poses. Grasp trajectories are temporally
+aligned with the detected contact intervals, yielding Gh,t and
+the corresponding finger configurations.
+B. Hand-Pose-as-Interface
+During grasp-mediated manipulation, robot configuration
+and grasp geometry jointly constrain the spatial configuration
+of the grasped object. However, independently acquired mo-
+tion and grasp priors may be incompatible due to supporting
+surface constraints, bimanual grasps, and body-object colli-
+sions. We therefore introduce Hand-Pose-as-Interface, which
+couples robot and object motion through their shared hand
+poses.
+Let Fh(xt) ∈SE(3) denote the world-frame hand pose
+obtained through robot forward kinematics. We characterize
+the desired interaction geometry by
+Fh(xt) = OtGh,t,
+h ∈Ht,
+(2)
+where Ht denotes the participating hands determined from the
+detected contact intervals.
+
+
+Fig. 2.
+Overview of WHOLEDEX. Video-derived whole-body motion and independently synthesized dexterous grasps are composed through Hand-Pose-as-
+Interface to reciprocally construct robot and object trajectories directly in the target robot embodiment. The illustrated input video is generated using Wan [28]
+Rearranging Eq. (2) gives two complementary geometric
+mappings:
+bOh
+t = Fh(xt)G−1
+h,t,
+(3)
+F∗
+h,t = OtGh,t.
+(4)
+We exploit these mappings according to the interaction
+phases inferred from the detected contact intervals and the
+applicable geometric constraints:
+• Hand-to-object construction. Under a maintained rigid
+grasp, each participating hand induces an object pose
+via Eq. (3), preserving the spatiotemporal structure of
+demonstrated whole-body motion without needing to
+independently specify object trajectories.
+• Object-to-hand adaptation. When object configurations
+are constrained by supporting surfaces, such as the floor
+or a tabletop, Eq. (4) determines hand targets for grasp
+acquisition and placement.
+While these mappings enable direct geometric construction,
+bimanual grasps introduce additional constraints on the relative
+hand configuration. Eliminating the object pose from Eq. (2)
+yields
+Fi(xt)−1Fj(xt) = G−1
+i,t Gj,t,
+i, j ∈Ht.
+(5)
+Together with robot kinematic limits and environmental
+constraints, the hand-object relationship defines the ideal com-
+patibility set
+Ct =
+
+
+
+
+
+(x, O)
+
+Fh(x) = OGh,t,
+∀h ∈Ht,
+x ∈Q,
+O ∈St,
+dclear(x, O) ≥0
+
+
+
+
+
+,
+(6)
+where Q denotes kinematically admissible robot configura-
+tions, St admissible object poses under applicable supporting
+surface constraints, and dclear clearance between unintended
+collision geometries.
+Interaction composition can thus be formulated as finding
+a compatible configuration while minimizing deviations from
+the motion prior:
+min
+(xt,Ot)∈Ct dmotion(xt, ¯xt),
+(7)
+where dmotion measures deviation from the reference body
+configuration.
+C. Grasp-Conditioned Motion Composition
+The geometric dependencies established above allow us to
+construct nominal object configurations from the motion prior
+and restrict numerical refinement to variables associated with
+unresolved interaction constraints.
+a) Analytical object pose construction.: Independently
+acquired motion and grasp priors may be incompatible with
+supporting surface constraints or induce inconsistent object
+poses across participating hands. We therefore adopt a unified
+formulation for nominal object pose construction, irrespective
+
+
+of the number of participating hands. Let Gh = (Qh, gh)
+denote the maintained grasp transform, where Qh ∈SO(3)
+and gh ∈R3 represent its rotation and translation, respectively.
+For each participating hand h ∈Ht, the object orientation is
+inferred as bRh
+O,t = R(Fh(¯xt))Q⊤
+h . We obtain the nominal
+object orientation ¯RO,t through sign-consistent quaternion
+averaging. Given this orientation, we minimize the squared
+discrepancies between the reference and object-induced hand
+positions, yielding the closed-form translation
+¯pO,t =
+1
+|Ht|
+X
+h∈Ht
+
+p(Fh(¯xt)) −¯RO,tgh
+
+,
+(8)
+where R(·) and p(·) extract the rotation and translation com-
+ponents of a rigid transform, respectively. Without supporting
+surface constraints, this formulation reduces to Eq. (3) for a
+single participating hand and provides a common object pose
+estimate under bimanual grasp constraints. When supporting
+surface constraints are active, as inferred from interaction
+phases, we further reduce the object configuration space: a
+stable resting pose on a horizontal surface fixes height and
+tilt, leaving only planar translation and yaw to fit the reference
+hand poses.
+b) Geometrically coupled refinement.: Starting from the
+constructed object poses, we refine robot and object configura-
+tions via bound-constrained nonlinear least squares, reducing
+discrepancies between robot hand poses and grasp targets in
+Eq. (4) while minimizing deviation from reference whole-body
+motion.
+For surface-constrained object poses, prescribed grasp ge-
+ometry guides adaptation of the floating base and selected
+body joints. During bimanual transport, when the nominal
+configuration fails to satisfy interaction constraints, we jointly
+refine the participating arm joints and object orientation while
+preserving the nominal grasp center gc:
+RO,t = ¯RO,t Exp(ωt),
+(9)
+pO,t = ¯pO,t + ( ¯RO,t −RO,t)gc,
+(10)
+where ωt denotes the object orientation correction and gc =
+|Ht|−1 P
+h∈Ht gh denotes the grasp center in the object
+frame. This parameterization preserves the world-frame grasp
+center induced by the reference motion while allowing object
+orientation adaptation, thereby eliminating independent object
+translation variables from the coupled refinement.
+With the object translation determined analytically, robot
+and object configurations are refined using the applicable terms
+of the following objective:
+min
+lt≤zt≤ut
+X
+h∈At
+d2
+pose
+ Fh(xt), F∗
+h,t
+
++ λmEmotion + λfEfoot
++ λτEtemporal + λcEcollision + λo∥ωt∥2,
+(11)
+where At denotes hands with tracking targets and dpose
+measures weighted translational and rotational discrepancies.
+The remaining terms penalize reference motion and foot-
+pose deviations, temporal discontinuities, insufficient collision
+clearance, and object orientation corrections.
+The selected configuration variables zt are bounded by lt
+and ut to enforce joint limits and restrict object orientation
+corrections. During coupled refinement, hand targets F∗
+h,t
+are recomputed from the updated object pose via Eq. (4).
+Transport configurations meeting grasp alignment, clearance,
+joint-limit, and temporal criteria bypass further numerical
+refinement.
+c) Interaction continuity.: Since refined hand poses may
+deviate from the prescribed grasp targets, we initialize attach-
+ment transforms from the realized hand-object configurations
+at grasp establishment:
+eGh = O−1
+tg Fh(xtg),
+(12)
+where tg denotes the grasp establishment frame. To preserve
+object pose continuity, we blend between carried and rest-
+ing configurations and adaptively insert intermediate frames.
+During hand-driven transport, inserted object poses are recom-
+puted from robot kinematics and maintained grasp transforms.
+IV. PRELIMINARY EVALUATION
+While supporting both captured and generated human
+videos, we use Wan-generated videos [28] for quantita-
+tive evaluation to investigate scalable interaction generation.
+We evaluate 30 single-hand and 30 bimanual sequences on
+Unitree G1 with Inspire dexterous hands using a common
+BeyondMimic-based RL tracking framework [13] and matched
+training configurations. For GRAIL [37], we retain its gener-
+ated robot body motion and retarget its SMPL-X [19] fingers;
+for CARI4D [38], we retarget body and WiLoR [20] finger
+motion using GMR. Both baselines retain their reconstructed
+object trajectories.
+a) Metrics.: Penetration is the percentage of robot mesh
+vertices inside the object, averaged over the reference. Contact
+preservation is the percentage of labeled interaction frames
+with the intended hands within 1 cm of the object surface (both
+hands for bimanual contact). Object smoothness is the mean
+magnitude of second-order temporal differences of object sur-
+face vertices. Downstream mean joint-position error (MJPE)
+and object translation/rotation errors measure deviations from
+each method’s own reference during policy rollouts.
+b) Interaction quality and trackability.: Table I shows
+that GRAIL preserves contact but exhibits large single-hand
+object tracking errors and substantial bimanual penetration.
+CARI4D-GMR exhibits poor contact preservation and par-
+ticularly severe bimanual penetration. WHOLEDEX achieves
+near-complete contact preservation with substantially lower
+penetration than both baselines, despite object smoothness
+not improving uniformly. Figure 3 illustrates improved hand-
+object alignment over GRAIL through robot-specific grasp
+geometry. All WHOLEDEX configurations, including object
+swaps, achieve mean object-position tracking errors below
+2.4 cm.
+
+
+TABLE I
+COMPARISON OF GENERATED INTERACTION REFERENCE QUALITY AND DOWNSTREAM POLICY TRACKING. VALUES ARE MEAN ± STANDARD
+DEVIATION OVER MOTIONS. ↓LOWER IS BETTER; ↑HIGHER IS BETTER.
+Reference Interaction Quality
+Downstream Policy Tracking
+Method
+Pen. (%) ↓
+Contact Pres. (%) ↑
+Obj. Smo. (mm/frame2) ↓
+MJPE (mm) ↓
+Eo,pos (mm) ↓
+Eo,rot (◦) ↓
+Single-hand small object manipulation
+GRAIL [37]
+0.703 ± 0.411
+93.95 ± 5.52
+4.35 ± 1.41
+54.98 ± 6.22
+641.20 ± 128.77
+46.01 ± 27.09
+CARI4D-GMR [38]
+0.347 ± 0.446
+8.55 ± 11.80
+6.44 ± 2.85
+428.88 ± 299.23
+903.69 ± 250.46
+120.32 ± 17.75
+WholeDex (Ours)
+0.163 ± 0.094
+100.00 ± 0.00
+3.73 ± 1.27
+34.94 ± 3.96
+23.36 ± 5.70
+4.14 ± 1.32
+WholeDex (object swap)
+0.326 ± 0.128
+100.00 ± 0.00
+3.65 ± 1.30
+41.87 ± 5.25
+22.96 ± 4.09
+6.28 ± 3.77
+Bimanual large object manipulation
+GRAIL [37]
+4.147 ± 1.393
+98.24 ± 1.21
+3.23 ± 0.52
+48.95 ± 10.83
+33.82 ± 5.24
+3.78 ± 0.90
+CARI4D-GMR [38]
+38.489 ± 12.918
+32.78 ± 28.45
+5.55 ± 2.30
+98.18 ± 16.34
+321.32 ± 106.78
+16.94 ± 5.72
+WholeDex (Ours)
+0.096 ± 0.124
+99.92 ± 0.40
+4.56 ± 2.41
+31.10 ± 4.01
+21.72 ± 5.39
+3.26 ± 0.82
+WholeDex (object swap)
+0.317 ± 0.070
+100.00 ± 0.00
+6.44 ± 2.85
+28.07 ± 9.71
+20.68 ± 9.60
+2.90 ± 2.05
+TABLE II
+ABLATION STUDY OF WHOLEDEX. ALL METRICS ARE REPORTED AS MEAN ± STANDARD DEVIATION.
+Interaction Quality
+Downstream Tracking
+Variant
+Pen. Ratio (%) ↓
+Contact Pres. (%) ↑
+Eo,pos (mm) ↓
+Eh,pos (mm) ↓
+Eo,rot (◦) ↓
+Eh,rot (◦) ↓
+WHOLEDEX
+0.206 ± 0.166
+100.00 ± 0.00
+23.54 ± 6.56
+35.85 ± 4.43
+4.25 ± 1.40
+22.73 ± 2.04
+w/o grasp synthesis
+1.345 ± 0.473
+100.00 ± 0.00
+21.34 ± 6.65
+36.07 ± 2.34
+3.23 ± 1.18
+27.85 ± 1.50
+w/ reconstructed object motion
+0.000 ± 0.000†
+0.00 ± 0.00†
+776.14 ± 153.42
+405.14 ± 200.26
+114.41 ± 18.90
+58.10 ± 15.48
+† Zero penetration reflects substantial robot-object separation rather than valid interaction.
+Fig. 3.
+Qualitative comparison with GRAIL. Reconstruction-based
+retargeting can lead to hand-object misalignment, whereas WHOLEDEX con-
+structs interactions directly in the target robot embodiment using synthesized
+dexterous grasps.
+c) Ablations.: Table II shows that replacing synthesized
+grasps with WiLoR-retargeted fingers increases penetration
+from 0.206% to 1.345%, while using FoundationPose [34]
+object trajectories leads to substantial hand-object separation.
+To further assess the interaction construction procedure, a
+controlled transport ablation on five matched bimanual se-
+quences shows that shared-object construction with fixed-
+object IK reduces mean grasp-position error from over 36 mm
+under single-hand attachment with IK to 2.79 mm. Coupled
+refinement further improves grasp alignment to 0.91 mm while
+better preserving the reference arm motion across all five
+sequences.
+A. Compositional Interaction Generation
+To evaluate compositional reuse, we retain the video-
+derived motion and contact annotations while substituting
+object geometries and their corresponding robot-specific grasp
+trajectories. As shown in Fig. 4, WHOLEDEX constructs the
+associated object motion and adapts the robot configuration
+without repeating human-motion estimation.
+B. Sim-to-Real Transfer
+For real-world evaluation, we generate interaction refer-
+ences for Unitree G1 with BrainCo dexterous hands and
+deploy the corresponding tracking policy. Figure 5 demon-
+strates bimanual sweeping involving locomotion, whole-body
+coordination, and sustained grasping.
+C. Generation time.
+Given precomputed motion and grasp priors, WHOLEDEX
+generates successful single-hand and bimanual interaction ref-
+erences in 146.50±61.87 s and 257.66±99.93 s, respectively.
+Analytical object pose construction averages less than one
+second, with numerical refinement dominating runtime.
+V. CONCLUSION
+WholeDex constructs grasp-mediated humanoid interaction
+references in the target robot embodiment using video-derived
+motion and independently synthesized grasps. Preliminary
+results support improved consistency and trackability over
+reconstruction-based references.
+
+
+Fig. 4.
+Compositional interaction generation. Each video-derived motion prior is recomposed with compatible objects and robot-specific dexterous grasps
+without repeating human-motion estimation.
+
+
+Fig. 5. Real-world execution. Bimanual sweeping on a Unitree G1 humanoid
+equipped with BrainCo dexterous hands. Top: input human demonstration.
+Bottom: physical robot execution.
+REFERENCES
+[1] Arthur Allshire, Hongsuk Choi, Junyi Zhang, David
+McAllister, Anthony Zhang, Chung Min Kim, Trevor
+Darrell, Pieter Abbeel, Jitendra Malik, and Angjoo
+Kanazawa. Visual imitation enables contextual humanoid
+control.
+In Proceedings of the Conference on Robot
+Learning (CoRL), 2025.
+[2] Joao Pedro Araujo, Yanjie Ze, Pei Xu, Jiajun Wu, and
+C. Karen Liu.
+Retargeting matters: General motion
+retargeting for humanoid motion tracking. arXiv preprint
+arXiv:2510.02252, 2025.
+[3] Shuai Bai, Yuxuan Cai, Ruizhe Chen, Keqin Chen,
+Xionghui Chen, Zesen Cheng, Lianghao Deng, Wei Ding,
+Chang Gao, Chunjiang Ge, et al.
+Qwen3-vl technical
+report. arXiv preprint arXiv:2511.21631, 2025.
+[4] Zhihai Bi, Qiang Zhang, Guoyang Zhao, Jiahang Cao,
+Xueyin Luo, Yushan Zhang, Jinglan Xu, Ruoyu Geng,
+Yulin Li, Andrew F. Luo, and Jun Ma. Genhoi: Contact-
+aware humanoid-object interaction by imitating gener-
+ated videos without task-specific training, 2026.
+[5] Liu Cao, Xingze Wu, Jingzhi Cui, Botian Xu, Mingzhi
+Pei, Ruoqu Chen, and Mengdi Xu.
+Weave: Learning
+whole-body dexterous loco-manipulation from human-
+object interactions, 2026. URL https://arxiv.org/abs/2609.
+16683.
+[6] Hongyi Chen, Tony Dong, Tiancheng Wu, Liquan Wang,
+Yash Jangir, Yaru Niu, Yufei Ye, Homanga Bharadhwaj,
+Zackory Erickson, and Jeffrey Ichnowski.
+Dexterous
+manipulation policies from rgb human videos via 3d
+hand-object trajectory reconstruction.
+arXiv preprint
+arXiv:2602.09013, 2026.
+[7] Zhongkai Gu, Yang Liu, Wei Zhu, and Mitsuhiro
+Hayashibe. Recontact: Reconstruct and retarget human
+contacts from video for contact-rich humanoid manipu-
+lation, 2026.
+[8] Shuliang He, Shuai Wang, Bo Yue, Junchi Teng,
+Changyu Wang, and Guiliang Liu. Roboreact: Agentic
+skill distillation from generated egocentric videos for
+generalizable whole-body manipulation, 2026.
+[9] Jhen Hsieh, Kuan-Hsun Tu, Kuo-Han Hung, and Tsung-
+Wei Ke. Dexman: Learning bimanual dexterous manip-
+ulation from human and generated videos, 2025.
+[10] Zhenyu Jiang, Yuqi Xie, Kevin Lin, Zhenjia Xu, Weikang
+Wan, Ajay Mandlekar, Linxi Fan, and Yuke Zhu.
+Dexmimicgen: Automated data generation for bimanual
+dexterous manipulation via imitation learning, 2025.
+[11] Hyeonwoo Kim, Sangwon Baik, and Hanbyul Joo.
+David: Modeling dynamic affordance of 3d objects using
+pre-trained video diffusion models, 2025.
+[12] Hyeonwoo Kim, Jeonghwan Kim, Kyungwon Cho, and
+Hanbyul Joo.
+Devi: Physics-based dexterous human-
+object interaction via synthetic video imitation, 2026.
+[13] Qiayuan Liao, Takara E. Truong, Xiaoyu Huang, Yuman
+Gao, Guy Tevet, Koushil Sreenath, and C. Karen Liu. Be-
+yondmimic: From motion tracking to versatile humanoid
+control via guided diffusion. Science Robotics, 11(117):
+eadx8924, 2026. doi: 10.1126/scirobotics.adx8924.
+[14] Zhengyi Luo, Jinkun Cao, Sammy Christen, Alexander
+Winkler, Kris Kitani, and Weipeng Xu.
+Omnigrasp:
+Grasping diverse objects with simulated humanoids,
+2025.
+[15] Ting Mao, Yanming Shao, Ziheng Wang, Haoyu Liu,
+Yiqun Wang, Xuanye Wu, and Yao Mu. Omnihoi: Dex-
+terous hand-object interaction from monocular human
+video, 2026.
+[16] Juncheng Mu, Sizhe Yang, Yiming Bao, Hojin Bae,
+Tianming Wei, Linning Xu, Boyi Li, Huazhe Xu, and
+Jiangmiao Pang. DexImit: Learning Bimanual Dexter-
+ous Manipulation from Monocular Human Videos.
+In
+Proceedings of Robotics: Science and Systems, Sydney,
+Australia, July 2026. doi: 10.15607/RSS.2026.XXII.003.
+[17] James Ni, Zekai Wang, Wei Lin, Amir Bar, Yann LeCun,
+Trevor Darrell, Jitendra Malik, and Roei Herzig. From
+generated human videos to physically plausible robot
+trajectories, 2025.
+[18] Bhawna Paliwal, Haritheja Etukuru, William Liang,
+Pieter Abbeel, Nur Muhammad Mahi Shafiullah, and
+Jitendra Malik.
+Do as i do: Dexterous manipulation
+data from everyday human videos.
+arXiv preprint
+arXiv:2606.19333, 2026.
+[19] Georgios Pavlakos, Vasileios Choutas, Nima Ghorbani,
+Timo Bolkart, Ahmed A. A. Osman, Dimitrios Tzionas,
+and Michael J. Black.
+Expressive body capture: 3D
+hands, face, and body from a single image.
+In Pro-
+ceedings IEEE Conf. on Computer Vision and Pattern
+Recognition (CVPR), pages 10975–10985, 2019.
+[20] Rolandos Alexandros Potamias, Jinglei Zhang, Jiankang
+Deng, and Stefanos Zafeiriou.
+Wilor: End-to-end 3d
+hand localization and reconstruction in-the-wild.
+In
+Proceedings of the IEEE/CVF Conference on Computer
+Vision and Pattern Recognition (CVPR), pages 12242–
+12254, June 2025.
+[21] Yuzhe Qin, Yueh-Hua Wu, Shaowei Liu, Hanwen Jiang,
+Ruihan Yang, Yang Fu, and Xiaolong Wang. Dexmv: Im-
+itation learning for dexterous manipulation from human
+videos, 2022.
+[22] Jie Ren, Zhehao Jiang, Yinhong Yang, Haorui Jia, Han
+
+
+Jiang, Ben Li, Yao Yao, Cheng Lin, Qiu Shen, Zhenshan
+Bing, Xiao-Xiao Long, and Xun Cao. C2dex: Contact-
+consistent reconstruction and retargeting for dexterous
+manipulation from monocular video, 2026.
+[23] Qihan Zhao Hok Wai Tsui Jingbo Wang Ping Tan
+Runyi Yu, Yinhuai Wang and Qifeng Chen. Skillmimic-
+v2: Learning robust and generalizable interaction skills
+from sparse and noisy demonstrations, 2025.
+[24] Zehong Shen, Huaijin Pi, Yan Xia, Zhi Cen, Sida Peng,
+Zechen Hu, Hujun Bao, Ruizhen Hu, and Xiaowei Zhou.
+World-grounded human motion recovery via gravity-
+view coordinates. In SIGGRAPH Asia Conference Pro-
+ceedings, 2024.
+[25] Yitian Shi, Di Wen, Zhengqi Han, Zicheng Guo, Yu Hu,
+Edgar Welte, Kunyu Peng, Rainer Stiefelhagen, and
+Rania Rayyes.
+Hand-centric human-to-robot trajectory
+transfer from video demonstrations via object category-
+agnostic temporal localization, 2026.
+[26] Naichuan Sun, Haotian Shen, Yizhang Zhang, Luying
+Feng, Haoze Wang, Yuanbo Xiangli, Yaochu Jin, and
+Peidong Liu. Dexweave: Learning dexterous humanoid
+loco-manipulation from human demonstrations.
+arXiv,
+2026.
+[27] Chen Tessler, Yifeng Jiang, Erwin Coumans, Zhengyi
+Luo, Gal Chechik, and Xue Bin Peng.
+Maskedma-
+nipulator: Versatile whole-body manipulation. In ACM
+SIGGRAPH Asia 2025 Conference Proceedings, 2025.
+[28] Team Wan, Ang Wang, Baole Ai, Bin Wen, Chaojie
+Mao, Chen-Wei Xie, Di Chen, Feiwu Yu, Haiming
+Zhao, Jianxiao Yang, et al. Wan: Open and advanced
+large-scale video generative models.
+arXiv preprint
+arXiv:2503.20314, 2025.
+[29] Yinhuai Wang, Jing Lin, Ailing Zeng, Zhengyi Luo, Jian
+Zhang, and Lei Zhang. Physhoi: Physics-based imitation
+of dynamic human-object interaction.
+arXiv preprint
+arXiv:2312.04393, 2023.
+[30] Yinhuai Wang, Qihan Zhao, Runyi Yu, Hok Wai Tsui,
+Ailing Zeng, Jing Lin, Zhengyi Luo, Jiwen Yu, Xiu Li,
+Qifeng Chen, Jian Zhang, Lei Zhang, and Ping Tan.
+Skillmimic: Learning basketball interaction skills from
+demonstrations.
+In Proceedings of the Computer Vi-
+sion and Pattern Recognition Conference (CVPR), pages
+17540–17549, June 2025.
+[31] Yinhuai Wang, Qihan Zhao, Yuen Fui Lau, Runyi Yu,
+Hok Wai Tsui, Qifeng Chen, Jingbo Wang, Jiangmiao
+Pang, and Ping Tan. Humanx: Toward agile and gener-
+alizable humanoid interaction skills from human videos,
+2026.
+[32] Zihan Wang, Zhen Wu, Pieter Abbeel, Rocky Duan,
+Jitendra Malik, Carmelo Sferrazza, C Karen Liu, Guanya
+Shi, and Angjoo Kanazawa. Counterfactual video genera-
+tion enables scalable humanoid loco-manipulation. arXiv
+preprint arXiv:2609.38172, 2026.
+[33] Boran Wen, Ye Lu, Keyan Wan, Sirui Wang, Jiahong
+Zhou, Junxuan Liang, Xinpeng Liu, Bang Xiao, Ding-
+bang Huang, Ruiyang Liu, and Yong-Lu Li.
+Efficient
+and scalable monocular human-object interaction motion
+reconstruction, 2025.
+[34] Bowen Wen, Wei Yang, Jan Kautz, and Stan Birchfield.
+Foundationpose: Unified 6d pose estimation and tracking
+of novel objects.
+In Proceedings of the IEEE/CVF
+Conference on Computer Vision and Pattern Recognition
+(CVPR), pages 17868–17879, June 2024.
+[35] Haoyang Weng, Yitang Li, Nikhil Sobanbabu, Zihan
+Wang, Zhengyi Luo, Tairan He, Deva Ramanan, and
+Guanya Shi.
+Hdmi: Learning interactive humanoid
+whole-body control from human videos, 2025.
+[36] Tianshu Wu, Xiangqi Kong, Yue Chen, Qize Yu, Hang
+Ye, Jia Li, Yizhou Wang, and Hao Dong.
+Sugar:
+A scalable human-video-driven generalizable humanoid
+loco-manipulation learning framework, 2026.
+[37] Tianyi Xie, Haotian Zhang, Jinhyung Park, Zi Wang,
+Bowen Wen, Jiefeng Li, Xueting Li, Qingwei Ben,
+Haoyang Weng, Yufei Ye, David Minor, Tingwu Wang,
+Chenfanfu Jiang, Sanja Fidler, Jan Kautz, Linxi Fan,
+Yuke Zhu, Zhengyi Luo, Umar Iqbal, and Ye Yuan.
+GRAIL: Generating humanoid loco-manipulation from
+world models. In Conference on Robot Learning (CoRL),
+2026.
+[38] Xianghui Xie, Bowen Wen, Yan Chang, Hesam Ra-
+beti, Jiefeng Li, Ye Yuan, Gerard Pons-Moll, and Stan
+Birchfield. Cari4d: Category agnostic 4d reconstruction
+of human-object interaction.
+In Proceedings of the
+IEEE/CVF Conference on Computer Vision and Pattern
+Recognition (CVPR), pages 14006–14016, June 2026.
+[39] Sizhe Yang, Yiman Xie, Zhixuan Liang, Yang Tian,
+Jia Zeng, Dahua Lin, and Jiangmiao Pang.
+Ultradex-
+grasp: Learning universal dexterous grasping for bi-
+manual robots with synthetic data.
+arXiv preprint
+arXiv:2603.05312, 2026.
+[40] Runyi Yu, Xiaoyi Lin, Ji Ma, Yinhuai Wang, Koukou
+Luo, Jiahao Ji, Huayi Wang, Wenjia Wang, Runhan
+Zhang, Ping Tan, Ting Wu, Ruoli Dai, Qifeng Chen, and
+Lei Han.
+Omnicontact: Chaining meta-skills via con-
+tact flow for generalizable humanoid loco-manipulation,
+2026.
+[41] Runyi Yu, Xiaoyi Lin, Hok Wai Tsui, Yinhuai Wang,
+Zhijie Peng, Hui Zhang, Qihan Zhao, Ke Fan, Miao
+Li, Jie Song, Jingbo Wang, Qifeng Chen, and Ping
+Tan. Learning generalizable hand-object tracking from
+synthetic demonstrations, 2026.
+[42] Wongyun Yu, Youngwoon Kim, and Minsu Cho. Wrist-
+mimic: Full-body humanoid control with wrist-guided
+manipulation.
+In European Conference on Computer
+Vision (ECCV), 2026.
+[43] Yucheng Zhang, Sirui Xu, Jinhong Li, Liuyu Bian, Anat-
+ulya Nandi, Derek Zhang, Xiangchen Liu, Xueting Li,
+Umar Iqbal, Yu-Xiong Wang, and Liang-Yan Gui. Inter-
+mimicgen: Scaling humanoid loco-manipulation through
+self-evolving motion imitation, 2026.

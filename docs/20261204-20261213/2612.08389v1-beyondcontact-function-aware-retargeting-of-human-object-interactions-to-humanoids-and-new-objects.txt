@@ -1,0 +1,2882 @@
+BeyondContact: Function-Aware Retargeting of Human–Object Interactions to
+Humanoids and New Objects
+Yusu Fang1,2‡
+Zhenyu Wei2,3∗
+Jingze Zhang1,2∗
+Jingya Wang3
+Baoxiong Jia2†
+Siyuan Huang2†
+1Peking University
+2State Key Laboratory of General Artificial Intelligence, BIGAI
+3ShanghaiTech University
+∗Equal contribution
+†Equal advising
+‡Work done during an internship at BIGAI
+https://daydreamer-f.github.io/BeyondContact/
+Human interaction reference
+Object variants
+Robot–object interactions (Ours)
+Baselines
+SOURCE
+Ours
+Ours
+Ours
+OmniRetarget
+HOI-Retarget
+GMR
+Pelvis
+Back
+Hands
+Figure 1. A human sitting interaction retargeted to nine objects by our method, next to three failures of geometry-preserving retargeters.
+Abstract
+Teaching humanoid robots to interact with objects is bot-
+tlenecked by data, and motion capture of human–object in-
+teraction is the most scalable source of it. Yet each demon-
+stration records one person with one object, whereas a robot
+has different proportions and meets objects that differ in
+shape, size and parts. Existing retargeting methods transfer
+the demonstration’s geometry—the person’s poses or the
+locations of contacts—and on a new body or object this
+geometry no longer accomplishes the interaction. We pro-
+pose function-aware retargeting, which transfers what each
+contact is for rather than where it is. It represents an in-
+teraction as a contact program, in which a large language
+model and physical analysis give every contact a function
+and an importance. The function decides where a contact
+goes on the new object, and the importance decides which
+contacts give way; a contact-first whole-body optimization
+then realizes the contacts, verifies their function, and com-
+pletes the missing motion. Across seven datasets and diverse
+object variations, our method holds 97% of the contacts and
+achieves their function for 90%, whereas recent retargeters
+hold at most 25%. Human judgments confirm the gap, poli-
+cies that track our motions in physics simulation complete
+the task most often, and a real humanoid executes the retar-
+geted motions. Generalizing a single demonstration to new
+bodies and objects turns existing human data into scalable
+training data for humanoid interaction.
+1. Introduction
+Humanoid robots require extensive contact-rich, whole-body
+skills to operate in human-centric environments, which
+demand massive amounts of interaction data for learning.
+While teleoperation [12, 17, 60] is the standard data
+collection method, it is prohibitively unscalable, requiring
+a coupled robot, operator and matched physical setup for
+every demonstration. Human motion capture, conversely,
+1
+arXiv:2612.08389v1  [cs.RO]  4 Dec 2026
+
+
+provides a vast and expanding repository of human–object
+interactions [4, 27, 29, 31, 37, 61, 63]. Learning from this
+motion data typically requires carefully designed retar-
+geting algorithms [2, 48, 58] to bridge the morphological
+gap between humans and robots.
+Nonetheless, existing
+retargeters are often limited to the recorded human–object
+pair, lacking the ability to generalize along the two axes
+that deployment requires: (i) across bodies, to account for
+kinematic differences, and (ii) across objects, to adapt to
+novel instances that share the same interaction semantics
+but differ in geometry and scale. Crucially, a retargeter
+capable of this dual generalization is the key to addressing
+humanoid–object interaction at scale.
+Yet this goal exposes a fundamental limitation of current
+approaches: they are strictly geometry-preserving. They
+typically copy joint poses and keypoints [2], or transfer
+spatial relations [58] or exact contact locations [5, 48] to
+force the robot to maintain the contacts in the original human–
+object interaction. These methods bring the body close to
+the object, but none optimizes for whether a contact still
+serves its original purpose, so they fail when the morphology
+or the object changes (Fig. 1). For instance, a short robot
+cannot preserve contact with both a chair seat and the ground
+without assuming implausible poses; similarly, a novel object
+like a flight case lacks a backrest or armrests, yet can still
+function as a seat. Consequently, existing methods lose most
+of the contacts that the interaction relies on, even when the
+object is left unchanged.
+To scale across bodies and objects, we argue that what
+must transfer is not the geometry of a contact, but its defining
+function, such as bearing the body’s weight in sitting. Just
+as a child in an adult’s chair remains seated even if their feet
+dangle, or a person on a backless stool sits upright and drops
+the optional backrest contact, the core task succeeds as long
+as the defining functional contacts are preserved.
+Motivated by the aforementioned insights, we propose
+function-aware retargeting, which transfers what each con-
+tact is for rather than where it is. As shown in Fig. 2, we
+first construct contact programs from existing human–object
+interaction datasets, recording the timing of every contact
+and using a large language model and physical analysis to
+infer its semantic purpose and relative importance. To exe-
+cute this program on novel objects, functional binding maps
+original human contacts to semantically equivalent object
+parts. This step adjusts for the robot’s morphology and safely
+releases less important contacts if corresponding object parts
+are missing. Finally, a contact-first whole-body optimization
+realizes the function-aware interaction, where the assigned
+importance decides which contacts give way when a perfect
+fit is kinematically impossible. Within this loop, every con-
+tact is verified against its original functional intent after each
+solve and refined upon failure. Motion that the demonstra-
+tion lacks, such as a jump onto a higher seat, is synthesized
+by a motion generator and validated by a vision–language
+model. In this framework, language models supply the se-
+mantic understanding while physics and optimization ensure
+grounded execution. By deriving decisions from function
+rather than geometry, our retargeter generalizes automati-
+cally and scales without requiring per-object annotations.
+To evaluate our approach, we construct a rigorous bench-
+mark from seven human–object interaction datasets, includ-
+ing BEHAVE [4], OMOMO [31], etc., where target objects
+are scaled, modified with added or missing parts, or replaced
+entirely. While prior evaluations rely on spatial heuristics
+such as contact duration [58] or proximity to human contact
+points [48], we introduce novel and human-corroborated
+functional metrics to verify whether every contact lands on
+a semantically appropriate region and successfully achieves
+its purpose. Under these metrics, our method holds 97% of
+target contacts and fulfills their function for 90%, whereas
+recent baselines [2, 48, 58] hold at most 25%. In physics sim-
+ulations, tracking policies trained on our motions achieve the
+highest success rates and lowest pose errors among all meth-
+ods. Finally, validated on real physical humanoids, these
+retargeted motions form a new dataset of function-preserving
+interactions, which lets interaction learning scale directly
+with human data. In summary, our contributions are:
+• Function-aware retargeting of human–object interactions,
+which transfers the function of each contact rather than its
+geometry and generalizes a single demonstration to new
+bodies and objects.
+• A pipeline of contact programs, functional binding and
+contact-first in-the-loop optimization that produces physi-
+cally valid motion, in which language models supply the
+function of each contact and of each object part, and a
+check of the synthesized motion.
+• A benchmark for new objects and an evaluation
+protocol with metrics of function preservation, to-
+gether with a dataset of function-preserving humanoid
+interaction motions.
+2. Related Work
+Learning humanoid skills from human motion.
+Human
+motion is the main source of whole-body skills for humanoid
+robots: it is retargeted to the robot and imitated by tracking
+policies trained with reinforcement learning [8, 18, 19, 34,
+38, 43]. Recent work extends tracking to interactions with
+objects and scenes, for simulated characters [57] and for
+robots that learn from motion capture or videos [1, 6, 7,
+33, 54, 64], and many of these methods reward contacts or
+condition the policy on contact labels. The robot policies
+imitate retargeted references, and their contact labels and
+rewards are read from these references or from the human
+motion [7, 33]. Our method provides references in which
+every contact serves its function on the robot’s body and on
+the given object, for any of these learners.
+2
+
+
+Motion retargeting.
+Retargeting adapts a motion to a char-
+acter of different proportions while satisfying kinematic
+constraints [13, 25]. To keep interactions intact, graphics
+methods preserve the spatial relations between body parts
+and objects [20], contacts without interpenetration [52], or
+self-contacts and proximities on characters of very different
+shapes [9, 10]. For humanoid robots, GMR [2] matches the
+person’s joint orientations and keypoints, and OmniRetar-
+get [58] preserves an interaction mesh between the body,
+the object and the terrain under hard kinematic constraints.
+HOI-Retarget [48] and VICAR [28] track contact targets
+given in the object or the world frame, UMR [5] transfers
+contacts through learned dense correspondences between
+human and robot surfaces, and OTRetarget [3] transports
+signed distances and closest surface points between human,
+robot and object with optimal transport. Two concurrent
+methods use a vision–language model: STR [46] lets it se-
+lect the body parts and keyframes that receive more weight
+and solver iterations, and REACT [47] lets it identify the
+semantically meaningful contacts between two people. All
+of these methods preserve the geometry of the demonstrated
+interaction, whether joint poses, body–object relations or
+contact locations, and weight it by priorities that are fixed
+or chosen per body part. We instead retarget the function
+of each contact, which decides where the contact goes on
+a different object, how much the task depends on it, and
+whether the retargeted motion still serves it.
+Understanding interaction and function.
+Functional cor-
+respondence relates objects of different shapes through the
+parts that serve the same function [30], dense object descrip-
+tors transfer manipulation skills across object instances [49],
+and part segmentation of 3D shapes [35] makes such parts ex-
+plicit. Language and vision–language models supply knowl-
+edge of function without task-specific training: they ground
+instructions in robot affordances [24], close the loop with
+feedback during execution [21], and compose value maps
+or keypoint constraints for motion optimization [22, 23].
+UniHSI [55] lets a language model plan human–scene inter-
+actions as chains of contacts. Generative models synthesize
+human interactions with scenes and objects from goals or
+text [16, 32, 62]. We bring these ingredients to retargeting:
+language and vision–language models read the function and
+importance of each contact and the functions of object parts
+and check the retargeted motion, and a motion generator [44]
+only adds the transitions that a new body or object requires,
+while every contact still comes from the demonstration.
+3. Method
+A demonstration consists of a human mesh sequence
+{Vt}T
+t=1 fitted with SMPL or SMPL-X [36, 42] and a source
+object Os with poses {Ts
+t}. Given a target object Og with
+poses {Tg
+t }, we synthesize a humanoid motion q1:T that
+reproduces the interaction, where qt stacks the floating-base
+pose and the joint angles. As the robot differs from the hu-
+man in morphology and the target object Og may differ from
+source object Os in shape, scale, or part structure, a demon-
+strated contact may need to shift location, be established in
+a different posture, or be omitted when no counterpart exists.
+We therefore decouple what the interaction requires from
+how it is realized, as illustrated in Fig. 2. Specifically, a
+contact program expresses the requirements (Sec. 3.1), func-
+tional binding finds where the target object can meet them
+(Sec. 3.2), and an in-the-loop optimization realizes them on
+the robot, verifies the result against the function of every
+contact and adjusts the realization (Sec. 3.3).
+3.1. Contact Program
+A contact program P records which contacts the interaction
+consists of, what each contact is for and how much the
+interaction depends on it:
+P =
+ a, {ci}N
+i=1
+
+,
+ci = (bi, Si, Ti, ui, ℓi),
+(1)
+where a describes the activity in one sentence and clause ci
+states that body chain bi touches the surfaces Si, a set of ob-
+ject parts or the ground, during the frames Ti, with function
+ui (e.g. resting, bracing or manipulating) and importance ℓi
+(task-defining, supporting or incidental). Where a contact
+lies belongs to the demonstrated body and object, whereas
+its intent and importance belong to the interaction: the pelvis
+on a seat defines sitting on any seat, while a forearm on
+an armrest supports the way this person sits. The program
+passes bi, Ti, ui and ℓi on unchanged and leaves the location
+to be found again on the target.
+Contacts and mechanical support.
+A body vertex is in
+contact when its signed distance to the object or the ground
+falls below a threshold. Each of 13 body chains, such as the
+pelvis and thighs or a forearm, that stays in contact gives
+one clause, with its surfaces Si and frames Ti. A quasi-static
+analysis then measures how much the body relies on each
+clause, by finding contact forces that carry the body weight
+and balance its moments. At every frame, each active contact
+contributes points pk with the edges ek of their linearized
+friction cones, and a quadratic program distributes the body
+weight over the edges:
+min
+λ≥0, s
+P
+k λ2
+k/ak + ws∥s∥2
+s.t. P
+k λkek + sf = ˆz + ¨c/g,
+P
+k(pk −c) × λkek + sτ = 0,
+(2)
+where c is the center of mass, ˆz points upward, ak is the
+contact area of point k, g is the gravitational acceleration,
+and s = (sf, sτ) is a slack penalized by the large weight ws.
+The load share of a clause is the sum of its λk, in units of
+3
+
+
+(a) Contact Program
+(b) Functional Binding
+(c) In-the-loop Optimization
+Source
+Source interaction sequence
+frame 68
+frame 79
+frame 100
+Contact-first
+optimization
+Function-aware
+verification
+Generative
+completion
+bound
+contacts
+verify
+fail: adjust, re-solve
+pass
+robot motion
+missing transition
+re-impose
+contacts
+Contact-first optimization
+contact spheres
+Function-aware verification
+before
+after
+before
+after
+Generative completion
+generated
+Contact Program
+Contact
+Function
+importance
+active frames
+Seat
+Backrest
+Armrests
+Side
+Floor
+Pelvis / thighs
+Core task
+Task-defining
+68–116
+Back
+Rest
+Supporting
+84–116
+Forearms
+Rest
+Supporting
+77–116
+Hands
+Brace
+Supporting
+67–116
+Feet
+Brace
+Supporting
+0–116
+Pelvis
+Back
+Hands
+Pelvis
+Back
+Hands
+Pelvis
+Back
+Hands
+Pelvis
+Back
+Hands
+kept
+released
+Figure 2. Overview. (a) The contact program records which body part touches which surface and when, with the function and importance of
+every contact. (b) Functional binding maps each contact to the part of the new object that serves the same function and releases a contact
+whose part is missing. (c) In-the-loop optimization: a contact-first whole-body optimization realizes the contacts, function-aware verification
+checks each one by the criterion of its function, adjusts the contacts that fail and solves again, and generative completion adds motion that
+the demonstration lacks.
+body weight. To test whether balance needs a contact, we
+remove it and solve Eq. (2) again: the contact is necessary
+if the remaining contacts can no longer balance the body or
+need markedly more effort to do so.
+Function
+and
+importance.
+Mechanics
+reveals
+the
+contacts that carry the body but not what the person intends:
+a hand on an armrest carries little load yet is part of how
+the person sits, while a shin brushing a chair leg serves
+no purpose. A large language model therefore reads the
+interaction from rendered keyframes, the contact timeline
+and the mechanical estimates, summarizes the activity a,
+and assigns ui and ℓi to every clause by majority vote.
+The model only interprets the interaction; it never outputs
+constraints, weights or frames. Physics corrects the labels
+in three cases: a load-bearing contact that balance needs in
+most of its frames is task-defining whatever its label, a con-
+tact that bears load is never labeled below supporting, and
+a contact labeled incidental that bears no load is dropped.
+3.2. Functional Binding
+Binding finds, for every clause, the region of the target object
+that serves the same function for the same body part.
+Part functions.
+We segment both objects into parts by
+clustering PartField features [35] and ask a vision–language
+model which body regions would touch each part when
+activity a is performed with this object. The question is
+asked separately for the source and the target, so a target part
+is labeled by how a person would use this object: a chair seat
+and the top of a flight case both afford sitting. Each object is
+further divided into functional surfaces, such as a seat or the
+front of a backrest, on which contacts are placed. A surface
+offers the functions of the parts that cover it, that is, the body
+regions it can receive, and is divided into a G×G grid of cells,
+so that a location on one surface can be carried to another.
+Binding rule.
+Candidate regions come from a dense map
+between surface samples of the two objects, computed by
+semi-relaxed fused Gromov–Wasserstein transport [51, 53]
+over PartField features, height above the main support sur-
+face, normals and within-object distances. Each clause is
+split into rows, one for every body region and source surface
+that carries a substantial share of its contact; sitting on a
+chair, for instance, gives one row for the pelvis on the seat
+and one for each thigh. A row r on source surface s is bound
+to the target surface to which the map sends it, provided
+that this surface offers the body region the functions that
+s offered; otherwise to a surface of the same orientation
+that offers them; otherwise the row has no counterpart. For
+every clause, binding returns
+Bi =
+
+(sr, pr,t, Dr,t)
+	
+r∈ci,
+(3)
+the target surface sr of each bound row, a target point pr,t
+at the person’s normalized contact location on sr, and a box
+Dr,t of cells around it that the robot’s body part has to touch,
+4
+
+
+both carried by the object pose Tg
+t . The targets adapt to the
+robot’s body. On a seat, the person’s distance from the front
+edge is scaled by the ratio of robot to human thigh length,
+so that the robot’s knees reach the edge and its shins can
+hang, and a hand that pushes or pulls the object stays on
+the side from which the person acts. A supporting clause
+is released when most of its rows have no counterpart, and
+the freed body part comes to rest; a task-defining clause
+keeps the rows that can be realized. Binding thus releases
+a contact or moves it to another surface only when the
+target lacks the corresponding part, and whenever the part
+exists, the contact is kept as demonstrated.
+3.3. In-the-loop Optimization
+A contact-first whole-body optimization realizes the bound
+contacts on the robot. A contact can be held without serving
+its function, for instance by an arm contorted to reach a
+distant armrest, so the loop verifies every contact against its
+function, adjusts the realization and solves again.
+Contact-first objective.
+We represent the robot’s surface
+by spheres (xk(q), ρk), those of its collision model com-
+plemented by spheres on its visual mesh. A row r served
+by sphere k has the gap gr,t = ϕsr(xk(qt)) −ρk to its
+target surface, where ϕsr is the signed distance to sr, and
+the contact energy
+Er,t = [gmin −gr,t]2
++ + [gr,t −gmax]2
++
++ β dD(xk)2 + γ ∥Π(xk −pr,t)∥2,
+(4)
+which keeps the gap within a narrow band [gmin, gmax]
+around touching, penalizes the distance dD by which the
+sphere leaves the box Dr,t, and draws the sphere toward the
+target point within the surface: Π removes the component
+along the surface normal, which the gap already controls; β
+and γ are fixed weights, and [·]+ = max(·, 0). With At the
+rows active at frame t, the robot motion solves
+min
+q1:T
+T
+X
+t=1
+
+w0Ephys
+t
++
+X
+r∈At
+wrEr,t + w2Ebal
+t
++ Eref
+t
++ λimEim
+t
+
++ Esm
+s.t. qmin ≤qt ≤qmax,
+t = 1, . . . , T,
+(5)
+with w0 ≫w1 ≫w2. Ephys penalizes penetration of the
+object, the ground and the robot itself, and violations of the
+velocity and acceleration limits. Every contact that the target
+can realize enters the sum, with wr = w1 for a task-defining
+contact on its main surface and wr = w2 for the remaining
+rows, so that importance decides which contact gives way
+when two conflict. Ebal confines the center of mass to the
+region that the support contacts can balance whenever the
+person is quasi-statically balanced. Eref tracks a nominal
+motion ¯q1:T , obtained by matching the person’s keypoints
+and the directions of the trunk, the limb segments and the
+hands, without the object, so that the robot does not distort
+its body to reach a contact; Eim, with weight λim, is an
+interaction mesh [20, 58] that preserves the spatial relation
+of body and object; and Esm smooths the motion and keeps
+planted feet from sliding. We minimize Eq. (5) by sequential
+quadratic programming, first frame by frame from several
+initializations and then jointly over the whole sequence.
+Contact-first selection and sphere selection.
+Two
+choices inside the solver follow the contacts rather than the
+objective. The robot touches with the part of its own surface
+that best reaches the target region, which is selected again as
+the solve proceeds. Among the candidate solutions from the
+different initializations, we keep the one that holds the most
+task-defining contacts, then the most contacts overall, and
+only then the lowest objective, so a cheaper solution that has
+lost a task-defining contact never replaces one that keeps it.
+Function-aware verification.
+After a solve, every contact
+is checked with the criterion of its function: a seat contact
+must bear the body, a back contact must lean as the person
+does, a hand that pushes or pulls must move the object
+from the person’s side, and a resting arm must not be kept
+in place by a raised elbow. Verification also compares the
+whole body with the person, so that the robot’s posture stays
+close to the person’s. We attribute a failed check to its cause
+(reach, collision, a conflict with another contact, or posture),
+adjust the realization accordingly, mildest first, and solve
+again; under a seat that is too high, for example, the feet are
+released, so that the robot sits with its legs hanging. Contacts
+on parts that exist and can be held are never released, and
+a re-solve is kept only if no task-defining contact degrades.
+Throughout the loop the program stays fixed, and verification
+changes how a contact is realized, never what it is for.
+Generative completion.
+Retargeting keeps the timing
+of the demonstration, but a new body or object can require
+motion that the person never made, such as getting onto a
+seat that is too high to sit down on. The completion stage
+synthesizes such motion with Kimodo [44], a text- and
+constraint-conditioned motion generator for the robot, and re-
+turns every result to our optimization, which re-imposes the
+contact program. It also regenerates the motion of the limbs
+whose contacts were released, and a vision–language model
+checks that each result achieves the function in a natural way.
+4. Experiments
+4.1. Setup
+Data.
+We build a benchmark from seven human–object
+interaction datasets:
+BEHAVE [4],
+OMOMO [31],
+5
+
+
+Held Achieved Ach. w/ subst.
+3 cm
+Human labels Release acc.† Spurious†
+No spurious†
+(%) ↑
+(%) ↑
+(%) ↑
+(%) ↑
+(%) ↑
+(%) ↑
+(per pair) ↓
+(% pairs) ↑
+GMR [2]
+16
+14
+25
+35
+17 / 15
+38
+0.78
+72
+HOI-Retarget [48]
+25
+23
+32
+59
+25 / 19
+75
+0.75
+72
+OmniRetarget [58]
+16
+16
+21
+45
+13 / 13
+62
+0.03
+98
+Ours
+97
+90
+91
+98
+98 / 94
+88
+0.28
+80
+Object penetration
+Floor penetration
+Feet and support
+Self-collision Smoothness (p95) Trunk deviation
+max
+p95
+>1 cm max
+>1 cm
+speed
+sliding unsupp. >1 cm max
+acc.
+jerk
+pitch
+roll
+(mm) (mm)
+(%)
+(mm)
+(%)
+(mm/s)
+(%)
+(%)
+(%)
+(mm) (rad/s2) (rad/s3)
+(◦)
+(◦)
+GMR [2]
+11.1
+8.6
+11.5
+20.2
+16.2
+48
+12.6
+7.8
+9.1
+11.5
+22.3
+721
+7.8
+2.9
+HOI-Retarget [48]
+17.9
+15.6
+17.1
+52.1
+37.0
+73
+21.9
+0.1
+7.0
+12.4
+8.5
+80
+12.1
+5.0
+OmniRetarget [58]
+0.4
+0.0
+0.0
+1.3
+0.0
+31
+0.2
+13.4
+9.7
+14.6
+20.1
+794
+11.1
+3.1
+Ours
+3.3
+1.4
+0.2
+2.4
+0.0
+39
+8.0
+0.0
+0.0
+1.7
+6.4
+66
+3.5
+2.9
+Table 1. Comparison on the 144 test pairs; best in bold, second best underlined. Human labels: held / achieved on the contacts that the
+annotators label as necessary (130 pairs). Bottom section and †: on the 106 pairs for which every method returns a motion.
+Demonstration
+GMR
+HOI-Retarget
+OmniRetarget
+Ours
+Contact close-up
+0%
+91%
+12%
+100%
+E1
+Scaled
+10%
+45%
+0%
+98%
+E2
+No backrest
+0%
+0%
+0%
+100%
+E3
+Backrest added
+0%
+0%
+0%
+95%
+E4
+Higher seat
+0%
+4%
+2%
+98%
+E5
+Bed to bench
+Demonstration
+GMR
+2%
+HOI-Retarget
+4%
+OmniRetarget
+2%
+Ours
+100%
+Figure 3. Qualitative comparison on edited objects, one pair per kind of edit, with a close-up of the hand contact and its target cells on a
+scaled trash can. A check marks a key contact that is held and achieves its function, and the percentage is the share of the contact’s frames in
+the shown sequence in which it touches its target.
+HODome [61], IMHD [63], TRUMANS [27], Para-
+Home [29] and HUMOTO [37].
+The demonstrations
+cover sitting, leaning, lying, stepping, resting, bracing,
+pushing, pulling, lifting, carrying, opening and closing.
+Each demonstration is paired with a target object: the
+demonstrated object itself (E0), or an edited version that
+is scaled (E1), loses parts (E2), gains parts (E3), has its
+support surface lowered or raised (E4), or is replaced by
+another object that serves the same purpose (E5). We clean
+the source motions and exclude sequences and edits with
+generic rules on data quality (Appendix A). All parameters
+were set on training pairs, and we report results on 144 test
+pairs from other source sequences. The robot is a Unitree
+G1 with 29 degrees of freedom; the method is not tied to
+it and also runs on other humanoids (Sec. 4.5).
+Metrics.
+We score the contacts through which the person
+performs the task, such as the seat contact when sitting or
+the hands when pushing, on the same contacts and frames
+for every method (Tab. 1); a pair for which a method returns
+no motion counts as not held.
+• Held: the contact touches, i.e. a sphere of its body part
+lies within [−3, 5] mm of the object on its target sur-
+face, in at least 70–80% of its frames, depending on the
+kind of contact.
+• Achieved: a held contact also meets the criterion of its
+6
+
+
+Human demonstration
+Sitting on an armchair with the arms on the armrests
+Sitting on a chair and leaning back
+Sitting on a flight case
+Getting onto a high stool
+Figure 4. Real-robot execution of four retargeted motions generated by our method.
+kind in at least 80% of its frames: a sitting pelvis rests on
+the seat with the center of mass over the support, a leaning
+trunk reclines as the person’s does, a resting forearm lies
+on the armrest, and a pushing or pulling hand acts on the
+object from the person’s side; “w/ subst.” also accepts a
+relaxed resting arm supported elsewhere.
+• 3 cm: a criterion that ignores where the contact lies: the
+body part comes within 3 cm of the object.
+• Release accuracy: the share of released contacts that the
+robot does not reach for.
+• Spurious: contacts on parts of the target that the per-
+son never used, counted per pair, and the share of
+pairs without any.
+• Physical plausibility:
+penetration of the object and
+the floor, foot sliding and unsupported frames, self-
+collision, smoothness and the deviation of the trunk
+from the person’s.
+Results pool the contacts of all pairs for each kind of con-
+tact (sitting, leaning, resting, moving an object, lying and
+stepping) and average over the six kinds; Appendix B gives
+the exact definitions.
+Human labels.
+Held and achieved depend on which
+contacts a task needs and what each of them is for. To check
+these, four annotators independently labeled the function and
+the necessity of 454 contact relations from the test demon-
+strations, which cover the sources of 130 of the 144 test
+pairs. A relation counts when at least three annotators agree
+on both labels (Fleiss’ κ [11] of 0.82 for function and 0.83
+for necessity), and we recompute held and achieved on the
+relations they label as necessary, with their function labels.
+Baselines.
+We compare with GMR [2], HOI-Retarget [48]
+and OmniRetarget [58], using their official implementations.
+All methods receive the same person motion scaled to the
+robot and the same target object and object motion. GMR
+retargets the body without the object. HOI-Retarget and
+Demonstration
+Unitree G1
+AgiBot A3
+Unitree H2
+Figure 5. Experiments on different embodiments. Three demon-
+strations retargeted to a Unitree G1, an AgiBot A3 and a Unitree
+H2, in scenes scaled to each robot’s leg length.
+OmniRetarget require contact points on the target object,
+which we transfer from the person’s contacts with a generic
+geometric rule: through corresponding faces when the target
+keeps the mesh topology of the source, and to the nearest
+surface point otherwise.
+Implementation.
+We use GPT-6.1 Sol [40] through the
+Codex CLI [39] as both the language and the vision–
+language model, the pretrained PartField model [35], and
+Kimodo [44] for the G1; the parameters of the method are
+listed in Appendix D.
+4.2. Quantitative results
+Contacts and function.
+As Tab. 1 shows, our method
+holds 97% of the contacts and achieves the function of
+90%, whereas the baselines hold at most 25% and achieve
+at most 23%. The baselines bring the body within 3 cm of
+the object for 35–59% of the contacts, two to three times as
+many as they hold, but rarely establish the contact on the
+region that serves its function. Our method leads for every
+7
+
+
+kind of contact and on every dataset (Tabs. 6 and 7), and
+with the annotators’ labels it holds 98% and achieves 94%
+of the necessary contacts, against at most 25% held by the
+baselines. It also releases contacts most accurately (88%
+against at most 75%) and has the second-fewest spurious
+contacts, after OmniRetarget.
+Unchanged objects and an unseen dataset.
+The gap re-
+mains when the object is left unchanged: on the 41 test
+demonstrations paired with their own objects, the baselines
+hold at most 28% of the contacts, against 98% for ours
+(Tab. 8). On 56 pairs built from the CHAIRS sequences [26]
+of InterAct [56], a dataset not used during development, our
+method holds 98% of the contacts and achieves 92%, while
+the baselines hold at most 22% (Tab. 9).
+Physical plausibility.
+The bottom of Tab. 1 compares the
+motions on the 106 test pairs for which every method returns
+one; OmniRetarget returns none for the other 38. OmniRe-
+target, which enforces non-penetration and foot sticking as
+hard constraints, has the least penetration and foot sliding,
+and our method is second, with a maximum object pene-
+tration of 3.3 mm against 11.1 mm for GMR and 17.9 mm
+for HOI-Retarget. On all other measures our method ranks
+first: its motions have the fewest unsupported frames and
+the least self-collision, are the smoothest, with a tenth of
+the joint jerk of GMR and OmniRetarget, and stay closest
+to the person’s trunk posture.
+4.3. Qualitative results
+Figure 3 shows one test pair for each kind of edit (E1–E5)
+and a close-up of a hand contact. Our method holds the
+key contact under every edit, whereas the baselines hold
+it in one case only, HOI-Retarget on the scaled clothes
+rack (E1), and elsewhere touch the target in at most 45%
+of the frames. When the seat is raised (E4), for instance,
+no baseline holds the seat contact, while our method sits
+on the seat with its legs hanging. Figure 8 gives further
+examples for five kinds of contact.
+4.4. Ablations
+Semantic layer.
+Each variant of Tab. 2 switches off one
+component of the retargeting stage, which all rows run with-
+out completion. Without the language model’s functional
+labels, the importance of every contact comes from physics
+alone, and the method loses 46 of the contacts that the full
+method holds and gains 5; merely changing the random seed
+loses 7 and gains 8 (Tab. 2). Achieved drops from 90% to
+83%, most for sitting (84% to 69%) and lying (100% to
+82%), where the load alone does not reveal which contact
+defines the task. Removing the whole semantic layer has
+a similar effect (54 lost, 4 gained), so the functional labels
+carry most of its contribution. Function-aware verification
+Variant
+Held / Ach.
+Lost / gained
+Full method
+97 / 90
+–
+Other random seed
+97 / 91
+7 / 8
+w/o functional labels
+87 / 83
+46 / 5
+w/o semantic layer
+85 / 79
+54 / 4
+w/o part-function gate
+97 / 90
+5 / 1
+w/o function-aware verification
+96 / 89
+10 / 2
+Table 2. Ablations on the test set: contacts held / functions achieved
+(%) and contacts lost / gained relative to the full method. All rows
+run the retargeting stage without completion.
+Method
+Success
+Task
+Contact
+Erel
+Eglob
+GMR
+92
+60
+72
+58.2
+102.3
+HOI-Retarget
+77
+56
+51
+59.1
+98.7
+OmniRetarget
+67
+51
+48
+68.7
+105.1
+Ours
+92
+69
+79
+47.8
+110.5
+Table 3. Physics-based tracking on the 144 test pairs: success rate,
+task completion and contact rate (task contacts kept; %), and pose
+error (mm) after aligning the anchor body (Erel) and tracking error
+in the world frame (Eglob), both on the 106 pairs for which every
+method returns a motion.
+is triggered on 57 test pairs and revises the motion of 33 of
+them; without it, the method loses 10 contacts and gains 2.
+Appendix F breaks all ablations down by contact type.
+Contact-first selection and sphere selection.
+We ablate
+the two contact-first choices of the solver on 19 training
+pairs whose result is sensitive to the random seed, with
+three seeds each.
+The first variant ranks the candidate
+solutions by their objective value instead of the contacts
+they hold, without the extra initializations that follow
+a lost contact, and the second fixes the sphere of each
+contact before solving, as REACT [47] does, instead of
+re-selecting it.
+The full solver holds 127 task-defining
+contacts in total, against 122 and 119 for the two variants,
+and its task-defining contacts change with the seed on 1
+pair, against 4 and 5. Deciding both choices by the contacts
+thus keeps more of the contacts that define the task and
+makes the result more stable (Appendix F).
+4.5. Physical executability
+To test whether the retargeted motions can be executed,
+we train a tracking policy for every motion of every
+method in mjlab [59], following the motion-tracking task
+of BeyondMimic [34], on all 144 test pairs, with the same
+reward, training budget and evaluation under domain
+randomization for all methods.
+The policy is rewarded
+for touching the object with the body chains of the task
+contacts, the contacts scored in Tab. 1, which are the same
+8
+
+
+for all methods. A run succeeds if tracking never terminates,
+and it completes the task if it also keeps every task contact
+pressing on the object in at least 70% of the contact’s frames;
+the contact rate is the share of task contacts kept in this way,
+averaged over the kinds of contact (details in Appendix G).
+Policies track our motions and those of GMR with the
+highest success rate, and our motions complete the task
+most often, keep the most task contacts and have the lowest
+pose error relative to the anchor body (Tab. 3). In simulation
+they also hold sitting and resting contacts far more often
+than those of any baseline, 97% and 69% against at most
+83% and 47%; Appendix G reports every contact type.
+Real robot.
+We further execute four retargeted motions on
+a real Unitree G1 (Fig. 4). The robot sits on an armchair and
+rests its arms on the armrests, sits on a chair and leans back,
+sits on a flight case, and gets onto a high stool.
+Other embodiments.
+The same pipeline, with its param-
+eters scaled to the size of the robot, retargets the demon-
+strations to an AgiBot A3 and a Unitree H2, humanoids of
+different heights and proportions (Fig. 5); Fig. 9 shows the
+three robots on objects of several sizes.
+5. Conclusion
+We presented function-aware retargeting, which transfers
+what each contact of a human–object interaction is for rather
+than where it lies. It represents the interaction as a con-
+tact program, binds every contact to the region of a new
+object that serves the same function, and realizes, verifies
+and completes the motion with a contact-first whole-body
+optimization. Across seven datasets and edited objects, our
+method holds and achieves far more contacts than geometry-
+preserving retargeters, and its motions are the easiest to
+execute in physics simulation. The retargeted motions form
+a dataset of humanoid interactions that grows with the human
+data, which makes interaction learning scalable.
+Limitations.
+Our method keeps the timing and the object
+motion of the demonstration, and its optimization is kine-
+matic, so dynamic feasibility is established afterwards by
+tracking in simulation; it also relies on language models
+for the function of contacts and object parts. Appendix H
+discusses these limitations and shows failure cases.
+References
+[1] Arthur Allshire, Hongsuk Choi, Junyi Zhang, David McAllis-
+ter, Anthony Zhang, Chung Min Kim, Trevor Darrell, Pieter
+Abbeel, Jitendra Malik, and Angjoo Kanazawa. Visual imi-
+tation enables contextual humanoid control. In CoRL, pages
+794–815, 2025. 2
+[2] Jo˜ao Pedro Ara´ujo, Yanjie Ze, Pei Xu, Jiajun Wu, and
+C. Karen Liu. Retargeting matters: General motion retar-
+geting for humanoid motion tracking. In ICRA, pages 6097–
+6104, 2026. 2, 3, 6, 7, 15, 17
+[3] Guillaume Besset, Erwann Carn, Timoth´ee Carecchio,
+Valentin Tordjman-Levavasseur, Fabian Schramm, Yann de
+Mont-Marin, Justin Carpentier, and Ajay Suresha Sathya.
+OTRetarget: Joint robot and object motion retargeting via
+optimal transport. arXiv preprint arXiv:2609.36602, 2026. 3
+[4] Bharat Lal Bhatnagar, Xianghui Xie, Ilya A. Petrov, Cristian
+Sminchisescu, Christian Theobalt, and Gerard Pons-Moll.
+BEHAVE: Dataset and method for tracking human object
+interactions. In CVPR, pages 15914–15925, 2022. 2, 5
+[5] Hanyang Cao, Yuetong Fang, Taesoo Kwon, Runyi Yu, Ji Ma,
+Jing Tan, Yangchen Zhou, Baoze Du, Yi Gu, Yukang Gao,
+Ruoli Dai, Lei Han, and Renjing Xu. Unified motion retarget-
+ing for humanoids with learned point cloud correspondence.
+arXiv preprint arXiv:2609.02134, 2026. 2, 3
+[6] Liu Cao, Xingze Wu, Jingzhi Cui, Botian Xu, Mingzhi Pei,
+Ruoqu Chen, and Mengdi Xu. Weave: Learning whole-body
+dexterous loco-manipulation from human-object interactions.
+arXiv preprint arXiv:2609.16683, 2026. 2
+[7] Sirui Chen, Shibo Zhao, Zhen Wu, Jiaman Li, Guanya Shi,
+and C. Karen Liu. SceneBot: Contact-prompted general
+humanoid whole body tracking with scene-interaction. arXiv
+preprint arXiv:2606.27581, 2026. 2
+[8] Xuxin Cheng, Yandong Ji, Junming Chen, Ruihan Yang, Ge
+Yang, and Xiaolong Wang. Expressive whole-body control
+for humanoid robots. In RSS, 2024. 2
+[9] Th´eo Cheynel, Thomas Rossi, Baptiste Bellot-Gurlet, Damien
+Rohmer, and Marie-Paule Cani.
+ReConForM: Real-time
+contact-aware motion retargeting for more diverse charac-
+ter morphologies. Comput. Graph. Forum, 44(2), 2025. 3
+[10] Soojin Choi, Seokhyeon Hong, Chaelin Kim, Junghyun Nam,
+Junhyuk Jeon, and Junyong Noh. Skinned motion retargeting
+with spatially adaptive interaction guidance. ACM TOG, 45
+(4), 2026. 3
+[11] Joseph L Fleiss. Measuring nominal scale agreement among
+many raters. Psychological bulletin, 76(5):378–382, 1971. 7
+[12] Zipeng Fu, Qingqing Zhao, Qi Wu, Gordon Wetzstein, and
+Chelsea Finn. HumanPlus: Humanoid shadowing and imita-
+tion from humans. In CoRL, pages 2828–2844, 2024. 1
+[13] Michael Gleicher. Retargetting motion to new characters. In
+SIGGRAPH, pages 33–42, 1998. 3
+[14] Google DeepMind. MuJoCo Warp (MJWarp), 2026. URL
+https://mujoco.readthedocs.io/en/stable/
+mjwarp/. Software documentation. 17
+[15] Paul J. Goulart and Yuwen Chen. Clarabel: An interior-
+point solver for conic programs with quadratic objectives.
+Mathematical Programming Computation, 2026. 15
+[16] Mohamed Hassan, Duygu Ceylan, Ruben Villegas, Jun Saito,
+Jimei Yang, Yi Zhou, and Michael J. Black. Stochastic scene-
+aware motion prediction. In ICCV, pages 11354–11364, 2021.
+3
+[17] Tairan He, Zhengyi Luo, Xialin He, Wenli Xiao, Chong
+Zhang, Weinan Zhang, Kris M. Kitani, Changliu Liu, and
+9
+
+
+Guanya Shi. OmniH2O: Universal and dexterous human-to-
+humanoid whole-body teleoperation and learning. In CoRL,
+pages 1516–1540, 2024. 1
+[18] Tairan He, Zhengyi Luo, Wenli Xiao, Chong Zhang, Kris
+Kitani, Changliu Liu, and Guanya Shi. Learning human-
+to-humanoid real-time whole-body teleoperation. In IROS,
+pages 8944–8951, 2024. 2
+[19] Tairan He, Jiawei Gao, Wenli Xiao, Yuanhang Zhang, Zi
+Wang, Jiashun Wang, Zhengyi Luo, Guanqi He, Nikhil Soban-
+babu, Chaoyi Pan, Zeji Yi, Guannan Qu, Kris Kitani, Jes-
+sica K. Hodgins, Linxi Fan, Yuke Zhu, Changliu Liu, and
+Guanya Shi.
+ASAP: Aligning simulation and real-world
+physics for learning agile humanoid whole-body skills. In
+RSS, 2025. 2
+[20] Edmond S. L. Ho, Taku Komura, and Chiew-Lan Tai. Spatial
+relationship preserving character motion adaptation. ACM
+TOG, 29(4), 2010. 3, 5
+[21] Wenlong Huang, Fei Xia, Ted Xiao, Harris Chan, Jacky Liang,
+Pete Florence, Andy Zeng, Jonathan Tompson, Igor Mor-
+datch, Yevgen Chebotar, Pierre Sermanet, Tomas Jackson,
+Noah Brown, Linda Luu, Sergey Levine, Karol Hausman,
+and Brian Ichter. Inner monologue: Embodied reasoning
+through planning with language models. In CoRL, pages
+1769–1782, 2022. 3
+[22] Wenlong Huang, Chen Wang, Ruohan Zhang, Yunzhu Li,
+Jiajun Wu, and Li Fei-Fei. VoxPoser: Composable 3D value
+maps for robotic manipulation with language models. In
+CoRL, pages 540–562, 2023. 3
+[23] Wenlong Huang, Chen Wang, Yunzhu Li, Ruohan Zhang, and
+Li Fei-Fei. ReKep: Spatio-temporal reasoning of relational
+keypoint constraints for robotic manipulation. In CoRL, pages
+4573–4602, 2024. 3
+[24] Brian Ichter, Anthony Brohan, Yevgen Chebotar, et al. Do as
+I can, not as I say: Grounding language in robotic affordances.
+In CoRL, pages 287–318, 2022. 3
+[25] Nicholas Ioannidis, Dun Yang, Max Smith, Tue Vu, Ziyu
+Zhang, Ali Agha, Shayegan Omidshafiei, and Xue Bin Peng.
+PriMoRetarget: Humanoid motion transfer through priori-
+tized motion retargeting, 2026. 3
+[26] Nan Jiang, Tengyu Liu, Zhexuan Cao, Jieming Cui, Zhiyuan
+Zhang, Yixin Chen, He Wang, Yixin Zhu, and Siyuan Huang.
+Full-body articulated human-object interaction. In ICCV,
+2023. 8, 16
+[27] Nan Jiang, Zhiyuan Zhang, Hongjie Li, Xiaoxuan Ma, Zan
+Wang, Yixin Chen, Tengyu Liu, Yixin Zhu, and Siyuan Huang.
+Scaling up dynamic human-scene interaction modeling. In
+CVPR, pages 1737–1747, 2024. 2, 6
+[28] Dvij Kalaria, Bike Zhang, and S. Shankar Sastry. VICAR:
+Video imitation with contact-aware retargeting for humanoid
+interactive skills. arXiv preprint arXiv:2610.13079, 2026. 3
+[29] Jeonghwan Kim, Jisoo Kim, Jeonghyeon Na, and Hanbyul
+Joo. ParaHome: Parameterizing everyday home activities
+towards 3D generative modeling of human-object interactions.
+In CVPR, pages 1816–1828, 2025. 2, 6
+[30] Zihang Lai, Senthil Purushwalkam, and Abhinav Gupta. The
+functional correspondence problem. In ICCV, pages 15752–
+15761, 2021. 3
+[31] Jiaman Li, Jiajun Wu, and C. Karen Liu. Object motion
+guided human motion synthesis. ACM TOG, 42(6), 2023. 2,
+5
+[32] Jiaman Li, Alexander Clegg, Roozbeh Mottaghi, Jiajun Wu,
+Xavier Puig, and C. Karen Liu. Controllable human-object
+interaction synthesis. In ECCV, pages 54–72, 2024. 3
+[33] Xinyao Li, Xialin He, Runpei Dong, and Saurabh Gupta. Con-
+tactMimic: Humanoid object interaction via contact control.
+arXiv preprint arXiv:2607.08742, 2026. 2
+[34] Qiayuan Liao, Takara E. Truong, Xiaoyu Huang, Yuman Gao,
+Guy Tevet, Koushil Sreenath, and C. Karen Liu. Beyond-
+Mimic: From motion tracking to versatile humanoid control
+via guided diffusion. Science Robotics, 11(117), 2026. 2, 8,
+17
+[35] Minghua Liu, Mikaela Angelina Uy, Donglai Xiang, Hao
+Su, Sanja Fidler, Nicholas Sharp, and Jun Gao. PartField:
+Learning 3D feature fields for part segmentation and beyond.
+In ICCV, pages 9704–9715, 2025. 3, 4, 7
+[36] Matthew Loper, Naureen Mahmood, Javier Romero, Gerard
+Pons-Moll, and Michael J. Black. SMPL: A skinned multi-
+person linear model. ACM TOG, 34(6), 2015. 3, 12
+[37] Jiaxin Lu, Chun-Hao Paul Huang, Uttaran Bhattacharya, Qix-
+ing Huang, and Yi Zhou. HUMOTO: A 4D dataset of mocap
+human object interactions. In ICCV, pages 10886–10897,
+2025. 2, 6
+[38] Zhengyi Luo, Jinkun Cao, Alexander Winkler, Kris Kitani,
+and Weipeng Xu. Perpetual humanoid control for real-time
+simulated avatars. In ICCV, pages 10861–10870, 2023. 2
+[39] OpenAI. Codex CLI. https://github.com/openai/
+codex/releases/tag/rust-v0.160.0, 2026. Ver-
+sion 0.160.0. Accessed: 2026-11-17. 7, 15
+[40] OpenAI. Addendum to GPT-6 Astra System Card: GPT-6.1
+Sol. https://deploymentsafety.openai.com/
+gpt-6-1-sol, 2026. Accessed: 2026-11-17. 7, 15
+[41] OpenAI.
+GPT-6 Astra System Card.
+https : / /
+deploymentsafety.openai.com/gpt-6-astra,
+2026. Accessed: 2026-11-17. 15
+[42] Georgios Pavlakos, Vasileios Choutas, Nima Ghorbani, Timo
+Bolkart, Ahmed A. A. Osman, Dimitrios Tzionas, and
+Michael J. Black. Expressive body capture: 3D hands, face,
+and body from a single image. In CVPR, pages 10967–10977,
+2019. 3, 12
+[43] Xue Bin Peng, Pieter Abbeel, Sergey Levine, and Michiel
+van de Panne. DeepMimic: Example-guided deep reinforce-
+ment learning of physics-based character skills. ACM TOG,
+37(4), 2018. 2
+[44] Davis Rempe, Mathis Petrovich, Ye Yuan, Haotian Zhang,
+Xue Bin Peng, Yifeng Jiang, Tingwu Wang, Umar Iqbal,
+David Minor, Michael de Ruyter, Jiefeng Li, Chen Tessler,
+Edy Lim, Eugene Jeong, Sam Wu, Ehsan Hassani, Michael
+Huang, Jin-Bey Yu, Chaeyeon Chung, Lina Song, Olivier
+Dionne, Jan Kautz, Simon Yuen, and Sanja Fidler. Kimodo:
+Scaling controllable human motion generation. arXiv preprint
+arXiv:2603.15546, 2026. 3, 5, 7
+[45] John Schulman, Filip Wolski, Prafulla Dhariwal, Alec Rad-
+ford, and Oleg Klimov. Proximal policy optimization algo-
+rithms, 2017. 17
+10
+
+
+[46] Xiongbo Shi, Shihang Du, Zongyou Yu, Ziyu Lin, Ao
+Zhou, Xudong Zhang, Haodong Zhang, Junqiao Zhao, and
+Guang Chen. Motion retargeting with spatiotemporal pref-
+erences for humanoid loco-manipulation.
+arXiv preprint
+arXiv:2610.30540, 2026. 3
+[47] Yuto Shibata, Kotaro Amaya, Kashu Yamazaki, Lalit Jayanti,
+Yoshimitsu Aoki, Mariko Isogawa, and Katerina Fragkiadaki.
+VLM-guided contact retargeting and generative partner mod-
+eling for humanoid-human interaction. In CoRL, 2026. 3, 8,
+16
+[48] Jihwan Shin, Adri`a L´opez Escoriza, Junzhe He, Matthias
+Heyrman, and Marco Hutter. HOI-Retarget: Contact-centric
+retargeting for human-object interaction.
+arXiv preprint
+arXiv:2609.34674, 2026. 2, 3, 6, 7, 15, 17
+[49] Anthony Simeonov, Yilun Du, Andrea Tagliasacchi, Joshua B.
+Tenenbaum, Alberto Rodriguez, Pulkit Agrawal, and Vincent
+Sitzmann. Neural descriptor fields: SE(3)-equivariant object
+representations for manipulation. In ICRA, pages 6394–6400,
+2022. 3
+[50] Emanuel Todorov, Tom Erez, and Yuval Tassa. Mujoco: A
+physics engine for model-based control. In 2012 IEEE/RSJ
+International Conference on Intelligent Robots and Systems,
+pages 5026–5033. IEEE, 2012. 15
+[51] Titouan Vayer, Laetitia Chapel, R´emi Flamary, Romain Tave-
+nard, and Nicolas Courty. Optimal transport for structured
+data with application on graphs, 2019. 4
+[52] Ruben Villegas, Duygu Ceylan, Aaron Hertzmann, Jimei
+Yang, and Jun Saito. Contact-aware retargeting of skinned
+motion. In ICCV, pages 9700–9709, 2021. 3
+[53] C´edric Vincent-Cuaz,
+R´emi Flamary,
+Marco Corneli,
+Titouan Vayer, and Nicolas Courty. Semi-relaxed Gromov-
+Wasserstein divergence with applications on graphs. In ICLR,
+2022. 4
+[54] Haoyang Weng, Yitang Li, Nikhil Sobanbabu, Zihan Wang,
+Zhengyi Luo, Tairan He, Deva Ramanan, and Guanya Shi.
+HDMI: Learning interactive humanoid whole-body control
+from human videos. arXiv preprint arXiv:2509.16757, 2025.
+2
+[55] Zeqi Xiao, Tai Wang, Jingbo Wang, Jinkun Cao, Wenwei
+Zhang, Bo Dai, Dahua Lin, and Jiangmiao Pang. Unified
+human-scene interaction via prompted chain-of-contacts. In
+ICLR, 2024. 3
+[56] Sirui Xu, Dongting Li, Yucheng Zhang, Xiyan Xu, Qi Long,
+Ziyin Wang, et al. InterAct: Advancing large-scale versatile
+3D human-object interaction generation. In CVPR, 2025. 8,
+16
+[57] Sirui Xu, Hung Yu Ling, Yu-Xiong Wang, and Liang-Yan
+Gui. InterMimic: Towards universal whole-body control for
+physics-based human-object interactions. In CVPR, pages
+12266–12277, 2025. 2
+[58] Lujie Yang, Xiaoyu Huang, Zhen Wu, Angjoo Kanazawa,
+Pieter Abbeel, Carmelo Sferrazza, C. Karen Liu, Rocky Duan,
+and Guanya Shi. OmniRetarget: Interaction-preserving data
+generation for humanoid whole-body loco-manipulation and
+scene interaction. In ICRA, pages 11691–11698, 2026. 2, 3,
+5, 6, 7, 15, 17
+[59] Kevin Zakka, Qiayuan Liao, Brent Yi, Louis Le Lay, Koushil
+Sreenath, and Pieter Abbeel. mjlab: A lightweight frame-
+work for GPU-accelerated robot learning. arXiv preprint
+arXiv:2601.22074, 2026. 8, 17
+[60] Yanjie Ze, Zixuan Chen, Jo˜ao Pedro Ara´ujo, Zi-ang Cao,
+Xue Bin Peng, Jiajun Wu, and C. Karen Liu. TWIST: Teleop-
+erated whole-body imitation system. In CoRL, pages 2143–
+2154, 2025. 1
+[61] Juze Zhang, Haimin Luo, Hongdi Yang, Xinru Xu, Qianyang
+Wu, Ye Shi, Jingyi Yu, Lan Xu, and Jingya Wang. Neural-
+Dome: A neural modeling pipeline on multi-view human-
+object interactions. In CVPR, pages 8834–8845, 2023. 2,
+6
+[62] Xiaohan Zhang, Bharat Lal Bhatnagar, Sebastian Starke,
+Vladimir Guzov, and Gerard Pons-Moll. COUCH: Towards
+controllable human-chair interactions. In ECCV, pages 518–
+535, 2022. 3
+[63] Chengfeng Zhao, Juze Zhang, Jiashen Du, Ziwei Shan, Junye
+Wang, Jingyi Yu, Jingya Wang, and Lan Xu. I’M HOI: Inertia-
+aware monocular capture of 3D human-object interactions. In
+CVPR, pages 729–741, 2024. 2, 6
+[64] Siheng Zhao, Yanjie Ze, Yue Wang, C. Karen Liu, Pieter
+Abbeel, Guanya Shi, and Rocky Duan.
+ResMimic:
+From general motion tracking to humanoid whole-body
+loco-manipulation via residual learning.
+arXiv preprint
+arXiv:2510.05070, 2025. 2
+11
+
+
+Appendix
+A. Benchmark
+Sources.
+We use single-object, whole-body interactions
+without finger manipulation. BEHAVE contributes sitting
+on chairs, stools and tables, leaning on tables and han-
+dling boxes; OMOMO carrying and moving objects at waist
+height, such as boxes, chairs, monitors, mops, vacuum clean-
+ers and floor lamps; HODome standing on a chair, lying on
+a low table, leaning back on a sofa armrest and mounting
+a tall table with the hands; HUMOTO lifting and flipping
+tables, righting a fallen chair, sitting on low chairs, lean-
+ing on a table and pushing a cart; IMHD free motions on a
+ladder-back chair, lifting or pushing a suitcase and picking
+up a baseball bat; ParaHome dragging a chair and pulling it
+out before sitting down; and TRUMANS lying on beds and
+sofas and opening and closing doors, drawers and appliances.
+Bodies are fitted with SMPL or SMPL-X [36, 42]; OMOMO
+is refitted with SMPL-X, and sources that provide joints only
+are fitted by joint matching. All datasets are licensed for
+non-commercial research.
+Cleaning.
+We audit every source for interpenetration be-
+tween the person and the object, floating, foot contact with
+the ground, object teleports, other objects in the scene, and
+overlaps between the person and an edited target at the start.
+Generic rules then repair them, for example by freezing
+static objects, correcting foot sliding, lifting objects that lie
+below the ground, planting standing feet, moving hands and
+forearms out of the object, and lowering a floating pelvis
+onto the seat. These rules reduce the frames with more than
+3 cm of interpenetration from 4603 to 544 and remove all
+object teleports. A source is excluded when a body chain
+sinks more than 6 cm into the object in at least 10% of its
+frames, as happens for deformable objects fitted as rigid
+ones (32 BEHAVE pairs).
+Edits.
+Objects are normalized with z up and their base at
+z = 0, and part labels (seat, backrest, armrest, step) come
+from hand-written rules. Objects are edited by anisotropic
+scaling (E1: uniform ×0.8 or ×1.25, wider, narrower or
+deeper), by removing the backrest or the armrests (E2), by
+adding a backrest, armrests or a footrest (E3), by scaling the
+height of the seat, the support surface or the object by 0.7
+or 1.4 (E4), or by replacing the object with another one of
+the same function (E5), placed with its support surface at the
+height of the person’s load-bearing contact. E2 and E3 apply
+to seats; E1, E4 and E5 apply to all objects, including those
+that are pushed, carried or opened. Moving objects are scaled
+uniformly by 0.8 or 1.25 and follow the source trajectory;
+for objects carried in OMOMO, the height of the trajectory is
+scaled about the resting height by the ratio of robot to human
+height. Edits that are geometrically invalid are excluded: of
+the 148 test pairs, one leaves no clearance between the person
+and the target at the start, two E5 replacements are invalid
+and one bed has no headboard to remove, leaving 144.
+Split.
+Pairs are split by source sequence, such that every
+object type has at least one training source and every dataset
+appears in both sets. The unchanged-object pairs (E0) use
+the 41 test sources. The benchmark also includes people
+pushing, pulling, dragging and lifting furniture and bins
+from HUMOTO and opening and closing doors, drawers,
+cabinets, appliances and laptops from TRUMANS, with the
+edits E1, E4 and E5.
+B. Metrics
+Scored contacts.
+The tables score the task contacts: the
+task-defining seat contacts of the pelvis and thighs (sit), the
+contacts of the back (lean), the contacts of the upper arms,
+forearms and hands of any importance, which count as push
+or pull when they move the object and as rest otherwise, and
+the task-defining contacts of the feet on an object (step). Seat
+contacts are split into sitting and leaning by the share of the
+body weight that the person puts on the seat, from the static
+analysis of the demonstration; a seat contact without a pelvis
+row counts as leaning. Contacts of lying sequences keep the
+rules of sitting or leaning and are reported as lying.
+Touching and held.
+At a frame, a row touches when a
+sphere of its body part lies within [−3, 5] mm of the object
+on the row’s target surface. A row’s coverage is its share
+of touching frames among the contact’s frames after the
+ramp-in. A sitting contact is held when an active pelvis row
+covers at least 0.8, a pushing or pulling contact when every
+row is active and covers at least 0.8, and a leaning, resting
+or stepping contact when an active row covers at least 0.7.
+Fig. 6 illustrates the rule on one test pair.
+Achieved.
+A held contact achieves its function when the
+following holds on at least 80% of its frames. Sitting: a
+5 cm vertical probe below the pelvis reaches within 2 cm of
+the target, and the center of mass lies at most 4 cm outside
+the convex hull of the spheres within 2 cm of the object or
+the floor. Leaning: the angle between the torso axis and
+the plane of the supporting surface exceeds the person’s by
+at most 15◦; for an object that is carried, achieved equals
+held. Resting and bracing: the elevation of the upper arm
+exceeds the person’s by at most 35◦; for a forearm contact,
+wherever the person’s elbow and wrist both lie within 6 cm
+of the object, both ends of the robot’s forearm lie within
+2 cm of the target. Pushing and pulling: the upper arm is
+12
+
+
+Demonstration
+GMR
+HOI-Retarget
+OmniRetarget
+Ours
+54%
+58%
+17%
+100%
+Hand on the desk edge
+frames 24-47 of the contact:
+0%
+3%
+0%
+100%
+Sitting
+frames 52-206 of the contact:
+Figure 6. How a contact is scored, on one test pair (a hand on the edge of a desk, then sitting on it). Each panel shows the frame marked by
+the black line on the bar below it; the bar spans the frames of the contact (green: touching the target region, red: not), and the border of the
+panel has the color of the shown frame. The badge gives the coverage over the whole bar, with a check when the contact is held.
+raised at most 35◦above the person’s, measured in the world
+or relative to the trunk; the pelvis is at most 15 cm below the
+reference outside seated frames; the palm faces the object;
+and on frames where both objects move faster than 0.1 m/s,
+the hand stays on the person’s side of the object along the
+motion. Stepping: achieved equals held. The arm of a
+pushing or pulling contact is also measured relative to the
+trunk because a trunk bent forward to reach a low handle
+raises the arm against the vertical.
+Substitution, release and spurious contacts.
+Achieved
+with substitution also accepts a resting contact that is not
+achieved as the person’s when, on at least 80% of its frames,
+the arm is relaxed by the criterion above and supported,
+with a hand within 2 cm of the robot’s own hip or knee
+or a part of the arm within 2 cm of the object. Release
+accuracy considers the contacts that our method releases
+because the target lacks their part or they are out of reach;
+a release counts as accurate unless, on more than a third
+of the contact’s frames, the body part is within 5 cm of the
+person’s original contact points and more than 3 cm from
+every surface of the target. A spurious contact is a body
+group that stays within 1 cm of a part of the target for at least
+ten consecutive frames, where no contact is bound to that
+part and the person never touched the corresponding part
+of the source object; we report the mean count per pair and
+the share of pairs without one.
+Looser criterion.
+A contact is near when its body chain
+has a surface point within 3 cm of the target object, with no
+point deeper than 3 cm inside, in at least 70% of its frames.
+It is measured on the surface of the robot’s meshes over all
+frames of the contact, whereas held uses the contact spheres
+after the ramp-in, so the two are not nested.
+Physical metrics.
+Object penetration is the deepest of
+about 3000 samples per square meter of the robot’s vi-
+sual meshes inside a closed part of the target, reported as
+maximum, 95th percentile and share of frames deeper than
+1 cm. Floor penetration uses the lowest vertex of the robot’s
+meshes. Foot skating is the mean horizontal ankle speed
+on frames where the robot’s foot is below 2 cm and the per-
+son’s same foot is planted, measured at the same point for
+the person, together with the share of such frames above
+0.1 m/s. The person’s feet move at 35 mm/s on these frames,
+and foot speed and sliding are averaged over the pairs with
+planted frames. A frame is unsupported when no foot is near
+the floor and no support contact is near the object while the
+person is not airborne. Self-collision counts frames with a
+self-penetration above 1 cm, and smoothness is the 95th per-
+centile of joint accelerations and jerks. The trunk deviation
+is the mean difference in pitch and roll between the robot’s
+trunk and the person’s. All methods are measured on the
+106 test pairs for which every method returns a motion and
+averaged over these pairs (Tab. 1).
+13
+
+
+C. Human annotation
+Protocol.
+Each annotated relation is one contact measured
+on the person in a source demonstration: a body group, an
+object region and a time span, shown with the body and
+the object parts colored. For every relation, an annotator
+chooses its function (support, brace, rest, manipulate, in-
+cidental or unclear) and whether the interaction needs it.
+The 454 relations cover the sources of 130 of the 144 test
+pairs. Four annotators labeled all relations independently.
+The annotators label only the person’s contacts and never
+see the output of any method.
+Scoring rule.
+The rule was fixed before any agreement
+or score was computed. A label counts when at least three
+of the four annotators choose it, and a relation is scored
+when both its function and its necessity have such a label;
+split votes are left out. Scored relations are those labeled
+necessary with the function support, brace, rest or manipu-
+late, and held and achieved are computed on them with the
+annotators’ function labels, by the same code as the main
+table. As sensitivity analyses we also use the plurality label
+and each annotator alone.
+Agreement and results.
+Of the 454 relations, 404 have a
+consensus label and 200 are scored. A relation counts once in
+every test pair of its source, which gives 368 scored relation–
+pair instances over 130 test pairs. Fleiss’ κ is 0.82 for func-
+tion and 0.83 for necessity, and pairwise agreement ranges
+from 81.1% to 91.0% for function and from 90.1% to 92.3%
+for necessity. With the plurality labels or with any single
+annotator’s labels, our results change by at most one point.
+Agreement of the contact program with human judgment.
+In a second study, 12 annotators each labeled 120 relations,
+drawn at random from the relations above with a seed fixed in
+advance. We compare the function and the necessity that the
+contact program assigns, reading task-defining as necessary,
+with the plurality label of eleven annotators, leaving out each
+annotator in turn; ties are left out (Tab. 4). The program
+agrees with the annotators on 80% of the functions and 96%
+of the necessity labels, more often than the left-out annotator
+does (72% and 76%).
+Function
+Necessity
+Contact program
+80.0
+96.2
+Left-out annotator
+72.3
+76.1
+Table 4. Agreement (%) with the plurality label of the other anno-
+tators on 120 relations, averaged over the left-out annotator.
+D. Method details
+Parameters.
+The method has the 25 parameters of Tab. 5.
+Most other constants are fixed multiples or functions of
+them (e.g. the contact distance 2.5ϵ and the level weights
+103, 10 and 1 times W), physical-model numbers (e.g. the
+friction coefficient 0.7) or implementation settings such as
+an iteration limit.
+Parameter Value
+Role
+ϵ
+1 cm
+contact-scale tolerance; contact tests and clear-
+ances are multiples of it
+W
+105
+weight of a supporting contact residual (per
+m2); anchor of the level weights
+Wtrack
+10
+weight of unit-order tracking terms (interaction
+mesh, reference, directions)
+Tramp
+0.27 s
+contact, balance and free-arm ramps
+Tsmooth
+0.17 s
+smoothing windows, minimum still durations
+Tphase
+0.3 s
+minimum phase; segment minimum Tphase/3,
+gap merge Tphase/2
+Tlong
+1.0 s
+movement time scale (foot swing,
+placement smoothing)
+sheld
+0.8
+share of its frames on which a contact holds
+scell
+0.7
+share of a row on its cell; its complement is the
+part and seat-load share
+smaj
+0.5
+majority share
+cup
+0.7
+cosine of “faces up”
+θface
+60◦
+loose facing angle (palm side, support up, sur-
+face agreement)
+θtrunk
+12◦
+trunk budget: posture cone, twist, back lean
+θrecline
+5◦
+recline budget
+θarm
+20◦
+arm-lift budget of supporting and pushing arms
+θmax
+arm
+35◦
+arm-lift acceptance: upper arm at most this far
+above the person’s
+∆pose
+0.6 rad
+pose-change budget of the reach check
+vstill
+0.05 m/s
+still versus moving speed of a point
+astatic
+1.5 m/s2
+quasi-static acceleration bound of the
+load analysis
+aflight
+4.0 m/s2
+flight detection tolerance (jumps, lifts)
+G
+3
+cells per functional-surface axis
+Nvotes
+3
+votes of the language and
+vision–language models
+reffort
+1.5
+necessity: counterfactual effort ratio
+flap
+0.3
+a released hand rests this far along the thigh
+rshin
+0.6–1.05 foot-rest distance range, in shin lengths
+Table 5. The 25 parameters of the method.
+Contact program.
+Contacts are detected on 13 body
+chains: the pelvis and thighs, the back, the head, and the
+left and right upper arms, forearms, hands, shins and feet.
+An item is necessary at a frame when removing it makes
+balance infeasible or raises the effort of the solution by
+more than reffort, and a load-bearing item that is necessary
+in at least smaj of its frames is task-defining, whatever la-
+bel the language model gives it. The language model sees
+at most ten keyframes and labels each item by majority
+over Nvotes votes.
+14
+
+
+Functional binding.
+PartField features are clustered into
+eight parts per object, and the vision–language model labels
+each part by majority over Nvotes votes. Functional surfaces
+are the connected regions of six orientation classes (top,
+bottom, front, back, left and right), and a surface offers the
+functions carried by at least 1 −scell of its samples. Every
+functional surface is divided into G × G cells.
+Optimization.
+The level weights are 103W, 10W and
+W for levels 0, 1 and 2, which hold physical validity, the
+contacts, and static balance. Level 2 also holds the rows of
+a task-defining contact that lie off its main surface, and a
+supporting contact that is far from its surface is drawn in
+gently, so that it cannot drag the body away from a task-
+defining one. The sequential quadratic program uses a trust
+region and a line search on the true objective; the per-frame
+subproblems are solved with Clarabel [15] and the whole-
+sequence subproblems with a banded interior-point method
+that exploits their temporal structure; a first stage solves the
+frames in temporal order from several initializations, and a
+second stage refines the whole sequence jointly. The anchor
+of a row is set before solving: the person’s contact vertices
+of the row are carried onto the robot by their normalized
+coordinates within corresponding body segments, and the
+anchor is the collision sphere of the standing robot nearest
+to their centroid. At every linearization, a row is served by
+the sphere of its body chain that lies closest to the row’s box
+and to the anchor, and the previous sphere is kept unless it is
+worse by more than ϵ. The coverage of a clause is the fraction
+of its frames in which its rows touch their boxes. Inside the
+solver, a task-defining contact counts as held from a coverage
+of 0.8. Besides the forward, backward and previous-solution
+initializations, extra starts are used when a task-defining
+contact is not held. Candidates are ranked by the number of
+task-defining contacts held, then by their summed coverage
+in bins of 0.1, then by the objective. When a task-defining
+contact fails after a solve, contacts of lower importance yield
+in priority passes: feet that cannot stay on the floor under a
+high seat are first re-planted and then released, supporting
+contacts that hold the body away from a task-defining contact
+become bounded (linear) penalties, and supporting contacts
+that fail are allowed anywhere within the region of their
+target surface that offers their function.
+Function-aware verification.
+Every contact is checked
+with the criterion of its function: a seat contact must be held
+and bear the body, a back contact must lean as the person
+does, a hand that pushes or pulls must move the object, and
+the upper arm of a supporting or pushing arm may rise at
+most θmax
+arm above the person’s. Each failure is attributed to
+reach, collision, a conflict with another contact, or posture,
+and the function of the contact decides which repairs are
+tried, mildest first: the trunk or the arm follows the person’s
+directions more closely; a grip moves on the same surface
+to where the robot’s shorter arm reaches it; the hips bend;
+a supporting contact that pulls the body away becomes a
+bounded penalty; and a supporting arm that cannot hold
+its contact is relaxed and then released. Posture checks
+compare the whole body with the person’s, and a failing
+check is repaired like any other. A task-defining contact
+is never relaxed or released. The motion is solved again
+with the first repair of every failing check and the previous
+solution as an additional start, and checks that still fail move
+to their next repair, for a fixed number of rounds.
+Generative completion.
+Necessary transitions are gener-
+ated when a seat contact cannot be reached in the demon-
+strated way or the body would rise without support, as an
+ordinary mount or as a jump onto a higher seat; natural com-
+pletion regenerates the limbs whose contacts were released
+and changes only their joints, so every realized contact stays
+as solved. A generated jump is accepted only if it pushes off
+from the floor without being held up or pulled by a contact
+and keeps the trunk, the thighs and the heading close to the
+person’s. The vision–language model checks every result by
+majority over Nvotes votes, and after a rejection the language
+model rewrites the prompt for the generator.
+Language model.
+All language and vision–language
+queries use the default model of the Codex CLI [39] 0.160.0,
+GPT-6.1 Sol [40], with low reasoning effort. On 29 ran-
+dom training pairs, replacing it with GPT-6 Astra [41] at
+medium reasoning effort changes 3% of the labels, and the
+rates of held and achieved contacts stay between those of
+two runs of the default model.
+E. Baselines
+All baselines run from their official repositories without
+changes to their algorithms: GMR [2] (commit bb1bbe4,
+MIT license), OmniRetarget [58] as released in holosoma
+(commit b633c2f, Apache-2.0) and HOI-Retarget [48] (com-
+mit b341dad, BSD-3). Every method receives the same per-
+son motion, scaled to the robot exactly as for our method, the
+same target object and object motion, the ground at z = 0,
+and 30 frames per second.
+• GMR solves per-frame differential inverse kinematics on
+the person’s joints and does not see the object. Because its
+input is already scaled to the robot, we neutralize its own
+height scaling, and we solve the first frame to convergence.
+• OmniRetarget preserves an interaction mesh under hard
+constraints with sequential convex programming, with the
+object decomposed into convex parts. It requires Mu-
+JoCo [50] 3.10.0; with later versions its Jacobians vanish
+and it fails silently. Its G1 model differs from ours in
+the position of the waist joint axes, which moves points
+15
+
+
+on the upper body by at most 6 mm; scoring its motions
+with its own waist geometry changes none of the held
+or achieved contacts.
+• HOI-Retarget combines kinematic inverse kinematics
+with windowed nonlinear optimization over palm and foot
+contacts; it receives the target object and its trajectory
+directly, with its own object scaling switched off.
+HOI-Retarget and OmniRetarget take contact points on the
+target object. We transfer them from the person’s contacts
+with a generic rule that does not use our method: through
+the same face and barycentric coordinates when the target
+keeps the mesh topology of the source (E1, E4), and to the
+nearest target surface point after placement otherwise (E2,
+E3, E5). All outputs are scored with the same code on the
+same contacts and frames; a pair without output counts as
+not held, and Sec. F reports the subset of pairs on which
+every method returns a motion.
+F. Additional results
+Per dataset and per contact type.
+Table 6 lists the main
+metrics per dataset: our method leads on every dataset. Its
+mean over the kinds of contact (Mean) and its 3 cm and
+human-label columns are those of Tab. 1. Table 7 splits them
+by contact type, and our method leads for every type.
+Common subset.
+On the 106 test pairs for which every
+method returns a motion, our method holds 98% of the con-
+tacts and achieves 94%, against 16 / 15% for GMR, 26 / 25%
+for HOI-Retarget and 21 / 21% for OmniRetarget; within
+3 cm, the rates are 99%, 38%, 63% and 66%.
+Unchanged objects.
+Table 8 reports the main metrics on
+the 41 test demonstrations paired with their own, unedited
+objects; OmniRetarget returns no motion for 9 of them.
+The baselines bring the body within 3 cm of the object
+for 49–62% of the contacts but hold at most 28%, while
+our method holds 98%.
+InterAct.
+We also test on InterAct [56], which was not
+used during development. Its other sequences come from
+datasets of our benchmark, so the test uses its CHAIRS
+sequences [26], whose chairs are all new to our method.
+Sources were selected by a rule fixed before any sequence
+was looked at: 10 sources on 7 chairs, edited as in the main
+benchmark, give 59 pairs, and the rule of the main bench-
+mark for replaced objects that overlap the person removes
+3 of them. All methods run unchanged on the remaining 56
+pairs; OmniRetarget returns no motion for 6 of them, which
+count as not held. Our method holds 98% of the contacts and
+achieves 92%, against at most 22% held by the baselines,
+and it leads for every kind of edit (Tab. 9; means over the
+four kinds of contact that occur).
+Semantic layer.
+Table 10 breaks the ablations of the se-
+mantic layer down by function; All is the mean over the six
+kinds of contact. Each variant switches off one component
+and, like the full method in this table, runs the retargeting
+stage without completion. All rows of the table share the
+contacts and importance labels of the full method. Without
+function-aware verification, no contact or arm is checked
+or solved again after the optimization. This variant is rerun
+on the 57 test pairs on which feedback is triggered, and the
+other pairs keep the motion of the full method. Figure 7
+shows a training pair on which verification lowers an arm.
+Contact-first selection and sphere selection.
+Table 11
+compares the full method with two variants of its solver. The
+first ranks the candidates by their objective value. It also
+drops the extra starts, and inside the solver it treats a task-
+defining contact as held from a coverage of 0.7 instead of 0.8.
+The second lets each row be served only by its anchor, so that
+its sphere is fixed before solving and kept in every solve, in-
+cluding those of function-aware verification and completion.
+REACT [47] likewise fixes the robot point of each contact
+through a precomputed correspondence between the human
+and the robot surface, obtained there by non-rigid registra-
+tion. All three run the full pipeline, including function-aware
+verification and completion, on two sets of training pairs:
+19 pairs flagged as seed-sensitive during development, with
+seeds 1 to 3, and 61 pairs drawn from all datasets, with seed
+1. They are scored alike with the solver’s coverage. A clause
+or row flips when its status differs between the seeds. The
+coverage range is the difference between the highest and
+the lowest coverage of a task-defining clause over the seeds,
+and lost and gained are relative to the full method on the
+same pairs. Contact-first selection holds more task-defining
+contacts on both sets than ranking by objective value, and its
+task-defining contacts flip on fewer pairs. With the spheres
+fixed to their anchors, the method holds fewer task-defining
+contacts on both sets, task-defining contacts flip on 5 pairs,
+and 37 supporting rows change with the seed; the solver
+uses 17% more sweeps.
+Parameter sensitivity.
+We scale each of the 24 parameters
+of Tab. 5 that act on retargeting by 0.75 and by 1.25 and
+rerun the retargeting stage on 20 training pairs, four for each
+contact type, drawn at random among the training pairs that
+contain it. The vote count acts only on the language and
+vision–language models and keeps its value; sheld is raised
+to 0.9, since at 1 a contact would have to hold on every frame,
+G takes 2 and 4, and both ends of rshin are scaled. All runs
+use seed 1, the cached language-model labels, and neither
+function-aware verification nor completion; seeds 2 and 3 at
+the default values give the change that the seed alone causes.
+Table 13 lists all results as changes relative to the default
+values with seed 1. Pairs counts the pairs whose motion
+16
+
+
+Method
+BEHAVE
+OMOMO
+HODome
+HUMOTO
+IMHD
+ParaHome
+TRUMANS
+Mean
+3 cm
+Human labels
+GMR [2]
+11 / 11
+0 / 0
+10 / 10
+9 / 8
+11 / 7
+0 / 0
+0 / 0
+16 / 14
+35
+17 / 15
+HOI-Retarget [48]
+4 / 0
+0 / 0
+21 / 17
+36 / 35
+9 / 7
+0 / 0
+7 / 7
+25 / 23
+59
+25 / 19
+OmniRetarget [58]
+7 / 7
+7 / 4
+6 / 6
+18 / 17
+0 / 0
+8 / 8
+2 / 2
+16 / 16
+45
+13 / 13
+Ours
+85 / 63
+96 / 89
+98 / 95
+94 / 86
+91 / 43
+100 / 92
+86 / 77
+97 / 90
+98
+98 / 94
+Table 6. Contacts held / functions achieved (%) on the 144 test pairs, per dataset.
+Method
+Sit
+Lean
+Rest
+Push/pull
+Lie
+Step
+GMR
+11 / 4
+17 / 17
+11 / 11
+0 / 0
+9 / 9
+44 / 44
+HOI-Retarget
+2 / 0
+26 / 26
+27 / 25
+17 / 16
+18 / 9
+61 / 61
+OmniRetarget
+4 / 4
+17 / 17
+16 / 16
+3 / 2
+0 / 0
+56 / 56
+Ours
+98 / 87
+100 / 100
+96 / 86
+88 / 70
+100 / 100
+100 / 100
+Table 7. Contacts held / functions achieved (%) by kind of contact on the 144 test pairs.
+Method
+Held / ach.
+3 cm
+GMR
+22 / 19
+58
+HOI-Retarget
+28 / 23
+62
+OmniRetarget
+18 / 18
+49
+Ours
+98 / 94
+98
+Table 8. Unchanged objects (E0), 41 test pairs: contacts held /
+functions achieved and contacts within 3 cm (%).
+differs from the default. For the task-defining contacts, it
+gives those lost and gained, of the 42 held among 50, and the
+change in their mean coverage, scored as in Tab. 11. For the
+scored contacts, it gives the change in the number held and
+achieved among the 115 contacts scored as in Sec. B (109
+and 98 at the default values). The physical columns give the
+change in the per-pair mean of the deepest object penetration,
+the foot skating speed and the 95th percentile of the joint jerk
+(6.8 mm, 43.7 mm/s and 72 rad/s3 at the default values). Two
+parameters, ∆pose and aflight, leave every motion unchanged.
+For 22 of the 24 parameters, neither setting loses more than
+two of the 42 task-defining contacts held at the default values,
+and for 13 neither loses any; another seed loses one. The
+mean deepest penetration into the object rises by at most
+0.2 mm in any setting.
+Qualitative examples.
+Fig. 8 compares the methods on
+examples of five kinds of contact.
+Objects of different sizes on three embodiments.
+Fig. 9
+retargets demonstrations to the same object at several sizes
+on the G1, the A3 and the H2.
+G. Physics-based tracking
+Setup.
+We use mjlab [59] 1.6 with MuJoCo Warp [14] and
+its reproduction of the BeyondMimic [34] tracking task for
+the G1, keeping its observations, rewards and terminations
+and adding only the object and the contacts. The object of
+the pair, decomposed into convex parts, follows its reference
+trajectory as a kinematic body, so furniture stays in place; it
+collides with all 33 collision bodies of the robot, which are
+the same as in our retargeting. The policy observes which
+of the 13 body chains should touch the object at the current
+frame and is rewarded, with weight 1, by the fraction of
+these chains that press on the object with at least 1 N. The
+target chains are those of the task contacts scored in the
+main table (Sec. B) and are identical for all methods. Every
+motion of every method gets its own policy, trained with
+PPO [45] on 4096 parallel environments for 5000 iterations
+with the same seed. A step stool is lower than the task’s
+early-termination threshold of 0.25 m on the height error
+of a body. On the 12 pairs with a stepping contact, this
+threshold is therefore lowered to 0.10 m for the ankle of
+a foot during training, on the frames in which that foot
+stands on the object, and training runs for 12,500 iterations.
+Evaluation keeps the default criteria, and these settings are
+the same for all methods.
+Evaluation.
+All criteria were fixed before any result. Each
+policy runs 32 environments over the whole motion from its
+first frame, with the start-up randomization of friction, center
+of mass and encoder bias, and we average the checkpoints
+at iterations 4000, 4500 and 5000, or at 10,000, 11,250 and
+12,500 on the stepping pairs. A run succeeds if the tracking
+never terminates. A task contact holds in simulation if its
+chain presses on the object with at least 1 N in at least 70% of
+the contact’s frames, frames after a fall counting as without
+contact. A run completes the task if it succeeds and all its
+17
+
+
+Scaled
+Part removed
+Part added
+Height changed
+Replaced
+All
+(20)
+(4)
+(11)
+(15)
+(6)
+(56)
+Method
+Held / ach.
+Held / ach.
+Held / ach.
+Held / ach.
+Held / ach.
+Held / ach.
+3 cm
+GMR
+4 / 4
+0 / 0
+10 / 10
+1 / 1
+8 / 8
+4 / 4
+27
+HOI-Retarget
+4 / 3
+0 / 0
+0 / 0
+5 / 2
+0 / 0
+4 / 2
+62
+OmniRetarget
+23 / 23
+12 / 12
+55 / 55
+21 / 18
+0 / 0
+22 / 22
+55
+Ours
+97 / 93
+100 / 100
+96 / 90
+100 / 87
+100 / 100
+98 / 92
+95
+Table 9. InterAct (CHAIRS sequences): contacts held / functions achieved and contacts within 3 cm (%), by kind of edit, with the number
+of pairs in parentheses.
+Figure 7. Function-aware verification on a HUMOTO training pair in which the table is raised to 1.4 times its height, at the same frame
+before and after verification.
+task contacts hold. We use all 144 pairs of the main test table,
+and a pair for which a method returns no motion counts as
+a failure with no contact held. Success and task completion
+are means over the pairs, the contact rate is the mean over
+the six kinds of contact, and the tracking errors are measured
+on the 106 pairs for which every method returns a motion.
+The tracker and the setting of the stepping pairs were set
+up on training pairs.
+Results per contact type.
+Table 12 splits the task contacts
+by type and pools them over the 144 pairs. Our motions
+hold sitting and resting contacts far more often than those
+of any baseline, and ours has the highest rate on four of
+the six contact types.
+H. Limitations and failure cases
+Our method keeps the timing of the demonstration and the
+motion of the object, so the robot has to establish every
+contact within the person’s time; where the robot’s body
+cannot do so, the method releases a contact or inserts a gen-
+erated transition, and it does not retime the interaction. The
+optimization is kinematic with a quasi-static balance term,
+so forces and momentum are not modeled, and dynamic
+feasibility is tested afterwards by training tracking policies
+(Sec. G). The function and importance of contacts and the
+functions of object parts come from language and vision–
+language models; a wrong label can release a contact that
+the task needs or keep one that it does not, and the correc-
+tions from the load analysis and function-aware verification
+18
+
+
+Variant
+Lost / gained
+All
+Sit
+Lean
+Rest
+Push/pull
+Lie
+Step
+Full method, retargeting stage
+–
+97 / 90
+98 / 84
+100 / 100
+96 / 86
+88 / 70
+100 / 100
+100 / 100
+Other random seed
+7 / 8
+97 / 91
+100 / 89
+100 / 100
+94 / 87
+90 / 73
+100 / 100
+100 / 100
+w/o functional labels
+46 / 5
+87 / 83
+73 / 69
+100 / 100
+89 / 83
+80 / 65
+82 / 82
+100 / 100
+w/o semantic layer
+54 / 4
+85 / 79
+67 / 64
+96 / 96
+89 / 78
+77 / 57
+79 / 79
+100 / 100
+w/o part-function gate
+5 / 1
+97 / 90
+98 / 84
+100 / 100
+94 / 84
+87 / 69
+100 / 100
+100 / 100
+w/o function-aware verification†
+10 / 2
+96 / 89
+98 / 82
+100 / 100
+94 / 86
+86 / 64
+100 / 100
+100 / 100
+Table 10. Ablations of the semantic layer on the 144 test pairs: contacts lost / gained relative to the full method, and contacts held / functions
+achieved per kind of contact (%). †Rerun on the 57 pairs on which function-aware verification is triggered.
+Full method
+Ranked by objective
+Sphere fixed before solving
+19 seed-sensitive pairs, seeds 1–3
+Task-defining held, per seed (of 50)
+43 / 42 / 42
+42 / 38 / 42
+42 / 36 / 41
+Pairs / clauses with a task flip
+1 / 1
+4 / 4
+5 / 6
+at a coverage of 0.7
+1 / 1
+5 / 4
+2 / 2
+Mean task coverage range
+0.030
+0.063
+0.085
+Supporting rows held, per seed
+87 / 84 / 87
+89 / 86 / 90
+89 / 77 / 88
+Supporting rows that flip
+25
+21
+37
+61 sampled pairs, seed 1
+Task-defining held
+117
+116
+115
+Task-defining lost / gained
+–
+3 / 2
+5 / 3
+Supporting rows lost / gained
+–
+10 / 6
+15 / 14
+Solver sweeps (relative)
+1
+0.87
+1.17
+Table 11.
+Ablations of the solver on training pairs: ranking the candidates by their objective value, and fixing the sphere of
+each contact before solving.
+Method
+Sit
+Lean
+Rest
+Push/pull
+Lie
+Step
+(45)
+(23)
+(109)
+(181)
+(33)
+(18)
+GMR
+83
+77
+47
+72
+94
+56
+HOI-Retarget
+71
+54
+43
+79
+26
+30
+OmniRetarget
+37
+59
+31
+64
+48
+48
+Ours
+97
+81
+69
+73
+97
+55
+Table 12. Task contacts that hold in simulation, by contact type
+(%), with the number of contacts in parentheses.
+remove only part of such errors.
+Fig. 10 shows one case of each. (a) The person lifts a box
+overhead. From shoulder to wrist the G1’s arm measures
+0.38 m, against 0.43 m for the person scaled to the robot’s
+height, and the object follows the demonstrated trajectory:
+the target of the right hand lies beyond the arm’s reach in
+32% of the contact’s frames, by up to 10 cm, and the contact
+is not held. Adapting the trajectory of the object to the reach
+of the robot would resolve such cases. (b) The robot carries
+a large box. In the retargeted motion both hand contacts
+are held and achieve their function, but the tracking policy
+presses on the box with at least 1 N in only 51% and 61%
+of the frames of the two hands, although it does not drop
+the box. Contact forces in the optimization, or feedback
+from the simulation, would address this. (c) The person
+holds a bat with both hands. The language model labels
+the left hand as supporting, whereas the annotators mark
+it as necessary; the contact is held, but its function is not
+achieved. More votes, or a confirmation of uncertain labels,
+would reduce such errors.
+19
+
+
+Task-defining
+Scored contacts
+Physical
+Parameter
+Value
+Pairs
+Lost / gained
+∆coverage
+∆held
+∆achieved
+∆pen. (mm)
+∆skating (mm/s)
+∆jerk (rad/s3)
+Seed 2
+–
+16
+1 / 0
+−0.013
+−2
++2
+−0.57
++0.9
+−1.9
+Seed 3
+–
+16
+0 / 1
++0.006
+−4
+−4
+−1.41
+−1.6
+−1.2
+ϵ
+0.75 cm
+20
+6 / 1
+−0.122
+−10
+−14
+−1.76
+−0.1
++3.4
+1.25 cm
+20
+0 / 4
++0.034
+−4
++1
+−1.67
+−6.9
+−0.7
+W
+7.5 · 104
+20
+0 / 2
+−0.014
+−2
+−3
+−1.41
+−1.3
+−5.1
+1.25 · 105
+20
+1 / 0
+−0.013
+−2
+−4
+−0.86
++20.2
+−4.1
+Wtrack
+7.5
+20
+0 / 0
+−0.008
+−7
+−3
+−1.51
+−3.9
+−5.2
+12.5
+20
+0 / 1
++0.003
+−1
+−2
+−1.91
++0.2
+−5.9
+Tramp
+0.2025 s
+20
+0 / 1
+−0.007
+−2
+−5
+−1.47
++1.9
+−4.1
+0.3375 s
+20
+1 / 1
+−0.031
+−10
+−11
+−1.57
++1.7
+−4.1
+Tsmooth
+0.1275 s
+20
+0 / 2
++0.004
+−2
+−1
+−1.78
++3.7
++0.3
+0.2125 s
+20
+0 / 1
++0.008
+−3
+−1
+−2.17
+−3.5
+−7.7
+Tphase
+0.225 s
+19
+0 / 1
+−0.006
+−2
+0
+−0.57
++2.8
+−2.5
+0.375 s
+20
+0 / 2
++0.006
+0
++1
+−0.94
+−0.5
+−5.8
+Tlong
+0.75 s
+20
+0 / 1
++0.002
+−3
+−9
+−1.33
++2.9
+−3.4
+1.25 s
+19
+0 / 0
+−0.002
+−1
+−6
+−0.79
+−1.8
+−8.4
+sheld
+0.6
+20
+3 / 1
+−0.057
+−7
+−8
+−2.95
+−2.8
+−13.7
+0.9
+20
+0 / 2
+−0.006
+−2
+−11
+−1.63
+−3.3
+−6.9
+scell
+0.525
+12
+0 / 1
+−0.003
+−3
+−2
+−0.81
++0.2
+−1.1
+0.875
+10
+2 / 1
++0.002
+−7
+−11
+−1.28
+−3.0
+−4.1
+smaj
+0.375
+20
+0 / 2
++0.006
+−1
+−1
+−1.34
+−0.6
+−5.6
+0.625
+20
+0 / 0
++0.006
+−2
+−6
+−1.95
+−3.5
+−1.8
+cup
+0.525
+6
+0 / 1
+−0.002
+−1
+−4
+−0.75
++0.2
+−1.6
+0.875
+6
+0 / 0
++0.001
+−2
+−1
+−0.63
++2.2
++0.8
+θface
+45◦
+20
+1 / 1
+−0.021
+−4
+−1
+−0.88
++0.7
+−1.3
+75◦
+20
+0 / 0
++0.007
+−5
+−3
+−0.91
++4.5
+−4.4
+θtrunk
+9◦
+20
+1 / 1
+−0.017
+−3
+−7
+−1.14
+−7.5
+−1.2
+15◦
+20
+0 / 1
+−0.011
+−1
+−3
+−1.25
+−1.9
+−5.5
+θrecline
+3.75◦
+18
+0 / 1
++0.005
+0
+−1
+−0.09
++1.5
+−4.7
+6.25◦
+18
+1 / 1
+−0.009
+−1
+0
+−0.86
+−8.9
+−3.2
+θarm
+15◦
+15
+0 / 0
++0.001
+0
+−2
+−0.15
++0.4
++1.0
+25◦
+15
+0 / 0
++0.007
+0
++1
+−0.51
+−2.7
+−7.3
+θmax
+arm
+26.25◦
+6
+0 / 0
++0.001
+0
+−2
++0.08
+−0.7
+−0.2
+43.75◦
+8
+0 / 0
+−0.003
+0
+−9
++0.22
+−0.2
+−1.1
+∆pose
+0.45 rad
+0
+0 / 0
+0
+0
+0
+0
+0
+0
+0.75 rad
+0
+0 / 0
+0
+0
+0
+0
+0
+0
+vstill
+0.0375 m/s
+17
+0 / 1
+−0.005
+−4
+−4
+−1.43
+−1.7
+−12.2
+0.0625 m/s
+18
+2 / 1
+−0.026
+−2
+−4
+−0.61
+−0.3
+−1.7
+astatic
+1.125 m/s2
+17
+0 / 5
+−0.001
+0
+−8
+−0.77
+−7.0
+−2.5
+1.875 m/s2
+17
+1 / 1
+−0.021
+−4
+−3
+−0.92
++0.8
+−2.7
+aflight
+3 m/s2
+0
+0 / 0
+0
+0
+0
+0
+0
+0
+5 m/s2
+0
+0 / 0
+0
+0
+0
+0
+0
+0
+G
+2
+20
+1 / 0
+−0.031
+−5
+−5
+−1.97
+−2.9
+0
+4
+20
+1 / 1
+−0.015
+−3
+−5
+−2.01
+−4.6
+−5.2
+reffort
+1.125
+0
+0 / 0
+0
+0
+0
+0
+0
+0
+1.875
+1
+0 / 0
+0
+0
+0
++0.23
++1.8
++4.2
+flap
+0.225
+5
+0 / 0
+0
+−2
++2
+−0.17
+−3.1
+−0.2
+0.375
+5
+0 / 0
+0
+−1
++1
+−0.10
+−1.5
+−0.8
+rshin
+0.45–0.7875
+1
+0 / 0
++0.001
+0
+0
+−0.03
+−0.6
+−3.6
+0.75–1.3125
+1
+0 / 0
++0.001
+0
+−1
+−0.05
+−0.7
+−3.8
+Table 13. Parameter sensitivity on 20 training pairs: each parameter scaled by 0.75 and 1.25, as changes relative to the default values.
+20
+
+
+Demonstration
+GMR
+HOI-Retarget
+OmniRetarget
+Ours
+0%
+29%
+0%
+100%
+Sitting
+0%
+0%
+0%
+100%
+Pushing
+0%
+39%
+9%
+99%
+Carrying
+0%
+4%
+2%
+98%
+Lying
+0%
+16%
+66%
+100%
+Stepping
+Figure 8. Examples for five kinds of contact, one test pair and one frame per row. As in Fig. 3, the percentage is the share of the
+contact’s frames that touch the target region, over the whole contact rather than at the frame shown; a check marks a contact that is held
+and achieves its function.
+21
+
+
+Sitting on a stool
+G1
+A3
+H2
+Pushing a table
+G1
+A3
+H2
+Lifting a bin
+G1
+A3
+H2
+Opening a microwave door
+G1
+A3
+H2
+Figure 9. Objects of different sizes on three embodiments. Each block retargets one demonstration to the same object at several sizes; the
+objects are identical across the robots, and all robots are drawn at one scale.
+(a) Fixed timing and object motion
+Demonstration
+Ours
+(b) Kinematic optimization
+Ours
+Tracking in simulation
+(c) Labels from a language model
+Demonstration
+Ours
+Figure 10. Failure cases, one for each limitation: (a) a contact beyond the reach of the robot’s arm, (b) a contact that is held kinematically
+but intermittent under the tracking policy, and (c) a contact whose importance the language model underrates.
+22

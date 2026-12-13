@@ -1,0 +1,4511 @@
+MoBridge: Learning Transferable Latent Actions for Cross-Embodiment World
+Modeling
+Henglei Lv1,2
+Bailin Deng3
+Xiaoqiang Liu4
+Yan Zhou4
+Pengfei Wan4
+Lin Gao1,2,∗
+1Institute of Computing Technology, Chinese Academy of Sciences
+2University of Chinese Academy of Sciences
+3Cardiff University
+4KlingAI Research
+Project Page: https://sagileo.github.io/MoBridge
+Code: https://github.com/sagileo/MoBridge
+Target initial
+Camera source
+Camera source
+Body motion source
+Figure 1. MoBridge: cross-scene and cross-embodiment motion transfer. Rows and column groups independently vary body-motion
+and camera sources under fixed target initial conditions. The shared latent-action interface supports video-driven and action-driven world
+modeling, with potential applications in motion-consistent demonstration synthesis for embodied learning.
+Abstract
+Latent actions offer a shared manipulation interface across
+scenes and embodiments. A general-purpose representa-
+tion must support faithful reconstruction while preserving
+action semantics in novel scenarios. Regression-based vi-
+sual reconstruction can favor demonstration-specific repre-
+sentations, entangling body motion with appearance and
+camera changes. We introduce MoBridge, an end-to-end
+latent-action world model that learns transferable motion
+representations from egocentric human and robot videos. A
+dual-mask encoder and Restricted Information Flow sepa-
+rate body-motion and camera pathways within a Mixture-
+of-Transformers. A latent expert contextualizes motion us-
+ing the target’s first frame and initial state. Joint visual–
+kinematic flow matching trains video, body-action, and
+camera-trajectory generation with a pretrained video de-
+coder. Action/camera flow matching supports generaliza-
+tion across target conditions by modeling conditional mo-
+tion distributions rather than regressing clean trajectories.
+Cross-pair action supervision enforces shared tool-center-
+∗Corresponding author.
+point (TCP) motion and embodiment-specific articulation
+across target conditions without paired transfer videos. As
+a downstream application, MoBridge-13-AC predicts la-
+tents from explicit controls for action-driven world modeling,
+demonstrating latent-space robustness and predictability.
+MoBridge achieves state-of-the-art cross-scene and cross-
+embodiment motion transfer between hands and robots, with
+independent body-motion and camera control and zero-shot
+generalization to unseen robot embodiments.
+1. Introduction
+General-purpose action representations can provide a shared
+interface for world models to simulate action outcomes [18,
+19]. Egocentric manipulation requires preserving motion se-
+mantics across human hands, robot arms, and diverse scenes.
+We study video-driven motion transfer: a source demon-
+stration drives video generation for a target hand or robot
+from its initial observation and state (Fig. 1). Potential ap-
+plications include motion-consistent demonstration pairs for
+embodied in-context learning [80], human-to-robot video
+synthesis [69], and visual planning [14, 18].
+1
+arXiv:2612.13011v1  [cs.CV]  8 Dec 2026
+
+
+Manipulation video models use explicit hand geome-
+try [13, 62, 75] or robot actions [19, 21] for control. Video
+transfer with these explicit-control models typically requires
+control estimation and retargeting to target coordinates, mor-
+phology, and initial state. Estimation errors can propagate
+into generation; kinematic and contact mismatches can im-
+pair transfer [69, 70].
+Latent actions offer a video-derived interface for poli-
+cies [32, 58, 72] and world models [18, 31].
+A target-
+conditioned decoder can realize their motion semantics
+without separately estimating and retargeting explicit tra-
+jectories. However, self-reconstruction can entangle mo-
+tion with source appearance, object dynamics, and camera
+changes [31, 66]. Egocentric transfer must distinguish body
+motion—the manipulating hand or arm’s movement—from
+camera motion. Robot-mounted cameras may follow the
+base, head, or arm; human videos also capture gaze shifts
+and incidental head motion [13, 62]. A reach should trans-
+fer independently of head jitter, separating what motion is
+performed from how it is observed.
+Common two-stage pipelines learn latent actions through
+regression-based visual reconstruction, then freeze the en-
+coder for downstream training [18, 72]. Frozen represen-
+tations may mismatch downstream tasks [61], while visual
+regression can favor source appearance over transferable
+dynamics [45, 66]. Flow matching [41] instead learns condi-
+tional distributions through noise-conditioned velocity pre-
+diction. CoLA-World [61] jointly trains latent actions and a
+video generator with this objective. Yet visual reconstruction
+alone neither specifies transferable kinematics nor ensures ac-
+tion quality [17, 73]. We therefore combine visual–kinematic
+supervision with direct transfer training.
+We introduce MoBridge, an end-to-end latent-action
+world model that learns transferable motion representations
+with separate body-motion and camera pathways. Our dual-
+mask latent motion encoder uses grouped queries to extract
+complementary evidence, while Restricted Information Flow
+separates the pathways within a three-expert Mixture-of-
+Transformers. A latent expert contextualizes source motion
+with the target’s first frame, initial state, and embodiment;
+the pretrained backbone synthesizes video.
+Our joint visual–kinematic flow matching objective opti-
+mizes the latent encoder and pretrained video decoder [57].
+Flow matching [41] reconstructs video, body actions, and
+camera trajectories; video supervision shapes both latent
+groups, while kinematic objectives constrain their respective
+factors. Action/camera flow matching supports generaliza-
+tion by learning conditional motion distributions instead of
+clean-target predictions. Ablations show that stronger self-
+reconstruction need not yield better transfer.
+We further introduce TCP-consistent cross-pair action
+supervision for direct transfer training. Source body-motion
+latents are combined with another demonstration’s initial
+conditions and supervised against retargeted body actions.
+Shared tool-center-point (TCP) motion unifies the control
+interface, while robot aperture and MANO [51] articulation
+retain embodiment-specific detail. This enforces cross-target
+motion consistency without paired transfer videos.
+Experiments
+demonstrate
+cross-scene
+and
+cross-
+embodiment transfer, zero-shot generalization to unseen
+robots, appearance robustness, and cycle consistency. For
+downstream action-driven world modeling, MoBridge-13-
+AC predicts latents from explicit controls to drive the same
+frozen decoder, demonstrating the interface’s predictability.
+Our contributions are threefold:
+• Body–Camera-Disentangled Latent World Model: an
+end-to-end architecture combining dual feature masks, Re-
+stricted Information Flow, and a target-conditioned latent
+expert for compositional motion transfer.
+• Joint Visual–Kinematic Flow Matching: a generative
+latent-action learning strategy that jointly reconstructs
+video, body actions, and camera trajectories, linking visual
+dynamics to factor-specific kinematics.
+• TCP-Consistent Cross-Pair Action Supervision: an
+action-space objective enforcing shared TCP motion and
+embodiment-specific articulation across source–target re-
+combinations, without paired transfer videos.
+2. Related Work
+Latent action learning.
+Latent actions compress visual
+transitions into compact interfaces for policy learning [6, 32,
+58, 72] and video-based robot pretraining [10, 52, 56]. Two-
+stage world models typically freeze reconstruction-trained la-
+tent encoders before fitting video generators [18, 19, 31, 79],
+potentially leaving their features mismatched to downstream
+requirements. Regression-based visual reconstruction can
+also retain appearance cues alongside motion, limiting trans-
+fer beyond the source context [45, 66]. To reduce these
+shortcuts, prior work introduces content–structure factoriza-
+tion [78], foreground-focused learning [16], latent debias-
+ing [66], and action supervision [45]. CoLA-World [61]
+enables encoder–decoder co-adaptation through joint video
+flow matching. Concurrent works include CLAW [2], which
+uses adversarial regularization without kinematic labels,
+and DreamX [33], which jointly models video and ac-
+tions without dedicated body–camera factorization. LAC-
+WM [27], also concurrent, regresses visual features and
+separate end-effector/camera targets under within-example
+cross-augmentation. MoBridge combines shared video and
+factor-specific action/camera flow matching with dual fea-
+ture masks and Restricted Information Flow, grounding
+composable body-motion and camera latents in kinematics.
+Cross-pair action supervision further enforces motion con-
+sistency across different source and target examples, directly
+training reuse under changed target conditions.
+2
+
+
+Body-Camera-Disentangled Latent World Model
+Dual-Mask Latent Motion Encoder
+Wan2.2 VAE
+V-JEPA 2.1
+DINO-Video
+Robot
+Human
+Body-Highlight Mask
+Body-Suppress Mask
+...
+...
+Grouped Q-Former
+Bottleneck Projector
+Restricted Information Flow
+Query
+Key/Value
+Latent Expert
+Action Expert
+Video Expert
+FFN
+FFN
+FFN
+Cross Attention
+Cross Attention
+Cross Attention
+Shared Self Attention with Restricted Information Flow
+Gated Latent Cross Attention
+Latent Motion
+Encoder
+Action
+Encoder
+Camera
+Encoder
+Video Encoder
+(Wan2.1 VAE)
+...
+TCP-Consistent Cross-Pair Action Supervision
+Latent Expert
+Action Expert
+Video Expert
+Latent Motion Enc
+Act Enc
+Cam Enc
+Video Enc
+Source Video
+Target First Frame
+...
+Retargeted Action
+Camera-Motion Latents
+Frozen Visual Feature
+Noisy Token
+Masked Token
+Body-Motion Latents
+Future Frame Token
+Action Token
+Camera Token
+First Frame Token
+Figure 2. Overview of MoBridge. Dual-mask encoding produces body-motion and camera latents. The latent expert contextualizes them
+with target initial conditions for video/action generation. Restricted Information Flow separates pathways; arrows show query-to-key/value
+access. Cross-pair action supervision preserves relative source TCP motion and adapts articulation to target conditions.
+Motion transfer and disentangled control.
+Reference-
+driven animation transfers motion through learned keypoints,
+attention guidance, or geometric trajectories [40, 53, 54].
+Learned motion abstractions further support cross-identity
+and cross-category transfer [15, 34, 50]. Camera-controlled
+video generation has explored pose-conditioned features and
+geometric positional encodings [3, 4, 22, 71]. More relevant
+to our setting, factorized controllers separate camera from
+subject motion [38, 42, 64]. Egocentric hand models use
+explicit joints, meshes, or world-space geometry [13, 62, 75],
+while robot world models condition simulation on explicit
+actions [19, 21, 30, 47]. MoBridge drives transfer with
+video-derived body-motion and camera latents instead of
+explicit trajectories. Target-conditioned latent interpretation
+adapts source motion to target appearance and embodiment;
+reconstruction and cross-pair supervision ground its motion
+semantics.
+3. Method
+MoBridge learns transferable latent actions through a body–
+camera-disentangled world model, joint visual–kinematic
+flow matching, and cross-pair action supervision (Fig. 2).
+Given a source video VS, it generates target video and tra-
+jectories by combining source motion with target conditions
+cT = (I0
+T , s0
+T , eT ). Here S, T identify source and target; I0
+T ,
+s0
+T , and eT denote the target’s initial image, initial state, and
+embodiment identity, respectively.
+3.1. Body–Camera-Disentangled Latent World Model
+A Dual-Mask Latent Motion Encoder extracts body-motion
+and camera token groups, which a Mixture-of-Transformers
+(MoT) interprets under target conditions. The MoT com-
+prises video, action, and latent experts; body-action and
+camera-trajectory prediction share the action expert with
+separate input/output interfaces.
+Dual-Mask Latent Motion Encoder.
+We build on the
+frozen visual foundation model (VFM) and trainable Q-
+Former [36] design of World Guidance [55].
+The en-
+coder uses Wan2.2 VAE [60] rather than the generation-side
+Wan2.1 VAE [57], discouraging direct source-appearance
+reuse through a shared codec.
+V-JEPA 2.1 [43] sup-
+plies action-relevant dynamics, and DINO-Video [67] adds
+semantic-temporal context. For input video V , a grouped
+Q-Former and bottleneck projector Qϕ with trainable pa-
+rameters ϕ compress frozen visual features F(V ) into body-
+motion latents Zm and camera latents Zc:
+Zm = Qϕ(qm, Km ⊙F(V )),
+Zc = Qϕ(qc, Kc ⊙F(V )).
+(1)
+Here qm, qc are learned queries for the two groups, Km, Kc
+are binary feature-keep masks, and ⊙denotes elementwise
+masking before learned projection. The body-highlight mask
+Km preserves hand/arm features while erasing sampled non-
+body regions; the body-suppress mask Kc erases body fea-
+tures and additional background regions. Group-isolated
+queries keep the two evidence streams separate.
+Target-conditioned latent interpretation.
+The latent ex-
+pert contextualizes both groups with the target’s clean first-
+frame features, initial state, and embodiment, updating them
+layer by layer alongside video generation. Delegating target
+adaptation lets the pretrained backbone focus on synthesis
+with native Wan2.1-I2V [57] image conditioning.
+Restricted Information Flow.
+Factor-specific attention
+encourages separation and limits reconstruction shortcuts
+(Fig. 2, upper right). Within joint token attention, body-
+motion and camera latent tokens attend within their own
+group and to the clean target reference. Each body-action or
+3
+
+
+camera-trajectory sequence reads only itself, its correspond-
+ing latent group, and the clean reference. Noisy-video tokens
+read the noisy-video sequence and the clean reference, while
+clean-reference tokens attend only to themselves. Future-
+video tokens additionally receive both contextualized latent
+groups through gated cross-attention.
+3.2. Joint Visual–Kinematic Flow Matching
+We use flow matching [41] to learn conditional distributions
+of videos and trajectories. Action/camera flow matching sup-
+ports generalization across target conditions through noise-
+conditioned trajectory modeling instead of clean-target re-
+gression. We jointly train the latent encoder and MoT, using
+a pretrained video model as the latent-action decoder. Video
+flow matching shapes both groups; action/camera losses
+constrain corresponding latents.
+TCP Action Space.
+We unify robot grippers and human
+hands in an 80-dimensional tool-center-point (TCP) action
+space. A human hand defines a virtual gripper: the thumb
+tip and a weighted index/middle fingertip form its two con-
+tacts, whose midpoint and separation give the TCP center
+and aperture. Its orientation adapts HumanEgo [65]; robot
+TCPs are derived from native end-effector poses and gripper
+geometry. For either side, let pt and Rt be the TCP posi-
+tion and rotation matrix at frame t, expressed in the fixed
+initial-camera frame. The translation ∆pt and rotation ∆Rt
+relative to the initial pose are
+∆pt = pt −p0,
+∆Rt = RtR⊤
+0 .
+(2)
+Here t = 0 denotes the initial frame and ⊤denotes transpose.
+The 80D vector contains 18 TCP coordinates (3D translation
+and 6D rotation [81] per side), two gripper apertures, and
+60 local MANO [51] pose coefficients (PCA30 per hand).
+Human actions mask the aperture slots, while robot actions
+mask the PCA slots. This TCP interface supports transfer to
+unseen manipulators while retaining embodiment-specific
+articulation. Camera trajectories are poses relative to the
+initial camera.
+Joint reconstruction objective.
+Self-reconstruction uses
+identical source and target demonstrations. For each nor-
+malized clean target x (video latents or trajectories), we
+construct the noisy input xσ = (1 −σ)x + σϵ, where
+σ ∈[0, 1] is the noise level and ϵ is standard Gaussian
+noise of the same shape. The velocity target is ϵ −x; noise
+and noise levels are sampled independently for video, body
+actions, and camera trajectories. Squared velocity errors
+define Lself = Lv + Lkin + Lhand + Lc. These terms super-
+vise video, TCP motion and robot aperture, human articula-
+tion, and camera trajectories, respectively. With video flow
+matching fixed, action/camera flow matching outperforms
+trajectory regression for transfer (Sec. 4.6).
+3.3. TCP-Consistent Cross-Pair Action Supervision
+Cross-pair supervision combines source body-motion la-
+tents ZS
+m with another episode’s target conditions cT to train
+motion reuse across initial states and embodiments (Fig. 2,
+lower right). The relative TCP translation and rotation from
+Eq. 2 are copied unchanged and realized from the target’s
+initial pose along corresponding initial-camera axes.
+Absolute-width or full-range mappings can alter the ini-
+tial grasp. Our relative-travel mapping preserves the target’s
+initial opening by transferring the fraction of the source’s re-
+maining opening or closing travel to the target’s correspond-
+ing range. This supplies robot-to-robot and human-to-robot
+aperture targets, and constrains temporally regularized hand-
+pose fitting for robot-to-human transfer. Human-to-human
+transfer applies source relative local joint rotations to the
+target’s initial pose, followed by PCA30 projection. Human
+targets retain their hand shape. We validate source TCP la-
+bels and target initial states, screen human articulation using
+bounded fitting, pose-projection tolerances, and checks for
+degenerate grasp frames, and mask rejected targets from
+supervision.
+We apply the same velocity-prediction objectives to these
+cross-pair actions and optimize the total loss
+L = Lself + λkinLkin
+cross + λhandLhand
+cross.
+(3)
+Here Lkin
+cross supervises source TCP motion and adapted
+robot aperture, and Lhand
+cross supervises retargeted human ar-
+ticulation; λkin, λhand weight the two terms. The cross-
+pair branch shares the latent and action experts with self-
+reconstruction and reuses layerwise target first-frame fea-
+tures, avoiding an additional video-expert pass. This trains
+source–target recombination without paired transfer videos.
+Action-conditioned world modeling.
+MoBridge-13-AC
+extends the same latent interface to action-conditioned world
+modeling. An additional conditional flow-matching predic-
+tor generates body-motion and camera latents from target
+conditions cT and specified body-action and camera trajecto-
+ries. These predictions replace video-encoded latents in the
+frozen world model, reusing MoBridge’s cross-embodiment
+generative prior for explicit-action control. Masking, co-
+ordinate conversion, attention, and retargeting details are
+provided in Sec. A.1 (Figs. S1–S3).
+4. Experiments
+We evaluate latent action information, transferability, and
+independent body-motion and camera control. Bold and un-
+derlining mark the best and second-best values within each
+comparison group. Units are dB (PSNR), percent (classifi-
+cation), pixels (gripper trajectories), millimeters (hand-pose
+and TCP distances/drift), and degrees (rotation); normalized
+camera TransErr is dimensionless.
+4
+
+
+Initial
+Source
+Target
+MoBridge
+AdaWorld
+DisMo
+FlexAM
+RynnWorld­Latent DreamDojo­LAM
+Initial
+Source
+Target
+MoBridge­AC
+DreamDojo­AC
+A2World
+DreamTrue
+OSCAR
+Genie Sim
+Figure 3. MotionPairBench transfer with video-driven control from Galaxea to EgoDex (top) and action-driven control from RealSource to
+AgiBot (bottom). The first column shows source/target initial frames; remaining columns compare two matched future instants.
+4.1. Experimental Setup
+Training data.
+We use 400 hours of public data: 100
+hours each of robot manipulation from AgiBot World [5],
+RealSource [48], and Galaxea Open-World [29] (R1 Lite),
+and 50 hours each of egocentric human manipulation from
+Ego4D [20] and EgoDex [24]. For Ego4D [20], we adapt
+the hand/camera pipeline of JointControlVideo [75].
+MotionPairBench.
+We construct MotionPairBench, a
+540-case benchmark pairing 13-frame clips from held-out
+episodes by motion relative to their first frames. Pairs span
+scenes and embodiments, covering hand/gripper translation,
+rotation, opening/closing, and camera motion. Minimum mo-
+tion amplitudes exclude near-static clips; maximum source–
+target trajectory differences ensure phase-matched motion.
+These paired video references support cross-pair action trans-
+fer; construction details are in Sec. B.2.1 (Tabs. S3–S4).
+Implementation.
+We jointly train the latent encoder and
+MoT, adapting the Wan2.1-I2V-14B [57] video expert with
+rank-32 LoRA [25]. For 13 frames, body-motion latents
+Zm and camera latents Zc each contain twelve 32D tokens.
+MoBridge-13 trains for 10,000 steps at global batch 512
+with AdamW and learning rate 10−4 decaying to 10−6. Both
+cross-pair loss weights are 0.25. MoBridge-61 adds 5,000
+steps at global batch 128 for joint 61-frame generation. Five
+boundary-sharing source windows yield sixty 32D tokens
+per group; direct latent-to-video cross-attention retains its
+13-frame window alignment. MoBridge-13-AC initializes
+its latent predictor from Wan2.1-T2V-1.3B [57], keeping the
+world model frozen. Implementation and probe details are
+in Secs. A.2 and B.1.
+Table 1. LARYBench probes; baselines from DreamX [33]. Inputs:
+two frames (first seven methods) or video.
+Action regression: normalized MSE↓
+Classification: accuracy↑
+Method
+CALVINVLAB.RoboCOINAgiBotAvg.AtomicHumanRobot Avg.
+LAPA [72]
+0.96
+0.95
+0.96
+1.00 0.97 22.27
+14.61 23.64 20.17
+UniVLA [6]
+0.82
+0.74
+0.94
+0.97 0.87 18.62
+19.08 18.56 18.75
+villa-X [11]
+0.86
+0.72
+0.94
+0.97 0.87 15.00
+17.80 29.90 20.90
+LAPA-MAGVIT2 [33]
+0.59
+0.36
+0.80
+0.83 0.65 33.12
+59.70 29.53 40.78
+LAPA-SigLIP2 [33]
+0.57
+0.30
+0.86
+0.88 0.65 46.83
+54.74 29.44 43.67
+LAPA-DINOv2 [33]
+0.55
+0.26
+0.85
+0.86 0.63 58.04
+55.86 34.19 49.36
+LAPA-DINOv3 [33]
+0.50
+0.25
+0.82
+0.84 0.60 56.27
+64.19 27.04 49.17
+Moto [12]
+0.43
+0.13
+0.54
+0.68 0.44 41.57
+55.11 56.34 51.01
+AdaWorld [18]
+0.64
+0.26
+0.94
+0.94 0.69 31.58
+49.80 51.48 44.29
+VideoWorld2 [49]
+0.72
+0.41
+0.82
+0.85 0.70 14.50
+30.24 37.36 27.37
+DiLA [78]
+0.43
+0.09
+0.51
+0.52 0.38 58.51
+65.47 62.76 62.25
+DreamX [33]
+0.15
+0.05
+0.26
+0.22 0.17 68.03
+72.72 68.26 69.67
+DreamX + FAE-32 [33]
+0.23
+0.07
+0.31
+0.26 0.22 65.90
+69.49 66.06 67.15
+MoBridge-13
+0.23
+0.06
+0.26
+0.26 0.20 80.73
+80.54 72.31 77.86
+4.2. Evaluating Latent Action Representations
+We probe frozen body-motion and camera latents through
+LARYBench [44] action regression and classification (Ta-
+ble 1). At matched 32-dimensional token width, MoBridge-
+13 exceeds DreamX + FAE-32 [33] by 11.05/6.25 percentage
+points in composite human/robot classification, with lower
+mean regression MSE (0.20 vs. 0.22). These probes assess
+encoded action information; subsequent transfer tests assess
+cross-scene and cross-embodiment reuse.
+4.3. Motion Transfer Fidelity
+Comparisons and metrics.
+Baselines use released check-
+points without additional training by us.
+DreamDojo-
+5
+
+
+Table 2. Video-driven body-motion transfer on MotionPairBench. Hand articulation and TCP metrics concern human targets; gripper
+trajectories concern AgiBot targets.
+Method
+Robot targets
+Human targets
+PSNR↑
+SSIM↑
+LPIPS↓
+Gripper ADE↓
+PSNR↑
+SSIM↑
+LPIPS↓
+PA-MPJPE↓
+PA-MPVPE↓
+TCP ADE↓
+TCP Rot.↓
+AdaWorld [18]
+22.316
+0.7658
+0.2654
+5.29
+23.377
+0.7396
+0.2620
+9.54
+9.21
+102.94
+20.88
+DisMo [50]
+24.555
+0.8465
+0.0759
+2.61
+26.239
+0.8098
+0.0747
+3.98
+3.84
+25.97
+6.59
+FlexAM [53]
+24.472
+0.8416
+0.0772
+2.14
+26.796
+0.8152
+0.0693
+3.61
+3.49
+21.83
+6.22
+RynnWorld-Latent [79]
+24.503
+0.8559
+0.0803
+2.86
+26.510
+0.8100
+0.0786
+3.74
+3.62
+33.53
+7.86
+DreamDojo-LAM [19]
+23.835
+0.8400
+0.0799
+3.90
+26.374
+0.8016
+0.0688
+3.86
+3.73
+21.67
+6.35
+MoBridge-13
+26.184
+0.8875
+0.0503
+1.52
+28.963
+0.8636
+0.0421
+3.36
+3.24
+21.60
+4.93
+Table 3. Video-driven camera transfer on MotionPairBench.
+Method
+Video quality
+Camera fidelity
+PSNR↑SSIM↑LPIPS↓RotErr↓TransErr↓
+AdaWorld [18]
+20.593
+0.6846
+0.3165
+1.30
+0.722
+DisMo [50]
+21.839
+0.7088
+0.1468
+1.28
+0.622
+FlexAM [53]
+21.603
+0.7006
+0.1525
+1.52
+0.634
+RynnWorld-Latent [79]
+22.186
+0.7198
+0.1502
+1.30
+0.596
+DreamDojo-LAM [19]
+20.955
+0.6787
+0.1566
+1.47
+0.672
+MoBridge-13
+22.858
+0.7316
+0.1160
+1.12
+0.482
+LAM [19] uses source-video latents; DreamDojo-AC [19] is
+the AgiBot-post-trained action-conditioned variant. Robot
+action-driven comparisons use AgiBot; video-driven com-
+parisons cover all three robot embodiments. Body-motion
+scores pool translation, rotation, and opening/closing; cam-
+era motion is evaluated separately.
+We report PSNR,
+SSIM [63], and LPIPS [77], with FID [23] and FVD [59] for
+distributional video quality. Framewise scores exclude the
+conditioning frame and weight cases equally. Camera inter-
+faces and scoring details are in Secs. B.1.1–B.1.3 (Tabs. S1–
+S2).
+Video-driven transfer.
+MoBridge-13 leads PSNR, SSIM,
+and LPIPS in both motion subsets (Tables 2 and 3)
+and all five transfer-direction averages.
+Aligned hand
+MPJPE/MPVPE, following JointControlVideo [75], are
+3.36/3.24 mm, approximately 7% below FlexAM [53]. Cam-
+era fidelity follows the RGB-based protocol of UCM [71],
+with equal case weights across robot and human targets
+(Table 3). MoBridge-13 reduces RotErr and TransErr by
+12.2% and 19.1% over the respective strongest baselines.
+Direction-, target-, and robot motion-category breakdowns
+are in Sec. D.2 (Tabs. S11–S13).
+Gripper trajectory agreement.
+For AgiBot, the EWM-
+Bench [26] detector independently extracts 2D gripper
+bounding-box centers from generated and matched target-
+reference videos. Gripper ADE compares these trajecto-
+ries on common valid frames per gripper across methods.
+MoBridge-13 reduces body-motion ADE from 2.14 to 1.52
+pixels over the best video-driven baseline; MoBridge-13-AC
+reaches 1.25 with GT actions.
+TCP motion fidelity.
+For human-target body-motion trans-
+fer, HaWoR [76] and Depth Anything 3 [39] recover hand
+and camera trajectories from generated RGB. We compare
+camera-compensated, first-relative TCP displacement and
+rotation with frozen source-retargeted references (Table 2).
+First-frame anchoring retains trajectory errors without align-
+ing predictions to the reference. MoBridge-13 leads both
+TCP measures, supporting fidelity beyond aligned hand
+shape. Additional TCP references, action-driven scores, and
+final-frame errors are in Secs. B.1.1, D.2 (Tabs. S10, S15).
+Action-driven world modeling.
+Explicit target controls
+test the predictability of the learned latent interface. Under
+GT action control (Table 4), MoBridge-13-AC leads LPIPS
+and FVD in both motion subsets and target domains, along-
+side both camera errors. The same latent interface supports
+video- and action-driven world modeling; additional transfer
+results are in Sec. D.2 (Tabs. S15–S16).
+Qualitative comparisons.
+In Fig. 3 (top), MoBridge-13
+reproduces robot-to-human rotation that baselines under-
+reproduce. With explicit actions (bottom), MoBridge-13-AC
+follows the requested motion; baselines move too little or
+in the wrong direction. Fixed-head Genie Sim Dream [1]
+cannot follow the prescribed camera trajectory. Fig. S7
+(Sec. C.5) shows further camera-motion comparisons.
+4.3.1. Generalization on Unseen Embodiments
+We evaluate transfer to robot embodiments absent from ini-
+tial training, testing zero-shot generalization and adaptation
+through brief fine-tuning.
+MotionPairBench-Sim.
+MotionPairBench-Sim contains
+90 RoboTwin ALOHA AgileX cases across clean/random
+scenes and within/across tasks, with paired 13-frame
+6
+
+
+Table 4. GT action driven generation on MotionPairBench with (a) AgiBot robot targets and (b) human targets.
+(a) Robot targets (AgiBot)
+Body motion
+Camera motion
+Method
+PSNR↑SSIM↑LPIPS↓
+FID↓
+FVD↓
+Gripper ADE↓
+PSNR↑SSIM↑LPIPS↓
+FID↓
+FVD↓
+RotErr↓TransErr↓
+DreamDojo-AC [19]
+26.327
+0.8931
+0.0463
+20.19 131.31
+1.65
+20.044
+0.7075
+0.1714
+46.21 486.41
+2.26
+0.651
+A2World [28]
+24.964
+0.8550
+0.0706
+36.30 239.84
+1.89
+20.325
+0.7055
+0.1528
+61.66 522.75
+0.90
+0.624
+DreamTrue [37]
+25.118
+0.8834
+0.0515
+27.14 176.95
+1.78
+20.506
+0.7003
+0.1386
+46.50 650.76
+0.79
+0.744
+OSCAR [68]
+24.813
+0.8473
+0.0705
+26.89 206.22
+2.23
+19.478
+0.6680
+0.1816
+52.64 644.42
+2.28
+0.735
+Genie Sim Dream [1]
+28.752
+0.9255
+0.0394
+20.45 116.38
+1.40
+20.698
+0.6929
+0.1826
+52.13 903.56
+1.15
+0.531
+MoBridge-13-AC
+27.421
+0.9061
+0.0378
+23.34 108.32
+1.25
+24.677
+0.8214
+0.0746
+33.52 275.86
+0.34
+0.445
+(b) Human targets
+Body motion
+Camera motion
+Method
+PSNR↑
+SSIM↑
+LPIPS↓
+FID↓
+FVD↓
+PSNR↑
+SSIM↑
+LPIPS↓
+FID↓
+FVD↓
+RotErr↓
+TransErr↓
+JointControlVideo [75]
+24.428
+0.7564
+0.0798
+33.05
+111.54
+22.336
+0.7129
+0.1367
+47.06
+330.02
+1.72
+0.632
+Hand2World [62]
+19.048
+0.6719
+0.2625
+131.48
+394.21
+18.351
+0.6431
+0.2823
+154.66
+759.90
+7.96
+0.646
+Mask2IV [35]
+26.522
+0.8027
+0.0836
+38.82
+148.54
+22.731
+0.7235
+0.1632
+55.98
+495.43
+2.05
+0.798
+MoBridge-13-AC
+30.015
+0.8782
+0.0358
+22.12
+72.98
+25.165
+0.7825
+0.0923
+35.11
+218.31
+0.99
+0.384
+Table 5.
+13-frame transfer on MotionPairBench-Sim.
+†/‡:
+RoboTwin fine-tuning on clean-only/clean+random+failure data.
+Setting
+Method
+PSNR↑
+SSIM↑
+LPIPS↓
+Zero-shot
+A2World [28]
+17.925
+0.8072
+0.1561
+OSCAR [68]
+21.147
+0.8444
+0.1140
+Genie Sim Dream [1]
+18.961
+0.8598
+0.1533
+DreamDojo-LAM [19]
+19.871
+0.8465
+0.1402
+MoBridge-13
+23.428
+0.8856
+0.0832
+Clean-only
+BWM [7]†
+20.227
+0.8690
+0.1018
+MoBridge-13†
+25.423
+0.9079
+0.0608
+Clean
++random
++failure
+DreamTrue [37]‡
+26.104
+0.9152
+0.0445
+MoBridge-13‡
+26.517
+0.9221
+0.0409
+references obtained by replaying retargeted source mo-
+tion.
+Table 5 compares zero-shot, clean-only, and
+clean+random+failure settings;
+the latter two follow
+BWM [7] and DreamTrue [37]. Fine-tuning excludes test
+episodes; clean-only training excludes randomized data.
+MoBridge-13 leads all metrics in each setting, with zero-
+shot gains of 2.28 dB PSNR and 27.0% lower LPIPS over the
+respective strongest baselines. After one epoch on clean data,
+it reaches 25.423 dB on mixed clean/random targets, exceed-
+ing BWM [7] by 5.20 dB. Clean+random+failure training
+improves PSNR by 0.41 dB and reduces LPIPS by 8.1% over
+DreamTrue [37].
+Human2Robot [69].
+We test 61-frame transfer with
+MoBridge-61 on paired human/7-DoF xArm demonstrations,
+without xArm training or dataset fine-tuning. Table 6 com-
+pares joint or native long-horizon generation using direction-
+averaged video scores; robot-to-human TCP metrics use
+Table 6. 61-frame Human2Robot transfer. Video quality averages
+both directions; TCP metrics concern robot-to-human transfer.
+Video quality (both directions)
+TCP
+robot→human
+Method
+FVD↓PSNR↑SSIM↑LPIPS↓ADE↓
+Rot.↓
+AdaWorld [18]
+1000.94 18.753 0.7592 0.6475 58.96
+21.25
+DisMo [50]
+189.28 23.412 0.8687 0.3511 30.56
+9.70
+FlexAM [53]
+140.74 25.423 0.8911 0.2317 27.87
+11.22
+RynnWorld-Latent [79] 166.00 24.725 0.8885 0.2491 41.48
+18.39
+DreamDojo-LAM [19]
+201.20 25.453 0.8918 0.2757 32.19
+14.93
+MoBridge-61
+96.61
+26.315 0.9029 0.2020 26.02
+9.39
+Table 7. Fixed-target independent control: TCP/camera following
+and cross-factor interference. C/B denote camera/body.
+TCP following
+Camera↓
+C→B↓
+B→C↓
+Method
+ADE↓
+Rot.↓
+Rot.
+Trans.
+Drift
+Rot.
+Trans.
+FlexAM [53]
+27.93
+8.49
+2.19
+0.6120
+30.92
+1.95
+0.6234
+MoBridge-13
+18.95
+4.85
+2.08
+0.3557
+21.64
+0.53
+0.2519
+trajectories recovered from target RGB.
+MoBridge-61 leads all four averaged metrics, gaining
+0.86 dB PSNR and reducing FVD by 31.4% over the
+strongest baseline for each metric, with the lowest FVD
+and LPIPS in both directions.
+4.4. Independent Motion and Camera Control
+Fixed-target exchanges test composability beyond motion-
+subset fidelity. We test fixed-target body–camera composi-
+tion against FlexAM [53], which supports independent cam-
+era editing. Sections B.1.3 and D.4 discuss baselines without
+7
+
+
+Table 8. Generation consistency, averaged over photometric and
+geometric perturbations.
+Method
+CLIP↑
+SSIM↑
+L1↓
+LPIPS↓
+AdaWorld [18]
+0.9827
+0.9397
+0.01373
+0.0404
+DisMo [50]
+0.9875
+0.9137
+0.01846
+0.0383
+FlexAM [53]
+0.9862
+0.9136
+0.01736
+0.0363
+RynnWorld-Latent [79]
+0.9825
+0.9040
+0.02031
+0.0443
+DreamDojo-LAM [19]
+0.9918
+0.9419
+0.01222
+0.0210
+MoBridge-13
+0.9928
+0.9510
+0.00982
+0.0167
+separate camera inputs and RynnWorld-Latent [79], whose
+camera response was negligible in our tests. For 24 targets
+(12 human, 12 robot), two body-motion and two camera
+sources form 2 × 2 grids of 13-frame outputs (96 videos per
+method), fixing target initialization, text, sampling settings,
+and noise seed. Following errors compare generated motion
+with selected camera and target-retargeted body-motion ref-
+erences. Single-control swaps measure camera-compensated
+TCP drift under camera changes and camera drift under body-
+motion changes. We average outputs or edges within targets,
+then weight targets equally. Table 7 reports human-target
+TCP and camera scores for both types.
+MoBridge-13 improves TCP and camera following over
+FlexAM [53], while reducing interference in both directions.
+Following and interference are assessed jointly, since low
+drift can also arise from ignoring a control; coverage and
+camera-response details are in Secs. B.1.1, D.4 (Fig. S5).
+4.5. Appearance Robustness
+Following DisMo [50], we evaluate all video-driven meth-
+ods on 25 cases, comparing outputs under perturbed and
+original source videos and equally averaging photometric
+and geometric categories (Table 8). Geometric perturbations
+can also change motion cues and visibility.
+MoBridge-13 leads all four consistency metrics, reducing
+LPIPS by 20.5% relative to DreamDojo-LAM [19]. Together
+with MotionPairBench transfer, these output-level results
+support robustness to source variation with preserved motion
+control. Cycle transfer (Sec. C.2, Tab. S7) assesses cross-
+scene and cross-embodiment motion recovery.
+4.6. Ablation Study
+All variants share Wan2.1-T2V-1.3B [57] initialization, full
+fine-tuning, a clean first-frame prefix, data, TCP action space,
+and 5,000 updates (Table 9).
+Variants.
+Full uses all proposed components. Regression
+replaces action/camera flow matching with clean-trajectory
+regression in the same prediction Transformers. AdaLN
+replaces MoT and the latent expert with time-aligned la-
+tent modulation of separate video and action experts. No
+Table 9. Ablations with the 1.3B backbone.
+Self-recon.
+Transfer
+Variant
+PSNR↑
+SSIM↑
+LPIPS↓
+PSNR↑
+SSIM↑
+LPIPS↓
+Regression
+29.071
+0.8957
+0.0397
+25.978
+0.8403
+0.0633
+AdaLN
+27.637
+0.8743
+0.0460
+25.831
+0.8447
+0.0627
+No dual-mask
+28.483
+0.8888
+0.0430
+26.134
+0.8511
+0.0622
+No cross
+28.711
+0.8921
+0.0418
+26.127
+0.8501
+0.0624
+Joint
+28.687
+0.8922
+0.0424
+25.402
+0.8225
+0.0695
+Joint+Cam
+28.534
+0.8903
+0.0432
+25.438
+0.8354
+0.0703
+Full
+28.742
+0.8917
+0.0411
+26.393
+0.8543
+0.0600
+dual-mask removes VFM feature masking; No cross re-
+moves cross-pair action supervision. Joint shares one latent
+sequence and relaxes body–camera isolation, using source-
+only conditioning or camera-source positional slot replace-
+ment (Joint+Cam). Video flow matching is unchanged;
+Sec. B.1.4 details capacity and guidance.
+Reconstruction versus transfer.
+Regression yields the
+strongest
+self-reconstruction
+(29.071
+vs.
+28.742 dB),
+whereas Full leads transfer with 0.41 dB higher PSNR and
+5.2% lower LPIPS. These gains support action/camera flow
+matching for transfer generalization. Conditional motion
+modeling provides supervision across noise levels, beyond
+direct regression to a demonstration’s clean trajectory under
+a single target condition.
+Roles of the components.
+AdaLN reduces transfer
+PSNR by 0.56 dB, supporting MoT-based target condition-
+ing. Removing dual-mask or cross-pair supervision costs
+0.26/0.27 dB; cross-pair supervision has little effect on self-
+reconstruction. Both Joint settings retain competitive self-
+reconstruction but lose about 1 dB in transfer, including
+source-only Joint. This supports factor separation with Re-
+stricted Information Flow.
+5. Conclusion
+We presented MoBridge, an end-to-end latent-action world
+model for cross-scene and cross-embodiment motion trans-
+fer. Dual-mask encoding and Restricted Information Flow
+separate body-motion and camera pathways, while a target-
+conditioned latent expert contextualizes motion for gener-
+ation. Action/camera flow matching and TCP-consistent
+cross-pair supervision shape transferable motion representa-
+tions alongside video generation. Experiments demonstrate
+motion fidelity, independent control, and generalization to
+unseen embodiments, with a shared latent interface support-
+ing video-driven and action-driven world modeling. Future
+work will apply this latent interface to policy models and
+explore real-time interactive world modeling.
+8
+
+
+References
+[1] AgiBot. Genie Sim Dream. https://github.com/
+AgibotTech/genie_sim/tree/main/source/
+geniesim_dream, 2026.
+Software, version 3.5.0. Ac-
+cessed 11 November 2026.
+[2] Tewodros Ayalew, Samuel Wheeler, Matthew Jeung, Xiao
+Zhang, Andre de la Cruz Arce, Kaylene Stocking, Michael
+Maire, and Matthew R. Walter. CLAW: Continuous latent
+action world models via adversarial regularization. arXiv
+preprint arXiv:2606.04130, 2026.
+[3] Jianhong Bai, Menghan Xia, Xiao Fu, Xintao Wang, Lianrui
+Mu, Jinwen Cao, Zuozhu Liu, Haoji Hu, Xiang Bai, Pengfei
+Wan, and Di Zhang. ReCamMaster: Camera-controlled gen-
+erative rendering from a single video. In Proceedings of
+the IEEE/CVF International Conference on Computer Vision,
+pages 14834–14844, 2025.
+[4] Jianhong Bai, Menghan Xia, Xintao Wang, Ziyang Yuan,
+Zuozhu Liu, Haoji Hu, Pengfei Wan, and Di Zhang. SynCam-
+Master: Synchronizing multi-camera video generation from
+diverse viewpoints. In International Conference on Learning
+Representations, 2025.
+[5] Qingwen Bu, Jisong Cai, Li Chen, Xiuqi Cui, Yan Ding,
+Siyuan Feng, Xindong He, Xu Huang, et al. AgiBot World
+Colosseo: A large-scale manipulation platform for scalable
+and intelligent embodied systems. In IEEE/RSJ International
+Conference on Intelligent Robots and Systems, 2025.
+[6] Qingwen Bu, Yanting Yang, Jisong Cai, Shenyuan Gao,
+Guanghui Ren, Maoqing Yao, Ping Luo, and Hongyang Li.
+Learning to act anywhere with task-centric latent actions. In
+Proceedings of Robotics: Science and Systems, 2025.
+[7] BWM Team. BWM: A low-cost high-fidelity world simulator
+for robot learning. arXiv preprint arXiv:2607.29302, 2026.
+[8] Nicolas Carion, Laura Gustafson, Yuan-Ting Hu, Shoub-
+hik Debnath, Ronghang Hu, Didac Suris Coll-Vinent, Chai-
+tanya Ryali, Kalyan Vasudev Alwala, Haitham Khedr, An-
+drew Huang, Jie Lei, Tengyu Ma, Baishan Guo, Arpit Kalla,
+Markus Marks, Joseph Greer, Meng Wang, Peize Sun, Roman
+Rädle, Triantafyllos Afouras, Effrosyni Mavroudi, Katherine
+Xu, Tsung-Han Wu, Yu Zhou, Liliane Momeni, Rishi Hazra,
+Shuangrui Ding, Sagar Vaze, Francois Porcher, Feng Li,
+Siyuan Li, Aishwarya Kamath, Ho Kei Cheng, Piotr Dollár,
+Nikhila Ravi, Kate Saenko, Pengchuan Zhang, and Christoph
+Feichtenhofer. SAM 3: Segment anything with concepts. In
+International Conference on Learning Representations, 2026.
+[9] Tianxing Chen, Zanxin Chen, Baijun Chen, Zijian Cai, Yibin
+Liu, Zixuan Li, Qiwei Liang, Xianliang Lin, Yiheng Ge,
+Zhenyu Gu, Weiliang Deng, Yubin Guo, Tian Nian, Xuan-
+bing Xie, Qiangyu Chen, Kailun Su, Tianling Xu, Guodong
+Liu, Mengkang Hu, Huan-Ang Gao, Kaixuan Wang, Zhix-
+uan Liang, Yusen Qin, Xiaokang Yang, Ping Luo, and Yao
+Mu. RoboTwin 2.0: A scalable data generator and bench-
+mark with strong domain randomization for robust bimanual
+robotic manipulation. In Proceedings of the 43rd Interna-
+tional Conference on Machine Learning, pages 13673–13699.
+PMLR, 2026.
+[10] Xiaoyu Chen, Junliang Guo, Tianyu He, Chuheng Zhang,
+Pushi Zhang, Derek Cathera Yang, Li Zhao, and Jiang Bian.
+IGOR: Image-GOal representations are the atomic control
+units for foundation models in embodied AI. arXiv preprint
+arXiv:2411.00785, 2024.
+[11] Xiaoyu Chen, Hangxing Wei, Pushi Zhang, Chuheng Zhang,
+Kaixin Wang, Yanjiang Guo, Rushuai Yang, Yucen Wang,
+Xinquan Xiao, Li Zhao, Jianyu Chen, and Jiang Bian. villa-X:
+Enhancing latent action modeling in vision-language-action
+models. arXiv preprint arXiv:2507.23682, 2025.
+[12] Yi Chen, Yuying Ge, Weiliang Tang, Yizhuo Li, Yixiao Ge,
+Mingyu Ding, Ying Shan, and Xihui Liu. Moto: Latent
+motion token as the bridging language for learning robot
+manipulation from videos. In Proceedings of the IEEE/CVF
+International Conference on Computer Vision, pages 19752–
+19763, 2025.
+[13] Yushuo Chen, Xiaoyu Shi, Xiaoshi Wu, Xintao Wang, Pengfei
+Wan, and Yebin Liu. HandsOnWorld: Unconstrained egocen-
+tric video generation with camera-disentangled hand control.
+arXiv preprint arXiv:2607.02075, 2026.
+[14] Yilun Du, Sherry Yang, Bo Dai, Hanjun Dai, Ofir Nachum,
+Josh Tenenbaum, Dale Schuurmans, and Pieter Abbeel. Learn-
+ing universal policies via text-guided video generation. In
+Advances in Neural Information Processing Systems, pages
+9156–9172, 2023.
+[15] Zhixue Fang, Zhimin Zhang, Bi’an Du, Zijie Meng, Yan
+Zhou, Wei Hu, Guoxin Zhang, Pengfei Wan, and Kun Gai.
+Motion Beyond Morphology: Bootstrapping cross-category
+motion transfer from abstract motion representations. arXiv
+preprint arXiv:2608.01628, 2026.
+[16] Marcus Fechner, Hamza Adnan, Constantin C. Lüth,
+Matthew T. Jackson, Alexey Zakharov, and J. Marius Zöll-
+ner. Segment to focus: Guiding latent action models in the
+presence of distractors. arXiv preprint arXiv:2602.02259,
+2026.
+[17] Dingjie Fu, Dianxing Shi, Yangyang Xu, and Jun Yu. Re-
+constructing is not acting: Action-centric latent dynamics
+modeling. arXiv preprint arXiv:2609.15189, 2026.
+[18] Shenyuan Gao, Siyuan Zhou, Yilun Du, Jun Zhang, and
+Chuang Gan. AdaWorld: Learning adaptable world models
+with latent actions. In Proceedings of the 42nd International
+Conference on Machine Learning, pages 18744–18771, 2025.
+[19] Shenyuan Gao, William Liang, Kaiyuan Zheng, Ayaan Malik,
+Seonghyeon Ye, Sihyun Yu, Wei-Cheng Tseng, Yuzhu Dong,
+Kaichun Mo, Chen-Hsuan Lin, Qianli Ma, Seungjun Nah,
+Loic Magne, Jiannan Xiang, Yuqi Xie, Ruijie Zheng, Dantong
+Niu, You Liang Tan, K. R. Zentner, George Kurian, Suneel
+Indupuru, Pooya Jannaty, Jinwei Gu, Jun Zhang, Jitendra
+Malik, Pieter Abbeel, Ming-Yu Liu, Yuke Zhu, Joel Jang, and
+Linxi “Jim” Fan. DreamDojo: A generalist robot world model
+from large-scale human videos. In International Conference
+on Machine Learning, 2026.
+[20] Kristen Grauman, Andrew Westbury, Eugene Byrne, Zachary
+Chavis, Antonino Furnari, Rohit Girdhar, Jackson Hamburger,
+Hao Jiang, Miao Liu, Xingyu Liu, et al. Ego4D: Around the
+world in 3,000 hours of egocentric video. In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, 2022.
+[21] Yanjiang Guo, Lucy Xiaoyang Shi, Jianyu Chen, and Chelsea
+Finn. Ctrl-World: A controllable generative world model for
+9
+
+
+robot manipulation. In International Conference on Learning
+Representations, 2026.
+[22] Hao He, Yinghao Xu, Yuwei Guo, Gordon Wetzstein, Bo
+Dai, Hongsheng Li, and Ceyuan Yang. CameraCtrl: Enabling
+camera control for video diffusion models. In International
+Conference on Learning Representations, 2025.
+[23] Martin Heusel, Hubert Ramsauer, Thomas Unterthiner, Bern-
+hard Nessler, and Sepp Hochreiter. GANs trained by a two
+time-scale update rule converge to a local nash equilibrium.
+In Advances in Neural Information Processing Systems, 2017.
+[24] Ryan Hoque, Peide Huang, David J. Yoon, Mouli Sivapurapu,
+and Jian Zhang. EgoDex: Learning dexterous manipulation
+from large-scale egocentric video. In International Confer-
+ence on Learning Representations, 2026.
+[25] Edward J. Hu, Yelong Shen, Phillip Wallis, Zeyuan Allen-
+Zhu, Yuanzhi Li, Shean Wang, Lu Wang, and Weizhu Chen.
+LoRA: Low-rank adaptation of large language models. In
+International Conference on Learning Representations, 2022.
+[26] Yue Hu, Siyuan Huang, Yue Liao, Shengcong Chen, Pengfei
+Zhou, Liliang Chen, Maoqing Yao, and Guanghui Ren. EWM-
+Bench: Evaluating scene, motion, and semantic quality in
+embodied world models. arXiv preprint arXiv:2505.09694,
+2025.
+[27] Huang Huang, Sriram Yenamandra, Arjun Majumdar, Elie
+Aljalbout, Tushar Nagarajan, Tsung-Yen Yang, Akshara Rai,
+Michael Rabbat, Li Fei-Fei, Jiajun Wu, Tingfan Wu, and
+Franziska Meier. Cross-embodiment robot foundation world
+models with latent actions. arXiv preprint arXiv:2610.10846,
+2026.
+[28] Ze Huang, Jiahui Zhang, Hairuo Liu, Chenxi Zhang, Ran
+Cheng, and Li Zhang. Learning transferable dynamics pri-
+ors from action to world modeling. In Proceedings of the
+European Conference on Computer Vision, 2026.
+[29] Tao Jiang, Tianyuan Yuan, Yicheng Liu, Chenhao Lu, Jian-
+ning Cui, Xiao Liu, Shuiqi Cheng, Jiyang Gao, Huazhe Xu,
+and Hang Zhao. Galaxea Open-World Dataset and G0 dual-
+system VLA model. arXiv preprint arXiv:2509.00576, 2025.
+[30] Yuxin Jiang, Shengcong Chen, Siyuan Huang, Liliang Chen,
+Pengfei Zhou, Yue Liao, Xindong He, Chiming Liu, Hong-
+sheng Li, Maoqing Yao, and Guanghui Ren. EnerVerse-AC:
+Envisioning embodied environments with action condition.
+arXiv preprint arXiv:2505.09723, 2025.
+[31] Yuxin Jiang, Yuchao Gu, Ivor W. Tsang, and Mike Zheng
+Shou. Olaf-World: Orienting latent actions for video world
+modeling. In International Conference on Machine Learning,
+2026.
+[32] Hanjung Kim, Jaehyun Kang, Hyolim Kang, Meedeum Cho,
+Seon Joo Kim, and Youngwoon Lee. UniSkill: Imitating
+human videos via cross-embodiment skill representations. In
+Proceedings of The 9th Conference on Robot Learning, pages
+4269–4294, 2025.
+[33] Jisoo Kim, Chaehyun Kim, Junsu Kim, Jiho Park, Seongchan
+Kim, Eunbeen Hong, Soowon Son, Fu-En Yang, and Seun-
+gryong Kim. DreamX: Video diffusion model is a universal
+latent action learner. arXiv preprint arXiv:2611.05377, 2026.
+[34] Kling Team, Jialu Chen, Yikang Ding, Zhixue Fang, Kun
+Gai, Kang He, Xu He, Jingyun Hua, Mingming Lao, Xiaohan
+Li, Hui Liu, Jiwen Liu, Xiaoqiang Liu, Fan Shi, Xiaoyu Shi,
+Peiqin Sun, Songlin Tang, Pengfei Wan, Tiancheng Wen,
+Zhiyong Wu, Haoxian Zhang, Runze Zhao, Yuanxing Zhang,
+and Yan Zhou. Kling-MotionControl technical report. arXiv
+preprint arXiv:2603.03160, 2026.
+[35] Gen Li, Bo Zhao, Jianfei Yang, and Laura Sevilla-Lara.
+Mask2IV: Interaction-centric video generation via mask tra-
+jectories. In Proceedings of the AAAI Conference on Artificial
+Intelligence, pages 6091–6099, 2026.
+[36] Junnan Li, Dongxu Li, Silvio Savarese, and Steven Hoi. BLIP-
+2: Bootstrapping language-image pre-training with frozen
+image encoders and large language models. In Proceedings
+of the 40th International Conference on Machine Learning,
+pages 19730–19742, 2023.
+[37] Junyan Li, Ruizhi Li, Yu Liu, Xiangshuo Liu, Mingchao
+Sun, Hongyu Pan, Mu Xu, Lue Fan, and Zhaoxiang Zhang.
+DreamTrue: Action-faithful robot world model with coun-
+terfactual post-training. arXiv preprint arXiv:2610.12468,
+2026.
+[38] Ruineng Li, Daitao Xing, Huiming Sun, Yuanzhou Ha, Jinglin
+Shen, and Chiuman Ho. TokenMotion: Decoupled motion
+control via token disentanglement for human-centric video
+generation. In Proceedings of the IEEE/CVF Conference on
+Computer Vision and Pattern Recognition, pages 1951–1961,
+2025.
+[39] Haotong Lin, Sili Chen, Junhao Liew, Donny Y. Chen,
+Zhenyu Li, Guang Shi, Jiashi Feng, and Bingyi Kang. Depth
+anything 3: Recovering the visual space from any views.
+arXiv preprint arXiv:2511.10647, 2025.
+[40] Pengyang Ling, Jiazi Bu, Pan Zhang, Xiaoyi Dong, Yuhang
+Zang, Tong Wu, Huaian Chen, Jiaqi Wang, and Yi Jin. Motion-
+Clone: Training-free motion cloning for controllable video
+generation. In International Conference on Learning Repre-
+sentations, 2025.
+[41] Yaron Lipman, Ricky T. Q. Chen, Heli Ben-Hamu, Maxi-
+milian Nickel, and Matt Le. Flow matching for generative
+modeling. In International Conference on Learning Repre-
+sentations, 2023.
+[42] Shaowei Liu, Xuanchi Ren, Tianchang Shen, Huan Ling,
+Saurabh Gupta, Shenlong Wang, Sanja Fidler, and Jun
+Gao. MoRight: Motion control done right. arXiv preprint
+arXiv:2604.07348, 2026.
+[43] Lorenzo Mur-Labadia, Matthew Muckley, Amir Bar, Mido
+Assran, Koustuv Sinha, Mike Rabbat, Yann LeCun, Nicolas
+Ballas, and Adrien Bardes. V-JEPA 2.1: Unlocking dense
+features in video self-supervised learning. arXiv preprint
+arXiv:2603.14482, 2026.
+[44] Dujun Nie, Fengjiao Chen, Qi Lv, Jun Kuang, Xiaoyu Li,
+Xuezhi Cao, and Xunliang Cai. LARY: A latent action rep-
+resentation yielding benchmark for generalizable vision-to-
+action alignment. arXiv preprint arXiv:2604.11689, 2026.
+[45] Alexander Nikulin, Ilya Zisman, Denis Tarasov, Nikita
+Lyubaykin, Andrei Polubarov, Igor Kiselev, and Vladislav
+Kurenkov. Latent action learning requires supervision in the
+presence of distractors. In Proceedings of the 42nd Interna-
+tional Conference on Machine Learning, pages 46427–46447,
+2025.
+10
+
+
+[46] Rolandos Alexandros Potamias, Jinglei Zhang, Jiankang
+Deng, and Stefanos Zafeiriou. WiLoR: End-to-end 3D hand
+localization and reconstruction in-the-wild. In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, pages 12242–12254, 2025.
+[47] Boxiang Qiu, Liliang Chen, Yue Liao, Nan Wang, Lintao
+Wang, Jiayi Luo, Wenzhi Zhao, Shengcong Chen, Di Chen,
+Ye Li, Chen Gao, Shuicheng Yan, Si Liu, Maoqing Yao,
+and Guanghui Ren. GE-Sim 2.0: A roadmap towards com-
+prehensive closed-loop video world simulators for robotic
+manipulation. arXiv preprint arXiv:2605.27491, 2026.
+[48] RealSource. RealSource World: A large-scale real-world dual-
+arm manipulation dataset. https://huggingface.co/
+datasets / RealmanRobot / RealSource - World,
+2025.
+[49] Zhongwei Ren, Yunchao Wei, Xiao Yu, Guixun Luo, Yao
+Zhao, Bingyi Kang, Jiashi Feng, and Xiaojie Jin. VideoWorld
+2: Learning transferable knowledge from real-world videos.
+arXiv preprint arXiv:2602.10102, 2026.
+[50] Thomas Ressler-Antal, Frank Fundel, Malek Ben Alaya, Ste-
+fan Andreas Baumann, Felix Krause, Ming Gui, and Björn
+Ommer. DisMo: Disentangled motion representations for
+open-world motion transfer. In Advances in Neural Informa-
+tion Processing Systems, 2025.
+[51] Javier Romero, Dimitrios Tzionas, and Michael J. Black. Em-
+bodied hands: Modeling and capturing hands and bodies to-
+gether. ACM Transactions on Graphics, 36(6):245:1–245:17,
+2017.
+[52] Zhenhao Shen, Jiaqi Liang, Jasper Lu, Feng Jiang, Yuran
+Wang, Chuanbo Wei, Jiayi Liu, Jianchun Yang, Qize Yu,
+Jiadi You, Ce Hao, Guanqi He, Chen Xie, and Ruihai Wu.
+LD4WAM: Learning latent dynamics from human videos for
+world action models. arXiv preprint arXiv:2608.22403, 2026.
+[53] Mingzhi Sheng, Zekai Gu, Peng Li, Cheng Lin, Hao-Xiang
+Guo, Ying-Cong Chen, and Yuan Liu. FlexAM: Flexible
+appearance-motion decomposition for versatile video gener-
+ation control. In European Conference on Computer Vision,
+2026.
+[54] Aliaksandr Siarohin, Stéphane Lathuilière, Sergey Tulyakov,
+Elisa Ricci, and Nicu Sebe. First order motion model for im-
+age animation. In Advances in Neural Information Processing
+Systems, 2019.
+[55] Yue Su, Sijin Chen, Haixin Shi, Mingyu Liu, Zhengshen
+Zhang, Ningyuan Huang, Weiheng Zhong, Zhengbang Zhu,
+Yuxiao Liu, and Xihui Liu. World guidance: World model-
+ing in condition space for action generation. arXiv preprint
+arXiv:2602.22010, 2026.
+[56] Zuojin Tang, Haoyun Liu, Xinyuan Chang, Changjie Wu,
+Dongjie Huo, Yandan Yang, Bin Liu, Zhejia Cai, Feng
+Xiong, Mu Xu, Jiachen Luo, De Ma, Zhiheng Ma, and
+Gang Pan. ALAM: Algebraically consistent latent action
+model for vision-language-action models. arXiv preprint
+arXiv:2605.10819, 2026.
+[57] Team Wan, Ang Wang, Baole Ai, Bin Wen, Chaojie Mao,
+Chen-Wei Xie, Di Chen, Feiwu Yu, Haiming Zhao, Jianx-
+iao Yang, Jianyuan Zeng, Jiayu Wang, Jingfeng Zhang, Jin-
+gren Zhou, Jinkai Wang, Jixuan Chen, Kai Zhu, Kang Zhao,
+Keyu Yan, Lianghua Huang, Mengyang Feng, Ningyi Zhang,
+Pandeng Li, Pingyu Wu, Ruihang Chu, Ruili Feng, Shiwei
+Zhang, Siyang Sun, Tao Fang, Tianxing Wang, Tianyi Gui,
+Tingyu Weng, Tong Shen, Wei Lin, Wei Wang, Wei Wang,
+Wenmeng Zhou, Wente Wang, Wenting Shen, Wenyuan Yu,
+Xianzhong Shi, Xiaoming Huang, Xin Xu, Yan Kou, Yangyu
+Lv, Yifei Li, Yijing Liu, Yiming Wang, Yingya Zhang, Yi-
+tong Huang, Yong Li, You Wu, Yu Liu, Yulin Pan, Yun
+Zheng, Yuntao Hong, Yupeng Shi, Yutong Feng, Zeyinzi
+Jiang, Zhen Han, Zhi-Fan Wu, and Ziyu Liu. Wan: Open and
+advanced large-scale video generative models. arXiv preprint
+arXiv:2503.20314, 2025.
+[58] Bahey Tharwat, Yara Nasser, Ali Abouzeid, and Ian Reid.
+Latent action pretraining through world modeling. arXiv
+preprint arXiv:2509.18428, 2025.
+[59] Thomas Unterthiner, Sjoerd van Steenkiste, Karol Kurach,
+Raphael Marinier, Marcin Michalski, and Sylvain Gelly. To-
+wards accurate generative models of video: A new metric &
+challenges. arXiv preprint arXiv:1812.01717, 2018.
+[60] Wan-Video Team. Wan2.2: Official model and inference
+repository. Official software and model release, 2025.
+[61] Yucen Wang, Fengming Zhang, De-Chuan Zhan, Li Zhao,
+Kaixin Wang, and Jiang Bian. Co-evolving latent action world
+models. arXiv preprint arXiv:2510.26433, 2025.
+[62] Yuxi Wang, Wenqi Ouyang, Tianyi Wei, Yi Dong, Zhiqi Shen,
+and Xingang Pan. Hand2World: Autoregressive egocentric
+interaction generation via free-space hand gestures. arXiv
+preprint arXiv:2602.09600, 2026.
+[63] Zhou Wang, Alan Conrad Bovik, Hamid Rahim Sheikh, and
+Eero P. Simoncelli. Image quality assessment: From error
+visibility to structural similarity. IEEE Transactions on Image
+Processing, 13(4):600–612, 2004.
+[64] Zhouxia Wang, Ziyang Yuan, Xintao Wang, Yaowei Li, Tian-
+shui Chen, Menghan Xia, Ping Luo, and Ying Shan. Mo-
+tionCtrl: A unified and flexible motion controller for video
+generation. In ACM SIGGRAPH 2024 Conference Papers,
+2024.
+[65] Zhi Wang, Botao He, Kelin Yu, Seungjae Lee, Ruohan Gao,
+Furong Huang, and Yiannis Aloimonos. HumanEgo: Zero-
+shot robot learning from minutes of human egocentric videos.
+arXiv preprint arXiv:2605.24934, 2026.
+[66] Yufan Wei, Kun Zhou, Lingjun Mao, Ziming Xu, Shuang
+Liang, Zijun Zhang, Ziqiao Xi, Ruobing Han, Yuchen Yan,
+Xinyue Wang, Fan Feng, and Biwei Huang. Causally debiased
+latent action model for embodied action-conditioned world
+models. arXiv preprint arXiv:2607.09185, 2026.
+[67] Wei Wu, Fangjing Wang, Fan Lu, He Sun, Shi Liu, Yunnan
+Wang, Yibin Yan, Yong Wang, Shuailei Ma, Xinyang Wang,
+Yibin Liu, Shuai Yang, Tianxiang Zhou, Kejia Zhang, Lei
+Zhou, Cheng Su, Nan Xue, Bin Tan, Han Zhang, Youchao
+Zhang, Fei Liao, Xing Zhu, Yujun Shen, and Kecheng Zheng.
+From foundation to application: Improving VLA models in
+practice. arXiv preprint arXiv:2607.06403, 2026.
+[68] Zhuoyuan Wu and Jun Gao. OSCAR: Omni-embodiment
+action-conditioned world model for robotics. arXiv preprint
+arXiv:2606.04463, 2026.
+[69] Sicheng Xie, Haidong Cao, Zejia Weng, Zhen Xing, Haoran
+Chen, Shiwei Shen, Jiaqi Leng, Zuxuan Wu, and Yu-Gang
+11
+
+
+Jiang. Human2Robot: Learning robot actions from paired
+human-robot videos. arXiv preprint arXiv:2502.16587, 2025.
+[70] Chendong Xin, Mingrui Yu, Yongpeng Jiang, Zhefeng Zhang,
+and Xiang Li. Analyzing key objectives in human-to-robot
+retargeting for dexterous manipulation. IEEE Robotics and
+Automation Practice, 1:29–34, 2026.
+[71] Tian-Xing Xu, Zi-Xuan Wang, Guangyuan Wang, Li Hu,
+Zhongyi Zhang, Peng Zhang, Bang Zhang, and Song-Hai
+Zhang. UCM: Unified modeling of camera control and mem-
+ory with time-aware positional encoding warping for world
+models. In ACM SIGGRAPH 2026 Conference Papers, 2026.
+[72] Seonghyeon Ye, Joel Jang, Byeongguk Jeon, Se June Joo,
+Jianwei Yang, Baolin Peng, Ajay Mandlekar, Reuben Tan, Yu-
+Wei Chao, Bill Yuchen Lin, Lars Liden, Kimin Lee, Jianfeng
+Gao, Luke Zettlemoyer, Dieter Fox, and Minjoon Seo. Latent
+action pretraining from videos. In International Conference
+on Learning Representations, pages 28213–28239, 2025.
+[73] Jewon Yeom, Hanseul Kim, Jeongjae Park, Sungmok Jung,
+Jaejin Lee, and Taesup Kim. What makes video world model
+latents action-relevant: Prediction over reconstruction. arXiv
+preprint arXiv:2606.07687, 2026.
+[74] Haoqi Yuan, Zhixuan Liang, Anzhe Chen, Ye Wang, Haoyang
+Li, Pei Lin, Yiyang Huang, Zixing Lei, Tong Zhang, Jiazhao
+Zhang, Jie Zhang, Jingyang Fan, Gengze Zhou, Qihang Peng,
+Chenxu Lv, Xiaoyue Chen, An Yang, Fei Huang, Junyang
+Lin, Dayiheng Liu, Jingren Zhou, Chenfei Wu, and Xiong-
+Hui Chen. Qwen-RobotManip technical report: Alignment
+unlocks scale for robotic manipulation foundation models.
+arXiv preprint arXiv:2606.17846, 2026.
+[75] Chenyangguang Zhang, Botao Ye, Boqi Chen, Alexandros
+Delitzas, Fangjinhua Wang, Marc Pollefeys, and Xi Wang.
+Controllable egocentric video generation via occlusion-aware
+sparse 3D hand joints. In European Conference on Computer
+Vision, 2026.
+[76] Jinglei Zhang, Jiankang Deng, Chao Ma, and Rolan-
+dos Alexandros Potamias. HaWoR: World-space hand motion
+reconstruction from egocentric videos. In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, pages 1805–1815, 2025.
+[77] Richard Zhang, Phillip Isola, Alexei A. Efros, Eli Shechtman,
+and Oliver Wang. The unreasonable effectiveness of deep
+features as a perceptual metric. In Proceedings of the IEEE
+Conference on Computer Vision and Pattern Recognition,
+pages 586–595, 2018.
+[78] Tianqiu Zhang, Muyang Lyu, Yufan Zhang, Fang Fang, and
+Si Wu. DiLA: Disentangled latent action world models. arXiv
+preprint arXiv:2605.15725, 2026.
+[79] Haoyu Zhao, Yinzhou Tang, Zixuan Wang, Minghao Zhu,
+Dongchi Huang, Xingyue Zhao, Qin Zhao, Kehan Li, Siteng
+Huang, Xin Li, Zhenyu Zeng, Mingxiu Chen, Deli Zhao, and
+Zhongyu Li. RynnWorld-Latent: A cross-embodiment world
+model conditioned on universal latent actions. arXiv preprint
+arXiv:2610.36791, 2026.
+[80] Jiaming Zhou, Qihang Zhang, Gangwei Xu, Cunxin Fan,
+Yujie Zhao, Ruilin Wang, Yiming Luo, Shuai Yang, Xing Zhu,
+Yujun Shen, Junwei Liang, and Yinghao Xu. Zero-WAM: In-
+context world-action modeling from human videos for open-
+ended task generalization. arXiv preprint arXiv:2608.26103,
+2026.
+[81] Yi Zhou, Connelly Barnes, Jingwan Lu, Jimei Yang, and Hao
+Li. On the continuity of rotation representations in neural
+networks. In Proceedings of the IEEE/CVF Conference on
+Computer Vision and Pattern Recognition, pages 5745–5753,
+2019.
+12
+
+
+MoBridge: Learning Transferable Latent Actions for Cross-Embodiment World
+Modeling
+Appendix
+Contents
+A. Model Architecture and Training Details
+13
+A.1. Model design . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+13
+A.2. Model training
+. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+14
+B. Datasets and Evaluation Protocols
+14
+B.1. Evaluation Protocols
+. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+15
+B.2. Benchmark Construction and References . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+19
+C. Additional Experiments
+20
+C.1. 61-frame transfer on MotionPairBench-Sim
+. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+20
+C.2. Round-trip motion transfer . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+21
+C.3. Transfer ablations: video quality and motion fidelity . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+21
+C.4. Inference cost . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+23
+C.5. Additional qualitative results . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+23
+D. Detailed Results for the Main Experiments
+23
+D.1. Hand-motion fidelity under GT action control
+. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+23
+D.2. MotionPairBench breakdowns
+. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+23
+D.3. Human2Robot directional results . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+26
+D.4. Further details on independent control . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+26
+D.5. Paired comparisons of video quality and motion . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+26
+E. Discussion
+26
+A. Model Architecture and Training Details
+We describe how MoBridge separates body-motion and cam-
+era cues and retargets end-effector motion across embod-
+iments. We then explain how we train MoBridge-13 and
+adapt it for longer clips or action-conditioned generation.
+A.1. Model design
+Restricted Information Flow.
+Figure S1 shows how the
+streams share the clean target first frame while keeping their
+motion cues separate. The first frame reads only itself, and
+each latent group reads only its own group and that frame.
+Body-action and camera-trajectory tokens each read their
+own sequence, the corresponding latent group, and the first
+frame. Noisy video tokens can read the first frame and the
+noisy video sequence; only future-video tokens also read
+both latent groups.
+Shared tool center point (TCP) frame.
+For robots, we
+define the TCP as the midpoint of the two finger pads. We
+project the annotated end-effector (EEF) origin onto the
+RGB image using the camera intrinsics and extrinsics. The
+datasets do not specify the offset from the EEF origin to the
+TCP. We therefore use the gripper geometry at the observed
+jaw opening to map the native EEF frame to the common
+clean first frame 𝑡0
+body-motion latent 𝑡1
+body-motion latent 𝑡2
+camera latent 𝑡1
+camera latent 𝑡2
+future frame 𝑡1
+future frame 𝑡2
+body-action 𝑡1
+body-action 𝑡2
+camera traj. 𝑡1
+camera traj. 𝑡2
+Figure S1. Restricted Information Flow. Rows are queries;
+columns are keys and values. White cells allow attention; gray
+cells block it. Yellow, blue, and green denote the body, camera, and
+video streams.
+TCP frame. AgiBot, RealSource, and Galaxea R1 Lite each
+have their own calibration, shared across all episodes of that
+embodiment without per-scene fitting.
+For human hands, we define the TCP as the center of
+13
+
+
+a virtual gripper. Following Qwen-RobotManip [74], we
+place its origin halfway between the thumb tip and the 7:3
+weighted mean of the index and middle fingertips; their
+separation gives the aperture. To keep the orientation stable
+when the fingertips meet, we use the metacarpophalangeal
+(MCP) joints, following HumanEgo [65]. Let H be the
+midpoint between the thumb MCP and the same 7:3 blend
+of the index and middle MCPs. For the right hand in Fig. S2,
+the closing axis z points from H toward the thumb MCP;
+for the left hand, it points in the opposite direction. The unit
+normal y to the plane through H, the thumb MCP, and the
+wrist is given by the direction of z × (H −W), where W is
+the wrist. The approach axis is then x = y × z. For robot
+grippers, z runs across the jaws, x points forward along the
+gripper, and y = z × x. In both cases, motion is relative to
+the initial TCP pose and expressed in the fixed axes of the
+first camera frame.
+Cross-pair retargeting.
+In all four directions, the target
+inherits the source TCP translation and rotation relative to
+the first frame. We apply these changes to the target’s initial
+TCP pose along the axes of its first camera frame. Retar-
+geting adapts the robot gripper aperture or the human hand
+articulation. For a human target, we express the articulated
+hand’s keypoints in its local TCP frame before placing them
+at the prescribed TCP pose.
+Robot to robot. Our relative-travel mapping transfers the
+fraction of the source gripper’s remaining opening or closing
+travel to the target gripper. Each gripper’s travel is measured
+from its own initial aperture to its limit in that direction.
+Human to robot. We measure the aperture of the source
+hand’s virtual gripper between its two fingertip contacts.
+The same relative-travel mapping converts changes in this
+aperture into opening or closing of the target gripper.
+Robot to human. We map the source jaw travel to the target
+virtual gripper’s opening. Many finger poses realize that
+opening, so we fit a smooth trajectory in the target hand’s 30-
+dimensional principal component space, holding its shape
+fixed and penalizing motion of uninvolved fingers. We reject
+fits with aperture error above 2 mm or closing-direction er-
+ror above 30◦, then rigidly place the fitted hands along the
+prescribed TCP trajectory.
+Human to human. We transfer the relative rotations of all 15
+finger joints onto the target’s initial pose, then project into its
+30-component pose space. We reject projections with a joint-
+rotation error above 5◦, a wrist-relative joint-position error
+above 5 mm, or a discontinuity in the rotation coordinates.
+At each frame we compute the TCP of the projected hand
+and rigidly align it to the prescribed TCP pose. This changes
+the wrist placement while leaving all 30 pose coefficients
+unchanged.
+Dual-mask strategy.
+We apply the two masks only during
+training; at inference, both branches receive unmasked fea-
+tures. We segment AgiBot robot arms and EgoDex hands
+with SAM3 [8]. For RealSource and Galaxea R1 Lite, we
+render the arm meshes from their Unified Robot Description
+Format (URDF) models using measured joint angles. For
+the EgoVid subset of Ego4D, we render MANO [51] hand
+meshes estimated by HaWoR [76].
+We encode the original RGB clip once. Around each
+projected TCP estimate we center a rectangle spanning 30%
+of the frame width and 30% of its height. Both branches
+mask background features inside these contact regions and
+independently mask additional background blocks elsewhere.
+The body-motion branch preserves the hand or arm even
+inside the rectangles; the camera branch removes it (Fig. S3).
+A.2. Model training
+MoBridge-13.
+The latent and action experts each have
+a hidden width of 512 and about 1.01B parameters. We
+initialize the latent backbone from Wan2.1-I2V-14B [57],
+linearly interpolating pretrained weight tensors along dimen-
+sions that differ in size. We train the action expert from
+scratch. The encoder and decoder independently apply color
+jitter with probability 0.8, varying brightness, contrast, and
+saturation by up to 20% consistently across frames. Dur-
+ing self-reconstruction we drop both latent groups together
+with probability 0.1; cross-pair supervision retains the body-
+motion latents. Video, action, and camera flow matching use
+a 1,000-step noise schedule with shift 5.
+MoBridge-61.
+Starting from MoBridge-13, we train on 61-
+frame clips. Each source clip is encoded in five 13-frame win-
+dows that share boundary frames, yielding 60 body-motion
+tokens and 60 camera tokens. The video expert generates
+all 61 frames jointly. It reads motion latents from the corre-
+sponding window, while video self-attention and same-group
+latent self-attention span the full clip.
+MoBridge-13-AC.
+We freeze MoBridge-13 and train a la-
+tent predictor initialized from Wan2.1-T2V-1.3B [57]. Given
+the target’s first frame and initial state, the predictor learns
+to recover the video encoder’s body-motion and camera la-
+tents from their respective trajectories. At inference these
+predicted latents drive the same video generator in place of
+latents encoded from a source clip.
+B. Datasets and Evaluation Protocols
+We first describe the inputs, metrics, and controls used in
+evaluation. We then explain how each benchmark pairs a
+source motion with a target video for comparison.
+14
+
+
+Tip
+MCP
+Thumb
+Index
+Middle
+Index : middle (7:3)
+Inner jaw
+Outer jaw
+Wrist / EEF
+TCP midpoint
+Palm midpoint
+x
+y
+z
+Figure S2. A shared TCP frame for the human hand and the robot gripper. Solid axes mark the TCP at the midpoint of the two grasp
+contacts. Dashed axes on the hand show the same orientation at the palm midpoint, where it is constructed from the knuckles and wrist.
+(a) Original frame
+(b) Body and contact regions
+(c) Body-motion mask
+(d) Camera mask
+Figure S3. Dual masking on EgoDex. Green marks the segmented
+body; the boxes mark contact regions centered on the projected
+tool-center point (TCP). The body-motion branch retains the hands,
+while the camera branch hides them.
+B.1. Evaluation Protocols
+Target conditioning at inference.
+Dual-mask training
+(Fig. S3) teaches the encoder to distinguish motion of the
+hand or gripper from viewpoint changes visible in the sur-
+rounding scene. At inference, it extracts body-motion and
+camera latents from unmasked source features. The target
+supplies its clean first frame and, when available, its initial
+proprioceptive state. Of the 102 state entries, 20 describe the
+two tool center points (TCPs): per side, a 3D position and
+a 6D rotation in the initial camera frame, plus one aperture.
+The remaining 82 are specific to human hands: 30 local pose
+coefficients, 10 shape coefficients, and one fit-validity flag
+per hand. Robot targets use only the first 20 entries. We nor-
+malize the state, zero unused or invalid entries, and project
+it to one token. Image-only targets omit this token.
+The target embodiment selects a separate learned embed-
+ding. The two human datasets share one entry; each train-
+ing robot has its own. At zero-shot inference on ALOHA
+AgileX, the frozen Galaxea R1 Lite embedding serves as
+a placeholder for the target embodiment. The model re-
+ceives ALOHA’s own first image, without proprioception;
+no ALOHA-specific embedding is fitted.
+Because Hu-
+man2Robot [69] lacks a calibrated initial target state, we
+use only the target’s first RGB frame and omit both the
+proprioceptive and embodiment tokens.
+By default, MoBridge uses an empty text prompt and sets
+both the body-motion and camera classifier-free guidance
+(CFG) scales to 1.
+Latent action evaluation.
+For Table 1, we follow the of-
+ficial LARYBench [44] evaluation pipeline. For action re-
+gression, the benchmark provides two endpoint images per
+sample. Following DreamX [33], we use the sample meta-
+data to recover the original video between those endpoints
+and sample 13 frames from that interval, retaining the origi-
+nal action labels.
+B.1.1. Motion and video metrics
+Hand TCP motion (HaWoR and DA3).
+Depth Any-
+thing 3 (DA3) [39] estimates intrinsics and poses
+from each RGB clip without camera annotations.
+Its
+DA3NESTED-GIANT-LARGE checkpoint returns transla-
+tions in meters using a learned depth prior. For hand tracking,
+all methods share the original target video’s estimated intrin-
+sics: a centered principal point and a single focal length, the
+temporal median of
+p
+fxfy for horizontal and vertical focal
+lengths in original image pixels.
+HaWoR [76] independently estimates hand joints in me-
+ters in the current camera frame. We transform them into the
+first camera frame using the estimated rotation and transla-
+15
+
+
+tion directly, without fitting scale or pose to the reference.
+For TCP position pt and orientation Rt in this frame, average
+and final displacement error (ADE/FDE) compare predicted
+and reference displacements pt −p0 in millimeters. ADE av-
+erages Euclidean distances; FDE uses the final frame. TCP
+Rot. measures geodesic error in RtR⊤
+0 in degrees. The same
+hand must be valid at frame 0 and the scored frame. Motion-
+PairBench uses target action annotations for GT control and
+retargeted source actions for transfer.
+Hand
+articulation
+(WiLoR).
+Following
+JointCon-
+trolVideo [75], we estimate hand joints and meshes with
+WiLoR [46].
+In Table 2, the reference is the matching
+hand in the paired target video; the hand ablations in
+Table S8 instead use the retargeted source hand geometry.
+For each future frame and hand, a similarity transform
+aligns the 21 predicted joints to the reference. We apply
+the same transform to the 778 mesh vertices. PA-MPJPE
+and PA-MPVPE are the resulting mean joint and vertex
+distances in millimeters. Unlike TCP motion, these errors
+require only a valid hand in the scored frame, so a hand
+missed at frame 0 can still contribute. We average valid
+hand-frame errors within each clip, then weight clips with a
+defined score equally.
+Robot gripper motion (EWMBench).
+For AgiBot,
+the EWMBench [26] detector tracks each gripper’s 2D
+bounding-box center in the generated and paired target
+videos. Gripper ADE is the mean distance in pixels be-
+tween corresponding centers on the 320 × 256 image grid.
+We score a gripper in a future frame only when it is detected
+in the reference and by every compared method (confidence
+threshold 0.5), then average over grippers within each clip
+and weight clips equally.
+Camera motion (DA3).
+Following UCM [71], RotErr
+measures the mean angular error between first-frame-relative
+rotations. TransErr compares camera paths up to scale: with
+the reference fixed, we fit one nonnegative scalar to the pre-
+dicted translations over the clip by least squares and divide
+the mean position error by the root-mean-square reference
+displacement. This scale is used only for TransErr; it never
+enters TCP compensation. We omit TransErr when the root-
+mean-square reference displacement is at most 1 mm; RotErr
+remains defined. For video quality, framewise scores weight
+clips equally; FID and FVD use pooled features within each
+subset.
+Motion transfer coverage (Table 2).
+A hand-frame is one
+hand in one future frame. Of the reference-eligible hand-
+frames (4,016 for PA, 4,092 for TCP), the fractions scored for
+PA and TCP, respectively, were 48.7% and 47.3% for Ada-
+World [18], 97.1% and 87.7% for DisMo [50], 98.0% and
+87.5% for FlexAM [53], 96.4% and 87.6% for RynnWorld-
+Latent [79], 97.1% and 88.4% for DreamDojo-LAM [19],
+and 98.3% and 87.2% for MoBridge-13. Gripper ADE
+used 1,581 of the 2,015 AgiBot reference detections (78.5%)
+shared by all six methods, spanning 84 of 90 clips.
+Independent control coverage (Table 7).
+All 48 human-
+target clips contributed to TCP following. FlexAM [53] and
+MoBridge-13 scored 1,040/1,128 (92.2%) and 1,057/1,128
+(93.7%) eligible hand-frames, respectively. For hand drift
+under a camera swap, both generated clips must yield a valid
+TCP estimate for the same hand and frame. Across all 24
+human-target swaps, the corresponding counts were 500/564
+(88.7%) and 526/564 (93.3%). Both methods had complete
+coverage for camera rotation and translation: 1,152/1,152
+frames for camera following (96 clips) and 576/576 paired
+frames for camera drift (48 body swaps).
+B.1.2. Benchmark-specific scoring
+MotionPairBench baseline inputs and inference.
+We
+compare MoBridge, trained on 400 hours of public manip-
+ulation video, with released checkpoints evaluated through
+their native control interfaces. This comparison measures
+transfer by each complete system; the matched ablations in
+Sec. B.1.4 test individual design choices within MoBridge.
+Each clip contains 13 observations sampled as described
+in Sec. B.2.1. Video-driven methods take the source RGB
+sequence and the target’s first image. Action-driven methods
+instead receive the target’s annotated motion for GT control
+or the source motion retargeted to the target’s initial pose
+for transfer. We use the target’s initial joints, hand shape,
+or calibration as needed to express these actions in each
+model’s native interface. External models do not receive
+MoBridge’s state token or embodiment embedding. No
+method receives future target RGB. Tables S1 and S2 list
+the inference settings and training data for each released
+baseline. When a method requires a longer window, we map
+the controls to its time grid and select the outputs at the 13
+benchmark timestamps. Framewise image scores use the 12
+future frames at 320 × 256.
+Concurrent
+latent-action
+models.
+The
+recent
+DreamX
+[33]
+preprint
+reports
+video-driven
+transfer
+across human and robot embodiments, but its inference
+code and trained weights were not publicly available at the
+time of evaluation. CLAW [2] demonstrates source-video
+action transfer in simulated environments and likewise
+had no public code or weights. LAC-WM [27] provides
+training code, but evaluates adaptation to new robots by
+fine-tuning on the target embodiment and ranking explicit
+action candidates for planning. That protocol differs from
+our transfer setting, where a source demonstration drives a
+new target video without target-specific training.
+16
+
+
+Table S1. MotionPairBench inference settings. All methods receive the target’s first image; the control column lists additional inputs.
+Parameter counts refer to the named component or checkpoint. Frames and pixel dimensions describe generation; CFG follows each release’s
+own convention.
+Method
+Released weights
+Native control
+Frames
+Pixels (W×H)
+Steps / CFG
+Video-driven
+AdaWorld [18]
+SVD U-Net (1.53B) + LAM
+Adjacent source frames; six context slots
+1 + 12
+256 × 256
+5/1.1
+DisMo [50]
+CogVideoX-5B-I2V, large adapter
+Source motion embedding; 13 observations
+mapped to 25 frames
+25
+720 × 480
+50/1
+FlexAM [53]
+Wan2.2-Fun-5B-FLEXAM
+Source point tracks, depth, and visibility
+13
+640 × 512
+50/6
+RynnWorld-Latent [79]
+Cosmos3-Edge
+(3.37B)
++
+RynnLAM
+Source frame pairs (0, 4), (4, 8), and (8, 12)
+13
+736 × 544
+35/1.5
+DreamDojo-LAM [19]
+14B pretrain
+Twelve latent actions from adjacent source
+frames
+13
+640 × 480
+35/0
+Action-driven, AgiBot target
+A2World [28]
+Cosmos-Predict2-2B, pretrained
+Local end-effector increments and gripper
+openings
+21
+320 × 256
+35/0
+DreamDojo-AC [19]
+14B AgiBot post-train, EMA 50k
+Joint, gripper, and chassis actions; initial
+robot state
+13
+640 × 480
+35/0
+DreamTrue [37]
+Wan2.1-VACE-14B, dual LoRA
+Rendered robot RGB/depth and camera rays
+13
+320 × 256
+50/1
+OSCAR [68]
+Cosmos-Predict2.5-2B
+Projected bimanual skeleton and gripper
+states
+81
+640 × 480
+35/6
+Genie Sim Dream [1]
+Cosmos3 Omni,
+G1 (15.17B
+checkpoint)
+Arm actions, fixed head action; both initial
+wrist views
+17
+640 × 592
+10/1
+Action-driven, human target
+JointControlVideo [75]
+Wan2.1-I2V-14B-480P + hand
+controller
+21 camera-space joints per hand and target
+intrinsics
+13
+832 × 480
+30/5
+Hand2World [62]
+Wan2.2-Fun-5B-Control, bidirec-
+tional v0.9
+Rendered hand meshes and camera rays
+13
+640 × 512
+50/1
+Mask2IV [35]
+HOI4D stage 2 (1.44B U-Net)
+First-frame masks; projected joints move the
+hand masks
+16
+512 × 320
+50/1
+Runs use seed 42. For autoregressive generation, 1 + 12 denotes one initial frame and twelve predictions; the step count is per prediction. The multiview
+generator decodes a composite image; only its 640 × 400 head view is scored. The two models driven by robot renders or skeletons use the fixed prompt A
+continuous video. The remaining models use no positive text prompt.
+Training data scale.
+MoBridge uses 400 hours of manip-
+ulation video, the third-smallest corpus among the meth-
+ods with reported or estimable footage in Table S2. Only
+Hand2World [62] (1.73 h) and FlexAM [53] (about 236 h)
+use less under this accounting. For Mask2IV [35], the 6.24 h
+of HOI4D are fine-tuning data: its starting checkpoint was
+already trained on WebVid-10M. The ranking compares the
+video corpora listed in the table, not lifetime pretraining
+across all backbone models.
+MotionPairBench action tracking.
+On MotionPairBench,
+switching from GT actions to retargeted actions changed
+TCP tracking success only slightly:
+from 88.3% to
+88.6% for JointControlVideo [75], 83.4% to 84.5% for
+Hand2World [62], and 86.7% to 86.8% for MoBridge-13-
+AC. Mask2IV [35] reached 84.9% in both settings.
+MotionPairBench-Sim.
+MoBridge-13 and DreamDojo-
+LAM [19] take source video; the other models take retar-
+geted actions. Genie Sim Dream [1] uses the G1 inter-
+face and both initial wrist views as well as the head view.
+BWM [7], used only in simulation, takes absolute bimanual
+end-effector poses and gripper states. Its clean-trained re-
+lease (Wan2.2-TI2V-5B, step 12k) runs at 896 × 672 with
+50 steps and CFG 1. For Table 5 we compare the first
+13 consecutive frames at 30 fps, without retiming; the ex-
+ternal baselines are scored on the 13-frame prefix of their
+33-frame outputs. After resizing to 320 × 240, we average
+PSNR, SSIM, and AlexNet-LPIPS over frames 1–12, then
+over cases. MoBridge-13 uses ten steps and unit guidance.
+Section C.1 gives the per-method windows for the 61-frame
+comparison.
+Human2Robot.
+In both directions, the five video-driven
+baselines take 61 consecutive source observations and only
+the target’s first image.
+FlexAM [53] and RynnWorld-
+Latent [79] generate all 61 frames jointly. AdaWorld [18]
+predicts 60 frames autoregressively; DreamDojo-LAM [19]
+runs five overlapping 13-frame windows. DisMo [50] gener-
+ates 49 frames, then pads the remaining source segment to
+25 frames and retains the 12 new outputs. Continuations use
+generated history and count the shared endpoint once.
+17
+
+
+Table S2. Training footage for MoBridge and the released MotionPairBench baselines. Estimates (∼) use reported frame, clip, or trajectory
+counts. NR denotes an undisclosed duration. Hours refer to the indicated training stages.
+Method
+Training sources (hours per source, where known)
+Footage (h)
+Video-driven
+AdaWorld [18]
+Open X-Embodiment (1,574), Ego4D (3,056), Something-Something v2 (65), Gym Retro (9,259),
+Procgen (1,333), and MiraData (2,963). All estimates convert the reported frame counts (1.971B total) at
+30 fps.
+∼18,250
+DisMo [50]
+Motion encoder: Kinetics-710 (1.8k), Something-Something v2 (121), Moments in Time (833), OpenVid-
+1M (2.1k).
+∼4,900
+FlexAM [53]
+OpenVid-1M: 22,931 clips at 7.24 s on average (∼46 h); Koala-36M: 49,686 at 13.75 s (∼190 h). Both
+means are for the parent corpus.
+∼236
+RynnWorld-Latent [79]
+Real robot: DROID (518.55), RoboMIND (200.21), RoboMIND 2.0 (569.26), Galaxea (320.49), RoVid-
+X (317.93), AgiBot-Beta (310.89), AgiBotWorld2026 (295.00), MolmoAct2 (308.62), Table30 (270.44),
+Table30v2 (290.92), RoboCOIN (262.95), BridgeV2 (135.25), RDT-1B (27.69), Open X-Embodiment
+(17.30). Simulation: RoboCasa (478.90), BEHAVIOR-1K (324.53), InternData-A1 (322.39). Human:
+HowTo100M (311.77), EgoVid (299.00), EgoVerse (291.57), EgoDex (265.11), Something-Something
+v2 (29.71), EPIC-KITCHENS (21.51).
+6,189.99
+DreamDojo-LAM [19]
+Generator pretraining: DreamDojo-HV (43,827), EgoDex (829), and in-lab human video (55). The
+separate latent-action encoder also uses in-house robot video (hours NR).
+44,711 (pretrain)
+Action-driven, AgiBot target
+A2World [28]
+AgiBot (∼2.5–3.0k), DROID (350), Open X-Embodiment (∼40), InternData-A1 (∼7.4k), InternData-
+M1-AgileX (∼370), RoboCOIN (∼1.8k), and Galaxea (∼385); 2.16M trajectories.
+∼13,000
+DreamDojo-AC [19]
+Same human-video pretraining as the LAM row, followed by in-house AgiBot demonstrations for
+generator post-training (hours NR).
+44,711 + NR
+DreamTrue [37]
+Stage I: AgiBotWorld-Beta (1,225.60), DROID (239.73), RoboMIND 2.0 (194.98), and RoboTwin 2.0
+(572). Stage II: counterfactual post-training (9.86), reusing recorded conditions.
+2,232 (stage I)
+OSCAR [68]
+RH20T (∼14), InternData-A1 (∼26), DROID (∼101), AgiBot-Beta (∼195), AIROA-MoMa (∼14),
+EgoDex (∼192), and EPIC-KITCHENS (∼8); 180,657 retained trajectories.
+∼550
+Genie Sim Dream [1]
+Genie Sim 3.0 reports > 10,000 h of simulated demonstrations across G1 and G2. The share used for
+the released G1 checkpoint is unspecified.
+NR (G1)
+Action-driven, human target
+JointControlVideo [75]
+Ego4D: about 1M hand-interaction clips, each spanning 121 frames at 30 fps. Summed clip-hours may
+include overlapping footage.
+∼1,120
+Hand2World [62]
+ARCTIC only for the released v0.9 bidirectional checkpoint. The official egocentric training split contains
+187,050 frames at 30 fps across 267 sequences.
+∼1.73
+Mask2IV [35]
+Both stages start from DynamiCrafter-512, trained on WebVid-10M. Both then use the same 11,851
+HOI4D clips; overlapping intervals are counted once.
+WebVid: ∼52,000
+HOI4D: ∼6.24
+MoBridge
+AgiBot World, RealSource, and Galaxea R1 Lite (100 each); Ego4D and EgoDex (50 each).
+400
+For A2World and OSCAR, we multiply the retained trajectory count for each source by its mean trajectory duration, counting simultaneous views once.
+Where A2World does not report a subset mean, we use a related split (Open X: WidowX; M1-AgileX: M1-Franka). AgiBot segment means of 9.0–10.7 s give
+totals of 12.9–13.3k h for A2World and 520–550 h for OSCAR.
+The WebVid figure is the size of the source corpus, not an exact count of hours sampled by the checkpoint. Its underlying VideoCrafter1 backbone also used
+LAION-COCO images and 10M high-resolution videos of undisclosed duration; these are not added to the hour totals.
+Using empty text, we score the 60 future frames against
+the paired target video with PSNR, SSIM, and VGG-based
+LPIPS at the reference resolution (426 × 240). FVD uses
+all 61 frames resized to 224 × 224 and pre-softmax features
+from an inflated 3D network trained on Kinetics-400. For
+robot-to-human transfer, we estimate the hand TCP in both
+the generated and paired target videos. TCP FDE is the dis-
+tance between their camera-compensated first-to-last-frame
+displacements (Sec. B.1.1). The source records the robot
+end-effector pose in base coordinates. Comparing it with a
+target-hand TCP requires both the offset from the end effec-
+tor to the grasp center and the extrinsics from the robot base
+to the target camera at the first frame. The pairing conven-
+tion supplies neither a verified calibration chain nor a metric
+grasp-center trajectory. TCP estimates were available on
+10.2% of reference-eligible hand-frames for AdaWorld [18],
+97.8% for DisMo [50], 99.2% for FlexAM [53], 94.1% for
+RynnWorld-Latent [79], 98.3% for DreamDojo-LAM [19],
+and 98.5% for MoBridge-61.
+B.1.3. Controlled comparisons
+Independent body-motion and camera control.
+For each
+target, we cross two body-motion sources with two camera
+sources. All four clips use the same target first frame, text,
+18
+
+
+and noise seed (42). To measure interference over future
+frames 1–12, we change the camera source while holding
+body motion fixed and measure camera-compensated hand
+TCP drift. Conversely, we change the body-motion source
+while holding the camera fixed and measure camera drift. We
+average within each target before averaging across targets.
+Baseline camera inputs.
+AdaWorld [18], DisMo [50], and
+DreamDojo-LAM [19] have no separate camera-source in-
+put. FlexAM [53] uses the source tracks in the main transfer
+comparison; for independent control we replace the camera
+trajectory before rasterizing those tracks. For RynnWorld-
+Latent [79], a separate camera source replaces only the
+32-dimensional camera component; the 576-dimensional
+body component stays fixed. We verified this substitution
+for all 48 fixed-motion swaps. For action-driven transfer,
+Hand2World [62] and DreamTrue [37] use the assigned tra-
+jectory for both rendering and camera rays. Other projection-
+based interfaces encode viewpoint in the projected controls;
+the action-vector interfaces receive no separate camera tra-
+jectory.
+Appearance perturbations.
+We follow the source-video
+perturbation test of DisMo [50], drawing photometric and
+geometric transforms from its reported augmentation ranges.
+We apply a single sampled transform throughout each source
+clip and compare the output with the unperturbed generation,
+keeping the target, sampling seed, and any separate camera
+input fixed.
+B.1.4. Ablation configurations
+Capacity and target conditioning.
+The ablations in Ta-
+bles 9 and S8 use Wan2.1-T2V-1.3B [57]. In Full, the video,
+action, and latent experts each have 30 layers, with widths
+of 1,536, 512, and 512. Body-action and camera-trajectory
+prediction share the action expert. A six-layer Q-Former
+(width 1,024) produces twelve 32-dimensional slots per fac-
+tor. Clean target first-frame tokens prefix the video stream
+and are visible to the latent and action experts. Each expert
+cross-attends to the projected initial state and the embodi-
+ment embedding; every fourth video block also lets future
+frames attend to both latent groups.
+What changes across variants.
+Regression keeps all three
+experts and replaces only action and camera flow matching
+with direct clean-trajectory prediction. No dual-mask re-
+moves feature masking; No cross removes cross-pair action
+supervision. AdaLN removes the latent expert. It keeps the
+same video and action experts, gives the action expert its
+own projection of the clean first frame, and retains the state
+and embodiment inputs. Time-aligned slots modulate the
+two experts at each layer: each trajectory token uses its cor-
+responding slot, while each future video token uses the body
+and camera slots for its temporal patch. The clean prefix is
+unmodulated.
+Joint retains the two masked inputs and the 12 + 12 slot
+positions but removes Restricted Information Flow: queries
+can read both inputs and each other, and both trajectory
+streams can attend to all slots and to each other. Joint+Cam
+uses the same weights as Joint. AdaLN has 4.350B pa-
+rameters (1.925B trainable); all other settings have 4.639B
+(2.214B trainable). Totals include the shared frozen visual
+encoders and video codec, but exclude the unused decoder
+of the feature-side VAE and the offline text encoder.
+Training and inference.
+We evaluate all six trained vari-
+ants after 5,000 updates, at global batch 512 throughout.
+Self-reconstruction takes all 24 slots from the target clip. In
+transfer, Full and its factorized variants take the body slots
+from the motion source and the camera slots from the des-
+ignated camera input. Joint takes all 24 from the motion
+source; Joint+Cam takes the last 12 from the same cam-
+era input as Full. All videos use 50 Euler steps (shift 5,
+seed 42), unmasked encoder inputs, and empty text. Text,
+body-motion, and camera guidance scales are 1.
+B.2. Benchmark Construction and References
+MotionPairBench and Human2Robot use recorded target
+videos as references; MotionPairBench-Sim instead replays
+the transferred motion in the target scene.
+B.2.1. MotionPairBench
+Temporal sampling.
+Robot manipulations typically un-
+fold more slowly than human demonstrations. We keep
+human clips at their native 30 fps and sample robots at one
+quarter of that rate (7.5 fps): every fourth frame for Agi-
+Bot and RealSource, and every second frame for the 15 fps
+Galaxea recordings. The 13 samples thus span 0.40 s for
+hands and 1.60 s for robots from first to last frame. We match
+displacements and rotations at the same sampled frame in-
+dices: a hand and a gripper can follow the same motion
+profile at different physical speeds.
+Selection.
+Each pair draws its source and target clips from
+different held-out episodes. To avoid matching nearly identi-
+cal scenes within a dataset, we pair clips from different sub-
+tasks in AgiBot, RealSource, Galaxea R1 Lite, and EgoDex.
+For Ego4D, we require distinct original recordings. Table S3
+gives their source-to-target breakdown.
+Significance and matching.
+We first check motion within
+each clip, relative to its first frame. A body-translation clip
+must show at least 3 cm of peak TCP displacement in one
+hand or gripper; a rotation clip must reach at least 20◦. For
+opening or closing, the same hand or gripper must exceed
+19
+
+
+Table S3. Scored MotionPairBench cases by transfer direction.
+Rows give the source dataset and columns the target.
+Source
+AgiBot RealSource Galaxea EgoDex Ego4D
+AgiBot
+20
+20
+20
+34
+26
+RealSource
+20
+20
+20
+20
+20
+Galaxea
+20
+20
+20
+20
+20
+EgoDex
+34
+20
+20
+20
+20
+Ego4D
+26
+20
+20
+20
+20
+0.15 in normalized aperture change and reach 0.30 in relative
+travel (Sec. A.1).
+For the camera-motion category, both clips must have a
+salient camera trajectory: peak translation of at least 3 cm
+(4 cm on the Ego4D subset) or peak rotation of at least 20◦.
+We compare both trajectories relative to their respective first
+poses over the 12 future frames. The root-mean-square trans-
+lation discrepancy must be at most 5 mm and the maximum
+at most 10 mm; the mean angular discrepancy must be at
+most 5◦and the maximum at most 10◦. All four bounds
+must hold, without time warping or fitted spatial alignment.
+Across categories, we compare left and right TCP tra-
+jectories separately, using the same translation and rotation
+bounds. Mean and peak absolute differences in relative open-
+ing travel must not exceed 0.04 and 0.08. All pairs satisfy the
+camera matching bounds above. Robot body-motion clips
+additionally require near-static cameras: mean and peak dis-
+placement at most 4 and 8 mm, and mean and peak rotation
+at most 0.5◦and 1◦.
+Agreement between paired videos.
+We measure discrep-
+ancies between the two recorded trajectories before gener-
+ation (Table S4). For body motion, we compare the same
+side only when it exhibits the selected motion in both clips,
+so a stationary hand cannot dilute the error. We first average
+over the 12 future frames and active sides within a case, then
+weight directed cases equally. The maximum is the largest
+single-frame discrepancy across cases. Paired translations
+differ by 3.64 mm on average, compared with the 30 mm
+minimum peak displacement required for selection.
+B.2.2. MotionPairBench-Sim
+MotionPairBench-Sim contains 90 simulated ALOHA Ag-
+ileX transfers in RoboTwin 2.0 [9]. Replaying the retargeted
+source motion in the target scene produces a paired 13-frame
+video reference, both within and across tasks. The zero-shot
+MoBridge-13 uses the Galaxea interface; clean adaptation
+uses an embodiment-specific interface. Excluding the 115
+clean test episodes leaves 2,335 clean training and 50 valida-
+tion episodes. The mixed setting adds randomized episodes
+disjoint from testing and 200 hours of separately collected
+failures.
+B.2.3. Human2Robot
+We apply the motion salience and trajectory matching prin-
+ciples of MotionPairBench to the paired human and robot
+recordings in Human2Robot [69]. We select a 61-frame
+window from each stream of the same episode, with starts
+at most 1.5 s apart. Both windows must exhibit the selected
+motion. Over the 60 future frames, first-frame-relative dis-
+placement must agree within 5 mm root-mean-square and
+10 mm maximum; rotation must agree within 5◦on average
+and 10◦at worst. Binary opening and closing events must
+also agree. We retain 318 non-overlapping pairs across 16
+tasks and evaluate each in both directions.
+Table S5 compares the recorded motions before genera-
+tion. Translation compares first-frame-relative hand-origin
+and robot end-effector displacements using a fixed axis map-
+ping; their mean discrepancy is 3.99 mm. Rotation compares
+the human-derived action in robot coordinates with the mea-
+sured end-effector rotation. For opening and closing, the
+binary state transitions match frame for frame; this mea-
+sures event timing rather than physical aperture. The dataset
+has no calibrated camera trajectories for a camera-motion
+category.
+C. Additional Experiments
+We test long-horizon and round-trip transfer, examine which
+components preserve hand and camera motion, and compare
+inference cost at a fixed output size. Qualitative comparisons
+show how the motions appear across scenes and embodi-
+ments. Table S19 gives paired intervals for the 61-frame
+simulation and round-trip experiments.
+C.1. 61-frame transfer on MotionPairBench-Sim
+We extend Table 5 to 61 frames under the same three training
+settings. DreamTrue [37] and OSCAR [68] hold the final
+action to fill their 101- and 81-frame windows and retain
+the first 61 outputs. Shorter windows roll forward from
+generated history: three 21-frame calls for A2World [28],
+two 33-frame calls for Genie Sim Dream [1], and five 13-
+frame calls for DreamDojo-LAM [19]. BWM [7] uses two
+57-frame calls, each with nine history frames and 48 predic-
+tions. We discard excess predictions and count overlapping
+frames once.
+MoBridge-61 leads on all three metrics in each setting
+(Table S6), with its largest PSNR gain after clean-only fine-
+tuning (4.29 dB over BWM [7]). With clean, randomized,
+and failure episodes, MoBridge achieves higher mean PSNR
+and SSIM and lower mean LPIPS than DreamTrue [37] at
+both 13 and 61 frames. The paired intervals support the
+PSNR gain at both horizons (0.41 and 0.46 dB, respectively)
+and the LPIPS reduction at 61 frames (0.0190; Table S19).
+20
+
+
+Table S4. MotionPairBench paired-reference agreement. Each
+row measures the motion used for pairing; both camera rows de-
+scribe the same 80 cases.
+Paired motion
+Cases
+Mean
+Max.
+TCP translation (mm)
+160
+3.64
+9.10
+TCP rotation (◦)
+158
+4.22
+9.71
+Opening/closing (relative travel)
+142
+0.0251
+0.0782
+Camera translation (mm)
+80
+3.63
+9.45
+Camera rotation (◦)
+80
+1.20
+9.71
+Table S5. Human2Robot paired-reference agreement. Mean
+and worst single-frame discrepancies over 60 future frames. Each
+human–robot pair counts once.
+Paired motion
+Pairs
+Mean
+Max.
+Translation (mm)
+160
+3.99
+9.95
+Rotation (◦)
+44
+4.42
+9.63
+Opening/closing (binary change)
+114
+0
+0
+Table S6.
+61-frame transfer on MotionPairBench-Sim.
+†/‡:
+RoboTwin fine-tuning on clean-only/clean+random+failure data.
+Setting
+Method
+PSNR↑
+SSIM↑
+LPIPS↓
+Zero-shot
+A2World [28]
+12.0792
+0.4701
+0.6536
+OSCAR [68]
+16.3166
+0.7542
+0.2322
+Genie Sim Dream [1]
+13.3884
+0.7506
+0.3204
+DreamDojo-LAM [19]
+13.6804
+0.6789
+0.3469
+MoBridge-61
+16.9275
+0.7793
+0.2130
+Clean-only
+BWM [7]†
+14.2791
+0.7638
+0.2255
+MoBridge-61†
+18.5669
+0.8172
+0.1615
+Clean
++random
++failure
+DreamTrue [37]‡
+22.5990
+0.8675
+0.0885
+MoBridge-61‡
+23.0616
+0.8708
+0.0695
+C.2. Round-trip motion transfer
+Protocol.
+We first transfer motion from the source video to
+the target first frame. We then re-encode the generated clip
+and use it to animate the original source first frame, keeping
+the source timing on both legs. MoBridge-13 extracts fresh
+body-motion and camera latents from the lossless first-leg
+output. We compare the recovered frames 1–12 with the
+corresponding original source frames.
+Results.
+Table S7 tests what survives this round trip: errors
+from either transfer can appear in the recovered source video.
+MoBridge-13 gives the closest overall recovery, with the
+highest PSNR and SSIM and roughly half the LPIPS of the
+next best method (0.0440 vs. 0.0872). Here the motion must
+remain recognizable after it has been rendered in a different
+scene and encoded again.
+Table S7. Round-trip motion transfer.
+Method
+PSNR↑
+SSIM↑
+LPIPS↓
+AdaWorld [18]
+23.044
+0.7660
+0.2745
+DisMo [50]
+26.934
+0.8662
+0.0872
+FlexAM [53]
+26.721
+0.8552
+0.0999
+RynnWorld-Latent [79]
+26.239
+0.8594
+0.1020
+DreamDojo-LAM [19]
+24.138
+0.8098
+0.1071
+MoBridge-13
+27.839
+0.8812
+0.0440
+C.3. Transfer ablations: video quality and motion
+fidelity
+We supplement the video scores in Table 9 with hand and
+camera trajectory errors (Table S8; settings in Sec. B.1.4,
+metrics in Sec. B.1.1). Opening ∆-MAE measures the mean
+absolute error in aperture change from the first frame. Dis-
+tances and aperture errors are in millimeters, rotations in
+degrees, and camera TransErr is normalized.
+Coverage is reported per setting, but hand errors use only
+observations valid for the same hand and frame in all seven
+settings. The two PA metrics share 4,468 hand-frames across
+216 clips; TCP ADE, rotation, and aperture change share
+4,191 across 217 clips. TCP FDE uses 333 hand endpoints
+at frame 12 across 209 clips. For each metric, we average
+within each retained clip, then weight clips equally.
+For video quality, all seven settings score the same 539
+transfer clips. We average paired differences over clips and
+bootstrap the 288 groups linked by a shared source or target
+recording (20,000 draws). Full improves PSNR, SSIM, and
+LPIPS over each ablation; all 18 intervals exclude zero. Al-
+though Regression has higher self-reconstruction PSNR in
+Table 9, Full gains 0.41 dB on transfer. The largest PSNR
+gaps are against Joint and Joint+Cam (0.99 and 0.95 dB), in-
+cluding when both latent groups come from the same source.
+Full has the lowest mean aligned hand errors. Against
+Joint, the paired interval excludes zero for vertex error (PA-
+MPVPE) but includes zero for joint error (PA-MPJPE). Ta-
+ble S21 compares clip-averaged errors on the common obser-
+vations above, resampling clips that share a source or target
+recording together. Cross-pair supervision reduces average
+TCP displacement error by 4.45 mm relative to No cross
+(95% CI for Full minus No cross: [−6.32, −2.79] mm). It
+also reduces aperture-change error, although the interval for
+endpoint error includes zero. Relative to Joint+Cam, Full
+reduces both trajectory and endpoint errors, tracks hand ro-
+tation and aperture changes more accurately, and improves
+camera rotation. The paired comparison does not resolve a
+difference in normalized camera translation.
+Figure S4 illustrates the transfer errors behind Table 9. In
+the first case, only the left gripper should close. Full closes it
+without appreciable wrist rotation; Regression adds a visible
+twist. With AdaLN the idle right arm jitters, while with No
+21
+
+
+Table S8. MotionPairBench transfer ablations. Top: mean motion errors against the retargeted source hand and source camera. Hand
+coverage is over 5,040 eligible hand-frames; FDE uses the final frame. All 80 camera trajectories were recovered; two near-static references
+are excluded only from TransErr. Middle: paired motion-error differences against the strongest ablation per metric (lower favors Full).
+Bottom: paired video-quality differences for Table 9. All differences are Full minus comparator, with per-comparison 95% intervals.
+Hand articulation
+Hand TCP motion
+Camera motion
+Setting
+PA-MPJPE
+PA-MPVPE
+Cov.
+ADE
+FDE
+Rot.
+Opening ∆-MAE
+Cov.
+RotErr
+TransErr
+Pose cov.
+Full
+8.431
+8.379
+92.7
+21.550
+31.745
+4.538
+3.510
+86.6
+0.5708
+0.4595
+100.0
+Regression
+8.507
+8.453
+92.5
+22.443
+32.073
+4.933
+3.586
+86.3
+0.6532
+0.4669
+100.0
+AdaLN
+8.477
+8.415
+92.4
+21.831
+32.067
+4.912
+3.728
+86.3
+0.7343
+0.4769
+100.0
+No dual-mask
+8.463
+8.411
+92.6
+21.926
+32.058
+4.964
+3.765
+86.2
+0.6280
+0.4589
+100.0
+No cross
+8.517
+8.456
+92.6
+26.001
+37.207
+6.144
+4.792
+85.9
+0.6184
+0.4755
+100.0
+Joint
+8.434
+8.386
+91.9
+24.687
+34.631
+4.908
+3.766
+86.3
+0.6540
+0.4764
+100.0
+Joint+Cam
+9.075
+8.968
+92.0
+37.627
+57.221
+9.890
+6.324
+85.4
+0.6406
+0.4807
+100.0
+Metric
+Comparator
+Diff.
+95% CI
+Metric
+Comparator
+Diff.
+95% CI
+PA-MPJPE (mm)
+Joint
+−0.003
+[−0.012, 0.004]
+TCP rotation (◦)
+Joint
+−0.370
+[−0.578, −0.209]
+PA-MPVPE (mm)
+Joint
+−0.007
+[−0.013, −0.002]
+Opening ∆-MAE (mm)
+Regression
+−0.076
+[−0.49, 0.31]
+TCP ADE (mm)
+AdaLN
+−0.281
+[−0.469, −0.115]
+Camera RotErr (◦)
+No cross
+−0.0476
+[−0.101, 0.007]
+TCP FDE (mm)
+No dual-mask
+−0.313
+[−6.23, 4.64]
+Camera TransErr
+No dual-mask
++0.0006
+[−0.023, 0.026]
+Comparator
+∆PSNR (dB) ↑
+∆SSIM ↑
+∆LPIPS ↓
+Regression
++0.414 [0.287, 0.547]
++0.0140 [0.0101, 0.0182]
+−0.0033 [−0.0048, −0.0020]
+AdaLN
++0.562 [0.447, 0.674]
++0.0097 [0.0071, 0.0122]
+−0.0027 [−0.0038, −0.0017]
+No dual-mask
++0.259 [0.178, 0.340]
++0.0033 [0.0017, 0.0048]
+−0.0022 [−0.0031, −0.0014]
+No cross
++0.265 [0.174, 0.356]
++0.0043 [0.0026, 0.0060]
+−0.0025 [−0.0033, −0.0016]
+Joint
++0.991 [0.832, 1.155]
++0.0318 [0.0266, 0.0372]
+−0.0096 [−0.0114, −0.0078]
+Joint+Cam
++0.954 [0.798, 1.119]
++0.0190 [0.0157, 0.0224]
+−0.0104 [−0.0121, −0.0087]
+Initial (S/T)
+Source
+Target ref.
+Full
+Regression
+AdaLN
+No dual­mask
+No cross­pair
+Joint (orig.)
+Joint+Cam
+RGB error vs. target ref.
+Mean over frames 6 and 12
+0
+64+
+RGB error vs. target ref.
+Mean over frames 6 and 12
+0
+64+
+Figure S4. Transfer ablations: AgiBot to AgiBot (top) and EgoDex to AgiBot (bottom). All three AgiBot clips have stationary cameras. The
+first column shows source and target initial frames; the others show frames 6 and 12. Heatmaps show absolute RGB error against the paired
+target reference, averaged over channels and both frames (brighter is larger).
+cross-pair or Joint even the cutting board shifts.
+In the second case, the EgoDex source’s right hand de-
+scends as its camera shakes slightly. Full transfers the de-
+scent to the right arm and keeps the viewpoint nearly fixed.
+Joint (orig.) reproduces the camera shake; Joint+Cam still
+shifts the background when its last 12 slots come from a
+repeated first frame. Regression also shows viewpoint drift
+with this static input. With No dual-mask or No cross-pair,
+22
+
+
+Table S9. Mean inference latency per 13-frame clip at a matched
+output size.
+Method
+Steps
+Time (s)
+Video-driven
+AdaWorld
+12 × 5
+21.13
+DisMo
+50
+39.73
+FlexAM
+50
+41.01
+RynnWorld-Latent
+50
+14.82
+DreamDojo-LAM
+50
+19.46
+MoBridge-13
+50
+18.87
+Robot actions
+A2World
+50
+14.81
+DreamDojo-AC
+50
+19.36
+DreamTrue
+50
+16.72
+OSCAR
+50
+7.74
+Genie Sim Dream
+50
+4.80
+MoBridge-13-AC
+10 + 50
+19.17
+Hand actions
+JointControlVideo
+50
+19.74
+Hand2World
+50
+45.51
+Mask2IV
+50
+16.81
+Simulation actions
+BWM
+50
+2.20
+the idle left arm jitters.
+C.4. Inference cost
+For profiling, each method generates 13 frames at 320×256.
+Each video sampling call uses 50 steps, except for AdaWorld;
+AdaWorld [18] makes one call per future frame and each call
+uses 5 steps. Methods run separately on one A800 (80 GB),
+with batch size one, guidance 1 and no CPU offloading.
+Video-driven methods share source clips and target images;
+action-driven methods share cases within each target group
+and start from native controls. For Genie Sim Dream [1], the
+output grid covers all three views together. BWM [7] uses
+simulation inputs.
+Timing starts with inputs in memory and ends with de-
+coded RGB frames on the host. It includes online condition-
+ing, sampling, and decoding, but excludes model loading,
+offline control preparation, and video-file I/O. We report
+mean latency over three clips after one warm-up.
+Among video-driven methods in Table S9, MoBridge-13
+takes 18.87 s per clip: faster than DisMo [50], FlexAM [53]
+and DreamDojo-LAM [19], but slower than RynnWorld-
+Latent [79]. MoBridge-13-AC replaces source-video encod-
+ing with a 10-step latent predictor and uses the same video
+generator; on robot actions, the full pipeline takes 19.17 s,
+which is faster than DreamDojo-AC [19].
+C.5. Additional qualitative results
+Figure S6 compares two ways to transfer a human demon-
+stration to a robot: video-driven transfer to RealSource and
+action-driven transfer to AgiBot. The paired target frames
+show how the hand movement should appear when executed
+by each gripper. Figure S7 shows camera-motion cases:
+the changing positions of the table edges and background
+objects make viewpoint changes visible independently of
+gripper motion. Figure S8 shows both directions on the
+longer Human2Robot clips.
+Transfer to in-the-wild target images.
+Figures S9–S11
+compare how a demonstrated motion appears in a new scene.
+In each block, Source shows the demonstration, whereas Mo-
+Bridge shows the target video generated by transferring that
+motion to the target first frame. Comparing these columns
+reveals whether the target hand or gripper follows the demon-
+stration; comparing the result with the target first frame re-
+veals whether its appearance is preserved. The baselines in
+Fig. S9 take the source video as input. Those in Figs. S10
+and S11 take source actions retargeted to the robot arm and
+the human hand, respectively.
+D. Detailed Results for the Main Experiments
+We examine hand-motion fidelity under action control, com-
+pare self-reconstruction with transfer, and break down Mo-
+tionPairBench results by direction and motion type. We then
+report the two Human2Robot transfer directions separately
+and examine how the generated viewpoint responds to an
+independent camera input. Section D.5 collects the paired
+intervals for video quality, motion fidelity, and independent
+control.
+D.1. Hand-motion fidelity under GT action control
+Table S10 supplements the human-target panel of Table 4.
+Each model receives the target hand’s own annotated ac-
+tion. The aligned joint and mesh errors measure articulation,
+while TCP errors measure the translation and rotation that
+alignment removes. MoBridge-13-AC leads on both: TCP
+displacement and rotation errors are 19.74 mm and 4.45◦,
+versus 24.07 mm and 5.88◦for the next best method. Its
+advantage thus extends beyond reproducing finger configu-
+ration to placing and orienting the hand during the action.
+For the paired comparisons in Table S10, we retain hand-
+frames recovered by both methods, average within each clip,
+and resample clips linked by a source or target recording
+together (20,000 draws). This gives 177–179 matched clips
+per comparison. The upper panel uses each method’s own
+valid observations. On matched hand-frames, MoBridge-13-
+AC has lower aligned joint and mesh errors and lower TCP
+rotation error than all three baselines. The TCP displacement
+interval favors MoBridge-13-AC in two of the three compar-
+isons and includes zero against JointControlVideo [75].
+D.2. MotionPairBench breakdowns
+Video-driven transfer.
+Tables 2 and 3 group cases by
+body or camera motion. Regrouping them by transfer direc-
+tion (Table S11), MoBridge-13 leads on PSNR, SSIM, and
+23
+
+
+Target initial
+Body source 1: EgoDex
+Body source 2: AgiBot
+Camera source 1: EgoDex
+Camera source 2: AgiBot
+Frames 6, 12
+Body 1 / Camera 1
+Body 1 / Camera 2
+Body 2 / Camera 1
+Body 2 / Camera 2
+MoBridge­13
+RynnWorld­Latent
+FlexAM
+Figure S5. Independent body-motion and camera control on a fixed Ego4D target. The top row shows the target first frame and two sources
+for each control. Each method row shows all four body–camera combinations at frames 6 and 12. Compare adjacent groups (1 vs. 2 or 3 vs.
+4) to swap only the camera; compare 1 vs. 3 or 2 vs. 4 to swap only body motion.
+Initial
+Source
+Target
+MoBridge
+AdaWorld
+DisMo
+FlexAM
+RynnWorld­Latent DreamDojo­LAM
+Grasped book
+Frame 12 detail
+Initial
+Source
+Target
+MoBridge­AC
+DreamDojo­AC
+A2World
+DreamTrue
+OSCAR
+Genie Sim
+Lower table edge
+Frame 12 detail
+Figure S6. Additional MotionPairBench transfers: video-driven EgoDex to RealSource (top) and action-driven EgoDex to AgiBot (bottom).
+The first column shows the source and target initial frames; the others show frames 6 and 12. Boxes on frame 12 mark the grasped book
+(top) and the lower table edge (bottom). The third row of each case enlarges the same region in the target reference and all generated frames.
+LPIPS in all five directions, including both human-to-robot
+and robot-to-human. On camera-motion cases (Table S12),
+it yields the lowest camera translation error for both tar-
+get domains; its rotation error ranks first on robot targets
+and second on human targets. For robot body motion (Ta-
+ble S13), the lower gripper tracking error on AgiBot holds
+for translation, rotation, and opening/closing alike.
+For human-target body motion in Table 2, we also com-
+pare TCP ADE on the hand-frames recovered by both meth-
+ods, resampling clips that share a source or target recording
+together. On this common support, MoBridge-13’s mean
+error is within 0.4 mm of both FlexAM [53] and DreamDojo-
+24
+
+
+Initial
+Source
+Target
+MoBridge
+AdaWorld
+DisMo
+FlexAM
+RynnWorld­Latent DreamDojo­LAM
+Tray and cabinet
+Frame 9 detail
+Initial
+Source
+Target
+MoBridge­AC
+DreamDojo­AC
+A2World
+DreamTrue
+OSCAR
+Genie Sim
+Right table edge
+Frame 9 detail
+Figure S7. Camera-motion transfer with video-driven control on AgiBot (top) and action-driven control from Galaxea to AgiBot (bottom),
+shown at frames 6 and 9. Each third row enlarges the boxed region of frame 9 at identical coordinates across methods and the target reference.
+The tray rim against the distant cabinet (top) reveals shifts of the grasped tray relative to the background; the right table edge (bottom)
+provides a fixed scene landmark for comparing viewpoints.
+Initial
+Source
+Target
+MoBridge
+AdaWorld
+DisMo
+FlexAM
+RynnWorld­Latent DreamDojo­LAM
+Figure S8. 61-frame transfer on Human2Robot [69]. Top: a human plate pull transferred to a robot (frames 34 and 60). Bottom: a robot box
+push transferred to a human (frames 29 and 60). The first column shows the source and target at frame 0.
+LAM [19]; neither paired interval resolves a difference (Ta-
+ble S21).
+Reconstruction and transfer.
+Table S14 compares the
+transfer results of Tables 2 and 3 with self-reconstruction.
+FlexAM [53] achieves the highest self-reconstruction PSNR
+and SSIM on both robot and human targets. The PSNR
+ranking reverses under transfer: MoBridge-13 scores 1.72 dB
+higher on robots and 1.91 dB higher on humans, with lower
+LPIPS in both domains. One explanation is that a motion
+representation can retain cues such as the source object’s
+appearance. These cues help reconstruct the very clip they
+came from, but offer little guidance about how a different
+25
+
+
+Table S10. GT-action hand-motion fidelity on MotionPairBench
+(Table 4), for human-target body-motion cases. Below the mean
+errors, we report paired differences (MoBridge-13-AC minus base-
+line) with 95% intervals. Negative values favor MoBridge-13-AC.
+Hand articulation
+TCP motion
+Method
+PA-MPJPE↓
+PA-MPVPE↓
+ADE↓
+Rot.↓
+JointControlVideo [75]
+3.69
+3.56
+24.07
+5.88
+Hand2World [62]
+7.99
+7.68
+93.64
+20.21
+Mask2IV [35]
+5.21
+5.03
+27.19
+6.98
+MoBridge-13-AC
+3.14
+3.03
+19.74
+4.45
+Baseline ref.
+PA-MPJPE (mm)
+PA-MPVPE (mm)
+[75]
+−0.56 [−0.82, −0.31]
+−0.54 [−0.79, −0.30]
+[62]
+−4.94 [−5.52, −4.40]
+−4.73 [−5.29, −4.22]
+[35]
+−2.09 [−2.45, −1.74]
+−2.02 [−2.38, −1.68]
+Baseline ref.
+TCP ADE (mm)
+TCP Rot. (◦)
+[75]
+−3.05 [−8.88, 1.72]
+−1.44 [−2.56, −0.46]
+[62]
+−71.57 [−92.83, −54.28]
+−15.37 [−19.27, −12.00]
+[35]
+−7.32 [−13.47, −1.76]
+−2.56 [−4.02, −1.35]
+hand or gripper should move in a new scene. A higher
+reconstruction score therefore need not identify the more
+transferable motion representation.
+Retargeted action control.
+Table 4 drives each target with
+its own action; Tables S15 and S16 instead drive it with the
+source action retargeted to the target’s embodiment and ini-
+tial state. MoBridge-13-AC gives the lowest gripper tracking
+error on AgiBot and the lowest hand TCP displacement error
+on human targets. The distinction from image quality is clear-
+est for AgiBot body motion: Genie Sim Dream [1] achieves
+higher PSNR, yet its gripper tracking error is 1.91 pixels
+compared with 1.67 for MoBridge-13-AC. When body- and
+camera-motion cases are pooled by direction, MoBridge-
+13-AC has the highest PSNR in each of the five settings.
+For human targets pooled over motion types, final TCP dis-
+placement errors against the retargeted source are 29.50 mm
+for MoBridge-13 and 25.46 mm for MoBridge-13-AC; us-
+ing the paired target video as the reference gives 30.13 and
+28.80 mm, respectively.
+D.3. Human2Robot directional results
+Table 6 averages video quality over the two transfer direc-
+tions. Table S17 shows that MoBridge-61 attains the lowest
+FVD and LPIPS in each direction, so the pooled result is not
+driven solely by one target embodiment. On robot-to-human
+transfer, it ranks second on PSNR but has the lowest error
+in hand TCP displacement from the first to the final frame
+(44.42 mm relative to the paired target video).
+D.4. Further details on independent control
+We omit RynnWorld-Latent [79] from the quantitative com-
+parison in Table 7. With body motion held fixed, swapping
+its camera input changed the estimated camera rotation by
+only 0.07◦on average, against a requested 6.65◦. A model
+that barely responds to the camera input can score well on
+camera stability when body motion changes.
+Table S21 compares MoBridge-13 with FlexAM [53] on
+the same targets, keeping each target’s four combinations
+together when resampling. On the 12 human targets, Mo-
+Bridge reduces TCP following error by 7.35 mm (95% CI for
+MoBridge minus FlexAM: [−12.17, −2.33] mm). Across
+all 24 targets, changing body motion induces less camera
+drift in both rotation and translation. When only the cam-
+era changes, mean hand drift is also lower, but its interval
+includes zero.
+Figure S5 illustrates the distinction. With body source 2
+fixed, switching camera sources changes the framing of the
+notebook for MoBridge-13, while the framing remains nearly
+unchanged for RynnWorld-Latent. Conversely, with cam-
+era source 2 fixed, switching body sources changes where
+MoBridge-13 places the right hand on the page.
+D.5. Paired comparisons of video quality and mo-
+tion
+Tables S8, S10, and S21 report paired motion-error inter-
+vals. For video quality (Tables S18–S20), we average within-
+clip differences (MoBridge minus baseline) and bootstrap
+groups linked by a shared source or target recording, keeping
+both Human2Robot directions together. Positive PSNR and
+SSIM differences and negative LPIPS differences favor Mo-
+Bridge. Brackets give unadjusted 95% percentile intervals
+from 20,000 resamples of evaluation data, not training runs.
+All 45 paired video-quality differences for video-driven
+MotionPairBench transfer favor MoBridge, and 44 inter-
+vals exclude zero. The same advantage holds across Hu-
+man2Robot and the 13-frame zero-shot and clean-only sim-
+ulation comparisons, with every interval excluding zero.
+E. Discussion
+Limitations.
+MoBridge transfers TCP motion relative to
+the target’s initial pose. If an object is farther from the
+target gripper than it was in the demonstration, faithfully
+reproducing the reach can leave the gripper closing short
+of the object. The same TCP path can also admit several
+arm configurations. We screen the labels used for cross-pair
+supervision, but do not check that a target robot can follow
+the entire path within its joint limits and without collisions.
+Our offline benchmarks measure motion fidelity. Whether
+the transferred motion succeeds in closed-loop execution, or
+whether training a policy on the generated demonstrations
+improves task success, remains open.
+26
+
+
+Table S11. Video-driven MotionPairBench transfer across scenes and embodiments.
+Method
+Intra-emb.
+Cross-robot
+Human-to-robot
+Cross-human
+Robot-to-human
+PSNR↑SSIM↑LPIPS↓PSNR↑SSIM↑LPIPS↓PSNR↑SSIM↑LPIPS↓PSNR↑SSIM↑LPIPS↓PSNR↑SSIM↑LPIPS↓
+AdaWorld [18]
+22.089 0.7527 0.2792
+22.051 0.7530 0.2714
+21.871 0.7513 0.2729
+22.723 0.7245 0.2905
+23.233 0.7404 0.2573
+DisMo [50]
+25.251 0.8668 0.0804
+24.752 0.8576 0.0756
+22.958 0.7827 0.0965
+25.638 0.7717 0.0916
+25.675 0.8090 0.0837
+FlexAM [53]
+25.208 0.8525 0.0877
+24.746 0.8574 0.0740
+22.780 0.7761 0.0961
+25.644 0.7735 0.0984
+26.288 0.8133 0.0773
+RynnWorld-Latent [79] 25.295 0.8674 0.0783
+24.937 0.8642 0.0727
+22.781 0.8004 0.1081
+25.632 0.7720 0.1060
+26.123 0.8105 0.0830
+DreamDojo-LAM [19]
+23.652 0.8189 0.0932
+23.463 0.8274 0.0881
+22.806 0.7993 0.0952
+25.478 0.7715 0.0894
+25.938 0.7981 0.0760
+MoBridge-13
+26.818 0.8869 0.0509
+26.320 0.8833 0.0505
+24.661 0.8482 0.0662
+27.420 0.8123 0.0687
+28.280 0.8538 0.0505
+Table S12. Video-driven camera-motion transfer on MotionPairBench by target domain.
+Method
+Robot targets
+Human targets
+PSNR↑
+SSIM↑
+LPIPS↓
+RotErr↓
+TransErr↓
+PSNR↑
+SSIM↑
+LPIPS↓
+RotErr↓
+TransErr↓
+AdaWorld [18]
+19.620
+0.6569
+0.3305
+0.81
+0.721
+21.566
+0.7122
+0.3025
+1.78
+0.722
+DisMo [50]
+20.600
+0.6869
+0.1538
+1.04
+0.643
+23.079
+0.7308
+0.1398
+1.51
+0.599
+FlexAM [53]
+20.479
+0.6760
+0.1495
+1.08
+0.661
+22.727
+0.7252
+0.1554
+1.95
+0.605
+RynnWorld-Latent [79]
+20.963
+0.7041
+0.1519
+0.94
+0.595
+23.408
+0.7356
+0.1485
+1.65
+0.598
+DreamDojo-LAM [19]
+18.843
+0.6284
+0.1784
+1.24
+0.727
+23.068
+0.7291
+0.1347
+1.70
+0.616
+MoBridge-13
+22.210
+0.7362
+0.1076
+0.68
+0.484
+23.505
+0.7271
+0.1243
+1.56
+0.480
+Table S13. Video-driven robot-target transfer on MotionPairBench by body-motion category. Video-quality scores cover all robot targets;
+gripper ADE uses AgiBot targets.
+Method
+Translation
+Rotation
+Opening/closing
+PSNR↑SSIM↑LPIPS↓Gripper ADE↓PSNR↑SSIM↑LPIPS↓Gripper ADE↓PSNR↑SSIM↑LPIPS↓Gripper ADE↓
+AdaWorld [18]
+21.997
+0.7640
+0.2648
+6.49
+21.052
+0.7409
+0.2866
+5.02
+24.103
+0.7959
+0.2420
+4.09
+DisMo [50]
+23.721
+0.8359
+0.0780
+2.55
+22.410
+0.8197
+0.0977
+3.32
+27.915
+0.8888
+0.0490
+1.89
+FlexAM [53]
+23.292
+0.8246
+0.0848
+2.46
+22.602
+0.8200
+0.0964
+2.44
+27.911
+0.8852
+0.0469
+1.39
+RynnWorld-Latent [79] 23.327
+0.8443
+0.0834
+2.76
+22.650
+0.8342
+0.1006
+3.95
+27.921
+0.8934
+0.0539
+1.76
+DreamDojo-LAM [19]
+23.083
+0.8353
+0.0803
+3.63
+22.033
+0.8217
+0.1021
+4.59
+26.717
+0.8657
+0.0544
+3.46
+MoBridge-13
+25.469
+0.8808
+0.0506
+1.76
+24.053
+0.8672
+0.0661
+1.60
+29.396
+0.9180
+0.0321
+1.13
+Table S14. Video-driven self-reconstruction and transfer on MotionPairBench, pooled by target domain.
+Method
+Robot self
+Human self
+Robot transfer
+Human transfer
+PSNR↑
+SSIM↑
+LPIPS↓
+PSNR↑
+SSIM↑
+LPIPS↓
+PSNR↑
+SSIM↑
+LPIPS↓
+PSNR↑
+SSIM↑
+LPIPS↓
+AdaWorld [18]
+22.792
+0.7663
+0.2614
+24.498
+0.7763
+0.2353
+21.979
+0.7522
+0.2735
+23.047
+0.7346
+0.2694
+DisMo [50]
+26.999
+0.8921
+0.0567
+30.469
+0.8978
+0.0411
+24.061
+0.8266
+0.0856
+25.662
+0.7954
+0.0866
+FlexAM [53]
+29.064
+0.9149
+0.0460
+31.596
+0.9122
+0.0432
+23.973
+0.8209
+0.0862
+26.053
+0.7988
+0.0850
+RynnWorld-Latent [79]
+26.631
+0.8918
+0.0554
+28.701
+0.8625
+0.0524
+24.061
+0.8369
+0.0893
+25.943
+0.7964
+0.0914
+DreamDojo-LAM [19]
+25.059
+0.8602
+0.0679
+28.125
+0.8457
+0.0571
+23.211
+0.8135
+0.0922
+25.770
+0.7884
+0.0809
+MoBridge-13
+28.027
+0.9021
+0.0407
+30.775
+0.8954
+0.0324
+25.688
+0.8686
+0.0575
+27.966
+0.8386
+0.0572
+27
+
+
+Table S15. MotionPairBench transfer driven by source actions retargeted to the target embodiment and initial state. For body motion, Grip.
+denotes gripper ADE; PA-J and PA-V are aligned hand joint and vertex errors, and ADE and Rot. measure TCP motion against the retargeted
+source. For all panels, higher PSNR and SSIM and lower remaining metrics are better.
+(a) AgiBot targets
+Body motion
+Camera motion
+Method
+PSNR
+SSIM
+LPIPS
+FID
+FVD
+Grip.
+PSNR
+SSIM
+LPIPS
+FID
+FVD
+RotErr
+TransErr
+DreamDojo-AC [19]
+24.325
+0.8580
+0.0634
+23.65
+192.71
+2.80
+19.247
+0.6717
+0.1717
+46.33
+646.46
+1.14
+0.614
+A2World [28]
+23.965
+0.8398
+0.0754
+35.55
+234.80
+2.12
+19.027
+0.6569
+0.1826
+65.56
+624.18
+0.84
+0.558
+DreamTrue [37]
+24.007
+0.8654
+0.0630
+29.19
+193.77
+2.83
+20.251
+0.7029
+0.1411
+47.49
+662.94
+0.82
+0.726
+OSCAR [68]
+23.711
+0.8310
+0.0778
+28.07
+233.44
+2.54
+19.077
+0.6519
+0.1988
+56.09
+743.45
+2.23
+0.732
+Genie Sim Dream [1]
+26.262
+0.8950
+0.0518
+22.72
+174.29
+1.91
+20.021
+0.6830
+0.1850
+53.53
+875.64
+1.16
+0.578
+MoBridge-13-AC
+25.919
+0.8854
+0.0461
+25.26
+134.16
+1.67
+22.512
+0.7576
+0.0989
+38.58
+392.93
+0.43
+0.473
+(b) Human targets
+Body motion
+Camera motion
+Method
+PSNR
+SSIM LPIPS
+FID
+FVD PA-J PA-V
+ADE
+Rot.
+PSNR
+SSIM LPIPS
+FID
+FVD RotErr TransErr
+JointControlVideo [75] 24.097 0.7497 0.0878
+34.07 127.20 4.03
+3.89
+24.22
+5.88 22.466 0.7172 0.1389
+47.50 378.21
+1.84
+0.719
+Hand2World [62]
+19.102 0.6766 0.2553 127.73 366.89 8.17
+7.85 100.57 20.34 18.619 0.6524 0.2706 147.51 714.72
+4.84
+0.640
+Mask2IV [35]
+26.381 0.8038 0.0840
+39.12 146.65 5.19
+5.01
+27.29
+7.07 22.838 0.7271 0.1617
+55.74 493.22
+2.03
+0.783
+MoBridge-13-AC
+29.244 0.8671 0.0397
+22.97
+80.77 3.15
+3.04
+18.39
+4.14 23.730 0.7367 0.1230
+38.96 275.21
+1.59
+0.481
+Table S16. MotionPairBench transfer by direction, driven by retargeted source actions. Higher PSNR and SSIM and lower LPIPS, FID, and
+FVD are better.
+(a) AgiBot targets
+Intra-embodiment
+Cross-robot
+Human-to-robot
+Method
+PSNR
+SSIM
+LPIPS
+FID
+FVD
+PSNR
+SSIM
+LPIPS
+FID
+FVD
+PSNR
+SSIM
+LPIPS
+FID
+FVD
+DreamDojo-AC [19]
+25.136
+0.8695
+0.0800
+30.80
+263.09
+24.219
+0.8452
+0.0675
+30.51
+269.74
+21.586
+0.7696
+0.1094
+33.57
+394.81
+A2World [28]
+23.281
+0.8190
+0.1070
+56.91
+532.95
+24.145
+0.8356
+0.0756
+43.67
+351.79
+21.603
+0.7581
+0.1184
+46.16
+355.31
+DreamTrue [37]
+24.415
+0.8463
+0.0822
+39.51
+367.34
+23.846
+0.8510
+0.0686
+37.77
+300.71
+22.101
+0.8002
+0.0919
+35.89
+364.57
+OSCAR [68]
+22.882
+0.7378
+0.1578
+51.64
+508.09
+24.570
+0.8500
+0.0664
+34.21
+285.11
+21.098
+0.7599
+0.1192
+37.17
+449.61
+Genie Sim Dream [1]
+25.359
+0.8364
+0.1193
+45.62
+530.36
+25.991
+0.8779
+0.0657
+30.83
+267.77
+23.623
+0.8200
+0.0867
+30.63
+374.19
+MoBridge-13-AC
+27.049
+0.8872
+0.0500
+32.76
+203.46
+26.208
+0.8851
+0.0459
+30.77
+195.66
+23.647
+0.8212
+0.0713
+31.50
+243.13
+(b) Human targets
+Cross-human
+Robot-to-human
+Method
+PSNR
+SSIM
+LPIPS
+FID
+FVD
+PSNR
+SSIM
+LPIPS
+FID
+FVD
+JointControlVideo [75]
+23.201
+0.7207
+0.1128
+44.18
+241.25
+24.143
+0.7570
+0.0881
+35.77
+158.84
+Hand2World [62]
+18.284
+0.6465
+0.2805
+148.32
+544.57
+19.434
+0.6869
+0.2452
+135.76
+404.68
+Mask2IV [35]
+24.976
+0.7628
+0.1170
+50.65
+282.80
+26.170
+0.8054
+0.0873
+41.50
+183.02
+MoBridge-13-AC
+27.514
+0.8148
+0.0689
+30.67
+140.34
+28.648
+0.8597
+0.0469
+25.11
+108.67
+Table S17. 61-frame Human2Robot transfer by direction. Robot-to-human TCP FDE uses the paired target video (Sec. B.1.2).
+Human-to-robot
+Robot-to-human
+Method
+FVD↓
+PSNR↑
+SSIM↑
+LPIPS↓
+FVD↓
+PSNR↑
+SSIM↑
+LPIPS↓
+TCP FDE↓
+AdaWorld [18]
+1077.02
+18.819
+0.7518
+0.6687
+924.87
+18.688
+0.7666
+0.6262
+302.96
+DisMo [50]
+232.13
+23.626
+0.8709
+0.3664
+146.44
+23.198
+0.8665
+0.3358
+52.41
+FlexAM [53]
+129.71
+25.771
+0.8973
+0.2379
+151.77
+25.074
+0.8849
+0.2255
+45.84
+RynnWorld-Latent [79]
+147.53
+25.242
+0.8944
+0.2532
+184.46
+24.208
+0.8826
+0.2450
+60.56
+DreamDojo-LAM [19]
+187.53
+24.785
+0.8883
+0.2954
+214.88
+26.121
+0.8953
+0.2560
+47.23
+MoBridge-61
+106.04
+26.581
+0.9075
+0.2088
+87.17
+26.048
+0.8982
+0.1951
+44.42
+28
+
+
+Table S18. Paired video-quality differences on MotionPairBench (Tables 2–4). The video-driven comparisons use MoBridge-13; the
+GT-action comparisons use MoBridge-13-AC.
+Baseline
+∆PSNR (dB) [95% CI]
+∆SSIM [95% CI]
+∆LPIPS [95% CI]
+Table 2: video-driven body motion, robot targets (280 clips; 207 clusters)
+AdaWorld [18]
+3.87 [3.54, 4.20]
+0.1217 [0.1139, 0.1299]
+−0.2151 [−0.2210, −0.2097]
+DisMo [50]
+1.63 [1.38, 1.89]
+0.0410 [0.0340, 0.0485]
+−0.0256 [−0.0291, −0.0224]
+FlexAM [53]
+1.71 [1.47, 1.97]
+0.0459 [0.0390, 0.0533]
+−0.0269 [−0.0304, −0.0235]
+RynnWorld-Latent [79]
+1.68 [1.40, 1.97]
+0.0316 [0.0244, 0.0393]
+−0.0300 [−0.0346, −0.0257]
+DreamDojo-LAM [19]
+2.35 [2.00, 2.70]
+0.0476 [0.0376, 0.0583]
+−0.0296 [−0.0340, −0.0253]
+Table 2: video-driven body motion, human targets (180 clips; 152 clusters)
+AdaWorld [18]
+5.59 [5.22, 5.97]
+0.1240 [0.1123, 0.1361]
+−0.2198 [−0.2312, −0.2089]
+DisMo [50]
+2.72 [2.41, 3.05]
+0.0538 [0.0450, 0.0628]
+−0.0325 [−0.0364, −0.0289]
+FlexAM [53]
+2.17 [1.87, 2.47]
+0.0484 [0.0397, 0.0572]
+−0.0272 [−0.0303, −0.0242]
+RynnWorld-Latent [79]
+2.45 [2.11, 2.81]
+0.0535 [0.0444, 0.0631]
+−0.0365 [−0.0422, −0.0314]
+DreamDojo-LAM [19]
+2.59 [2.28, 2.91]
+0.0620 [0.0517, 0.0730]
+−0.0267 [−0.0312, −0.0227]
+Table 3: video-driven camera motion, all targets (80 clips; 49 clusters)
+AdaWorld [18]
+2.26 [1.64, 2.94]
+0.0471 [0.0258, 0.0701]
+−0.2005 [−0.2221, −0.1811]
+DisMo [50]
+1.02 [0.55, 1.51]
+0.0228 [0.0101, 0.0364]
+−0.0308 [−0.0403, −0.0223]
+FlexAM [53]
+1.25 [0.67, 1.95]
+0.0310 [0.0159, 0.0487]
+−0.0365 [−0.0578, −0.0195]
+RynnWorld-Latent [79]
+0.67 [0.23, 1.14]
+0.0118 [−0.0003, 0.0242]
+−0.0342 [−0.0426, −0.0261]
+DreamDojo-LAM [19]
+1.90 [1.10, 2.76]
+0.0529 [0.0270, 0.0802]
+−0.0406 [−0.0621, −0.0210]
+Table 4: GT action, AgiBot targets, body motion (90 clips; 87 clusters)
+DreamDojo-AC [19]
+1.09 [0.59, 1.62]
+0.0130 [0.0042, 0.0225]
+−0.0085 [−0.0151, −0.0035]
+A2World [28]
+2.46 [1.79, 3.14]
+0.0511 [0.0406, 0.0620]
+−0.0328 [−0.0401, −0.0260]
+DreamTrue [37]
+2.30 [1.90, 2.71]
+0.0227 [0.0182, 0.0274]
+−0.0137 [−0.0169, −0.0108]
+OSCAR [68]
+2.61 [1.85, 3.41]
+0.0588 [0.0373, 0.0839]
+−0.0327 [−0.0482, −0.0200]
+Genie Sim Dream [1]
+−1.33 [−1.70, −0.97]
+−0.0194 [−0.0234, −0.0155]
+−0.0016 [−0.0032, 0.00002]
+Table 4: GT action, AgiBot targets, camera motion (30 clips; 29 clusters)
+DreamDojo-AC [19]
+4.63 [3.01, 6.26]
+0.1139 [0.0770, 0.1515]
+−0.0967 [−0.1311, −0.0630]
+A2World [28]
+4.35 [3.03, 5.86]
+0.1159 [0.0874, 0.1452]
+−0.0782 [−0.1019, −0.0567]
+DreamTrue [37]
+4.17 [3.06, 5.30]
+0.1211 [0.0904, 0.1530]
+−0.0640 [−0.0877, −0.0426]
+OSCAR [68]
+5.20 [4.10, 6.29]
+0.1534 [0.1237, 0.1833]
+−0.1070 [−0.1460, −0.0728]
+Genie Sim Dream [1]
+3.98 [2.40, 5.74]
+0.1285 [0.0875, 0.1725]
+−0.1080 [−0.1517, −0.0696]
+Table 4: GT action, human targets, body motion (180 clips; 152 clusters)
+JointControlVideo [75]
+5.59 [5.21, 5.97]
+0.1218 [0.1074, 0.1366]
+−0.0440 [−0.0494, −0.0390]
+Hand2World [62]
+10.97 [10.32, 11.61]
+0.2064 [0.1872, 0.2260]
+−0.2266 [−0.2483, −0.2060]
+Mask2IV [35]
+3.49 [3.21, 3.78]
+0.0755 [0.0661, 0.0852]
+−0.0478 [−0.0512, −0.0445]
+Table 4: GT action, human targets, camera motion (40 clips; 34 clusters)
+JointControlVideo [75]
+2.83 [1.79, 3.79]
+0.0696 [0.0346, 0.1036]
+−0.0445 [−0.0705, −0.0180]
+Hand2World [62]
+6.81 [5.71, 7.88]
+0.1394 [0.1077, 0.1695]
+−0.1901 [−0.2283, −0.1519]
+Mask2IV [35]
+2.43 [1.94, 2.95]
+0.0590 [0.0396, 0.0798]
+−0.0709 [−0.0844, −0.0582]
+29
+
+
+Table S19. Paired video-quality differences for unseen embodiments and round-trip transfer. The Human2Robot comparison gives equal
+weight to both directions of each matched pair.
+Baseline
+∆PSNR (dB) [95% CI]
+∆SSIM [95% CI]
+∆LPIPS [95% CI]
+Table 5: MotionPairBench-Sim, 13 frames, zero-shot (90 clips; 51 clusters)
+DreamDojo-LAM [19]
+3.56 [2.88, 4.18]
+0.0391 [0.0286, 0.0489]
+−0.0570 [−0.0697, −0.0442]
+A2World [28]
+5.50 [4.68, 6.40]
+0.0784 [0.0664, 0.0907]
+−0.0729 [−0.0878, −0.0595]
+OSCAR [68]
+2.28 [1.69, 2.91]
+0.0412 [0.0330, 0.0494]
+−0.0308 [−0.0373, −0.0241]
+Genie Sim Dream [1]
+4.47 [3.79, 5.14]
+0.0259 [0.0151, 0.0363]
+−0.0701 [−0.0878, −0.0534]
+Table 5: MotionPairBench-Sim, 13 frames, clean-only (90 clips; 51 clusters)
+BWM [7]
+5.20 [4.46, 5.87]
+0.0388 [0.0297, 0.0481]
+−0.0410 [−0.0551, −0.0294]
+Table 5: MotionPairBench-Sim, 13 frames, clean+random+failure
+DreamTrue [37]
+0.413 [0.289, 0.601]
+0.0069 [−0.0013, 0.0167]
+−0.0036 [−0.0092, 0.0014]
+Table 6: Human2Robot, 61 frames, both directions (636 clips; 239 clusters)
+AdaWorld [18]
+7.56 [7.30, 7.82]
+0.1437 [0.1413, 0.1461]
+−0.4455 [−0.4496, −0.4413]
+DisMo [50]
+2.90 [2.70, 3.11]
+0.0342 [0.0326, 0.0358]
+−0.1491 [−0.1516, −0.1466]
+FlexAM [53]
+0.89 [0.70, 1.09]
+0.0118 [0.0092, 0.0144]
+−0.0297 [−0.0332, −0.0265]
+RynnWorld-Latent [79]
+1.59 [1.39, 1.79]
+0.0144 [0.0120, 0.0168]
+−0.0471 [−0.0505, −0.0439]
+DreamDojo-LAM [19]
+0.86 [0.61, 1.11]
+0.0111 [0.0094, 0.0128]
+−0.0738 [−0.0770, −0.0705]
+Table S6: MotionPairBench-Sim, 61 frames, zero-shot (90 clips; 38 clusters)
+DreamDojo-LAM [19]
+3.25 [2.72, 3.76]
+0.1004 [0.0859, 0.1145]
+−0.1339 [−0.1512, −0.1144]
+A2World [28]
+4.85 [4.05, 5.70]
+0.3092 [0.2883, 0.3303]
+−0.4406 [−0.4758, −0.4051]
+OSCAR [68]
+0.61 [0.05, 1.20]
+0.0251 [0.0062, 0.0489]
+−0.0192 [−0.0341, −0.0046]
+Genie Sim Dream [1]
+3.54 [2.70, 4.30]
+0.0287 [0.0078, 0.0494]
+−0.1074 [−0.1280, −0.0849]
+Table S6: MotionPairBench-Sim, 61 frames, clean-only (90 clips; 38 clusters)
+BWM [7]
+4.29 [3.61, 4.92]
+0.0534 [0.0388, 0.0662]
+−0.0640 [−0.0856, −0.0443]
+Table S6: MotionPairBench-Sim, 61 frames, clean+random+failure
+DreamTrue [37]
+0.4626 [0.3108, 0.6519]
+0.0033 [−0.0017, 0.0102]
+−0.0190 [−0.0365, −0.0048]
+Table S7: round-trip transfer (540 clips; 288 clusters)
+AdaWorld [18]
+4.79 [4.57, 5.03]
+0.1152 [0.1091, 0.1213]
+−0.2306 [−0.2356, −0.2256]
+DisMo [50]
+0.90 [0.72, 1.09]
+0.0150 [0.0111, 0.0189]
+−0.0432 [−0.0458, −0.0408]
+FlexAM [53]
+1.12 [0.94, 1.30]
+0.0260 [0.0226, 0.0295]
+−0.0560 [−0.0588, −0.0534]
+RynnWorld-Latent [79]
+1.60 [1.42, 1.78]
+0.0218 [0.0183, 0.0254]
+−0.0580 [−0.0615, −0.0547]
+DreamDojo-LAM [19]
+3.70 [3.44, 3.97]
+0.0714 [0.0642, 0.0788]
+−0.0631 [−0.0670, −0.0594]
+30
+
+
+Table S20. Paired video-quality differences for self-reconstruction (MoBridge-13) and transfer driven by retargeted source actions (MoBridge-
+13-AC). Human-target body-motion comparisons under retargeted actions use the clips scored for both methods.
+Baseline
+∆PSNR (dB) [95% CI]
+∆SSIM [95% CI]
+∆LPIPS [95% CI]
+Table S14: self-reconstruction, robot targets (320 clips; 307 clusters)
+AdaWorld [18]
+5.23 [4.98, 5.49]
+0.1358 [0.1280, 0.1439]
+−0.2207 [−0.2262, −0.2156]
+DisMo [50]
+1.03 [0.82, 1.24]
+0.0100 [0.0064, 0.0137]
+−0.0160 [−0.0183, −0.0138]
+FlexAM [53]
+−1.04 [−1.21, −0.85]
+−0.0127 [−0.0158, −0.0095]
+−0.0053 [−0.0076, −0.0033]
+RynnWorld-Latent [79]
+1.40 [1.19, 1.60]
+0.0103 [0.0074, 0.0132]
+−0.0147 [−0.0164, −0.0131]
+DreamDojo-LAM [19]
+2.97 [2.66, 3.28]
+0.0419 [0.0340, 0.0504]
+−0.0272 [−0.0309, −0.0237]
+Table S14: self-reconstruction, human targets (220 clips; 207 clusters)
+AdaWorld [18]
+6.28 [5.94, 6.61]
+0.1190 [0.1088, 0.1291]
+−0.2029 [−0.2101, −0.1958]
+DisMo [50]
+0.31 [0.07, 0.54]
+−0.0025 [−0.0066, 0.0017]
+−0.0087 [−0.0099, −0.0075]
+FlexAM [53]
+−0.82 [−1.12, −0.49]
+−0.0168 [−0.0229, −0.0105]
+−0.0108 [−0.0165, −0.0066]
+RynnWorld-Latent [79]
+2.07 [1.80, 2.35]
+0.0329 [0.0265, 0.0394]
+−0.0200 [−0.0218, −0.0182]
+DreamDojo-LAM [19]
+2.65 [2.31, 2.99]
+0.0497 [0.0401, 0.0597]
+−0.0248 [−0.0289, −0.0212]
+Table S15: retargeted action, AgiBot targets, body motion (90 clips; 87 clusters)
+DreamDojo-AC [19]
+1.59 [1.11, 2.08]
+0.0274 [0.0163, 0.0394]
+−0.0174 [−0.0247, −0.0112]
+A2World [28]
+1.95 [1.42, 2.51]
+0.0456 [0.0354, 0.0562]
+−0.0294 [−0.0365, −0.0228]
+DreamTrue [37]
+1.91 [1.43, 2.39]
+0.0200 [0.0127, 0.0277]
+−0.0170 [−0.0231, −0.0116]
+OSCAR [68]
+2.21 [1.53, 2.94]
+0.0544 [0.0331, 0.0794]
+−0.0317 [−0.0465, −0.0195]
+Genie Sim Dream [1]
+−0.34 [−0.73, 0.04]
+−0.0096 [−0.0152, −0.0039]
+−0.0057 [−0.0083, −0.0034]
+Table S15: retargeted action, AgiBot targets, camera motion (30 clips; 29 clusters)
+DreamDojo-AC [19]
+3.27 [1.88, 4.85]
+0.0859 [0.0582, 0.1153]
+−0.0728 [−0.0965, −0.0506]
+A2World [28]
+3.49 [2.23, 5.01]
+0.1007 [0.0735, 0.1287]
+−0.0837 [−0.1080, −0.0616]
+DreamTrue [37]
+2.26 [1.18, 3.45]
+0.0547 [0.0236, 0.0876]
+−0.0422 [−0.0664, −0.0202]
+OSCAR [68]
+3.44 [2.39, 4.52]
+0.1057 [0.0696, 0.1441]
+−0.0999 [−0.1415, −0.0622]
+Genie Sim Dream [1]
+2.49 [0.78, 4.42]
+0.0746 [0.0275, 0.1266]
+−0.0861 [−0.1343, −0.0442]
+Table S15: retargeted action, human targets, body motion (178 clips; 151 clusters)
+JointControlVideo [75]
+5.14 [4.74, 5.54]
+0.1164 [0.1018, 0.1314]
+−0.0480 [−0.0547, −0.0418]
+Hand2World [62]
+10.16 [9.52, 10.80]
+0.1901 [0.1724, 0.2080]
+−0.2164 [−0.2362, −0.1973]
+Mask2IV [35]
+2.85 [2.57, 3.14]
+0.0626 [0.0545, 0.0711]
+−0.0441 [−0.0470, −0.0412]
+Table S15: retargeted action, human targets, camera motion (40 clips; 34 clusters)
+JointControlVideo [75]
+1.26 [0.74, 1.77]
+0.0195 [0.0033, 0.0355]
+−0.0159 [−0.0305, 0.0006]
+Hand2World [62]
+5.11 [4.16, 6.06]
+0.0842 [0.0629, 0.1050]
+−0.1476 [−0.1817, −0.1152]
+Mask2IV [35]
+0.89 [0.44, 1.44]
+0.0096 [−0.0031, 0.0240]
+−0.0387 [−0.0502, −0.0278]
+Table S21. Paired differences in motion and control errors (first method minus comparator). Negative differences favor the first method
+throughout. Intervals are per-comparison 95% bootstrap percentile intervals from 20,000 resamples. For (a,b), clips linked by a source or
+target recording are resampled together; for (c), the four control combinations of each target stay together.
+Comparison
+Error metric
+Support
+Mean difference
+95% CI
+(a) Transfer ablations on common observations (Sec. C.3)
+Full vs. No cross
+TCP ADE (mm)
+217 clips
+−4.451
+[−6.32, −2.79]
+TCP FDE (mm)
+209 clips
+−5.46
+[−12.45, 0.53]
+Opening ∆-MAE (mm)
+217 clips
+−1.28
+[−2.88, −0.31]
+Full vs. Joint+Cam
+TCP ADE (mm)
+217 clips
+−16.077
+[−25.71, −6.58]
+TCP FDE (mm)
+209 clips
+−25.48
+[−36.81, −15.63]
+TCP rotation (◦)
+217 clips
+−5.352
+[−9.84, −2.16]
+Opening ∆-MAE (mm)
+217 clips
+−2.81
+[−4.07, −1.84]
+Camera RotErr (◦)
+80 clips
+−0.070
+[−0.132, −0.013]
+Camera TransErr (normalized)
+78 clips
+−0.021
+[−0.050, 0.006]
+(b) Video-driven transfer to human targets, pairwise common hand-frames (Table 2)
+MoBridge-13 vs. FlexAM [53]
+TCP ADE (mm)
+178 clips
+−0.30
+[−4.16, 3.17]
+MoBridge-13 vs. DreamDojo-LAM [19]
+TCP ADE (mm)
+177 clips
+−0.35
+[−4.91, 4.32]
+(c) Independent body-motion and camera control on a fixed target (Table 7)
+MoBridge-13 vs. FlexAM [53]
+TCP following (mm)
+12 targets
+−7.35
+[−12.17, −2.33]
+TCP drift under camera swap (mm)
+12 targets
+−8.38
+[−19.06, 3.42]
+Camera rotation drift under body swap (◦)
+24 targets
+−1.42
+[−2.23, −0.73]
+Camera translation drift under body swap (normalized)
+24 targets
+−0.371
+[−0.441, −0.299]
+31
+
+
+Figure S9. Video-driven transfer to in-the-wild targets. From top to bottom: human to human, robot to human, robot to robot, and human
+to robot. The first column shows the source and target initial frames. At frames 20, 40, and 60, Source shows the demonstration; MoBridge
+and the baseline columns show generated target videos.
+32
+
+
+Figure S10. In-the-wild robot targets: comparison with action-driven baselines. From top to bottom: camera motion, end-effector
+rotation, gripper opening or closing, and camera motion. Source shows the demonstration; MoBridge shows the generated target video. The
+baselines use source actions retargeted to the target robot arm. Genie Sim [1] requires three synchronized initial views: head, left wrist, and
+right wrist. The first target provides only the head view, so dashes mark all three frames (20, 40, and 60) as unavailable.
+33
+
+
+Figure S11. In-the-wild human targets: comparison with action-driven baselines. Source shows the demonstration; MoBridge shows the
+generated target video. The baselines use source actions retargeted to the target hand. Rows show frames 20, 40, and 60.
+34

@@ -1,0 +1,947 @@
+Contact-Informed Visuomotor Interface: Learning Force–Vision Fusion
+in Image Space for Contact-Rich Manipulation
+Chenxi Liu1,∗
+Haorun Jia2,∗
+Guoshai Yang2
+Feng Wang2,†
+Chenyu Liu1,†
+1Northwestern Polytechnical University
+2China University of Geosciences, Wuhan, China
+∗Equal contribution.
+†Corresponding authors: Chenyu Liu (chenyuliu@nwpu.edu.cn); Feng Wang (wangfeng@cug.edu.cn).
+(a) Visually similar, physically different
+t1
+t2
+≈
+in RGB
+free
+contact
+free
+t1 pre-contact
+t2 in contact
+sharp
+change
+(b) Contact-rich manipulation
+External wrench estimated from joint 
+proprioception, without a dedicated F/T 
+sensor
+(c) CIVI: contact-informed visual interface
+RGB observations
+wrench history
+CIVI
+frozen renderer
+where
+spatial gate
+when
+contact phase
+how strong
+contact strength
+Contact-informed RGB
+Diffusion Policy
+π0
+any policy …
+Plug-and-play
+No extra 
+sensors
+No architecture 
+change
+No hand-designed 
+overlay
+Figure 1. Overview of CIVI. (a) Visually similar observations can correspond to different contact states: the frames just before contact (t1)
+and just after contact (t2) look nearly identical in RGB, while the estimated external wrench changes sharply at the transition from free
+motion to contact. (b) External joint torques are estimated from the joint-torque sensing built into a commodity arm. (c) CIVI is a frozen
+renderer that encodes the wrench history into the RGB observations, predicting where, when, and how strongly the image should be modified.
+Any visuomotor policy can consume the resulting contact-informed images without any changes to its architecture.
+Abstract
+Visually similar observations can correspond to different con-
+tact states and interaction loads in contact-rich manipulation.
+We present CIVI, a Contact-Informed Visuomotor Interface
+that learns to encode force and torque information into RGB
+observations for reuse across visuomotor policies. An action-
+supervised teacher fuses wrench histories with visual tokens
+to learn contact-sensitive representations. A student renderer
+distills these representations into image residuals by match-
+ing the teacher’s feature responses to paired wrench histories,
+with images and contact switches held fixed. The rendered
+images are supervised through a frozen visual pathway using
+response alignment and an auxiliary absolute-context loss.
+Contact gating activates rendering during interaction. Within
+each task, the frozen renderer is shared across downstream
+policies trained or fine-tuned with their original architectures
+and action-learning objectives. Experiments on LIBERO-
+FT, ForceBench, and three real-world tasks evaluate CIVI
+across visual backbones and policy families. On Weight Sort,
+CIVI increases π0 success from 44.5% to 79.0%. On the
+real-world tasks, CIVI improves average success by 20.0
+percentage points for π0 and 18.3 percentage points for Dif-
+fusion Policy.
+1
+Introduction
+Contact-rich manipulation requires policies to distinguish
+physical interaction states that can appear nearly identical
+in RGB observations. A tool approaching a surface and one
+pressing against it may look similar, while requiring differ-
+ent actions. Maintaining contact and adjusting interaction
+loads therefore depend on feedback beyond visual appear-
+ance. Force and torque signals provide this feedback. The
+central problem is how to represent such information in a
+form that visuomotor policies can use to guide their actions.
+Existing approaches incorporate physical interaction sig-
+nals through two main routes. One integrates force, torque, or
+tactile information into policy representations through cross-
+modal fusion, feature modulation, or distillation into tokens
+predicted from visual observations and robot states [1–6].
+The other uses predefined visual encodings to embed tactile
+or contact measurements into camera images [7, 8]. The first
+route learns interaction representations within a policy archi-
+1
+arXiv:2612.13510v2  [cs.RO]  10 Dec 2026
+
+
+tecture; the second delivers interaction information through
+the image interface.
+External joint torques motivate a learned image-space
+representation. Estimated from proprioception, these signals
+describe arm–environment interaction in joint space. Ex-
+pressing them in an image requires determining where they
+should affect visual observations and how they should be
+encoded to support action prediction. Both decisions depend
+on the scene and the manipulation task. Learning this map-
+ping under action supervision offers a way to connect torque
+information with task-relevant visual representations. RGB
+observations then provide a common interface through which
+different policies can access the learned encoding. An action-
+supervised teacher can learn how torque histories should
+influence visual features. Distilling this fusion into image
+residuals makes the learned encoding accessible through each
+policy’s existing visual pathway. Once trained, the renderer
+can be frozen and reused across policies while preserving
+their original architectures and action-learning objectives.
+We propose CIVI, a Contact-Informed Visuomotor In-
+terface that learns this torque-to-image mapping through
+teacher–student distillation. First, a teacher diffusion pol-
+icy integrates external joint-torque histories estimated by
+NEXT [9] into visual tokens through cross-attention, us-
+ing image tokens as queries. Action supervision trains the
+teacher to form torque-conditioned visual representations for
+action prediction. The fusion-induced representation changes
+provide supervision for the student. Second, a student ren-
+derer predicts an RGB residual that determines the location
+and magnitude of image modifications. The rendered images
+pass through the teacher’s frozen visual encoding pathway,
+and their tokens are aligned with the teacher’s fused context.
+This alignment teaches the renderer to express the teacher’s
+visual–torque representations in image space.
+For each task, we train one CIVI renderer and freeze it
+for reuse across downstream policies. Each policy is trained
+or fine-tuned on CIVI-rendered observations using its own
+visual encoder, architecture, and action-learning objective.
+This separates learning the torque-to-image mapping from
+training the downstream policy. Experiments on three real-
+world contact-rich tasks using two robot arms show that
+CIVI improves average success by 18.3 percentage points for
+Diffusion Policy and 20.0 percentage points for π0.
+Our contributions are threefold:
+• Action-Supervised Visual–Torque Fusion. We de-
+velop a teacher policy that learns torque-conditioned
+visual representations under action supervision.
+A
+phase-aware image token-masking curriculum encour-
+ages the use of torque information during interaction
+and keeps visual tokens unmasked in free-space motion.
+• Teacher-Guided Image-Space Distillation. We use
+the teacher’s fusion-induced representation changes
+to train an RGB renderer through token alignment
+with a frozen visual encoding pathway. The resulting
+full-image residuals encode the teacher’s fused context
+into RGB observations.
+• A Reusable Contact-Informed Visual Interface. We
+combine online external-torque estimation, contact-
+phase prediction, and a frozen renderer into a shared
+RGB interface. Within each task, the same renderer
+supports training or fine-tuning different visuomo-
+tor policies while retaining their architectures and
+action-learning objectives.
+2
+Related Work
+Contact-rich manipulation and contact sensing.
+Contact-
+rich manipulation involves contact establishment, friction,
+sliding, collision, and varying interaction forces. Compared
+with free-space motion, slight pose errors can cause sharp
+force canges, insertion failures, or damage to the manipulated
+objects, so purely vision-based geometric reasoning is often
+insufficient [12, 13]. Classical approaches regulate contact
+with impedance, admittance, or hybrid force-position control
+combined with dynamic models and high-frequency force
+feedback. They provide interpretable and stable contact be-
+havior but typically require accurate models, task-specific
+controllers, or dedicated force sensors [12]. Learning-based
+policies increasingly incorporate force, torque, and tactile
+signals [14], yet wrist external force sensors and tactile skins
+add cost and fragility to the hardware. Recent work shows
+that contact information can instead be recovered from the
+proprioception of commodity arms: FACTR 2 learns to es-
+timate external joint torques from free-motion data [9], and
+CoPRE detects contact by comparing expected and measured
+joint torques [15]. CIVI builds on such sensorless estimates
+methods and uses external joint torques as its contact infor-
+mation signal.
+Contact signals inside visuomotor policies.
+A common
+way to use physical signals is to fuse them into the policy
+network(Fig. 2a). FoAR fuses force/torque features with
+visual features under the guidance of a contact predictor [1],
+ForceVLA routes vision-language embeddings and force
+readings through a force-aware mixture-of-experts module
+during action decoding [2], and TA-VLA studies where
+torque should enter a VLA, finding decoder-side adapters
+more effective than encoder-side ones [3]. Reactive Diffusion
+Policy adds a fast tactile/force feedback branch to a slow
+diffusion policy [10], and TacFiLM modulates visual features
+with tactile representations [4]. Other methods forecast fu-
+ture tactile or force states to guide action generation [16–18],
+or distill force or tactile knowledge into tokens predicted
+from vision and robot state so that the sensor is not needed at
+inference [5, 6]. All of these designs place the physical signal
+in policy-specific tokens, adapters, or branches. The resulting
+2
+
+
+(a) In-policy fusion · Architecture-bound
+e.g., FoAR, ForceVLA, TA-VLA, RDP, TacFiLM, FD-VLA
+(b) Image overlay · Hand-designed
+e.g., TAP-VLA, Visible Touch, GeoProp
+(c) CIVI (ours) · Learned visual interface
+sensorless external joint torques, learned once
+Ft
+Fusion module
+inside the policy
+policy A
+retrain per policy
+tactile
+Draw by rule
+at sensor sites
+Ĩt
+any policy, as is
+τext
+CIVI renderer
+learned, then 
+frozen
+Ĩt
+any policy, as is
+visual feature space
++ Ft fusion
+learned, action-relevant shift
+visual feature space
+fixed, hand-designed shift
+unsensed frames stay mixed
+visual feature space
+learned, action-relevant shift
+pre-contact
+in contact
+pre-contact frame
+in-contact frame
+frozen
+trained per policy
+hand-designed rule
+Figure 2. How physical signals reach a visuomotor policy. (a) In-policy fusion separates them only inside the latent space of the policy it
+was trained with, so the fusion must be redesigned and retrained for every new policy [1–5, 10]. (b) Image overlays draw sensor readings
+onto the image with hand-designed rules. They require sensors at known image locations and apply a fixed shift, so frames without a sensed
+contact remain mixed [7, 8, 11]. (c) CIVI learns from sensorless external joint torques how the image should be modified. This yields an
+action-relevant separation in the visual feature space that any policy can use unchanged. Feature-space plots are schematic.
+contact representation is tied to the architecture it was trained
+in, so each new policy requires redesigning and retraining
+the fusion. In contrast, CIVI learns the contact representation
+once and delivers it through the policy’s existing visual input.
+Contact information in image space.
+Another line of
+work makes non-visual information visible to image-
+conditioned policies(Fig. 2b). TAP-VLA draws shear-force
+maps from visuo-tactile sensors as arrows on the camera im-
+ages [7], and Visible Touch projects the readings of fingertip
+contact sensors into the image through forward kinematics
+and overlays them as colored arrows [8]. GeoProp grounds
+robot state in the image by projecting it onto the camera
+view and sampling the corresponding visual features [11].
+These methods show that the visual pathway can carry physi-
+cal information, but they rely on signals attached to known
+locations and on hand-designed rules for where and how
+to draw them. External joint torques describe the interac-
+tion of the whole arm and have no direct correspondence on
+the image plane, so no such rule is available. CIVI instead
+learns this mapping: a teacher policy trained with action
+supervision identifies which torque information matters and
+where it should act, and a renderer distills this effect into
+contact-enhanced images that different visuomotor policies
+can consume through their existing visual inputs(Fig. 2c).
+3
+Method
+We propose CIVI, a Contact-Informed Visuomotor Interface
+that encodes end-effector wrench information into RGB ob-
+servations. As illustrated in Fig. 3, CIVI is learned through
+teacher–student distillation. An action-supervised teacher
+first integrates wrench histories into visual tokens. A student
+renderer then learns to reproduce the teacher’s response to
+these signals through image modifications, using the teacher’s
+frozen visual encoding pathway. After distillation, the ren-
+derer is frozen and combined with causal contact detection
+to provide contact-informed observations for downstream
+visuomotor policies at deployment.
+3.1
+Action-Supervised Vision–Wrench Fusion
+Let wt = [F ⊤
+t , τ ⊤
+t ]⊤∈R6 denote the end-effector wrench
+and Wt its most recent K = 20 filtered and normalized
+measurements. A causal binary switch bt indicates contact
+based on the force magnitude with temporal persistence.
+The teacher learns visual–wrench representations through
+demonstrated actions. For clarity, we describe fusion for one
+image and omit camera and observation indices. A frozen
+DINOv3 backbone [19], followed by a trainable projection
+and positional and camera embeddings, produces visual to-
+kens Pt. An LSTM encodes the wrench history into temporal
+features Hw
+t . Two residual cross-attention blocks use visual
+tokens as queries and wrench features as keys and values,
+with each block including a subsequent feed-forward network.
+Denoting the complete fusion module by F, the teacher con-
+text is
+Hw
+t = LSTMT (Wt),
+ZT
+t = LN (Pt + bt [F(Pt, Hw
+t ) −Pt]) .
+(1)
+This formulation bypasses the entire fusion module during
+free motion and enables it during contact.
+Tokens from all camera views and observation steps are
+concatenated into the policy context ZT
+t , which conditions
+3
+
+
+Figure 3. Overview of Method. (a) Causal filtering constructs a signed wrench history and a binary contact switch. (b) An action-supervised
+teacher fuses this history into frozen DINOv3 visual tokens through gated residual cross-attention and conditions a diffusion transformer. (c)
+With images and contact switches held fixed, a student renderer reproduces the teacher’s feature response to replacing the wrench history. The
+rendered images are re-encoded by the frozen visual pathway, with supervision in the full context space and an auxiliary absolute-context loss.
+(d) At deployment, the frozen renderer converts camera images and online wrench measurements into contact-informed RGB observations
+for downstream visuomotor policies.
+a diffusion transformer. Our implementation uses two cam-
+era views and two observation steps. Given a demonstrated
+action sequence At, we construct a noisy action sequence at
+diffusion step n as
+A(n)
+t
+= √¯αnAt +
+√
+1 −¯αn ϵ,
+ϵ ∼N(0, I),
+(2)
+where ¯αn is determined by the diffusion noise schedule. With
+the standard diffusion noise-prediction objective [20], the
+teacher is trained as follows:
+Lteacher = ED,n,ϵ
+[︃⃦⃦⃦
+Dψ(A(n)
+t
+, n, ZT
+t ) −ϵ⃦⃦⃦
+2
+2
+]︃
+,
+(3)
+where D denotes the demonstration dataset. The visual pro-
+jection, wrench encoder, fusion blocks, and diffusion trans-
+former are optimized jointly, while the DINOv3 backbone
+remains frozen. Visual tokens remain available throughout
+training. After action-supervised training, we freeze the com-
+plete teacher to construct the distillation targets.
+3.2
+Image-Space Distillation of Wrench Responses
+The student transfers the teacher’s response to wrench in-
+puts into RGB observations. Its residual branch Uϕ projects
+frozen DINOv3 features into image tokens, applies image
+self-attention and visual–wrench cross-attention, and decodes
+a 16 × 16 RGB residual for each patch. A frozen copy of the
+teacher’s wrench encoder supplies the temporal features. The
+patch residuals are assembled into a full-resolution image;
+the image projection, attention layers, and residual decoder
+are learned during distillation.
+Contact-gated rendering.
+For an image It
+∈
+[0, 1]
+H×W ×3, the rendered observation is
+˜︁It = Rϕ(It, Wt, bt)
+= clip[0,1] (It + γbtUϕ(It, Wt)) ,
+(4)
+where γ = 0.08 scales the linear residual without bound-
+ing its amplitude.
+The contact switch determines when
+rendering is active, and the original image is recovered ex-
+actly when bt = 0. During contact, modifications may
+span the full image; the output is constrained only to
+the valid RGB color range.
+Response supervision from teacher fusion.
+For each train-
+ing window, we pair its observed history Wt with an alterna-
+tive history W′
+t from a different episode. The alternative is
+sampled within the same training or validation partition and
+matches the contact-switch pattern across observation steps.
+Images and switches remain identical for the two histories,
+so their context difference measures the teacher’s response to
+the wrench input while holding visual input fixed.
+We supervise rendering through the teacher’s frozen visual
+encoding pathway Evis, consisting of the DINOv3 backbone,
+visual projection, embeddings, and final normalization. For
+4
+
+
+either history W, the student context is
+ZS
+t (W) = Evis (Rϕ(It, W, bt)) .
+(5)
+Let ZT
+t (W) denote the corresponding teacher context from
+Eq. 1. We concatenate contexts across views and observation
+steps into ZT
+t (W) and ZS
+t (W). Their responses to replacing
+the history are
+∆ZT
+t = ZT
+t (Wt) −ZT
+t (W′
+t),
+∆ZS
+t = ZS
+t (Wt) −ZS
+t (W′
+t).
+(6)
+The target retains the full signed feature difference at each
+patch, preserving both the direction and magnitude of the
+teacher’s response. An image-only renderer would produce
+identical contexts for the paired histories and therefore a zero
+response. Matching the teacher’s nonzero response explicitly
+requires the rendered representation to depend on the wrench
+input as well.
+Full-context response alignment.
+Let A index context
+tokens whose contact switch is active and Nc = |A|. We
+match the responses in the complete d = 256 dimensional
+context space as follows:
+Lresp =
+1
+Ncd⃦⃦
+∆ZS
+t,A −sg(∆ZT
+t,A)⃦⃦
+2
+F ,
+(7)
+where sg denotes stop-gradient. An auxiliary loss anchors the
+student context under the observed history to the teacher’s
+fused context:
+Labs =
+1
+Ncd⃦⃦
+ZS
+t,A(Wt) −sg(ZT
+t,A(Wt))⃦⃦
+2
+F .
+(8)
+The distillation objective is
+Ldistill = Lresp + 0.1Labs.
+(9)
+Response differences leave components shared by both con-
+ditions unconstrained; the auxiliary term anchors these com-
+ponents to the teacher’s absolute context under the observed
+history. Gradients therefore propagate through the frozen vi-
+sual pathway to the rendered pixels, while the teacher and the
+copied wrench encoder remain fixed. We select the renderer
+using held-out response error.
+3.3
+Contact-Informed Visual Interface
+At deployment, incoming wrench measurements pass through
+the same causal filter, contact detector, and normalization
+used for training. CIVI produces a contact-informed image
+from the current image, wrench history, and contact switch:
+˜︁It = Rϕ (It, Wt, bt) .
+(10)
+Only the observed history is required online; alternative his-
+tories are used solely to construct paired distillation targets.
+The interface continues to use wrench measurements at infer-
+ence, while downstream policies receive the resulting RGB
+observations through their existing visual inputs.
+After distillation, the renderer remains frozen during
+downstream policy training and deployment. Downstream
+policies are trained or fine-tuned on CIVI-rendered obser-
+vations using their original action-learning objectives. Each
+policy processes these images with its own visual encoder
+and combines them with its existing inputs, such as robot
+states or task instructions. This RGB interface lets the same
+learned wrench-to-image mapping transfer across policy
+architectures, so downstream policies simply reuse their
+existing visual understanding.
+4
+Evaluation
+We evaluate CIVI on LIBERO-FT, ForceBench, and three
+real-world contact-rich tasks. The evaluation examines suc-
+cess across visual backbones and policy architectures, the
+RGB observations supplied by the renderer, and the transfer
+of teacher responses into the student’s visual features.
+4.1
+Experimental Setup
+Simulation tasks.
+We use K4 and K10 from LIBERO-FT
+and Weight Sort from ForceBench. K4 requires closing the
+bottom drawer and opening the top drawer; K10 requires clos-
+ing a drawer and placing a black bowl. Weight Sort requires
+sorting objects by weight. Each LIBERO-FT configuration
+is evaluated on 50 initial states with three policy sampling
+seeds, giving 150 rollouts. The LIBERO DP experiments
+use 45 training and five validation demonstrations. Weight
+Sort uses demonstrations from scenes 0–199, split into 180
+training and 20 validation episodes, and is evaluated on 200
+scenes indexed 300–499 with policy seed 42.
+Policies.
+We compare Diffusion Policy (DP) [20] with
+frozen DINOv3 [19] or ImageNet-pretrained ViT-B/16 vi-
+sual features, and π0 [21], using original RGB observations
+or CIVI-rendered observations. We also evaluate an Ima-
+geNet ViT-B/16 DP with a wrench input (DP-Force) and the
+contact-aware teacher. For Weight Sort, the RGB π0 baseline
+uses a 27,500-step LoRA checkpoint and CIVI-π0 uses a
+20,000-step LoRA checkpoint. The LIBERO results use the
+earlier constrained renderer, while Weight Sort uses the CIVI
+renderer described in Sec. 3.2.
+Real-world tasks.
+We use three tasks on an xArm robot:
+Wipe Board, Peel Cucumber, and Open Switch (Fig. 4). A
+trial succeeds if the target markings are fully removed, the
+cucumber skin is removed over more than 8 cm, or the cir-
+cuit breaker is fully toggled, respectively. Each task has 45
+demonstrations; Wipe Board and Peel Cucumber cover three
+working heights. The real-world experiments use the earlier
+5
+
+
+✗
+✓
+✗
+✓
+✗
+✓
+Open Switch
+Wipe Board
+Peel Cucumber
+RGB
+CIVI
+time
+Figure 4. Representative real-world rollouts. Each task shows a failed RGB rollout (top) and a successful CIVI rollout (bottom). Frames
+progress from left to right; circles highlight the task outcomes at the interaction region in the final frames.
+Table 1. Simulation success rates (%). LIBERO-FT aggregates
+150 rollouts across three policy seeds; Weight Sort uses 200 scenes
+with one seed. CIVI results are bold. Parentheses give changes
+from the corresponding RGB baseline in percentage points (pp);
+gains are shown in blue.
+Method
+K4
+K10
+Weight Sort
+ImageNet DP-T
+43.33
+93.33
+7.00
+CIVI-DP, ImageNet
+77.33 (+34.00)
+94.00 (+0.67)
+36.50 (+29.50)
+DINO DP
+69.33
+98.67
+35.50
+CIVI-DP, DINO
+87.33 (+18.00)
+98.00 (−0.67)
+45.00 (+9.50)
+ImageNet DP-Force
+72.00
+89.33
+5.00
+Contact-aware teacher
+82.67
+97.33
+73.50
+π0
+68.00
+94.67
+44.50
+CIVI-π0
+79.33 (+11.33)
+94.00 (−0.67)
+79.00 (+34.50)
+CIVI implementation with external joint torques estimated
+by NEXT [9]. For π0 and DP, we compare policies trained
+on RGB images and CIVI images, and include TA-VLA [3].
+Each configuration is evaluated over 20 trials per task.
+4.2
+Simulation Results and Policy Generality
+Table 1 shows a consistent pattern across ImageNet DP,
+DINO DP, and π0. Six of the nine matched comparisons
+yield gains of 9.50–34.50 percentage points, covering all
+three policy variants on K4 and Weight Sort. The three K10
+configurations achieve 94.00–98.00% success with changes
+of at most 0.67 percentage points from their RGB baselines.
+Thus, the larger gains extend across both visual backbones
+and policy families, while their magnitude depends on the
+task and baseline performance.
+This pattern supports the use of rendered RGB as a
+common interface for different policies. The two Weight
+Sort DP variants share the same frozen renderer despite
+using different visual backbones; CIVI-π0 uses the same
+rendering formulation with its own action-learning objective.
+Together, these comparisons demonstrate that the learned
+Table 2. Real-world success rates. Successes out of 20 trials per
+task. Within each task, π0 and DP share one frozen CIVI renderer.
+DP uses DDPM sampling. CIVI results are bold; blue values give
+gains over RGB in pp, computed before rounding.
+π0
+DP
+TA-VLA
+Task
+RGB
+CIVI
+RGB
+CIVI
+Wipe Board
+11/20
+14/20 (+15.0)
+4/20
+10/20 (+30.0)
+12/20
+Peel Cucumber
+12/20
+16/20 (+20.0)
+6/20
+9/20 (+15.0)
+15/20
+Open Switch
+8/20
+13/20 (+25.0)
+4/20
+6/20 (+10.0)
+11/20
+Avg. (%)
+51.7
+71.7 (+20.0)
+23.3
+41.7 (+18.3)
+63.3
+image representation can support both Diffusion Policy and
+a vision–language–action model.
+Rendered observations.
+Figure 5 illustrates the RGB in-
+terface used in these comparisons. Each original–CIVI pair
+holds the camera and time step fixed, exposing the image
+changes produced by rendering. The K4 pairs retain the scene
+appearance with small texture changes; Weight Sort shows
+pronounced color changes across both views, consistent with
+the full-image residual parameterization in Eq. 4. These ren-
+dered observations enter the policies through their existing
+visual pathways, connecting the image-space formulation to
+the cross-policy comparisons in Table 1.
+4.3
+Real-World Results
+Table 2 shows gains in all six task–policy pairs: 15–25
+percentage points for π0 and 10–30 for DP. Their average
+success rates rise from 51.7% to 71.7% and from 23.3% to
+41.7%, respectively, corresponding to gains of 20.0 and 18.3
+percentage points computed from the trial counts. CIVI-π0
+also exceeds TA-VLA’s 63.3% average success. The shared
+frozen renderer benefits both policy families across all three
+tasks while preserving their architectures and action-learning
+objectives throughout training.
+The rollout sequences in Fig. 4 illustrate the task outcomes
+6
+
+
+K4
+Original RGB
+CIVI RGB
+Original RGB
+CIVI RGB
+Weight Sort
+Side camera
+Wrist camera
+Figure 5. Contact-informed rendering in simulation. Each camera’s original and CIVI panels show the same frame. The top row uses
+K4 demonstration episode 0, frame 110, with the constrained ImageNet-DP renderer; the bottom row uses Weight Sort scene 300, step
+100, from a diagnostic CIVI-π0 rollout. Both rows show contact; K4 panels are vertically flipped for display.
+underlying these aggregate results. The final frames highlight
+switch actuation, remaining board markings, and the peeled
+region. Across the examples, the successful CIVI sequences
+show progress at the tool–object interface through the illus-
+trated manipulation segment. These qualitative observations
+complement the repeated-trial success rates in Table 2.
+4.4
+Wrench-Response Distillation Analysis
+Response alignment on Weight Sort.
+Figure 6(a) shows
+response learning in the full 256-dimensional context over
+177 epochs. Training and validation errors decrease together,
+with a rapid initial reduction followed by gradual conver-
+gence. The selected checkpoint at epoch 176 reaches a val-
+idation MSE of 0.02345 and a training MSE of 0.02347.
+Setting the student response to zero gives a held-out MSE of
+0.09286, so the learned renderer reduces this error by 74.7%.
+The close training and validation curves show that response
+alignment extends to held-out windows.
+Comparison of distillation objectives.
+Figures 6(b–d)
+compare five targets on cucumber demonstrations, labeled
+Token MSE, Latent mean, Gaussian posterior, Paired means,
+and Response matching. This offline study uses joint-torque
+histories and a frozen variational encoder mapping each 256-
+dimensional context token to a 32-dimensional posterior.
+Gaussian matching fits posterior means and standard devia-
+tions. Paired means fits the teacher’s means under observed
+and alternative histories; Response matching fits their differ-
+ence and the observed-history mean with equal weights.
+All runs start from the same pretrained renderer and opti-
+mize its RGB branch for six epochs (816 steps), with iden-
+tical sample order, batch size eight, and AdamW learning
+rate 5 × 10−5. The teacher, latent encoder, and contact gates
+remain fixed. Training uses 1,088 contact windows from 37
+episodes; evaluation uses 303 windows from three held-out
+episodes. We report final checkpoints from one training seed.
+Each evaluation window uses three contact-matched alterna-
+tive histories from other held-out episodes, with images and
+contact gates fixed.
+Absolute alignment and response transfer.
+Figure 6(b)
+tracks the same absolute latent-mean error for all objectives.
+Paired means reaches the lowest final MSE, 1.101. Panels
+(c–d) evaluate the feature changes induced by replacing the
+torque history. Response NMSE normalizes squared response
+error by the squared teacher-response norm, giving one for a
+zero student response; cosine measures the directional agree-
+ment of feature responses.
+Both paired objectives move response NMSE below the
+dashed zero-response reference. Response matching achieves
+the lowest error, 0.987, and the highest cosine, 0.229; Paired
+means reaches 0.994 and 0.187. The other objectives yield
+NMSEs of 1.044–1.046 and cosines of 0.062–0.090. Relative
+7
+
+
+0
+50
+100
+150
+Epoch
+0.00
+0.02
+0.04
+0.06
+Response MSE
+Epoch 176
+(a) Weight Sort: CIVI convergence
+Training
+Validation
+136
+408
+680
+816
+Optimizer step
+1.2
+1.4
+1.6
+1.8
+Validation latent-mean MSE
+(b) Cucumber: objective comparison
+Token MSE
+Latent mean
+Gaussian posterior
+Paired means
+Response matching
+0.98
+1.00
+1.02
+1.04
+1.06
+Response NMSE (lower is better)
+Token MSE
+Latent mean
+Gaussian posterior
+Paired means
+Response matching
+1.044
+1.045
+1.046
+0.994
+0.987
+(c) Cucumber: final response error
+0.0
+0.1
+0.2
+Response cosine (higher is better)
+Token MSE
+Latent mean
+Gaussian posterior
+Paired means
+Response matching
+0.062
+0.090
+0.089
+0.187
+0.229
+(d) Cucumber: final response direction
+Figure 6. Distillation convergence and objective comparison. (a) Weight Sort training and validation response MSE; the marker identifies
+the selected checkpoint. (b) Common absolute latent-mean validation error for five objectives in a separate cucumber study. (c–d) Final
+response NMSE and direction cosine. The dashed line in (c) denotes zero response; dotted lines in (c–d) mark the common initialization.
+Weight Sort uses the full 256-dimensional context; the cucumber study uses a frozen 32-dimensional latent readout.
+to the common initial NMSE of 1.034, response error falls by
+4.6% with Response matching and 3.8% with Paired means.
+Together, the error and direction metrics support paired re-
+sponse supervision for transferring the teacher’s sensitivity
+to contact inputs into rendered images.
+5
+Conclusion
+We presented CIVI, a contact-informed visuomotor inter-
+face that learns to encode contact measurements into RGB
+observations. Through teacher–student distillation, an action-
+supervised teacher provides feature responses to changes in
+the contact signal, which a student renderer learns to express
+through image modifications. Contact gating determines
+when rendering is activated. By matching paired responses
+together with an auxiliary absolute-context objective, CIVI
+transfers action-relevant interaction information into the vi-
+sual observation space.
+Within each task, the frozen renderer serves as a shared
+visual interface for downstream policies, which are trained or
+fine-tuned on the rendered observations using their original
+architectures and action-learning objectives. Across three
+real-world contact-rich tasks, CIVI improves average success
+by 20.0 percentage points for π0 and 18.3 percentage points
+for Diffusion Policy. These results demonstrate that the
+same learned torque-to-image mapping can benefit both
+policy families within a task. The objective study shows
+that explicit response matching improves contact-response
+alignment among the explored targets, while the Weight Sort
+training curves demonstrate response learning throughout
+the full context space.
+These findings support learned image-space rendering as a
+practical interface for reusing interaction information across
+policy architectures. By separating torque integration from
+downstream policy design, CIVI delivers contact information
+through the existing visual inputs of each downstream
+policy. Future work will investigate whether the learned
+interface can generalize across tasks and robots, and how its
+effectiveness depends on the accuracy of torque estimation
+and online contact-phase prediction at deployment.
+LLM Usage Statement
+We used LLM to assist in refining author-written text, code,
+experimental analyses, visual materials, and the presentation
+of author-developed ideas and conclusions. No AI tools
+were used for related work, citations, or dataset creation and
+annotation. The manuscript was not submitted to an LLM for
+reviewer-style feedback. The authors take full responsibility
+for all submitted content.
+8
+
+
+References
+[1] Zihao He, Hongjie Fang, Jingjing Chen, Hao-Shu Fang, and
+Cewu Lu. FoAR: Force-aware reactive policy for contact-rich
+robotic manipulation. IEEE Robotics and Automation Letters,
+2025. doi: 10.1109/LRA.2025.3560871.
+[2] Jiawen Yu, Hairuo Liu, Qiaojun Yu, Jieji Ren, Ce Hao,
+Haitong Ding, Guangyu Huang, Guofan Huang, Yan Song,
+Panpan Cai, Wenqiang Zhang, and Cewu Lu. ForceVLA: En-
+hancing VLA models with a force-aware MoE for contact-rich
+manipulation. In NeurIPS, 2025.
+[3] Zongzheng Zhang, Haobo Xu, Zhuo Yang, Chenghao Yue,
+Zehao Lin, Huan ang Gao, Ziwei Wang, and Hao Zhao. TA-
+VLA: Elucidating the design space of torque-aware vision-
+language-action models. In Conference on Robot Learning
+(CoRL), 2025.
+[4] Charlotte Morissette, Amin Abyaneh, Wei-Di Chang, Anas
+Houssaini, David Meger, Hsiu-Chin Lin, Jonathan Trem-
+blay, and Gregory Dudek. Tactile modality fusion for vision-
+language-action models, 2026.
+[5] Ruiteng Zhao, Wenshuo Wang, Yicheng Ma, Xiaocong Li,
+Francis E. H. Tay, Marcelo H. Ang Jr., and Haiyue Zhu.
+FD-VLA: Force-distilled vision-language-action model for
+contact-rich manipulation, 2026.
+[6] Konstantin Gubernatorov, Mikhail Sannikov, Ilya Mikhalchuk,
+Egor Kuznetsov, Makar Artemov, Ogunwoye Faith Ouwa-
+tobi, Marcelino Fernando, Artem Asanov, Ziang Guo, and
+Dzmitry Tsetserukou. HapticVLA: Contact-rich manipula-
+tion via vision-language-action model without inference-time
+tactile sensing, 2026.
+[7] Mark Van der Merwe, Mohamad Louai Shehab, Jayjun Lee,
+Youngsun Wi, Yinpei Dai, Dmitry Berenson, and Nima Fazeli.
+TAP-VLA: Tactile annotation prompting for vision language
+action models, 2026.
+[8] Metin Alp Dogan, Edward Sun, Feng Xu, Daniel Wu, Allen
+Peng, Dennis Hong, and Yuchen Cui. Visible touch: Render-
+ing contact for visuomotor policies, 2026.
+[9] Steven Oh, Jason Jingzhou Liu, Tony Tao, Philip Han, Ken-
+neth Shaw, Satoshi Funabashi, Ruslan Salakhutdinov, and
+Deepak Pathak. FACTR 2: Learning external force sensing
+for commodity robot arms improves policy learning, 2026.
+[10] Han Xue, Jieji Ren, Wendi Chen, Gu Zhang, Yuan Fang,
+Guoying Gu, Huazhe Xu, and Cewu Lu. Reactive diffusion
+policy: Slow-fast visual-tactile policy learning for contact-
+rich manipulation. In Proceedings of Robotics: Science and
+Systems (RSS), 2025. doi: 10.15607/RSS.2025.XXI.052.
+[11] Guoyang Zhao, Quanhao Qian, Gongjie Zhang, Wenhao Li,
+Jiuniu Wang, Xiaowei Lu, Deli Zhao, and Ran Xu. GeoProp:
+Grounding robot state in vision for generalist manipulation,
+2026.
+[12] Markku Suomalainen, Yiannis Karayiannidis, and Ville Kyrki.
+A survey of robot manipulation in contact. Robotics and
+Autonomous Systems, 156:104224, 2022. doi: 10.1016/j.robot.
+2022.104224.
+[13] Toshiaki Tsuji, Yasuhiro Kato, Gokhan Solak, Heng Zhang,
+Tadej Petriˇc, Francesco Nori, and Arash Ajoudani. A survey
+on imitation learning for contact-rich tasks in robotics, 2025.
+[14] William Xie and Nikolaus Correll. Towards forceful robotic
+foundation models: a literature survey, 2025.
+[15] Yuxiao Zhu, Jinzhou Li, Yifei Dong, Muhammad Suhail,
+Chunyuan Yang, Xinyuan Luo, Haoyu Li, Boyuan Chen, and
+Xianyi Cheng. CoPRE: Improving sensitivity in propriocep-
+tive contact detection for low-cost robot arms, 2026.
+[16] Yujie Zang, Yuhang Zheng, Xian Nie, Yupeng Zheng, Shuai
+Tian, Songen Gu, Chen Gao, Zining Wang, Shuicheng Yan,
+and Wenchao Ding. TacForeSight: Force-guided tactile world
+model for contact-rich manipulation, 2026.
+[17] Zhengyu Tao, Xin Li, and Xin Wang.
+ForeTac-VLA: A
+forecasting-based tactile-vision-language-action model for
+contact-rich robotic manipulation, 2026.
+[18] Haotian He, Zeyu Yan, Qipeng Liu, Ning Guo, and Wenzhao
+Lian. FAWAM: Force-aware world action models for closed-
+loop contact-rich manipulation, 2026.
+[19] Oriane Siméoni, Huy V. Vo, Maximilian Seitzer, Federico
+Baldassarre, Maxime Oquab, et al. DINOv3, 2025.
+[20] Cheng Chi, Siyuan Feng, Yilun Du, Zhenjia Xu, Eric
+Cousineau, Benjamin Burchfiel, and Shuran Song. Diffu-
+sion policy: Visuomotor policy learning via action diffusion.
+In Proceedings of Robotics: Science and Systems (RSS), 2023.
+[21] Kevin Black, Noah Brown, Danny Driess, Adnan Esmail,
+Michael Equi, Chelsea Finn, Niccolo Fusai, Lachy Groom,
+Karol Hausman, Brian Ichter, Szymon Jakubczak, Tim
+Jones, Liyiming Ke, Sergey Levine, Adrian Li-Bell, Mo-
+hith Mothukuri, Suraj Nair, Karl Pertsch, Lucy Xiaoyang Shi,
+James Tanner, Quan Vuong, Anna Walling, Haohuan Wang,
+and Ury Zhilinsky. π0: A vision-language-action flow model
+for general robot control. In Proceedings of Robotics: Science
+and Systems (RSS), 2025. doi: 10.15607/RSS.2025.XXI.010.
+9

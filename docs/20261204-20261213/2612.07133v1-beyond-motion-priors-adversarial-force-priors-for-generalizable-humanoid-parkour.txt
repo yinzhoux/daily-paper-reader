@@ -1,0 +1,1127 @@
+Beyond Motion Priors:
+Adversarial Force Priors for Generalizable Humanoid Parkour
+Haizhou Wang1,2,∗, Yiting He1,2,∗, Chaoyue Xing2,3, Cailan Ling1,2,
+Yulong Fu1, Daqi Liu2, Yiding Ji1,†, Chencheng Dong1,†
+Fig. 1.
+Real-world obstacle traversal and retry by the A3 Ultra humanoid robot. (a) The same policy traverses obstacles of 70, 100, and
+130 cm in height. (b) Obstacle traversal at yaw angles of −30◦, −15◦, 0◦, +15◦, and +30◦. (c) After being pulled backward by a rope,
+the robot re-establishes contact and climbs onto the obstacle.
+Abstract— Humanoid parkour requires coordinated
+whole-body motion and precise physical interaction
+with obstacles. Existing motion-tracking approaches
+can reproduce complex parkour skills, but rely on
+paired motion–obstacle references whose limited cov-
+erage restricts adaptation to new obstacle condi-
+tions. Adversarial Motion Priors (AMP) avoid ex-
+plicit reference tracking by regularizing policy behav-
+ior with a motion discriminator. However, because
+AMP primarily models kinematic motion without
+explicitly capturing robot–environment interaction,
+we find that motion priors alone provide insuﬀicient
+guidance for reliable contact-rich parkour. To address
+this limitation, we propose Adversarial Force Priors
+(AFP), a force-aware learning framework that com-
+plements the kinematic motion prior with an inter-
+1The Hong Kong University of Science and Technology
+(Guangzhou). 2AgiBot. 3The Australian National University.
+∗Equal Contributions
+†Corresponding authors
+action prior capturing full-body contact forces and
+the resulting body dynamics. Starting from a single
+retargeted parkour demonstration, we execute the
+motion in physics simulation to obtain contact forces
+and body accelerations. Two obstacle-conditioned dis-
+criminators then separately model kinematic motion
+and interaction dynamics, providing complementary
+adversarial rewards for policy learning. Combined
+with task rewards, these priors enable a single vi-
+suomotor policy to adapt its motion and interaction
+strategy to perceived obstacles without tracking the
+demonstration. At deployment, the policy requires
+only proprioception, depth observations, and velocity
+commands, without reference motions or force mea-
+surements. Simulation and real-world experiments
+demonstrate autonomous transitions between locomo-
+tion and parkour. The same policy achieves a 95% real-
+world success rate over 20 trials across four boundary
+conditions spanning obstacle heights of 70–130 cm and
+yaw angles up to ±30◦.
+arXiv:2612.07133v1  [cs.RO]  4 Dec 2026
+
+
+I. Introduction
+Humanoid parkour requires whole-body coordination
+and physical interaction to traverse obstacles that cannot
+be crossed by walking alone. Learning these behaviors
+from scratch is challenging because high-dimensional
+action spaces, coupled dynamics, and complex contacts
+make exploration diﬀicult and demand carefully designed
+rewards. Human motion demonstrations offer exam-
+ples of coordinated movement and environment interac-
+tion [1], [2], providing priors that guide reinforcement
+learning toward natural parkour behaviors and ease ex-
+ploration.
+Existing
+approaches
+commonly
+leverage
+human
+demonstrations through reference motion tracking [1].
+Recent
+methods
+such
+as
+OmniRetarget
+[3]
+and
+MeshMimic [4] improve this paradigm by aligning
+reference motions with terrain geometry and contact
+constraints, producing high-quality motion–terrain pairs
+for downstream tracking. Perceptive parkour methods
+such as PHP [5] further expand this idea by using motion
+matching
+to
+construct
+diverse
+terrain-conditioned
+reference
+trajectories
+and
+then
+distilling
+multiple
+motion-tracking
+policies
+into
+a
+unified
+visuomotor
+controller. While effective, these methods still rely on
+reference trajectories to specify the desired behavior.
+As a result, the learned policy is largely limited by
+the coverage of the paired motion–terrain data and
+may
+struggle
+when
+encountering
+terrain
+conditions
+that require behaviors absent from the reference set.
+This motivates using human motion priors to guide
+policy learning across diverse terrain geometries without
+requiring explicit motion–terrain pairs.
+AMP [2] address this need by using motion demon-
+strations to define a distributional motion prior rather
+than a reference trajectory to be explicitly followed.
+The policy therefore does not require a terrain-matched
+motion as input: task rewards and environment obser-
+vations determine which behavior to execute, while the
+adversarial prior encourages the resulting motion to re-
+main consistent with the demonstrated motion distribu-
+tion. This decouples motion demonstrations from specific
+terrain conditions, allowing the same motion prior to
+be reused across different terrains without constructing
+paired motion–terrain references. However, we find that
+vanilla AMP alone is insuﬀicient for reliable contact-rich
+parkour, suggesting that kinematic motion priors from
+motion demonstrations provide limited guidance on how
+the robot should physically interact with obstacles.
+To provide explicit guidance on physical interaction,
+we introduce a force-centric interaction representa-
+tion for contact-rich humanoid parkour. We characterize
+the interaction at multiple key body links using the
+direction and magnitude of their environment contact
+forces, together with the resulting linear and angular ac-
+celerations. This representation captures how interaction
+forces are distributed across the body and how the robot
+dynamically responds to them.
+Building on this representation, we propose AFP, a
+force-aware adversarial learning framework for perceptive
+humanoid parkour. Starting from only a single retargeted
+parkour demonstration, we execute the reference motion
+with a tracking policy in physics simulation to augment
+it with interaction forces and body dynamics. These
+dynamics-augmented signals are then used to learn two
+complementary adversarial priors: a kinematic motion
+prior for human-like whole-body motion and a force
+prior for environment interaction. Combined with task
+rewards and curriculum learning, AFP allows the policy
+to explore effective parkour behaviors without explicitly
+tracking the reference trajectory or constructing addi-
+tional motion–terrain pairs. Despite being trained from
+only one parkour demonstration, the resulting visuomo-
+tor policy can adapt to substantial variations in obstacle
+position, orientation, and height, while autonomously
+transitioning between regular locomotion and hand-
+assisted traversal. At deployment, the policy requires
+only proprioception, depth observations, and velocity
+commands.
+Our contributions are threefold:
+1) We introduce a force-centric interaction repre-
+sentation for contact-rich humanoid parkour, us-
+ing full-body contact forces and body accelerations
+to characterize interaction dynamics.
+2) We propose AFP, which combines separate mo-
+tion and force priors with task-driven reinforce-
+ment learning, enabling a single perceptive policy
+to discover parkour behaviors without requiring
+paired motion–terrain references or explicit trajec-
+tory tracking.
+3) We validate AFP extensively in both simula-
+tion and the real world. The learned policy au-
+tonomously transitions between regular locomotion
+and parkour, and robustly generalizes across vari-
+ations in obstacle height, obstacle orientation, and
+robot approach trajectories. We further demon-
+strate successful deployment on a physical hu-
+manoid robot under these variations.
+II. Related Work
+A. Mimic-Based Humanoid Motion Tracking
+Motion imitation transfers human demonstrations into
+physically executable humanoid skills. DeepMimic [1],
+BeyondMimic [6], and SONIC [7] reproduce dynamic
+whole-body motions from kinematic references, while
+KungFuBot [8] targets highly dynamic humanoid skills.
+InterMimic [9] studies physics-based whole-body human–
+object interaction control, and physics-aware human
+motion synthesis further models human–scene interac-
+tions in dynamic environments [10]. In contrast, our
+method uses offline tracking only to construct dynamics-
+augmented references and learns obstacle-conditioned
+parkour without reference motions at deployment. Om-
+niRetarget [3] preserves human–scene interactions during
+motion retargeting, and MeshMimic [4] further combines
+
+
+Conditional dual-prior learning for obstacle traversal with AFP
+A
+EXPERT DATA GENERATION
+Single reference motion
+Motion tracking
+Mimic / Mjlab
+Reference Trajectories  𝒟R
+Kinematics
+Contact force
+Acceleration
+B
+CONDITIONAL DUAL-PRIOR ADVERSARIAL LEARNING
+Conditional discriminators
+Reference data
+Policy data
+Condition
+Reference
+Trajectories
+t0–tn
+Policy π θ
+Simulator
+aₜ
+Observation
+Policy
+Trajectories
+pt,j,  ρt,j
+vt,j,  ωt,j
+sin ψt, cos ψt
+Fb
+t,j
+ab
+t,j, αb
+t,j, gb
+t
+Motion prior  AMP
+Ref.
+Policy
+Body poses / velocities
+s
+ξt = [drel
+t, sside
+t]T
+FiLM
+s′ = γ 
+ s + β
+⊙
+s′
+DAMP
+Style reward
+ramp
+Force prior  AFP
+Ref.
+Policy
+Force / acceleration
+s
+ξt = [drel
+t, sside
+t]T
+FiLM
+s′ = γ 
+ s + β
+⊙
+s′
+DAFP
+Style reward
+rafp
+Velocity command
+Velocity tracking
+rvel
+Σ
+PPO
+update
+Policy optimization
+C
+CURRICULUM: INCREASING OBSTACLE VARIATION
+Height
+0.7–1.3 m
+Initial distance
+1–3 m
+Yaw
+−30° to +30°
+ξt = [drel
+t, sside
+t]T
+t0–tn
+h
+h
+d
+d
+ψ
+ψ
+Fig. 2.
+AFP overview. Stage 1 tracks a single retargeted motion in simulation to construct dynamics-augmented reference trajectories.
+Stage 2 trains a visuomotor policy with obstacle-conditioned AMP and AFP priors, task rewards, and curriculum learning. Dashed and
+solid arrows denote reference and policy data; force arrows show box-on-hand normal forces.
+motion and scene reconstruction to reduce contact arti-
+facts. Deep Whole-body Parkour [11] integrates depth
+perception into motion tracking to adapt reference exe-
+cution to environmental and initial-pose variations, but
+still requires future motion references during deployment.
+Our framework uses motion tracking only offline, while
+the deployed policy performs approach, parkour, and
+recovery from proprioception, depth, and velocity com-
+mands without motion references or phase variables.
+B. Perceptive Locomotion and Parkour
+Multi-expert distillation consolidates locomotion and
+whole-body
+skills
+into
+a
+unified
+perceptive
+policy.
+PIE [12] studies legged parkour with an implicit–explicit
+learning framework. Robot Parkour Learning [13] and
+Extreme Parkour [14] learn vision-based obstacle traver-
+sal for legged robots. Perceptive Humanoid Parkour [5]
+uses motion matching to construct long-horizon refer-
+ences, trains motion-tracking experts, and distills them
+into a depth-based policy using DAgger and RL. Light-
+Loco-Parkour [15] and Parkour in the Wild [16] simi-
+larly use multi-expert distillation for agile locomotion
+and parkour. Learning Vision-Based Bipedal Locomo-
+tion [17] and BeamDojo [18] target challenging terrain
+and sparse footholds, respectively, with foot-centric loco-
+motion. Complementary work studies humanoid ground
+adaptability [19], human-inspired compliant biped con-
+trol [20], motion-guided optimization of running-robot
+legs [21], and predictive disturbance handling in trans-
+formable bipedal systems [22]. DPL [23] studies depth-
+only perceptive humanoid locomotion through terrain re-
+construction, while Perceptive Internal Model [24] stud-
+ies perceptive humanoid locomotion with an internal
+model. OmniContact [25] composes loco-manipulation
+meta-skills through contact-flow modeling. In contrast,
+AFP uses a single policy and adversarial force prior
+to learn contact-rich traversal and recovery without
+an explicit skill-composition mechanism. We avoid the
+multi-stage pipelines of perceptive parkour methods by
+directly training one visuomotor policy with task rewards
+and adversarial priors, without motion matching, action-
+level expert supervision, policy distillation, or a separate
+transition module. The resulting policy continuously
+performs velocity tracking, obstacle traversal, and loco-
+
+
+motion recovery.
+C. Adversarial Priors for Perceptive Humanoid Control
+AMP [2] combines task learning with adversarial
+matching of kinematic motion distributions and has been
+applied to perceptive locomotion, as demonstrated by
+Hiking in the Wild [26]. Context-Aware Motion Pri-
+ors [27] adapt motion priors to task contexts by learning
+context–motion compatibility and reweighting reference
+supervision. ADP [28] extends adversarial regularization
+to dynamics features, including centroidal momentum
+and foot contact forces, primarily for foot-based loco-
+motion and perturbation recovery. Our work extends
+dynamics-aware adversarial learning to highly dynamic
+whole-body parkour, using whole-body force patterns to
+guide multi-contact interactions with the environment.
+III. Method
+A. Overview and Problem Setup
+We formulate humanoid parkour under variations in
+obstacle height, yaw angle, and initial pose as an ad-
+versarial reinforcement-learning problem. As illustrated
+in Fig. 2, a single visuomotor policy is optimized with
+task rewards and two adversarial priors: a motion prior
+(AMP) and a force prior (AFP). Their discriminators
+encourage the policy to match kinematic reference mo-
+tion states and interaction dynamics, respectively, while
+task rewards drive successful parkour. The reference data
+are constructed by executing a motion-tracking policy
+on a single kinematic trajectory in physics simulation.
+Both reference-data collection and policy training are
+performed in MJLab, a MuJoCo-based simulation frame-
+work, and curriculum learning progressively expands the
+range of environmental variations.
+Given proprioceptive observations ot, a head-mounted
+depth image It, and a velocity command ct, we learn a
+policy πθ that generates joint-position actions at. The
+depth image is encoded by a CNN. During training,
+reference trajectories containing kinematic states and
+interaction dynamics provide supervision through the
+adversarial priors, encouraging reference-like parkour be-
+havior when crossing tall obstacles.
+B. Contextual Force Trajectory Generation
+We first follow the setup of BeyondMimic [6] and train
+a whole-body motion-tracking policy using a retargeted
+reference parkour motion. Once training is complete, the
+robot is reset to the first reference frame, and the policy
+executes the full motion in MJLab.
+We execute the same motion repeatedly and record
+data at 50 Hz at synchronized control instants. The
+recorded quantities include joint states; rigid-body poses
+and velocities; three-dimensional resultant forces aris-
+ing from contacts between each rigid body and the
+ground or box; rigid-body linear and angular accelera-
+tions; the projected gravity vector at the root; and the
+obstacle-relative position condition. These data form the
+dynamics-augmented reference trajectory set DR. The
+(a) Target region
+(b) Top contact
+(c) Front contact
+Fig. 3.
+Contact location and normal-force direction. (a) Target
+contact region. (b,c) Top and front contacts produce upward and
+backward normal reactions, respectively. Arrows illustrate box-
+on-hand normal forces, not measured resultant forces; (c) uses a
+constructed pose.
+recorded files contain data for all 32 rigid bodies (links) in
+the robot model. During training, we select 13 key links
+following BeyondMimic [6] to construct the discriminator
+features. Walking and standing reference clips on both
+sides of the obstacle are also included in the training
+data.
+For each key rigid body, we retain the resultant con-
+tact force exerted by the environment on that body,
+the linear-acceleration sensor reading at the rigid-body
+frame origin, and its angular acceleration. All vectors are
+rotated from the world frame into a common body frame.
+This transformation changes only the coordinate axes in
+which the vectors are expressed: it neither subtracts the
+body velocity or acceleration nor shifts the measurement
+point. The single-frame AFP feature is
+ϕafp
+t
+=
+[
+{Fb
+t,j}K
+j=1, {ab
+t,j}K
+j=1,
+{αb
+t,j}K
+j=1, gb
+t
+]
+∈R120,
+(1)
+where K = 13 denotes the number of selected key robot
+links, and the superscript b denotes body-frame coordi-
+nates: force and acceleration use the torso frame, while gb
+t
+uses the root frame. Here, Fb
+t,j is the resultant contact
+force exerted by the environment on body j, retaining
+both its direction and magnitude. The vectors ab
+t,j and
+αb
+t,j denote its linear and angular acceleration readings,
+respectively, and gb
+t is the projected gravity. Together,
+force and acceleration characterize the contact loads and
+the resulting body dynamics. The selected body parts
+and coordinate, force-sign, and gravity conventions are
+summarized in the Appendix.
+As illustrated in Fig. 3, hand contacts near the same
+box edge can produce different reaction-force directions,
+which binary contact labels do not distinguish.
+Following standard AMP [2], the kinematic input con-
+tains the positions, orientations, linear velocities, and
+angular velocities of the key rigid bodies, together with
+the body yaw:
+ϕamp
+t
+=
+[
+{pt,j, ρt,j, vt,j, ωt,j}K
+j=1, sin ψt, cos ψt
+]
+∈R171,
+(2)
+where t is the control step and j indexes the K key rigid
+bodies. For body j, pt,j is its position, ρt,j its orientation
+quaternion, vt,j its linear velocity, and ωt,j its angular
+velocity. These body-state quantities are expressed in a
+
+
+common body frame, while ψt denotes the body yaw in
+the world frame. The AMP and AFP features are nor-
+malized independently using statistics from the primary
+parkour reference data and clipped to [−5, 5].
+C. Adversarial Force Prior
+Unlike periodic motions such as level-ground walk-
+ing, parkour exhibits motion and contact patterns that
+change by phase as the robot moves relative to the obsta-
+cle. Unconditional distribution matching over local state
+windows mixes samples from different phases, making it
+diﬀicult for a discriminator to identify the motion and
+force patterns appropriate for the current phase.
+We use a dual-discriminator architecture. The final
+policy reward combines the task reward with adversarial
+motion and force rewards from AMP and AFP, respec-
+tively. AMP provides a standard kinematic motion prior.
+AFP captures full-body contact forces and the resulting
+body dynamics, and its discriminator evaluates the dy-
+namic responses represented by resultant contact forces
+and rigid-body accelerations. Both discriminators are
+conditioned on the robot’s axial position relative to the
+obstacle and the side of the obstacle, and apply feature-
+wise linear modulation (FiLM) before their features enter
+the discriminator backbone.
+Obstacle-relative position condition. To provide
+the discriminators with spatial context for the parkour
+phase, let xroot
+t
+and xb denote the world X-coordinates of
+the robot root and the box center, respectively, expressed
+relative to the same environment origin, and let lb be the
+nominal box length. Defining pt = xroot
+t
+−xb as the root’s
+axial coordinate relative to the box center, we compute
+drel
+t
+= |pt| −lb/2,
+sside
+t
+=
+{
++1,
+pt < 0,
+−1,
+pt ≥0,
+ξt = [drel
+t , sside
+t
+]T.
+(3)
+A positive drel
+t
+indicates that the root is outside the
+nominal axial extent of the box, whereas a negative value
+indicates that it lies within this extent. The variable
+sside
+t
+distinguishes the approach and departure sides. This
+condition encodes parkour progress rather than the true
+distance from the robot to the boundary of a rotated
+box; complete obstacle geometry is provided to the policy
+through the depth image.
+Feature-wise Linear Modulation. Expert sam-
+ples are drawn from the dynamics-augmented reference
+dataset DR constructed in the preceding stage, while
+policy samples are collected from online interactions
+with the current policy. Both are organized into short
+temporal windows of length H. For k ∈{AMP, AFP},
+a conditioning network Fk generates FiLM parameters
+from the relative-position condition at every time step
+in a window and modulates the corresponding features:
+(γk
+i , βk
+i ) = Fk(ξi),
+s′k
+i = γk
+i ⊙sk
+i + βk
+i ,
+Dk
+t = Dk
+(
+s′k
+t−H+1:t
+)
+,
+s′k
+t−H+1:t = [s′k
+t−H+1, . . . , s′k
+t ].
+(4)
+Here, sk
+i is the input feature at frame i, s′k
+i is its FiLM-
+modulated feature, s′k
+t−H+1:t is its temporal concatena-
+tion, and Dk
+t is the discriminator score. Each discrimina-
+tor is trained as a binary classifier with reference windows
+as positive samples and policy windows as negative sam-
+ples, together with gradient and weight regularization.
+Each branch provides the prior reward
+rk
+t = −log
+(
+1 −Dk,π
+t
+)
+.
+(5)
+Both priors impose soft constraints on short-horizon
+distributions and do not require the policy to reproduce
+the reference motion or contact forces frame by frame.
+D. Visuomotor Policy Learning
+We use reinforcement learning to train a single visuo-
+motor policy for velocity-command tracking and obstacle
+traversal. The policy is optimized with PPO using task
+rewards together with the AMP and AFP prior rewards.
+Observation. The proprioceptive history contains the
+torso angular velocity, relative joint positions, joint ve-
+locities, previous action, and root projected gravity, with
+10 frames retained for each quantity. The current veloc-
+ity command is ct = (vcmd
+x
+, ωcmd
+z
+). After metric-range
+clipping and normalization to [0, 1], the depth image
+is encoded into a 16-dimensional feature by a three-
+layer CNN with global average pooling. This feature is
+concatenated with the normalized proprioceptive history
+and command and passed to the actor MLP to predict
+the Gaussian policy mean. Actions are sampled during
+training, while the mean action is used at deployment.
+Actions are scaled per joint and added to the default pose
+to obtain position-control targets. The critic receives the
+noise-free proprioceptive history, an additional history
+of torso linear velocities, the command, and the depth
+image, which is processed by a separate CNN encoder.
+Reward. Velocity commands are generated from a
+target point behind the box, with stop commands in-
+terspersed during training. The task reward comprises
+linear- and yaw-velocity tracking, as well as regulariza-
+tion terms for stance, action changes, joint-limit viola-
+tions, self-collisions, and yaw commands:
+rtask,t = wvrv,t + wωrω,t +
+∑
+j
+wjrj,t,
+(6)
+where j indexes the regularization terms listed above.
+The velocity terms take the form r = exp(−e/σ2). The
+linear- and yaw-velocity errors are ev,t = (vcmd
+x
+−vw
+x )2 +
+(vw
+y )2 and eω,t = (ωcmd
+z
+−ωroot
+z
+)2, respectively. Yaw-
+command regularization is enabled only when the robot
+is not in contact with the box. During contact, the
+yaw target is set to zero and the tolerance of the yaw
+
+
+term is relaxed, preventing strict heading tracking from
+interfering with support and traversal. The weights and
+kernel widths are listed in Table I. PPO maximizes the
+discounted return of the total reward
+rt = ∆t rtask,t + λD
+(
+ramp
+t
++ rafp
+t
+)
+.
+(7)
+Here, ramp
+t
+and rafp
+t
+are the adversarial rewards in Eq. 5
+from the motion and force discriminators, respectively.
+The task reward is scaled by the control period, and
+the two prior rewards are summed with equal weights.
+After each sampling iteration, we first update PPO and
+then update both discriminators using valid reference
+and policy windows from that iteration.
+Curriculum. We adopt a two-stage curriculum. In
+the first stage, the box is widened and the prior weight
+is increased to learn basic parkour, forcing the robot to
+traverse the box rather than bypass it. In the second
+stage, we jointly vary the initial distance between the
+robot and obstacle, the box height, and the box yaw an-
+gle. Each dimension progresses through discrete diﬀiculty
+levels independently. A dimension advances to the next
+level when its recent success rate at the current level
+exceeds 80%. The network and training configurations
+are summarized in Table I.
+IV. Experiments
+We evaluate the same policy under varying obstacle
+conditions in simulation and on hardware, and compare
+the effects of different interaction features through abla-
+tion studies.
+A. Experimental Setup
+We use the A3 Ultra, a full-size humanoid robot
+with a height of 173 cm and 31 degrees of freedom.
+We train the policy in MJLab and deploy it on hard-
+ware at 50 Hz. The reference data contain one parkour
+motion over a 100 cm obstacle, together with forward-
+walking, backward-walking, and standing clips. Full AFP
+is trained for 20000 iterations on two NVIDIA GeForce
+RTX 5090 GPUs. Training covers obstacle heights of 70–
+130 cm, yaw angles of up to ±30◦, and initial approach
+distances of 1–3 m. Network, reward, and curriculum
+settings are listed in Table I.
+Policy parameters remain fixed during evaluation.
+Each test varies only obstacle height, yaw, or initial
+approach distance. Height tests use a yaw of 0◦, whereas
+yaw tests use a height of 100 cm; all other conditions
+remain unchanged. Each episode has an 18 s time limit.
+Success requires traversing the box and landing on the
+opposite side, and success rates are reported as per-
+centages of successful trials. Ablations change only the
+component under study, keeping reference data, policy
+observations, task rewards, and all other training settings
+fixed while matching the total discriminator parameter
+count. Each configuration is evaluated over 100 episodes
+under the same simulation conditions.
+The robot uses an Intel RealSense D457 depth camera,
+with the same depth-noise handling settings as PHP [5].
+TABLE I
+Network and training configuration.
+Parameter
+Value
+Policy
+Proprioceptive history
+10 frames
+Control period
+20 ms
+Actor / critic 1-D input
+932 / 962 dimensions
+Depth resolution
+45 × 45
+Depth clipping
+[0.2, 3.0] m
+CNN channels
+(8, 16, 16)
+CNN kernels
+(5, 3, 3)
+CNN strides
+(2, 2, 1)
+Actor / critic MLP
+(512, 256, 128), ELU
+Discriminators
+Key rigid bodies
+13
+AMP / AFP features
+171 / 120 dimensions
+Temporal window H
+5 frames
+FiLM network
+(2, 32, 2dk), Swish
+Backbone MLP
+(512, 256, 128), ReLU
+Rewards
+Prior weight λD
+0.125 (stage 1); 0.04 (stage 2)
+Tracking weights
+wv = wω = 2
+Linear width σv
+1.0 m/s
+Yaw width σω (rad/s)
+1.0 (normal)
+5.0 (box contact)
+Yaw-command weight
+−1
+Stance weight
+−0.1
+Action-change weight
+−0.1
+Joint-limit weight
+−10
+Self-collision weight
+−10
+Curriculum
+Varied quantities
+Initial distance, box height, yaw
+Promotion threshold
+80% success
+dk: single-frame feature dimension of branch k. Depth
+resolution is shared by training and deployment.
+Depth images supplied to the policy have a resolution of
+45 × 45; clipping and normalization follow the procedure
+described in the Method section.
+B. Comparison with Existing Methods
+Table II qualitatively compares control capabilities
+and training and deployment requirements. Geometric
+generalization denotes adaptation to obstacle dimensions
+or orientation with a fixed policy, and whole-body park-
+our includes support through body parts other than
+the feet. Dedicated transition handling refers to sep-
+arate transition-trajectory generation, motion-stitching
+optimization, or controller switching, excluding standard
+retargeting and its associated smoothing. Hiking [26] pri-
+marily relies on foot support; OmniRetarget [3] trains a
+separate policy for each reference in its platform-climbing
+setup; and PHP [5] obtains a unified visuomotor policy
+through motion matching and expert distillation. AFP
+directly trains a single visuomotor policy with kinematic
+and force priors to perform whole-body parkour, adapt
+to obstacle geometry, and retry autonomously.
+
+
+TABLE II
+Qualitative comparison of capabilities and workflows.
+Method
+Geometric
+generalization
+(single policy)
+Whole-body
+parkour
+No per-frame
+motion reference
+No expert
+distillation
+Failure
+retry
+No dedicated
+transition handling
+Hiking [26]
+✓
+×
+✓
+✓
+✓
+✓
+OmniRetarget [3]
+×
+✓
+×
+✓
+×
+✓
+PHP [5]
+✓
+✓
+✓
+×
+×
+×
+AFP (ours)
+✓
+✓
+✓
+✓
+✓
+✓
+C. Generalization and Real-World Results
+We evaluate the same policy under four conditions at
+the boundaries of the training height and yaw ranges,
+as reported in Table III. Each condition includes 100
+simulation trials and 5 hardware trials, and the table
+reports success rates. All simulation trials succeed across
+the four conditions. On hardware, there is one failure at
+the 130 cm height and no failures in the other conditions,
+yielding an overall success rate of 95% across 20 trials.
+Fig. 1(a,b) shows representative hardware executions at
+different heights and yaw angles.
+TABLE III
+Simulation and real-world traversal results under four
+boundary conditions.
+Height (cm)
+Yaw (◦)
+Sim. (%)
+Real (%)
+70
+0
+100
+100
+130
+0
+100
+80
+100
+−30
+100
+100
+100
++30
+100
+100
+The policy also completes traversals from initial ap-
+proach distances of 1–3 m in both simulation and on
+hardware, demonstrating transitions from walking to
+parkour.
+Fig. 1(c) shows an autonomous retry on hardware.
+After being pulled backward by a rope, the robot uses
+the same policy to reestablish contact and jump onto
+the box, without resetting the environment or switching
+controllers. This example demonstrates retry behavior;
+full task success still requires traversing the box and
+landing on the opposite side.
+D. Ablation Studies
+Table IV compares four configurations. Success rates
+are measured over 100 trials under identical fixed con-
+ditions, while the height and yaw results are measured
+separately; “–” denotes that the task was not completed.
+AMP-only uses only the kinematic prior; AMP + Force
+and AMP + Acceleration add contact forces and accel-
+erations, respectively; and Full AFP combines forces and
+accelerations. Height tests fix yaw at 0◦, and yaw tests
+use the default obstacle height.
+AMP-only does not complete the task in the fixed-
+condition evaluation. Adding contact forces or accelera-
+tions yields success rates of 100% and 80%, respectively,
+supporting the role of mechanical inputs in this task. Full
+AFP and AMP + Force achieve the same success rate,
+while Full AFP reaches a higher maximum tested height
+with a successful traversal. Range endpoints indicate at
+least one successful trial and do not establish intervals of
+reliable success; ±30◦is the yaw test limit.
+TABLE IV
+Simulation ablation results.
+Configuration
+Success
+rate (%)
+Maximum height
+generalization (cm)
+Successful
+yaw range
+Mimic
+95
+0
+0◦
+AMP-only
+0
+–
+–
+AMP + Acceleration
+80
++18
+±26◦
+AMP + Force
+100
++38
+±26◦
+Full AFP
+100
++50
+±30◦
+V. Conclusion
+We
+presented
+AFP,
+which
+represent
+robot–
+environment interaction through contact forces and
+rigid-body
+accelerations,
+complementing
+kinematic
+priors
+with
+interaction
+dynamics.
+Starting
+from
+a
+single
+parkour
+demonstration,
+we
+first
+extract
+interaction dynamics through physics simulation. These
+interaction dynamics provide reference supervision for
+a conditional force prior in the second stage. Together
+with a conditional kinematic prior, task rewards, and
+curriculum learning, this force prior guides the training
+of a single visuomotor policy that transitions between
+walking and parkour. At deployment, the policy relies
+only on proprioception, depth images, and velocity
+commands, without reference trajectories or contact-
+force measurements. Experiments in simulation and on
+the A3 Ultra robot demonstrate adaptation to the tested
+variations in obstacle height, yaw, and initial approach
+distance. Across four boundary conditions involving
+heights of 70 and 130 cm and yaw angles of ±30◦, the
+robot achieves a 95% success rate over 20 hardware
+trials. Ablations further support the role of force priors
+in this task, showing that combining kinematic and
+interaction-dynamics information can effectively guide
+humanoid parkour learning from limited demonstrations.
+Appendix
+Mechanical Feature Details
+Key body parts. Following the key-body selection
+in BeyondMimic [6], we use 13 body parts on A3 Ultra:
+the pelvis and the left and right hips, knees, ankles,
+
+
+shoulders, elbows, and wrists. The torso anchors the
+common body frame and is excluded from these 13 parts.
+Common body frame. The frame origin is at the
+torso, and its axes follow the full torso orientation,
+including roll, pitch, and yaw. Contact forces and linear
+and angular accelerations are rotated from the world
+frame into this frame. This transformation neither sub-
+tracts torso acceleration nor changes the measurement
+point on each rigid body. Projected gravity is computed
+separately in the pelvis frame by rotating the world-
+frame unit gravity vector (0, 0, −1) into that frame.
+Contact-force sign. We define F as the resultant
+contact force exerted by the environment on a robot
+body. Raw recordings Fraw use the opposite convention,
+representing the force exerted by the robot on the envi-
+ronment, so F = −Fraw. Reference and policy samples
+share the same raw sign convention.
+Acceleration and gravity. Linear and angular ac-
+celerations are taken from MuJoCo sensor readings at
+each rigid-body frame origin. Linear acceleration follows
+the specific-force convention, namely inertial acceleration
+minus gravitational acceleration. Reference collection
+and online training retain this reading without any addi-
+tional gravity correction. Angular acceleration is retained
+directly and rotated into the common body frame.
+References
+[1] X. B. Peng, P. Abbeel, S. Levine, and M. Van de Panne,
+“Deepmimic: Example-guided deep reinforcement learning of
+physics-based character skills,” ACM Transactions On Graph-
+ics (TOG), vol. 37, no. 4, pp. 1–14, 2018.
+[2] X. B. Peng, Z. Ma, P. Abbeel, S. Levine, and A. Kanazawa,
+“Amp: Adversarial motion priors for stylized physics-based
+character control,” ACM Transactions on Graphics (ToG),
+vol. 40, no. 4, pp. 1–20, 2021.
+[3] L. Yang, X. Huang, Z. Wu, A. Kanazawa, P. Abbeel, C. Sfer-
+razza, C. K. Liu, R. Duan, and G. Shi, “Omniretarget:
+Interaction-preserving data generation for humanoid whole-
+body loco-manipulation and scene interaction,” arXiv preprint
+arXiv:2509.26633, 2025.
+[4] Q. Zhang, J. Ma, P. Liu, S. Shi, Z. Su, Z. Wang, J. Sun,
+W. Cui, J. Yu, G. Han, et al., “Meshmimic: Geometry-aware
+humanoid motion learning through 3d scene reconstruction,”
+arXiv preprint arXiv:2602.15733, 2026.
+[5] Z. Wu, X. Huang, L. Yang, Y. Zhang, X. Chen, P. Abbeel,
+R. Duan, A. Kanazawa, C. Sferrazza, G. Shi, et al., “Perceptive
+humanoid parkour: Chaining dynamic human skills via motion
+matching,” arXiv preprint arXiv:2602.15827, 2026.
+[6] Q. Liao, T. E. Truong, X. Huang, Y. Gao, G. Tevet,
+K. Sreenath, and C. K. Liu, “Beyondmimic: From motion
+tracking to versatile humanoid control via guided diffusion,”
+Science Robotics, vol. 11, no. 117, p. eadx8924, 2026.
+[7] Z. Luo, Y. Yuan, T. Wang, C. Li, F. Castañeda, S. Chen, Z.-
+A. Cao, J. Li, D. Minor, Q. Ben, et al., “Sonic: Supersizing
+motion tracking for natural humanoid whole-body control,”
+Science Robotics, vol. 11, no. 117, p. eaed4592, 2026.
+[8] W. Xie, J. Han, J. Zheng, H. Li, X. Liu, J. Shi, W. Zhang,
+C. Bai, and X. Li, “Kungfubot: Physics-based humanoid
+whole-body control for learning highly-dynamic skills,” Ad-
+vances in Neural Information Processing Systems, vol. 38, pp.
+62 406–62 433, 2026.
+[9] S. Xu, H. Y. Ling, Y.-X. Wang, and L.-Y. Gui, “Intermimic:
+Towards
+universal
+whole-body
+control
+for
+physics-based
+human-object interactions,” in 2025 IEEE/CVF Confer-
+ence on Computer Vision and Pattern Recognition (CVPR).
+IEEE, 2025, pp. 12 266–12 277.
+[10] C. Xing, W. Mao, and M. Liu, “Interphys: Physics-aware
+human motion synthesis in a dynamic scene,” arXiv preprint
+arXiv:2605.01036, 2026.
+[11] Z. Zhuang, S. Zhu, M. Zhao, and H. Zhao, “Deep whole-body
+parkour,” arXiv preprint arXiv:2601.07701, 2026.
+[12] S. Luo, S. Li, R. Yu, Z. Wang, J. Wu, and Q. Zhu, “Pie:
+Parkour with implicit-explicit learning framework for legged
+robots,” IEEE Robotics and Automation Letters, vol. 9, no. 11,
+pp. 9986–9993, 2024.
+[13] Z. Zhuang, Z. Fu, J. Wang, C. Atkeson, S. Schwertfeger,
+C. Finn, and H. Zhao, “Robot parkour learning,” arXiv
+preprint arXiv:2309.05665, 2023.
+[14] X. Cheng, K. Shi, A. Agarwal, and D. Pathak, “Extreme
+parkour with legged robots,” in 2024 IEEE International
+Conference on Robotics and Automation (ICRA).
+IEEE,
+2024, pp. 11 443–11 450.
+[15] H. Chen, Z. Li, H. Wang, J. Hu, Z. Li, P. Liu, Q. Zhao,
+X. Liu, L. Pan, X. Lyu, et al., “Light-loco-parkour: Versatile
+perceptive whole-body locomotion via multi-skill distillation,”
+arXiv preprint arXiv:2608.02653, 2026.
+[16] N. Rudin, J. He, J. Aurand, and M. Hutter, “Parkour in the
+wild: Learning a general and extensible agile locomotion policy
+using multi-expert distillation and rl fine-tuning,” The Inter-
+national Journal of Robotics Research, p. 02783649261455067,
+2025.
+[17] H. Duan, B. Pandit, M. S. Gadde, B. Van Marum, J. Dao,
+C. Kim, and A. Fern, “Learning vision-based bipedal loco-
+motion for challenging terrain,” in 2024 IEEE International
+Conference on Robotics and Automation (ICRA).
+IEEE,
+2024, pp. 56–62.
+[18] H. Wang, Z. Wang, J. Ren, Q. Ben, T. Huang, W. Zhang, and
+J. Pang, “Beamdojo: Learning agile humanoid locomotion on
+sparse footholds,” arXiv preprint arXiv:2502.10363, 2025.
+[19] C. Dong, Z. Yu, X. Chen, H. Chen, Y. Huang, and Q. Huang,
+“Adaptability control towards complex ground based on fuzzy
+logic for humanoid robots,” IEEE Transactions on Fuzzy
+Systems, vol. 30, no. 6, pp. 1574–1584, 2022.
+[20] Q. Huang, C. Dong, Z. Yu, X. Chen, Q. Li, H. Chen, and
+H. Liu, “Resistant compliance control for biped robot in-
+spired by humanlike behavior,” IEEE/ASME Transactions on
+Mechatronics, vol. 27, no. 5, pp. 3463–3473, 2022.
+[21] C. Dong, X. Chen, Z. Yu, H. Liu, F. Meng, and Q. Huang,
+“Swift running robot leg: Mechanism design and motion-
+guided optimization,” IEEE/ASME Transactions on Mecha-
+tronics, vol. 29, no. 3, pp. 1702–1713, 2023.
+[22] C. Dong, Z. Yu, X. Chen, J. Lai, J. Liu, C. Li, and Q. Huang,
+“Concept and strategies: Equivalent predictive control and
+handle point control for bipedal-vehicle transformable robots
+under various disturbances,” IEEE Transactions on Automa-
+tion Science and Engineering, vol. 22, pp. 13 470–13 484, 2025.
+[23] J. Sun, G. Han, P. Sun, W. Zhao, J. Cao, J. Wang, Q. Zhang,
+and Y. Guo, “Dpl: Depth-only perceptive humanoid locomo-
+tion via realistic depth synthesis and cross-attention terrain
+reconstruction,” IEEE Robotics and Automation Letters, 2026.
+[24] J. Long, J. Ren, M. Shi, Z. Wang, T. Huang, P. Luo, and
+J. Pang, “Learning humanoid locomotion with perceptive in-
+ternal model,” in 2025 IEEE International Conference on
+Robotics and Automation (ICRA).
+IEEE, 2025, pp. 9997–
+10 003.
+[25] R. Yu, X. Lin, J. Ma, Y. Wang, K. Luo, J. Ji, H. Wang,
+W. Wang, R. Zhang, P. Tan, et al., “Omnicontact: Chaining
+meta-skills via contact flow for generalizable humanoid loco-
+manipulation,” arXiv preprint arXiv:2606.26201, 2026.
+[26] S. Zhu, Z. Zhuang, M. Zhao, K.-Y. Lee, and H. Zhao, “Hiking
+in the wild: A scalable perceptive parkour framework for
+humanoids,” arXiv preprint arXiv:2601.07718, 2026.
+[27] Y. Mo, Y. Gu, Y. Zhou, H. Cao, and R. Xu, “Learning context-
+aware motion priors for humanoid control,” arXiv preprint
+arXiv:2608.03234, 2026.
+[28] S. Lee, J. Lee, J. Lim, J. Kang, B. Lee, S. Han, K. H. Choi,
+D. Park, and K.-S. Kim, “Adp: Adversarial dynamics priors
+for physically grounded humanoid locomotion,” arXiv preprint
+arXiv:2607.03454, 2026.

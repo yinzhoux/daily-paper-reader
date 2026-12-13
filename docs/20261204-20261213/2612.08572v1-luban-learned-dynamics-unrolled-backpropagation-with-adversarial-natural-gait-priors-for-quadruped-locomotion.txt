@@ -1,0 +1,1232 @@
+LuBan: Learned-Dynamics Unrolled Backpropagation with
+Adversarial Natural-Gait Priors for Quadruped Locomotion
+Leihong Xu1, Kun Zhang1, Zhaoyang Cai1,∗, and Lei Zhang1
+Fig. 1.
+Outdoor deployment of LuBan on Qua, a low-cost quadruped that we designed and built. Top row (a)–(e): all five commanded gaits at the
+nominal 0.30 m height. Bottom row (f)–(j): crouched execution below 0.20 m across all five gaits, confirming posture decoupling from nominal-height
+demonstrations.
+Abstract— Quadruped robots adjust stride, frequency, and
+posture across speeds, heights, and terrains while preserv-
+ing natural gaits, yet sparse demonstrations cover only fixed
+speeds and nominal heights on flat ground. Model-free rein-
+forcement learning discovers initial multi-gait behaviors, but
+high-variance returns limit foot-impact, symmetry, and crouch
+refinement. Reference-tracking backpropagation through time
+(BPTT) follows time-aligned trajectories that penalize stride
+and height extrapolation. We present LuBan, a world-model
+BPTT framework that refines a multi-gait policy initialized
+from proximal policy optimization via short imagined rollouts
+in a learned residual world model. To resolve vanishing,
+conflicting, and discontinuous first-order gradients in contact-
+rich adversarial BPTT, we introduce continuous gradient condi-
+tioning (CGC), unifying an unclipped, height-modulated style
+prior and inverse-kinematics height resets with differentiable
+landing, smooth link-collision, and straight-through terrain gra-
+dients. Combined with soft survival weighting and commanded–
+adaptive latent alignment, LuBan transfers zero-shot to our
+low-cost quadruped Qua.
+I. INTRODUCTION
+Quadrupedal animals switch among walking, trotting, pac-
+ing, and bounding. They adjust stride length, step frequency,
+and body height across speeds and terrains. A single robot
+controller needs to generalize beyond demonstrations at a
+few straight-line speeds and a nominal height [1]–[3].
+This work was supported by the Beijing Natural Science Foundation
+(L2608157).
+1Leihong Xu, Kun Zhang, Zhaoyang Cai, and Lei Zhang are with the
+School of Intelligent Science and Technology, Beijing University of Civil
+Engineering and Architecture, Beijing, China.
+∗Corresponding author: caizhaoyang@bucea.edu.cn
+Model predictive control and trajectory optimization pro-
+duce dynamic gaits, yet reliance on accurate dynamics
+and pre-specified contact schedules limits terrain adapta-
+tion [1], [2]. Reinforcement learning enables robust proprio-
+ceptive [3]–[7] and perceptive [8] rough-terrain locomotion.
+Proximal policy optimization (PPO) [9] discovers coarse
+gaits using gait parameters, action priors, or adversarial mo-
+tion priors [10]–[14]. Its noisy scalar returns limit refinement
+of foot impacts, gait symmetry, and crouched postures across
+commands.
+Differentiable simulation and learned world models pro-
+vide low-variance gradients via backpropagation through
+time (BPTT) [15]–[18]. SuperMimic unrolls a learned model
+for humanoid tracking [18]. Time-aligned tracking can pe-
+nalize stride and height changes beyond demonstrations.
+Directly applying adversarial priors in contact-rich BPTT
+introduces three first-order gradient pathologies: zero-clipped
+style rewards and discrete terrain grids cause gradient van-
+ishing, nominal-height demonstrations create height–style
+gradient conflict during crouching, and non-smooth foot
+impacts and discrete collisions disrupt multi-step gradients.
+To address these challenges, we present LuBan, a
+world-model
+BPTT
+framework
+that
+refines
+a
+PPO-
+initialized multi-gait controller beyond sparse demonstra-
+tions. Through imagined rollouts in a learned residual
+world model, LuBan introduces continuous gradient condi-
+tioning (CGC) alongside latent-space anchoring for direct
+deployment on our quadruped Qua, as shown in Fig. 1.
+Our main contributions are:
+• Continuous gradient conditioning unifies unclipped,
+arXiv:2612.08572v1  [cs.RO]  5 Dec 2026
+
+
+height-modulated style with target-height resets, dif-
+ferentiable landing and collision, and straight-through
+terrain gradients to resolve vanishing, conflict, and
+discontinuity in adversarial world-model BPTT.
+• Dual-mode optimization in a shared unit-norm gait
+latent space combines a residual world model, soft
+survival weighting, and detached latent anchoring.
+• Zero-shot hardware trials on Qua cover standing,
+crouching, five commanded gaits, disturbance recovery,
+and adaptive rough-terrain traversal.
+II. RELATED WORK
+A. Multi-Gait Locomotion
+Learning-based quadruped controllers can generate diverse
+gaits using explicit gait parameters, coupled oscillators, or
+action priors [10], [13], [14]. However, relying solely on
+hand-crafted task rewards often requires tedious tuning and
+can still yield unnatural or jerky motion [11]. To improve
+motion quality, latent skill spaces enable continuous blending
+across gaits [19]. Reference motions further guide leg coordi-
+nation, either as direct tracking targets [20] or through adver-
+sarial motion priors [11], [21]. Combining a gait-conditioned
+adversarial prior with explicit gait rewards, Liu et al. [12]
+train a shared latent controller for both commanded and
+adaptive gaits. Nevertheless, these multi-gait frameworks rely
+on model-free PPO with high-variance sampled returns. As
+a result, credit assignment remains difficult across multiple
+gaits, varying base heights, and rapid contact switches.
+B. Differentiable Policy Learning
+Differentiable physics simulators and learned world mod-
+els enable first-order policy optimization via BPTT [15]–
+[17]. In character and humanoid control, reference motions
+guide whole-body skills in DeepMimic, MaskedMimic, and
+BeyondMimic [20], [22], [23]. Building on a learned world
+model, SuperMimic [18] trains humanoid motion trackers
+through short imagined rollouts. However, enforcing time-
+aligned reference targets restricts stride and posture adapta-
+tion when commanded speed, step frequency, or height leaves
+the sparse demonstrations. Other studies backpropagate ad-
+versarial rewards through learned dynamics [24] or smooth
+stiff contact gradients in differentiable simulators [25]. Yet
+clipped style rewards lose gradients at low discriminator
+scores, while discrete collisions and hard terminations can
+disrupt multi-step gradient flow. In contrast, LuBan applies
+continuous gradient conditioning across both adversarial
+style and contact–terrain objectives in a learned residual
+world model, unifying commanded multi-gait control and
+adaptive locomotion.
+III. METHOD
+An overview of the proposed world-model BPTT frame-
+work, LuBan, is shown in Fig. 2. In this section, we
+first present the dual-mode latent actor and online model
+fitting, and then detail imagined rollouts together with our
+continuous gradient conditioning method.
+A. Dual-Mode Latent Actor
+At step t, proprioceptive feedback forms the vector pt =
+(gt, ωt, qt −qstand, ˙qt, at−1), comprising projected gravity
+gt, base angular velocity ωt, joint positions qt relative to the
+standing pose qstand, joint velocities ˙qt, and the previous
+action at−1. A memory encoder maps the five latest frames
+A
+Contact-Aware Dynamics & Prior Fitting
+Isaac Gym
+4,096 envs · 20 ms
+Commanded
+Adaptive
+Sequence Replay
+Rare-event · IK resets
+Fit Residual World Model
+8-step autoregressive fit · state + force/torque heads
+Discriminator
+Gait-conditioned
+Sparse TOWR Demos (5 gaits · 2 & 4 Hz · 0.30 m)
+walk
+trot
+pace
+pronk
+bound
+Replay seeds · Frozen
+· Frozen
+B
+Delay-Aware Adversarial BPTT (
+)
+Frozen weights · live input grad
+Replay seeds
+Commanded
+Adaptive
+Update obs. history & gait clock
+Shared Actor
+Mixed batch
+1-Step Delay
+20 ms FIFO
+World Model
+State, action, context
+Predicted State
++ force, FK & terrain
+Continuous Gradient Conditioning (CGC)
+Style Grad. (
+)
+• Unclipped score (no dead-zone)
+• Linear crouch fade
+• Resolves height–style conflict
+αt
+|δh|
+Contact–Terrain Grad.
+• Force timing & FK landing
+• Straight-through smooth terrain
+• Softplus link collision
+G
+Gσ
+Terminal Critic (
+)
+Final value ·
+-return
+Actor Loss
+Imagined survival return + detached latent anchor
+BPTT Gradient (
+)
+C
+Anchored Dual-Mode Policy
+Commanded
+Encoder
+Adaptive
+Generator
+Latent Sphere
+·
+Detached Anchor
+Nearest sg(
+)
+Shared Actor
+12 joint position targets
+Zero-Shot Deployment on Qua
+Commanded
+Adaptive
+Forward flow
+BPTT grad (
+)
+Latent alignment
+Commanded
+Adaptive
+LuBan core modules
+Frozen weights (live grad)
+Fig. 2.
+Overview of LuBan. (A) Contact-aware rollouts with rare-event replay and IK resets fit the residual world model and gait-conditioned discriminator.
+(B) Adversarial BPTT over 32 imagined steps updates the shared actor via continuous gradient conditioning, uniting the style and contact–terrain gradient
+branches alongside the terminal critic and detached latent anchor. (C) Anchored commanded and adaptive latents condition the shared actor for deployment
+on Qua.
+
+
+ht = (pt−4, . . . , pt) to a history feature mt, from which an
+estimator predicts the base linear velocity ˆvt.
+Following Liu et al. [12], both modes share a low-level
+actor through the gait latent zt ∈S15 with ∥zt∥2 = 1, as in
+Fig. 2(C). Let ct be the planar and yaw velocity command
+and ρt be the gait parameters comprising gait phase, leg
+phase offsets, step frequency, stance ratio, and base-height
+offset δht. Two ℓ2-normalized encoders produce zt:
+zt =
+(
+Ecmd(ρt),
+commanded mode,
+Eadp(ct, pt),
+adaptive mode.
+(1)
+The shared actor then outputs joint actions at ∈R12 and PD
+position targets qdes
+t
+:
+at = πθ
+ ct, mt, sg(ˆvt), zt
+
+,
+qdes
+t
+= qstand + Kaat,
+(2)
+where Ka is a diagonal scaling matrix and sg(·) denotes
+stop-gradient.
+Without style rewards, adaptive latents can drift away from
+natural gaits during BPTT. Therefore, at the start of each
+mixed batch, we supervise ˆvt against the scaled base velocity
+vbase
+t
+and align each adaptive latent in set A to its nearest
+commanded latent in set C:
+Lest = E
+
+∥ˆvt −vbase
+t
+∥2
+2
+
+,
+(3)
+Llat =
+1
+|A|
+X
+i∈A
+h
+1 −max
+j∈C zadp ⊤
+i
+sg
+ zcmd
+j
+i
+.
+(4)
+Detaching zcmd
+j
+keeps adaptive behaviors near feasible gaits
+without altering Ecmd.
+B. Online Model Fitting
+In Fig. 2(A), simulator transitions continuously update the
+world model and the discriminator. The residual world model
+Fβ receives heading-invariant robot features xt, the executed
+action ut, normalized physical parameters ξt, external base
+wrench dt, and local terrain heights Tt. It outputs a frame-
+local state increment and auxiliary contact predictions:
+(∆ˆxt, ˆyt+1) = Fβ(xt, ut, ξt, dt, Tt).
+(5)
+Base orientation is updated on SO(3) via exponential-map
+composition. The auxiliary head ˆyt+1 predicts foot contact
+forces, last-step motor torques, and link or base contact
+logits.
+We fit Fβ over K = 8-step replay windows [18]. Starting
+from a logged state, predicted states are fed back autoregres-
+sively under logged actions:
+LWM(β) = Ereplay
+
+
+K
+X
+j=1
+bj
+ ℓ(j)
+state + ℓ(j)
+aux
+
+
+,
+(6)
+where bj ∈{0, 1} masks steps after resets or velocity pushes,
+ℓ(j)
+state is the normalized local-frame state error, and ℓ(j)
+aux
+combines log-force and torque squared errors with contact
+cross-entropy. Contact switches and flight phases are sparse
+in standard rollouts. Each batch therefore mixes uniform
+windows with windows prioritized for contact changes, aerial
+frames, falls, and wrenches, alongside a rare-event archive.
+Specifically, each 2,048-window update draws 50% uniform
+samples, 25% prioritized transitions, and 25% windows from
+a 50,000-entry archive updated with admission probability
+0.02 so rare contact dynamics turn over slowly. To further ex-
+pose Fβ to off-policy slips and recoveries during collection,
+25% of environments apply temporally correlated Ornstein–
+Uhlenbeck action noise with σ = 0.3 and mean reversion
+2.0 s−1, while the rest add Gaussian noise with σ = 0.1.
+Meanwhile, a gait-conditioned discriminator Dφ is trained
+on real commanded transitions and sparse straight-line
+TOWR clips [2], [12]. It scores consecutive state pairs
+(st, st+1) of joint positions, joint velocities, and base-frame
+velocities under a matched gait label et:
+LD(φ) = Eexp
+
+(Dφ −1)2
++ Epol
+
+(Dφ + 1)2
++ wgp Eexp
+
+∥∇(st,st+1)Dφ∥2
+2
+
+,
+(7)
+where wgp weights the zero-centered gradient penalty.
+C. World-Model BPTT
+While PPO discovers initial gaits, noisy scalar returns can
+limit contact and posture precision. We therefore transfer the
+PPO actor weights and refine them via BPTT over H = 32-
+step imagined rollouts in Fig. 2(B). Each rollout starts from
+a mixed batch of commanded and adaptive replay states. At
+step t, the actor outputs at, whereas Fβ applies the buffered
+action ut = at−1 to model the 20 ms control delay and sets
+ut+1 = at. Predicted states update the history ht+1, advance
+the gait phase, and drive differentiable forward kinematics
+for foot velocities and link clearances.
+To replace hard resets, we define a smooth failure probabil-
+ity ηt ∈(0, 1) from base-box clearance and low base height.
+For commanded gaits, ηt also incorporates an exponential
+moving average of height-scaled contact-schedule errors. The
+shared actor minimizes the negative survival-weighted return
+plus the auxiliary losses in (3)–(4) [18]:
+ˆJ(θ) = E
+"H−1
+X
+t=0
+γtwt¯r(m)
+t
++ γHwHVψ(χH)
+#
+,
+(8)
+Lπ(θ) = −ˆJ(θ) + βestLest + βlatLlat,
+(9)
+where w0 = 1, wt+1 = wt(1 −ηt), γ is the discount factor,
+m ∈{cmd, adp} indexes the locomotion mode, ¯r(m)
+t
+=
+r(m)
+t
+−cfailηt adds the expected failure cost with weight
+cfail, χH is the terminal critic feature, and βest, βlat > 0
+weight the auxiliary losses. During this step, Fβ, Dφ, and
+Vψ are frozen so their input Jacobians propagate gradients
+through all 32 steps into πθ. The critic Vψ is then updated
+on detached imagined TD(λ) targets.
+
+
+TABLE I
+DIFFERENTIABLE CONTACT OBJECTIVES IN IMAGINED ROLLOUTS
+Objective and Mode Reward Contribution
+Timing, cmd.
+−1
+4
+X4
+i=1
+h
+λF (1 −Ci)
+ 1 −e−F 2
+i /σF 
++λvCi
+ 1 −e−∥vi,xy∥2
+2/σvi
+Landing, cmd.
+−P4
+i=1[−vi,z]+∥vi∥2
+2 e−[hfoot
+i
+]+/δ
+Collision, both
+−ϵc
+sc
+P8
+ℓ=1 softplus
+ bc −hlink
+ℓ
+ϵc
+
+D. Continuous Gradient Conditioning
+In Fig. 2(B), CGC couples two branches in one BPTT
+objective layer. It addresses vanishing gradients in clipped
+style dead-zones and flat terrain cells, height–style conflict in
+crouches, and discontinuities at impacts and link collisions.
+1) Style Gradient Conditioning: For moving commanded
+gaits, the unclipped style reward scaled by height offset δht
+guides leg coordination while allowing strides beyond slow
+clips:
+rstyle,t = αt
+h
+1 −1
+4
+ Dφ(st, st+1, et) −1
+2i
+,
+(10)
+αt =
+
+1 −|δht|/∆hfade
+
++,
+(11)
+where [·]+ = max(·, 0) and ∆hfade = 0.10 m. In (10),
+∂rstyle,t/∂Dφ = αt
+2 (1 −Dφ) stays positive for Dφ < −1
+when αt > 0, restoring gradients in the zero-clipped dead
+zone. The linear fade in (11) eases height–style gradient
+conflict with nominal-height TOWR clips and permits deep
+knee flexion. Hip-abduction symmetry and standing posture
+terms preserve leg alignment.
+2) Contact and Terrain Gradient Conditioning: The gait
+clock advances with step frequency ft and control interval
+∆t:
+ϕt+1 = (ϕt + ft∆t) mod 1,
+ft > 0,
+(12)
+with standing held at a fixed stance phase.
+The phase ϕt, leg offsets, and stance ratio give each foot a
+smooth target stance probability Ci ∈[0, 1]. The timing ob-
+jective in Table I uses continuous learned swing forces Fi and
+forward-kinematic (FK) stance slip vi,xy. Differentiable FK
+landing penalizes downward speed [−vi,z]+ and squared foot
+speed ∥vi∥2
+2 at low clearance hfoot
+i
+to soften impacts. Colli-
+sion applies the smooth penalty softplus(u) = ln(1 + eu) to
+minimum geometry clearance hlink
+ℓ
+across the eight leg links
+below bc. The shaping constants λF , λv, σF , σv, δ, ϵc, sc are
+positive.
+Discrete heightfield grids yield zero horizontal gradients
+within terrain cells. To guide foot placement, we use a
+straight-through smoothed terrain query at horizontal coor-
+dinates pxy:
+˜G(pxy) = G(pxy) + Gσ(pxy) −sg
+ Gσ(pxy)
+
+,
+(13)
+TABLE II
+DOMAIN RANDOMIZATION PARAMETERS
+Parameters
+Range [Min, Max]
+Unit
+Ground Friction
+[0.6, 3.0]
+None
+Ground Restitution
+[0.2, 0.6]
+None
+Link Mass Scale
+[0.8, 1.2]
+None
+Added Base Mass
+[−1.0, 3.0]
+kg
+Added Mass Position
+[−0.035, 0.035]
+m
+Motor Strength
+[0.9, 1.1]
+None
+Motor Kp
+[0.9, 1.1]
+None
+Motor Kd
+[0.9, 1.1]
+None
+Joint Position Offset
+[−0.15, 0.15]
+rad
+External Force
+[−10.0, 10.0]
+N
+Force Lever Arm
+[−0.05, 0.05]
+m
+where G(pxy) returns the exact cell height in the forward
+pass, and Gσ(pxy) is a bilinearly interpolated, Gaussian-
+smoothed map that provides horizontal gradients during
+backpropagation.
+IV. TRAINING
+A. Simulation and Randomization
+We train 4,096 parallel environments on one RTX 2080 Ti
+in Isaac Gym [7], [26]. Our quadruped Qua weighs 13.9 kg
+with 12 actuated joints and a 24 N · m torque limit. It runs
+a 50 Hz policy and a 200 Hz PD controller under a 20 ms
+control delay. Episodes terminate early upon base contact,
+collapse, or persistent contact-schedule errors in commanded
+mode.
+Environments split evenly between commanded and adap-
+tive modes. Commanded robots sample walk, trot, pace,
+pronk, and bound over [1, 4] Hz, plus standing, across target
+heights [0.15, 0.30] m. Adaptive robots traverse five terrain
+types at the nominal 0.30 m height. Style supervision uses
+only 10 flat-ground TOWR clips across the five moving
+gaits at 2 and 4 Hz, 0.30 m height, and speeds near 0.30
+and 0.65 m/s, without standing, crouching, turning, or rough
+terrain. Table II lists the domain randomization ranges,
+supplemented by observation noise and external disturbances
+in both simulator and imagined rollouts.
+B. Warm-Up and BPTT Schedule
+We initialize πθ from a fixed-height 0.30 m PPO policy
+with a newly initialized critic Vψ, and collect noisy simu-
+lator rollouts into replay. Because unvisited crouched states
+can cause critic value misranking when expanding a fixed-
+height policy to variable heights, we zero the height-input
+weights of Ecmd at transfer and initialize 80% of commanded
+episodes at their target height via analytical sagittal inverse
+kinematics for immediate replay coverage. Training runs
+in two stages. A 300-iteration warm-up first fits Fβ and
+Dφ before policy updates begin. Each subsequent iteration
+alternates simulator collection, Fβ and Dφ updates, one 32-
+step BPTT actor update, and imagined TD(λ) critic fitting.
+Algorithm 1 summarizes the training loop.
+To improve disturbance recovery directly through first-
+order gradients, 20% of imagined rollouts inject a random
+
+
+0.15
+0.20
+0.25
+0.30
+Target Height h * [m]
+0.15
+0.20
+0.25
+0.30
+Achieved Height h [m]
+Ideal y = x
+Demo
+(a) Base Height Tracking
+0.2
+0.8
+1.4
+2.0
+Target Speed v *
+x [m/s]
+0
+0.3
+0.6
+0.9
+1.2
+Eff. Speed MAE [m/s]
+Demo
+(b) Effective Speed MAE
+0.2
+0.8
+1.4
+2.0
+Target Speed v *
+x [m/s]
+0
+0.2
+0.4
+0.6
+0.8
+Yaw Drift |ωz| [rad/s]
+Demo
+(c) Straight-Line Yaw Drift
+0.2
+0.8
+1.4
+2.0
+Target Speed v *
+x [m/s]
+0.8
+1.2
+1.6
+2.0
+Touchdown [m/s]
+Demo
+(d) Touchdown Speed
+LuBan (Ours)
+Ref-Tracking
+Liu et al. [12]
+WTW [10]
+Fig. 3.
+Commanded multi-gait extrapolation of LuBan and baselines beyond sparse flat-ground TOWR demonstrations at h = 0.30 m and speeds near
+0.30 and 0.65 m/s. (a) Mean base height in moving gaits over h∗∈[0.15, 0.30] m, with crouch targets shaded. (b) Failure-penalized effective speed
+MAE, (c) straight-line yaw drift, and (d) foot touchdown speed across v∗
+x ∈[0.2, 2.0] m/s. Gray bands mark demonstration speeds.
+Algorithm 1 LuBan World-Model BPTT Training
+Input: Pretrained PPO actor πθ; TOWR clips M; Nw=300,
+K=8, H=32, 20 ms control delay.
+Output: Encoders Ecmd, Eadp and proprioceptive actor πθ.
+1: Zero height-input weights of Ecmd; init Fβ, Dφ, Vψ
+2: Init sequence replay B and rare-event archive Ar
+3: Collect initial noisy rollouts into B
+4: for iteration k = 1, 2, . . . do
+5:
+Collect 2 sim steps into B, Ar with 80% cmd. IK height resets
+6:
+for n = 1 to 4 do
+7:
+Sample K-step windows uniformly, by priority, and from Ar
+8:
+Update residual world model Fβ via (6)
+9:
+end for
+10:
+Update gait-conditioned Dφ on B, M via (7)
+11:
+if k > Nw then
+12:
+Freeze Fβ, Dφ, Vψ and keep input Jacobians active
+13:
+Seed mixed commanded/adaptive batch from B
+14:
+Compute Lest (3) and detached Llat (4)
+15:
+Unroll H=32 steps through Fβ with delay ut=at−1
+16:
+Apply CGC: style (10)–(11), contact in Table I, terrain (13)
+17:
+Update πθ via BPTT and aux. losses (8)–(9)
+18:
+Fit critic Vψ on detached imagined TD(λ) targets
+19:
+end if
+20: end for
+base-velocity push and 20% apply a random external base
+force via Fβ. Whenever policy updates start, the actor
+learning rate ramps linearly over 1,000 iterations so Fβ
+adapts to new behaviors before large policy steps occur. If
+the non-gait fall rate among the 75% low-noise Gaussian
+environments of Section III-B exceeds 1.0 per robot-minute
+over two consecutive log windows, a collapse guard rolls πθ
+and Vψ back to the latest snapshot and halves the learning-
+rate scale while retaining Fβ so the world model keeps the
+newly observed failure dynamics.
+Alongside CGC in Section III-D, both modes optimize
+velocity and base-height tracking with joint-limit, torque, and
+smoothness penalties. Adaptive mode adds foot-clearance
+and base-damping terms on uneven terrain. All networks
+are trained with Adam using learning-rate warm-up, cosine
+decay, and gradient clipping. Table III summarizes the MLP
+architectures for the proprioceptive policy and privileged
+training modules.
+TABLE III
+MLP NETWORK ARCHITECTURES
+Module
+Inputs
+Hidden Layers
+Outputs
+50 Hz proprioceptive deployment
+Memory Enc.
+ht
+[256, 128]
+mt
+Vel. Estimator
+mt
+[64, 32]
+ˆvt
+Cmd. Enc. Ecmd
+ρt
+[64, 32]
+zcmd
+t
+Adp. Gen. Eadp
+ct, pt
+[128, 64]
+zadp
+t
+Shared Actor πθ
+ct, mt, ˆvt, zt
+[256, 128, 64]
+at
+Privileged modules used only in training
+World Model Fβ
+xt, ut, ξt, dt, Tt
+[1024, 1024, 1024]
+∆ˆxt, ˆyt+1
+Discriminator Dφ
+st, st+1, et
+[1024, 512]
+Dφ
+Critic Vψ
+χt
+[256, 128]
+Vψ
+C. Velocity and Terrain Curricula
+Each commanded gait maintains an independent velocity
+grid [27] with 39 bins over vx ∈[−2.0, 2.0] m/s, vy ∈
+[−0.6, 0.6] m/s, and ωz ∈[−1.57, 1.57] rad/s. Sampling be-
+gins near zero velocity for stable initial stepping. Neighbor-
+ing command bins open once velocity tracking and contact-
+schedule rewards consistently exceed their thresholds.
+The simulation terrain forms a 10 × 24 grid of 8 m × 8 m
+triangle-mesh tiles, where rows index difficulty levels 0–9
+and columns assign terrain types. Eight flat columns are
+reserved for commanded gaits. The remaining 16 columns
+serve adaptive robots across five terrain families: three
+columns each for rough flat ground, slopes, waves, and
+discrete obstacles, plus four columns for stairs. Slopes and
+stairs alternate by column between uphill and downhill or
+ascending and descending profiles around a 3 m central
+platform, yielding seven terrain classes. Across Levels 0–9,
+terrain difficulty scales linearly: rough-flat noise grows from
+±1.0 to ±7.3 cm, slopes steepen up to 19.8◦, wave ampli-
+tude rises to 13.5 cm, discrete obstacles reach 5.0–15.8 cm,
+and 0.31 m-tread stairs increase in step height from 5.0
+to 21.2 cm. On continuous terrains and obstacles, difficulty
+rises after episodes with sufficient linear-velocity tracking
+and decreases otherwise. On stairs, robots advance after
+traveling more than half a tile from the origin and move down
+
+
+TABLE IV
+QUANTITATIVE SIMULATION COMPARISON ACROSS COMMANDED AND ADAPTIVE BENCHMARKS
+Method
+Fail.
+Vel.∗
+Yaw
+TD
+Imp.
+Height∗
+Climbing
+Cos.
+Score
+[%] ↓
+[m/s] ↓
+[rad/s] ↓
+[m/s] ↓
+↓
+[cm] ↓
+[%] ↑
+↑
+↑
+Walk These Ways [10]
+23.8
+0.424
+0.302
+1.66
+0.155
+6.14
+–
+–
+–
+PPO by Liu et al. [12]
+0.7
+0.359
+0.408
+1.38
+0.207
+5.97
+27.5
+0.38
+0.56
+Ref-Tracking BPTT
+0.0
+0.336
+0.090
+1.09
+0.122
+6.39
+45.2
+0.99
+0.84
+LuBan
+0.1
+0.189
+0.073
+1.06
+0.124
+2.73
+46.8
+0.91
+0.99
+∗Failure-penalized effective MAE assigns |v∗
+x| to failed speed rollouts and 15 cm to failed height rollouts, eliminating survivorship bias. Imp. denotes the
+mean touchdown impact penalty from Table I. Height MAE averages across h∗∈[0.15, 0.30] m including standing where supported, and Climbing
+denotes ascending-stair success. Score is the equal-weight ratio-to-best average across all eight metrics over the three dual-mode policies using survival
+100% −Fail., with worst-axis floors of 0.92 for LuBan, 0.43 for Ref-Tracking, and 0.18 for PPO. Bold marks the best and underline marks the
+second-best.
+0
+3
+6
+9
+Difficulty Level
+0
+25
+50
+75
+100
+Success Rate [%]
++19.2%
+over PPO
+(a) Ascending Stairs
+0.15
+0.25
+0.35
+0.45
+Eff. Speed MAE [m/s]
+1.0
+1.2
+1.4
+1.6
+Touchdown [m/s]
+(b) Speed–Impact Trade-off
+Better
+LuBan
+Ref-Trk.
+PPO
+WTW
+0.5
+1.0
+Speed
+Yaw
+Impact
+Height
+Climbing
+Align.
+(c) Multi-Objective Profile
+PPO
+Ref-Trk.
+LuBan
+0.0
+0.25
+0.50
+0.75
+1.00
+Normalized Score
+0.56
+0.84
+0.99
+(d) Balanced Score (Table IV)
+LuBan (Ours)
+Ref-Tracking
+Liu et al. [12]
+WTW [10]
+Fig. 4.
+Adaptive terrain and multi-objective comparison. (a) First-attempt stair ascent over 3.5 m at v∗
+x = 1.0 m/s across Levels 0–9 for dual-mode
+policies, with mean gain over PPO in percentage points. (b) Speed–impact trade-off, where lower left is better. (c) Ratio-to-best profile for speed, yaw,
+impact, height, climbing, and alignment. (d) Equal-weight Score across the eight metrics in Table IV.
+if displacement falls below half the commanded distance.
+Adaptive robots use a fixed velocity range until clearing the
+hardest rough-flat level unlocks the full velocity curriculum.
+V. RESULTS
+We evaluate LuBan through unified simulation bench-
+marks and real-world hardware trials on Qua.
+A. Experimental Setup
+Qua’s onboard CPU runs five TorchScript MLPs via
+C++ LibTorch using IMU and joint encoder inputs. In
+simulation, each condition runs across 40 parallel envi-
+ronments under simulator seed 42, totaling 1,200 speed
+rollouts, 1,440 height rollouts, and 2,800 terrain trials per
+dual-mode policy, with a nominal 20 ms control delay and
+randomization disabled. At 2 Hz, the five moving gaits run
+over v∗
+x ∈{0.2, 0.5, 0.8, 1.2, 1.6, 2.0} m/s. We sweep h∗∈
+{0.15, 0.18, 0.21, 0.24, 0.27, 0.30} m at 0.5 m/s in motion
+and at rest for standing.
+Adaptive trials measure first-attempt 3.5 m crossings at
+1.0 m/s over seven terrain classes at Levels 0–9. Commanded
+trials run 500 steps per condition, including 100 warm-up
+steps.
+• Walk These Ways [10], or WTW, trains PPO on Qua
+at [0.16, 0.33] m for trot, pace, pronk, and bound.
+−20
+−10
+0
+10
+20
+t-SNE Dim. 1
+−15
+−5
+5
+15
+t-SNE Dim. 2
+max cos = 0.93 ± 0.01 (aligned to Trot)
+Walk
+Trot
+Pace
+Bound
+Pronk
+Stand
+Adaptive (zadp)
+Fig. 5. Cosine-metric t-SNE visualization of LuBan’s shared unit-norm gait
+latent space S15 across six commanded gait manifolds swept over phase
+and step frequency and rough-terrain adaptive rollouts at v∗
+x = 1.0 m/s
+across seven terrain classes. With detached latent alignment at βlat = 0.3,
+adaptive latents anchor directly onto the commanded trot manifold at cos =
+0.93 ± 0.01.
+• PPO by Liu et al. [12] fine-tunes the same fixed-
+height 0.30 m dual-mode actor with model-free PPO,
+matching LuBan’s variable-height commands, IK resets,
+style fade, standing gait, adaptive mode, and reward
+scales. PPO uses 491.5M steps against 123.0M for
+
+
+Fig. 6.
+External push-recovery trials of LuBan on Qua across commanded
+gaits. From left to right, Qua recovers from lateral pole pushes during
+trotting, bounding, and crouched pacing; red arrows indicate push directions.
+Fig. 7. Adaptive locomotion of LuBan on Qua over uneven outdoor terrain.
+From left to right, Qua descends stairs, climbs a grassy slope, and traverses
+a dense pile of autumn leaves.
+LuBan, or 4× the fine-tuning budget.
+• Ref-Tracking BPTT matches LuBan’s budget, PPO ini-
+tialization, height commands, and IK resets. It replaces
+adversarial style with time-aligned joint tracking.
+• Ablations separately remove CGC, style fade and IK
+resets, differentiable landing and terrain smoothing, or
+latent anchoring from the same initialization.
+B. Simulation Experiments
+1) Multi-Gait Speed and Impact Extrapolation. WTW
+often fails in aerial gaits, with 23.8% failure overall. At
+4× budget, matched PPO reduces failure to 0.7% but incurs
+0.359 m/s effective speed error and averages 1.13 m/s at a
+2.0 m/s command. Its yaw drift reaches 0.408 rad/s, and it
+lands at 1.38 m/s with a 0.207 impact penalty. Matched PPO
+fares worse at 1× budget with 3.4% failure, 0.444 rad/s
+yaw drift, and a 0.53 Score. Ref-Tracking avoids failures
+through stable contact timing, but time-aligned joint targets
+limit stride extension. It averages 0.93 m/s at the 2.0 m/s
+command against LuBan’s 1.43 m/s. With 0.1% failure,
+LuBan cuts effective speed error by 44% relative to Ref-
+Tracking and 47% relative to PPO, while reducing PPO’s
+yaw drift by 82%. It alone occupies the lower-left Pareto
+corner in Fig. 4(b).
+2) Crouched Posture Decoupling. Even at 4× budget with
+matched height commands and IK resets, PPO collapses to
+0.171–0.199 m in motion in Fig. 3(a) and 0.145–0.151 m
+in standing. At the nominal 0.30 m target, its height MAE
+reaches 10.9 cm across gaits. PPO averages 0.376 m/s when
+crouching at a 0.50 m/s command and has 5.97 cm full-
+range effective height error. WTW levels off at mid-crouch
+with 6.14 cm error and loses stability in deep flexion. Ref-
+Tracking stays near nominal height in motion and errs by
+6.39 cm. LuBan tracks h∗∈[0.15, 0.30] m monotonically,
+spanning a 7.9 cm achieved-height range in motion and
+12.5 cm in standing with zero height failures and 0.473 m/s
+TABLE V
+ABLATION OF CGC COMPONENTS AND LATENT ALIGNMENT
+Variant
+Fail.
+Vel.∗
+Yaw
+TD
+Imp.
+Height∗Cos.
+[%] ↓[m/s] ↓[rad/s] ↓[m/s] ↓
+↓
+[cm] ↓
+↑
+w/o CGC
+0.6
+0.604
+0.093
+1.15
+0.241
+1.63
+0.99
+w/o Height Dec.
+0.3
+0.213
+0.114
+1.15
+0.128
+3.58
+0.99
+w/o Contact Grad.
+0.2
+0.161
+0.106
+1.62
+0.447
+2.69
+0.97
+w/o Latent Align.
+0.1
+0.196
+0.090
+1.06
+0.133
+2.86
+0.43
+LuBan
+0.1
+0.189
+0.073
+1.06
+0.124
+2.73
+0.91
+Metrics, ∗, and bolding follow Table IV.
+mean crouched speed. Its 2.73 cm full-range effective height
+error is the lowest in Table IV.
+3) Adaptive Terrain, Latent Structure, and Overall Bal-
+ance. LuBan climbs stairs with 46.8% success against PPO’s
+27.5% in Fig. 4(a) and Table IV. At Level 3, success
+reaches 100% for LuBan, 85% for Ref-Tracking, and 7.5%
+for PPO. LuBan clears 89.5% of discrete-obstacle trials.
+Detached alignment anchors adaptive latents to commanded
+trot in Fig. 5, with mean cosine similarity 0.91 overall and
+0.93 ± 0.01 on that sweep. Ref-Tracking leads on alignment
+and impact and is weakest on height at 0.43. PPO is weakest
+on yaw at 0.18. LuBan holds a 0.92 six-axis floor in Fig. 4(c)
+and leads with a Score of 0.99, compared with 0.84 for Ref-
+Tracking and 0.56 for PPO in Fig. 4(d).
+4) Ablation of CGC and Latent Alignment. In Table V,
+w/o CGC keeps reward scales and link-collision safety but
+stalls above 1.2 m/s. Failure rises sixfold to 0.6%, effective
+speed error more than triples to 0.604 m/s, and impact
+nearly doubles to 0.241. It averages 0.218 m/s at a 2.0 m/s
+command. In this low-speed regime, w/o CGC reaches
+1.63 cm full-range height MAE at 0.456 m/s mean forward
+speed on the 0.50 m/s height sweep against 0.482 m/s for
+LuBan. Removing only style fade and IK resets (w/o Height
+Dec.) increases full-range height error by 31% to 3.58 cm,
+worsens deep-crouch moving MAE to 6.10 cm, and raises
+yaw drift to 0.114 rad/s. Removing differentiable landing and
+terrain smoothing (w/o Contact Grad.) lowers speed error to
+0.161 m/s but raises touchdown speed by 53% to 1.62 m/s
+and impact 3.6× to 0.447. Removing detached latent anchor-
+ing (w/o Latent Align.) cuts adaptive-to-commanded cosine
+similarity from 0.91 to 0.43.
+C. Real-World Experiments
+LuBan transfers directly from simulation to Qua in Figs. 1,
+6, and 7. All trials use one checkpoint and fixed gains as
+operators command velocity, gait, height, and mode online
+without retuning.
+Commanded gaits and crouched postures: Qua trots,
+paces, bounds, pronks, and walks at nominal height and
+below 0.20 m in Fig. 1(a)–(j). Qua coordinates leg phases
+and lands smoothly without stumbling in deep flexion. In
+continuous outdoor runs, online gait, standing, and height
+switches preserve phase and stance balance without resets
+or torque spikes.
+External disturbance recovery: In Fig. 6, Qua recovers
+from abrupt indoor lateral pole pushes in trot, bound, and
+
+
+crouched pace. It rapidly restores stable footholds with pro-
+prioception alone while maintaining balance and gait rhythm.
+Adaptive uneven-terrain locomotion: Fig. 7 shows Qua
+descending stairs, climbing grassy slopes, and crossing deep
+autumn leaf piles in adaptive mode using only propriocep-
+tion. The supplementary video shows the hardware trials.
+VI. CONCLUSION
+We presented LuBan, a world-model BPTT framework
+that extends multi-gait quadruped locomotion beyond sparse
+demonstrations. By combining continuous gradient condi-
+tioning with detached latent anchoring, LuBan decouples leg
+coordination from speed, frequency, and body height across
+commanded and adaptive modes. Simulation benchmarks
+and real-world hardware trials on Qua confirm reliable ex-
+trapolation, softer landings, and robust proprioceptive traver-
+sal. However, several limitations remain. Open-loop yaw drift
+can accumulate without heading feedback. Moreover, blind
+proprioception lacks foresight on tall obstacles and limits
+rough-terrain traversal mainly to adaptive trotting. Future
+work will integrate onboard exteroceptive perception and
+heading stabilization so diverse gaits can proactively traverse
+complex terrains.
+ACKNOWLEDGMENT
+The authors acknowledge the use of generative AI to
+assist with code generation, language refinement, and figure
+polishing. We also thank Jiaxun Lu, Bo Xiong, Borui Zhai,
+and other members of Lab 115 for their assistance with
+outdoor testing and filming.
+REFERENCES
+[1] J. Di Carlo, P. M. Wensing, B. Katz, G. Bledt, and S. Kim, “Dynamic
+locomotion in the MIT Cheetah 3 through convex model-predictive
+control,” in IEEE/RSJ International Conference on Intelligent Robots
+and Systems, 2018, pp. 1–9.
+[2] A. W. Winkler, C. D. Bellicoso, M. Hutter, and J. Buchli, “Gait and
+trajectory optimization for legged systems through phase-based end-
+effector parameterization,” IEEE Robotics and Automation Letters, vol.
+3, no. 3, pp. 1560–1567, 2018.
+[3] J. Hwangbo, J. Lee, A. Dosovitskiy, D. Bellicoso, V. Tsounis, V.
+Koltun, and M. Hutter, “Learning agile and dynamic motor skills for
+legged robots,” Science Robotics, vol. 4, no. 26, Art. eaau5872, 2019.
+[4] J. Lee, J. Hwangbo, L. Wellhausen, V. Koltun, and M. Hutter,
+“Learning quadrupedal locomotion over challenging terrain,” Science
+Robotics, vol. 5, no. 47, Art. eabc5986, 2020.
+[5] G. Ji, J. Mun, H. Kim, and J. Hwangbo, “Concurrent training of a
+control policy and a state estimator for dynamic and robust legged
+locomotion,” IEEE Robotics and Automation Letters, vol. 7, no. 2, pp.
+4630–4637, 2022.
+[6] I. M. A. Nahrendra, B. Yu, and H. Myung, “DreamWaQ: Learning
+robust quadrupedal locomotion with implicit terrain imagination via
+deep reinforcement learning,” in IEEE International Conference on
+Robotics and Automation, 2023, pp. 5078–5084.
+[7] N. Rudin, D. Hoeller, P. Reist, and M. Hutter, “Learning to walk
+in minutes using massively parallel deep reinforcement learning,” in
+Proceedings of the 5th Conference on Robot Learning, ser. PMLR,
+vol. 164, 2022, pp. 91–100.
+[8] T. Miki, J. Lee, J. Hwangbo, L. Wellhausen, V. Koltun, and M. Hutter,
+“Learning robust perceptive locomotion for quadrupedal robots in the
+wild,” Science Robotics, vol. 7, no. 62, Art. eabk2822, 2022.
+[9] J.
+Schulman,
+F.
+Wolski,
+P.
+Dhariwal,
+A.
+Radford,
+and
+O.
+Klimov, “Proximal policy optimization algorithms,” arXiv preprint
+arXiv:1707.06347, 2017.
+[10] G. B. Margolis and P. Agrawal, “Walk these ways: Tuning robot con-
+trol for generalization with multiplicity of behavior,” in Proceedings
+of the 6th Conference on Robot Learning, ser. PMLR, vol. 205, 2023,
+pp. 22–31.
+[11] A. Escontrela, X. B. Peng, W. Yu, T. Zhang, A. Iscen, K. Goldberg,
+and P. Abbeel, “Adversarial motion priors make good substitutes for
+complex reward functions,” in IEEE/RSJ International Conference on
+Intelligent Robots and Systems, 2022, pp. 25–32.
+[12] X. Liu, J. Wu, Y. Xue, C. Qi, G. Xin, and F. Gao, “Skill latent
+space based multigait learning for a legged robot,” IEEE Transactions
+on Industrial Electronics, vol. 72, no. 2, pp. 1743–1752, 2025, doi:
+10.1109/TIE.2024.3429576.
+[13] G. Bellegarda, M. Shafiee, and A. Ijspeert, “AllGaits: Learning
+all quadruped gaits and transitions,” in IEEE International Con-
+ference on Robotics and Automation, 2025, pp. 15929–15935, doi:
+10.1109/ICRA55743.2025.11127285.
+[14] S. Sood et al., “APEX: Action priors enable efficient exploration for
+robust motion tracking on legged robots,” in IEEE/RSJ International
+Conference on Intelligent Robots and Systems, 2026.
+[15] D. Hafner, T. Lillicrap, J. Ba, and M. Norouzi, “Dream to control:
+Learning behaviors by latent imagination,” in International Conference
+on Learning Representations, 2020.
+[16] J. Xu, V. Makoviychuk, Y. Narang, F. Ramos, W. Matusik, A.
+Garg, and M. Macklin, “Accelerated policy learning with parallel
+differentiable simulation,” in International Conference on Learning
+Representations, 2022.
+[17] Y. Song, S. Kim, and D. Scaramuzza, “Learning quadruped locomotion
+using differentiable simulation,” in Proceedings of the 8th Conference
+on Robot Learning, ser. PMLR, vol. 270, 2025, pp. 258–271.
+[18] Q. Liao, Y. Shao, J. Long, K. Zakka, R. Horowitz, P. Abbeel, and K.
+Sreenath, “SuperMimic: Scaling humanoid whole-body control with
+one differentiable world model,” arXiv preprint arXiv:2610.28480,
+2026.
+[19] A. L. Mitchell, W. Merkt, A. Papatheodorou, I. Havoutis, and I.
+Posner, “Gaitor: Learning a unified representation across gaits for real-
+world quadruped locomotion,” in Proceedings of the 8th Conference
+on Robot Learning, ser. PMLR, vol. 270, 2025, pp. 780–793.
+[20] X. B. Peng, P. Abbeel, S. Levine, and M. van de Panne, “DeepMimic:
+Example-guided deep reinforcement learning of physics-based char-
+acter skills,” ACM Transactions on Graphics, vol. 37, no. 4, Art. 143,
+pp. 1–14, 2018.
+[21] X. B. Peng, Z. Ma, P. Abbeel, S. Levine, and A. Kanazawa, “AMP:
+Adversarial motion priors for stylized physics-based character con-
+trol,” ACM Transactions on Graphics, vol. 40, no. 4, Art. 144, pp.
+1–20, 2021.
+[22] C. Tessler, Y. Guo, O. Nabati, G. Chechik, and X. B. Peng, “Masked-
+Mimic: Unified physics-based character control through masked mo-
+tion inpainting,” ACM Transactions on Graphics, vol. 43, no. 6, Art.
+209, pp. 1–21, 2024, doi: 10.1145/3687951.
+[23] Q. Liao, T. E. Truong, X. Huang, Y. Gao, G. Tevet, K. Sreenath, and C.
+K. Liu, “BeyondMimic: From motion tracking to versatile humanoid
+control via guided diffusion,” Science Robotics, vol. 11, no. 117, Art.
+eadx8924, 2026, doi: 10.1126/scirobotics.adx8924.
+[24] N. Baram, O. Anschel, I. Caspi, and S. Mannor, “End-to-end differ-
+entiable adversarial imitation learning,” in Proceedings of the 34th
+International Conference on Machine Learning, ser. PMLR, vol. 70,
+2017, pp. 390–399.
+[25] D. Aditya, J. Cheng, C. Schwarke, Q. Nguyen, G. Sukhatme, S.
+Coros, and G. Fadini, “Bundled contact gradients: Stabilizing dif-
+ferentiable simulation for deployable dynamic tasks,” arXiv preprint
+arXiv:2609.30951, 2026.
+[26] V. Makoviychuk et al., “Isaac Gym: High performance GPU-
+based
+physics
+simulation
+for
+robot
+learning,”
+arXiv
+preprint
+arXiv:2108.10470, 2021.
+[27] G. B. Margolis, G. Yang, K. Paigwar, T. Chen, and P. Agrawal, “Rapid
+locomotion via reinforcement learning,” in Proceedings of Robotics:
+Science and Systems, 2022, doi: 10.15607/RSS.2022.XVIII.022.

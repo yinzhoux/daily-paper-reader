@@ -1,0 +1,1634 @@
+1
+Learning Natural Humanoid Locomotion across Morphologies: From
+Whole-Body Walking to Perceptive Stair Traversal
+Duarte Santos, Rita Cunha, Pedro U. Lima
+Institute for Systems and Robotics (ISR-Lisboa)
+Instituto Superior T´ecnico, Universidade de Lisboa
+Lisbon, Portugal
+Abstract—Natural humanoid locomotion requires more than
+stable velocity tracking: upper-body coordination, energetic effi-
+ciency and gait characteristics depend on the robot’s morphology,
+while uneven terrain introduces additional constraints on foot
+placement. We investigate these aspects through a reinforcement
+learning framework centered on the Booster T1 manipulation
+variant, whose long, heavy arms differ substantially in proportion
+from those of humans. A whole-body policy deployed on the
+T1 reduces mean absolute mechanical power by 41.2% and
+torque-rate RMS by 29.5% relative to the official controller
+over a three-lap trial. A cost-of-transport study across five
+humanoids at matched Froude numbers reveals distinct emergent
+arm-swing patterns, suggesting that energy minimization alone
+does not necessarily yield human-like gaits. We therefore adapt
+interaction-mesh motion retargeting to non-human proportions
+and introduce velocity-indexed reference motions from existing
+and newly recorded data. On the T1, reference guidance yields a
+less crouched, more symmetric gait on hardware and reaches
+the observed training-reward plateau in approximately 65%
+fewer steps. To extend this gait beyond flat ground, we train a
+perceptive stair policy using a heightmap and rewards inspired by
+human stepping sub-movements, and blend it with the walking
+policy. The T1 ascends steps up to 25 cm in simulation, with
+validation across two physics engines and additional humanoid
+morphologies. Walking policies are validated on physical T1
+hardware; stair traversal and the integrated perception pipeline
+are evaluated in simulation, including replay of real camera
+data. The results characterize the relationship between morphol-
+ogy, energy-driven gait emergence and motion guidance, and
+demonstrate a modular route from natural walking to perceptive
+locomotion.
+Index Terms—Humanoid Locomotion, Reinforcement Learn-
+ing, Reference Motion, Perceptive Stair Traversal, Policy Blend-
+ing, Sim-to-Real Transfer.
+I. INTRODUCTION
+B
+IPEDAL locomotion remains a central challenge in hu-
+manoid robotics. Controllers must coordinate numerous
+coupled joints while maintaining balance under disturbances,
+measurement noise and hardware latency. Model-based ap-
+proaches such as Model Predictive Control rely on explicit
+dynamics and may require simplifying assumptions to remain
+computationally tractable [1]. Deep reinforcement learning
+(DRL) offers an alternative by learning policies offline in mas-
+sively parallel simulation, with successful transfer to physical
+humanoids [2].
+The authors are with the Institute for Systems and Robotics (ISR-Lisboa),
+Instituto Superior T´ecnico, Universidade de Lisboa, Lisbon, Portugal. Corre-
+sponding author: Duarte Santos (e-mail: duarte.f.santos@tecnico.ulisboa.pt).
+Beyond stability and command tracking, recent work seeks
+natural, life-like motion [3], [4]. However, human-like coordi-
+nation and energy-efficient movement need not coincide when
+a robot’s proportions differ from those of humans. Upper-body
+mass and limb lengths affect the dynamics of walking, while
+challenging terrain imposes further requirements on clearance,
+timing and foothold selection. These considerations motivate
+the joint study of whole-body coordination, motion guidance
+and perceptive locomotion.
+Our primary platform is the Booster T1 manipulation vari-
+ant, with three additional degrees of freedom per arm and
+dexterous hands. Its long, heavy arms reach below the knees
+and substantially affect the robot’s dynamics. The proprietary
+official controller holds the arms retracted and uses short,
+high-cadence steps, providing a useful hardware baseline. We
+use this platform to investigate three research questions and
+examine the resulting behaviors across additional humanoid
+morphologies in simulation (Fig. 1).
+Fig. 1. Progression of the locomotion framework, from legged and
+whole-body walking through motion-reference guidance to perceptive
+stair traversal. Walking is deployed on the real T1; stair traversal is
+validated in simulation.
+• RQ1: Morphology and whole-body coordination. How
+do upper-body dynamics and an energy-efficiency objec-
+tive shape humanoid walking? We develop legged and
+whole-body controllers, compare them with the official
+T1 controller on hardware, and study emergent arm swing
+across five humanoids at matched Froude numbers.
+• RQ2: Human motion guidance. How can motion ref-
+erences complement energy optimization when the re-
+sulting gait is not human-like? We adapt interaction-
+mesh retargeting to non-human proportions and construct
+a velocity-indexed library of gait cycles from public
+and newly recorded motion data. We evaluate training
+behavior, gait characteristics and transfer to the physical
+T1.
+• RQ3: Perceptive locomotion. How can the walking
+policy be extended to stairs while retaining its flat-ground
+arXiv:2612.11355v1  [cs.RO]  7 Dec 2026
+
+
+2
+behavior? We train a heightmap-conditioned policy with
+rewards inspired by human stepping sub-movements and
+blend it with the reference-guided walker. We eval-
+uate stair traversal across geometries, simulators and
+robot morphologies, and assess the camera-to-heightmap
+pipeline in simulation.
+The framework uses a shared training and validation
+pipeline, with separate policies trained for the individual robot
+models rather than a single policy conditioned on morphology.
+Videos of the developed work are available in this video
+playlist. Part of this work was presented at the Portugal–
+U.S. Partnerships Summit in October 2026 as part of a joint
+research project between ISR-Lisbon and the University of
+Texas at Austin.
+II. BACKGROUND AND RELATED WORK
+A. Off-Policy Learning for Humanoid Locomotion
+Most humanoid locomotion controllers are trained with
+PPO [2], whose clipped objective yields stable updates. Off-
+policy algorithms such as TD3 [5] instead reuse every transi-
+tion through a replay buffer, which makes them considerably
+more sample efficient. This property matters here. The T1’s
+disproportionate upper-body mass can make learning stable
+walking more challenging, the whole-body and stair objectives
+enlarge the learning problem, and stair terrain multiplies
+the diversity of training conditions. FastTD3 [6] recently
+made TD3 practical with massively parallel simulation, large
+batch updates and a distributional critic. It is adopted here
+as the learning algorithm, with an asymmetric actor-critic
+structure [7] in which the critic receives privileged simulator
+information.
+B. Energy Efficiency and Emergent Gaits
+The cost of transport (CoT), the energy spent per unit
+weight per unit distance, CoT = P/(mgv), is the standard
+dimensionless measure of locomotion efficiency [8]. Unlike a
+penalty on power, which can be minimized by not moving,
+it prices energy per distance. Minimizing energy alone has
+been shown to be enough for natural gaits to emerge in
+legged robots [9], but these studies treat the legs only. In
+humans, the arm swing lowers the metabolic cost of walking
+by cancelling the angular momentum of the legs [10]. This
+motivates examining whether arm swing emerges from an
+energy objective without an explicit arm-motion reward, and
+how the resulting behavior differs across humanoid morpholo-
+gies. This work studies this question across humanoids of
+different morphology, comparing robots of different size at
+equal Froude number, Fr = v2/(gL), at which geometrically
+similar walkers use dynamically similar gaits [11].
+C. Natural Movement through Reference Motions
+Handcrafted rewards decompose locomotion into task ob-
+jectives and reach a plateau in movement fluidity, as they
+are limited to what the designer explicitly encodes. Imitation
+learning takes the opposite route, learning the style of human
+data directly through motion tracking or adversarial motion
+priors [12]. Pure imitation, however, tends to reproduce a
+fixed choreography, tied to the recorded clips and less respon-
+sive to commands and disturbances. A middle ground uses
+the reference as a tool within an established reinforcement
+learning reward structure, first demonstrated on simulated
+characters [13], so the reference shapes how the robot moves
+while the task rewards keep it robust and responsive to
+commands. References come from motion-capture datasets
+such as LAFAN1 [14], transferred onto the robot through
+retargeting algorithms. Interaction-mesh formulations such as
+OmniRetarget [15] preserve the spatial relations between body
+parts by matching Laplacian coordinates of a volumetric mesh
+over the keypoints [16], and enforce joint limits, collisions
+and foot contact as hard constraints. These methods have
+mostly been tuned for humanoids of near-human proportions.
+The datasets were also recorded for other purposes, such as
+game development, with walking interleaved with unrelated
+movements, and a single extracted gait cycle fixes one walking
+style at one speed, whereas human gait changes character with
+speed.
+This work departs from existing approaches in four respects.
+The retargeting is adapted to robots whose proportions differ
+from the human’s. Individual gait cycles from an established
+dataset and dedicated recordings at multiple speeds are orga-
+nized into a library indexed by walking speed, so the gait
+changes character with the commanded velocity. And the
+reference covers the whole body, including the arms, whose
+swing matters most for robots with long and heavy upper
+limbs. Finally, the resulting policy is deployed on the real
+robot, where the reference-guided gait transfers faithfully from
+simulation.
+D. Perceptive Stair Traversal
+Blind policies infer the terrain through contact and have
+climbed stairs on humanoids [17], but they only detect a
+step once a foot strikes it. They are therefore conditioned
+to recover after the toe hits the step rather than to plan the
+placement, a reflex that becomes more dangerous as the step
+grows taller relative to the robot. Perception of the terrain
+ahead substantially increases stair success [18], either from
+depth images [19], [20], which are costly to render across
+parallel environments, or from a heightmap [21], [22]. Foot
+placement is especially critical for humanoids, which stand
+on two feet of finite length [23]. A regulation step of 18 cm
+reaches about a third of the T1’s leg length, and its blocky
+feet leave little margin on each tread, so each step must be
+planned.
+This work addresses these requirements in three ways. Stair
+traversal is decomposed into the sub-movements a person
+performs, each rewarded explicitly, to encourage controlled
+foot placement at each stage. Instead of one network for
+both behaviors [24], a dedicated climbing policy is blended
+at deployment with the reference motion walking policy, so
+each expert can specialize fully. And the climber is trained
+off-policy on a heightmap whose imperfections approximate
+those of the real camera, which keeps the cost of training
+affordable and allows each sub-movement to be trained until
+it is accurate.
+
+
+3
+III. LEARNING FRAMEWORK
+A. Simulation Pipeline and Robot Models
+Training and validation environments were built for both
+MuJoCo and NVIDIA Isaac, with the same observation pro-
+cessing and action computation, so that every policy can
+be cross-validated on a second physics engine. MuJoCo,
+lightweight and real-time, is used for fast iteration and for
+joystick-controlled validation under the same conditions as real
+deployment. Isaac provides terrain generation and the valida-
+tion of hundreds of robots at once. A third simulator, Webots,
+provided by Booster in a pre-compiled format, implements the
+robot’s SDK and is used to test the deployment script, the exact
+code run on the real robot, before it reaches the hardware. Its
+scene was extended with staircases and the conversion of the
+camera point cloud into a heightmap.
+The official models describe only the simplified 24-DoF T1,
+so the manipulation arms were extracted from the robot’s USD
+file and the XML model rewritten around them. The robot
+lineup (Fig. 2) comprises the T1, Booster K1, Booster T2,
+Unitree G1, Fourier GR3, Agibot A3, PAL Kangaroo and Deep
+Robotics DR02. The quantitative comparisons reported here
+use subsets of these models, as specified for each experiment.
+For the cross-robot training pipeline, joints were mapped to
+a common layout and actuation normalized to mass and leg
+length to improve comparability across morphologies.
+Fig. 2. Eight Humanoid Models in the Robot Lineup. The T1 is the
+second shortest, yet its arms reach below its knees. The quantitative
+results report experiment-specific subsets; no T2 metrics are tabulated
+in this version.
+IV. MORPHOLOGY AND WHOLE-BODY LOCOMOTION
+A. Legged Locomotion Baseline
+The first policy controls only the 12 leg joints, with the
+upper body fixed. It observes the velocity command c =
+(vx, vy, ωz), a gait phase (cos 2πft, sin 2πft), the gravity
+vector and angular velocity from the torso IMU, the joint
+positions and velocities, and the previous action, and out-
+puts joint position targets at 50 Hz. The critic additionally
+receives privileged quantities, such as base linear velocity, base
+height, push forces and foot velocities. The reward follows
+standard practice for humanoid locomotion: velocity tracking
+and survival, penalties on torso orientation, base height, torque,
+joint velocity and acceleration, joint limits and collisions, and
+phase-based rewards that lift the left and right feet in swing
+windows centered at phases 0.25 and 0.75. Training uses TD3
+with parallel environments [6], two critics and a delayed actor
+updated several times per global step from a replay buffer that
+samples evenly across environments. Two arm configurations
+were trained: retracted, matching the official controller, and
+lowered along the torso.
+Policy
+INPUT
+Joystick Commands Joint Positions and
+Velocities
+(12 Leg Joints)
+OUTPUT
+IMU
+Angular Velocity
+Gravity Vector
+Gait Cycle
+Previous 
+Action
+(Position Offsets)
+Joint Positions
+(Position Offsets)
+Fig. 3. Structure of the Legged Policy. The actor receives the velocity
+command, the gait phase, the IMU readings, the leg joint states and its
+previous action, and outputs leg joint position targets that are tracked
+by the robot’s joint controllers.
+B. Whole-Body Coordination
+Adding the shoulder and elbow joints to the action space
+with the baseline reward produced erratic arm motion. Three
+deficiencies motivated three changes. Arm-to-leg contacts are
+penalized with one of the largest weights in the reward, as
+a near-hard constraint. Admissible windows on shoulder roll
+and pitch prevent the policy from raising and holding the arms
+to redistribute its mass, a local optimum far from human gait.
+And contralateral coordination is made a precondition of the
+foot-swing reward, which is granted during the swing of leg a
+only when the opposite shoulder pitches in the same direction
+as the swinging hip,
+1(a)
+limbs follow = 1 ˙q sh
+¯a
+˙q hip
+a
+>0,
+a ∈{L, R}.
+(1)
+This prescribes the direction of the swing but not its shape,
+which is left to the reference motions of the next objective.
+C. Energy-Driven Gait Emergence
+Under the energy efficiency objective, arm motion is not
+rewarded at all, and the CoT is the main optimization target,
+computed per step with positive mechanical power,
+CoT = min
+
+P
+j max(τj ˙qj, 0)
+m g max(|vx|, vmin), cmax
+
+,
+(2)
+with vmin = 0.15 m/s to avoid the singularity near stand-
+still and cmax = 3 to keep a stumble from dominating
+the reward. A power penalty was tried first, but at a third
+of the objective the T1 walked at only 0.08–0.10 m/s for
+commands of 0.30–0.50 m/s. The same environment was
+trained on the other robots, which are compared at the
+speed matching the Froude number of the T1 at 0.46 m/s
+(Fr ≈0.04). The swing is quantified by the mass-weighted
+measure (marm/mbody)(∆xarm/Lleg), which combines the
+arm’s share of the body mass with how far its center of mass
+travels relative to leg length.
+V. HUMAN MOTION-GUIDED LOCOMOTION
+The energy-driven study asks whether efficient coordination
+emerges without an explicit arm-motion target. To specify gait
+characteristics that need not emerge from that objective alone,
+we introduce morphology-adapted, velocity-indexed reference
+motion.
+
+
+4
+A. Reference Motion Formulation
+Retargeting: OmniRetarget scales the human targets by
+a constant fitted to the Unitree G1. The T1 is 1.20 m tall,
+about 29% shorter than the average human, and the unmodified
+algorithm over-scales its targets by about 10%. The robot then
+walks on its toes with its feet never reaching the floor, and
+the arm joints saturate at their limits, while the solver still
+converges at an unremarkable cost. The pipeline was modified
+at three levels (Fig. 4). The scale is set relative to the robot’s
+height and calibrated so the soles touch the floor. The mesh
+nodes are selected by how observable they are through the
+robot’s Jacobian, rather than by anatomical name, since a
+same-named link may sit elsewhere, such as the T1’s ankle
+frame well above its sole. And a soft term draws contacting
+soles flat onto the ground, while a hard constraint keeps a
+minimum lateral separation between the feet,
+q⋆
+t = arg min
+qt
+Emesh + ∥qt −qt−1∥2
+Q + Esole
+s.t. n(qt)⊤(fl(qt) −fr(qt)) ≥dmin,
+(3)
+Emesh = P
+i ∥L(psource
+t,i
+) −L(ptarget
+t,i
+(qt))∥2,
+Esole = wg
+P
+i∈Ct st,i
+ e⊤
+z fi(qt) −¯zt,i
+2,
+(4)
+in addition to the original constraints, where psource and ptarget
+are the human and robot keypoints, fi the sole keypoints, Ct
+those in contact, ¯zt,i a floor target approached by at most δ
+per frame, and st,i a fade before lift-off that lets the heel roll
+off naturally.
+Fig. 4.
+The Same Walking Clip Retargeted onto the T1 with the
+Base OmniRetarget Formulation (Top) and with the Implemented
+Modifications (Bottom) (Video).
+Velocity-indexed library: Gait cycles are extracted from
+the retargeted robot motion between consecutive right-foot
+touchdowns, and scored as looping references by
+Sab = ∥xa −xb∥+ 2 |Tab −˜T|
+˜T
++ 0.02 |∆ψab| + 5 · 1nL̸=1,
+(5)
+which favors cycles that close on themselves, have a typical
+duration, do not turn, and contain exactly one left touchdown.
+Selected cycles are normalized to a common 49 frames, which
+fixes a single gait frequency of about 1.02 Hz, and phase-
+aligned so their swing apexes match the environment’s foot-
+swing windows. The library holds 26 cycles spanning 0.23–
+1.28 m/s, 18 from our own OptiTrack recordings at lower
+speeds and 8 from LAFAN1 at higher speeds. At each step, the
+policy tracks the cycle whose captured speed is closest to the
+commanded speed. Because all cycles share one phase clock,
+a change in the command changes the style of the reference
+without disturbing its timing.
+Imitation: Arms and legs are rewarded separately, rG =
+1∥c∥>0.1 exp(−1
+σG
+P
+j∈G wj(qj −ˆqj)2), with weights 2.0 and
+1.5, so the error of one group does not saturate the other’s
+signal. Per-joint weights emphasize the joints that carry the
+character of the gait, such as hip, knee and shoulder pitch, over
+the lateral balance joints. The indicator disables imitation when
+standing still, where a position-only term holds the home pose.
+The arm windows of the whole-body objective were removed,
+and the base-height penalty relaxed, since the reference now
+supplies those behaviors.
+VI. PERCEPTIVE STAIR TRAVERSAL
+The walking policy becomes unstable on steps above about
+4 cm. Placing stairs in the environment and relying on velocity
+tracking only teaches the robot to stop at the first step, while
+rewarding altitude with proprioception alone reproduces the
+blind stumble-and-recover strategy. The target is the 18 cm step
+of building regulations, which for the T1 is proportionally like
+a person climbing 36 cm steps for an entire flight.
+Terrain and curriculum: Stairs are built as an inverted
+pyramid of 12 rings around a central platform, so walking
+outward ascends and inward descends. Each environment
+samples a first step of 2–4 cm and a final step of 8–18 cm,
+reached linearly over eight rings, with tread depths of 0.4–
+0.8 m, and 20% of environments are anchored at 18 cm. A
+later ascent-only stage extends 30% of flights to 18–30 cm
+steps to find each robot’s limit. Most episodes start on the
+stairs, so the policy meets steps often rather than learning to
+stop at them.
+Perception: The climber observes a 5 × 5 heightmap
+spanning 0.1–0.7 m ahead and ±0.3 m to the sides, referenced
+to the terrain under the base so it is zero on flat ground. During
+training, domain randomization introduces imperfections into
+the observed heightmap like those of the real head camera:
+partially observed rows, 30 Hz frames arriving late, feed drops,
+noise, outliers, rows under the feet filled from memory, and
+shifts from localization error. The observed heights differ
+from the exact ones by a median of 0.8 cm and a 95th
+percentile of 2.7 cm. The exact heights are kept for rewards
+and terminations. The climber is warm-started from the walker,
+with the 25 new input weights initialized to zero, so it initially
+walks exactly like the walker.
+Step engagement: The walking terms that oppose climb-
+ing, such as reference imitation, the swing clock and smooth-
+ness penalties, are not removed but released by a continuous
+engagement signal w ∈[0, 1] computed from the heightmap.
+
+
+5
+For ascent, it ramps with the highest point hnear of the two
+nearest heightmap rows,
+wasc = clip
+ hnear −0.005
+0.018 −0.005, 0, 1
+
+,
+(6)
+and is held at 1 while a foot is at the step or still in the air on
+a tall step. Descent engagement is computed in the same way
+from the drop ahead, and w = max(wasc, wdesc). The ramp
+avoids a discontinuous reward as a function of a continuous
+observation, which a value function fits poorly. Imitation is
+released by up to 95% on tall steps, smoothness and energy
+penalties by 60%, the gait clock slows to between 75% and
+50% of its cadence, and the hip and knee flexion range is
+extended by up to 1.35 times within the joint and torque limits.
+On flat ground, w = 0 and the walking objective is untouched.
+Fig. 5.
+A Single Ascent Step onto a 17.9 cm Step from a Rollout
+of the Climbing Policy. Top: lead foot, from lift-off and apex to
+touchdown on the upper tread. Bottom: trailing foot, meeting the
+lead foot on the same tread.
+Ascent: The rewards follow the sub-movements of a
+person climbing step-to-step (Fig. 5): approaching the step,
+placing the stance foot at a distance that leaves room for the
+swing, lifting the swing foot above the step, placing it fully on
+the tread, bringing the trailing foot beside it, and settling before
+the next step. Most are event rewards paid at touchdown. The
+foothold reward is a Gaussian on the distance d from the sole
+to the step, around a target that moves back as the step grows.
+The required clearance h∗is the step height plus 5 cm, set
+at lift-off from the terrain ahead, and the swing is penalized
+when it falls below a smooth rise schedule,
+cclear =
+X
+airborne f
+max
+
+0, h∗
+fS
+  tair,f
+Trise
+
+−
+ zpeak
+f
+−zliftoff
+f
+
+,
+(7)
+with S(x) = x2(3 −2x), which shapes the swing towards the
+real obstacle without rewarding an explosive kick. A tempo
+reward matches the air time to inverse-dynamics estimates of
+the achievable swing, rising is paid only for new maxima of
+base height, and touchdowns on the edge, scrapes on the step
+face and lifts without a settled double stance are penalized.
+A stall timer that only real upward progress can reset makes
+waiting in front of a tall step strictly worse than attempting it.
+Descent: The policy infers ascent or descent from the
+sign of the heightmap. Descent rewards new supported minima
+of foot height, paid once per level, penalize the downward
+speed of the base and of the landing foot above 0.35 m/s, so
+the robot cannot earn progress by falling, and reward landing
+on a plateau over the distance d past the crossed edge,
+rland(d) =
+
+
+
+
+
+
+
+
+
+0,
+d < 0.12,
+ramp 0 →1,
+0.12 ≤d < 0.16,
+1,
+0.16 ≤d ≤0.24,
+decay 1 →0,
+0.24 < d ≤0.35,
+(8)
+since ascent needs a precise stance distance but descent only
+needs the foot to land safely, clear of both edges. Below
+12 cm the heel still overhangs the lip, beyond 0.35 m the step
+becomes a lunge, and because the band is measured from the
+crossed edge it does not depend on tread depth (Fig. 6).
+Fig. 6. A Single Descent Step Down a 17.9 cm Drop from a Rollout
+of the Climbing Policy. The lead foot is lowered past the lip and
+lands within the rewarded band 0.16–0.24 m beyond it, clear of the
+next edge, before the trailing foot joins it on the lower tread.
+Touching down within 4 cm of the next edge is penalized,
+and the feet are guided towards a prepared stance before each
+drop.
+Blending: The climbing policy still imitates the reference
+on flat ground, so that it walks soundly if the blend misfires,
+but its walking is never as clean as that of the reference motion
+policy. The two are therefore combined at deployment by a
+gate on the heightmap,
+a = β awalk + (1 −β) aclimb,
+βinst = 1 −clip
+
+max |hm|−0.02
+0.05−0.02
+, 0, 1
+
+,
+(9)
+so both steps and drops engage the climber. The gate follows
+βinst downwards immediately, handing control to the climber
+as soon as a step comes into view, but returns to the walker
+by at most 1/40 per step, which keeps control from bouncing
+between policies when the heightmap flickers. Since both
+policies share the action space, home pose and phase clock,
+and the climber was warm-started from the walker, their
+actions are compatible near the switch. For the DR02, an
+alternating step-over-step stride was added on low, shallow
+stairs where reachability conditions on tread depth, step height
+and leg span hold, with a fallback to the step-to gait elsewhere.
+Camera pipeline: At deployment, the head is pitched
+down and each depth frame is registered with the camera
+pose. Points on the robot’s limbs and on vertical step faces
+are removed, the rest accumulated in a world-frame elevation
+
+
+6
+Time [ms]
+0
+1000
+2000
+3000
+4000
+5000
+Angle [rad]
+-0.8
+-0.4
+0
+Left Hip Pitch Joint
+Time [ms]
+0
+1000
+2000
+3000
+4000
+5000
+Angle [rad]
+0.6
+1
+Left Knee Pitch Joint
+Time [ms]
+0
+1000
+2000
+3000
+4000
+5000
+Angle [rad]
+-0.4
+-0.2
+Left Ankle Pitch Joint
+(a) Left leg.
+Time [ms]
+0
+1000
+2000
+3000
+4000
+5000
+Angle [rad]
+-0.8
+-0.4
+0
+Right Hip Pitch Joint
+Developed Policy
+Booster Model
+Time [ms]
+0
+1000
+2000
+3000
+4000
+5000
+Angle [rad]
+0.2
+0.6
+1
+Right Knee Pitch Joint
+Developed Policy
+Booster Model
+Time [ms]
+0
+1000
+2000
+3000
+4000
+5000
+Angle [rad]
+-0.4
+-0.2
+Right Ankle Pitch Joint
+Developed Policy
+Booster Model
+(b) Right leg.
+Fig. 7. Leg Pitch Joint Positions over a Forward Walk on the Real Robot: Developed Legged Policy against the Original Booster Controller.
+The policy moves through a wider range, with longer and more consistent strides. (Video)
+map of 4 cm cells that leaves ambiguous cells empty rather
+than averaging across an edge, and the 25 heights are sampled
+from it as in training. This pipeline is too costly to run
+per agent during training, so it is validated with a simulated
+camera, through the deployment script in Webots, and with
+point clouds recorded by the real head camera and replayed
+in simulation.
+VII. EXPERIMENTAL EVALUATION
+A. Experimental Setup
+All policies were trained on a single RTX 5080 GPU. The
+walking policies on the real T1 run at 50 Hz through the
+Booster SDK, publishing joint position targets with the same
+stiffness and damping as in training, and are teleoperated with
+a joystick. Joint positions, velocities and torques are recorded
+from the robot’s state topic. Gaits are compared through joint
+ranges, the deviation between time-normalized strides relative
+to each joint’s range, mechanical power |τ ˙q| and positive
+power, torque rate and jerk, and the left–right similarity of
+joint waveforms. The energy study compares robots at Froude-
+matched speeds over up to six seeds, measuring 11 s of straight
+walking after 7 s of settling. Stair success is measured over 400
+randomized-start episodes per condition, on a uniform 12-step
+flight with a 0.5 m/s forward command and an 80 s limit, at
+three tread depths and in both MuJoCo and Isaac Sim. An
+episode succeeds only if the full flight is climbed without a
+foot misplacement or loss of balance.
+B. Legged Locomotion
+Training took about 12 hours on a single RTX 5080 GPU,
+and the reward plateaued after about 8% of the run. Check-
+points were saved at fixed intervals and the deployed policy
+was selected in joystick-controlled MuJoCo validation as one
+showing no unnatural motion and never losing balance under
+manual stress tests. The policies were also run in Isaac Sim and
+Webots, with MuJoCo remaining the closest approximation to
+the real robot. Both arm configurations transferred directly to
+the real robot with behavior very similar to simulation. Against
+the official controller (Fig. 7), the policy moves with a range
+2.1 times larger at the hip, 1.4 times at the knee and 1.8
+times at the ankle, while keeping every pitch joint at least
+15◦from its limits. Its strides are also more consistent, with
+the deviation between normalized strides falling from 12%
+to 7.5% at the hip and from 21% to 12% at the ankle. It
+walks at 1 Hz against the official 1.9 Hz, with fewer and longer
+steps. The hip pitch leads the movement and spans the widest
+range, producing about two thirds of the ankle’s horizontal
+displacement relative to the hip, while the knee and ankle
+mainly keep the foot clear of the ground during the swing
+and level it for touchdown. In simulation and on the robot the
+hip ranges match within 2◦, with the ankle, most affected by
+ground contact, showing the largest gap. Lowering the arms,
+even while fixed, reduced the range of the leg pitch joints by
+about 13%, and the knee’s by up to 23%, easing the load on
+the legs. The lowered configuration also looked more stable
+and poised under abrupt changes of command, such as fully
+stopping while walking backwards.
+C. Whole-Body Locomotion
+The whole-body policy swings its arms in anti-phase with
+the legs, conservatively, and transfers onto the real robot
+with a cycle-averaged RMSE of 1.8◦against simulation, leg
+correlations of 0.99 and arm correlations of 0.95–0.99. The
+mean posture of every joint agrees within 1.5◦, and the hip and
+knee pitch deviate by only 6% of their range. The anti-phase
+swing is clearly present in both simulators, but much fainter
+than in average human walking. Freeing the arms improves
+stability during rapid stops, as they counterbalance the center
+of mass, and changes the lower body as well, with reduced
+knee flexion.
+This gives smoother and more controlled stops, which
+matter for when small adjustments are required, such as before
+any manipulation tasks. Some left-right asymmetry appears in
+the active arm joints, since symmetry is not enforced during
+
+
+7
+Fig. 8.
+Three-Lap Robustness Trial of the Deployed Whole-Body
+Policy (Video).
+training, and it is one of the reasons for the reference motions
+of the next objective, whose symmetric cycles enforce it.
+A three-lap trial (Fig. 8) tested whether the arm motion
+raises the overall demand. Compared with the original Booster
+controller on the same route, it reduced mean absolute me-
+chanical power by 41.2%, positive power by 40.3% and
+torque RMS by 16.4%, and its motion was smoother, with
+29.5% lower torque-rate RMS and 80.7% lower jerk (Table I).
+The arm swing does add upper-body demand, with recurring
+shoulder-pitch torque peaks, but this is small relative to the hip
+and knee reductions, and together with a higher ankle demand
+it is outweighed by the lower-body savings, showing that
+the evaluated whole-body controller reduces net mechanical
+demand on this route. Since the controllers differ in more than
+arm motion, this comparison does not isolate the effect of arm
+swing.
+TABLE I: Aggregated Metrics across All Joints over the Three-Lap
+Trial.
+Metric
+Booster
+Whole-Body
+Red. [%]
+Mean |τ| [Nm]
+106.3
+82.4
+22.5
+RMS τ [Nm]
+132.7
+111.0
+16.4
+|τ ˙q| [W]
+91.3
+53.7
+41.2
+Positive power [W]
+58.8
+35.1
+40.3
+RMS ˙τ [103 Nm/s]
+10.2
+7.2
+29.5
+RMS jerk [103 rad/s3]
+806.3
+156.0
+80.7
+The whole-body policy also shows smaller torque fluctua-
+tions at the hip and knee, in particular without the repeated
+negative knee-torque peaks of the official controller. A smaller
+drop in battery charge was also observed over the route,
+although this is not a controlled measurement of electrical
+energy consumption.
+Under the energy efficiency objective, the T1 converged to
+the same conservative arm swing, even though the whole-body
+policy had been free to adopt larger arm movements, which
+suggests that restrained arm swing is compatible with energy-
+efficient walking for this morphology under the evaluated
+objective. The energy efficiency policy, however, adopts a
+more flexed leg posture, lowering the arms closer to the
+ground. This limits their influence on balance while preserving
+the swing, so both policies reach similar arm behavior through
+different postures. Across the other robots (Table II, Fig. 9),
+the observed swing differs across morphologies rather than
+following a universal pattern.
+TABLE II: Arm Morphology and Swing of the Cost-Focused
+Policies at Froude-Matched Speed.
+Metric
+T1
+G1
+K1
+GR3
+A3
+Leg length [m]
+0.52
+0.65
+0.45
+0.91
+0.88
+Arm reach / leg
+1.13
+0.82
+0.91
+0.69
+0.82
+Speed [m/s]
+0.46
+0.53
+0.42
+0.60
+0.58
+Shoulder pitch range [◦]
+16.4
+24.0
+41.0
+11.0
+21.3
+Hand travel [cm]
+12.4
+15.6
+12.1
+10.6
+15.7
+Mass-weighted swing [10−3]
+12.9
+14.4
+12.6
+5.0
+7.2
+The T1’s arms reach 1.13 times its leg length, against about
+0.83 for a human [25], and each carries 10% of its mass.
+The K1, G1 and A3, whose arm reach is closer to human
+proportions, swing their arms visibly more and stay upright.
+The GR3, with short and bulky arms, barely moves them. The
+T1 rotates its shoulder only 40% as much as the K1, yet its
+long arms act as levers, and its mass-weighted swing is nearly
+identical.
+Shoulder Pitch Joint
+Gait cycle, aligned at peak forward arm swing [%]
+0
+50
+100
+150
+200
+250
+300
+Forward swing [deg]
+-20
+0
+20
+Elbow Pitch Joint
+Gait cycle, aligned at peak elbow .exion [%]
+0
+50
+100
+150
+200
+250
+300
+Flexion [deg]
+-10
+0
+10
+Arm Centre of Mass (fore{aft)
+Gait cycle, aligned at peak forward arm swing [%]
+0
+50
+100
+150
+200
+250
+300
+Position [% leg length]
+-10
+0
+10
+T1: 16/, 12.9#10!3
+G1: 24/, 14.4#10!3
+K1: 41/, 12.6#10!3
+GR3: 11/, 5.0#10!3
+A3: 21/, 7.2#10!3
+Fig. 9. Arm Swing of the Cost-Focused Policies over One Gait Cycle
+at Froude-Matched Speed. From top to bottom: shoulder pitch, elbow
+pitch and fore-aft arm center-of-mass position (% of leg length), mean
+posture removed, mean ±1 SD.
+Efficiency alone, therefore, does not lead the T1 to a human-
+like gait, and the desired characteristics have to be specified
+explicitly. In the same rollouts, the K1, G1 and A3 kept upright
+postures, whereas the T1 adopted its flexed stance.
+These results suggest that energy minimization and human-
+like gait characteristics need not coincide. The T1 exhibits a
+flexed posture and restrained arm swing under the cost-focused
+objective, whereas several robots with more human-like pro-
+portions exhibit larger swings. The cross-robot comparison is
+consistent with a morphology-dependent effect, but differences
+in actuation, geometry and dynamics prevent isolating the
+causal contribution of arm proportions alone.
+D. Reference Motion Based Locomotion
+Our own recordings, retargeted with the modified pipeline,
+yield robot-specific references for every robot (Fig. 10). Al-
+
+
+8
+though the robots reproduce the same captured movement,
+differences in stature, limb proportions and degrees of freedom
+lead to different joint configurations. The smaller T1 and
+K1 cannot reproduce some movements of the 1.90 m subject
+exactly, while robots closer to the subject in proportions follow
+the motion more faithfully, but the coordination between the
+stepping legs and the swinging arms is preserved in all of
+them. Each reference describes a complete walking cycle at a
+given speed, so the desired gait is depicted directly at every
+speed instead of being encoded through separate handcrafted
+rewards, and together the references span the range of veloc-
+ity commands used in training. The retargeted motions are
+purely kinematic, so the policy does not replay them, but
+approximates each reference while still walking, balancing and
+following its commands. The added retargeting parameters
+were tuned for each robot, and the resulting policies were
+assessed with the same validation procedure as the previous
+objectives.
+With reference guidance, the T1’s arm swing gains visible
+elbow flexion faithful to the recordings, and the velocity
+conditioning holds (Fig. 11).
+Fig. 10. Excerpt of Our Recorded Motion Capture and its Retargeting
+to the T1, G1 and GR3 (Video).
+At maximum speed, the alternating arm motion is accom-
+panied by elbow flexion, giving the swing a more articulated
+form than moving a nearly fixed arm forwards and backwards.
+At low speed the arms stay close to the trunk, much as in
+the whole-body policy, and both stride and swing grow with
+the commanded speed. The pronounced, articulated swing is
+therefore specific to fast walking rather than applied uniformly
+at every speed.
+Fig. 11.
+Velocity-Conditioned Behavior of the Reference Motion
+Policy in MuJoCo. At low commanded speed the arms stay close to
+the trunk, and both stride and arm swing grow as the speed increases.
+The references also accelerated learning. Without them,
+the reward first stalls well below its final value while the
+agent discovers a walking gait from task and regularization
+rewards alone. On the T1, the observed training reward reached
+its plateau in roughly 65% fewer steps, as indicated by the
+convergence markers in Fig. 12. This is a comparison of the
+displayed learning curves rather than a universal estimate of
+sample-efficiency gains. The effect was milder on the G1 and
+absent on the K1, which already finds a stable gait quickly
+(Fig. 12), which suggests the reference helps most where
+walking is hardest to discover.
+On the other robots, all policies adopted a similar alternating
+arm swing, in contrast with the energy objective, where the
+arm motion differed between robots. The G1 and DR02 use
+their waist pitch joint to reproduce the subject’s forward lean,
+while the bulky GR3 converged to an upright posture, as
+leaning proved less stable, so the reference is followed only
+as far as it remains compatible with stable walking.
+The policy transferred faithfully onto the real robot
+(Fig. 13), with the wide swing at maximum speed virtually in-
+distinguishable from simulation, the elbow following it within
+1.9–3.3◦RMSE, a reduced swing at medium speed, and the
+arms returning smoothly to rest during deceleration, with only
+small corrective adjustments.
+The robot does not simply walk faster or slower, it walks
+differently. At the maximum command, the real robot swings
+its heavy arms through this wide range without any motor lim-
+itation, and the movement is noticeably more coordinated and
+life-like than in the earlier whole-body deployment. Compared
+with the whole-body policy (Fig. 14, Table III), the shoulder
+and elbow follow strong, smooth and coordinated waves, while
+the legs adopt a less crouched posture, with mean knee flexion
+falling from 37.8◦to 29.3◦.
+Ankle power fell by 53% and lateral sway decreased, with
+ankle roll range falling from 27.9◦to 15.8◦.
+TABLE III: Leg Load per Stride: Whole-Body vs Reference Motion
+Policy on the Real Robot.
+Metric
+Whole-Body
+Ref. Motion
+Change
+Leg power [W]
+20.1
+19.0
+−6%
+Ankle power [W]
+13.6
+6.4
+−53%
+Ankle roll range [◦]
+27.9
+15.8
+−43%
+Mean knee flexion [◦]
+37.8
+29.3
+−22%
+Peak knee flexion [◦]
+64.9
+49.5
+−24%
+L–R similarity, legs [%]
+74.7
+80.8
++8%
+L–R similarity, arms [%]
+46.8
+95.3
++104%
+In the legged policy, holding the arms against gravity made
+the shoulder and elbow correct continuously, which appears as
+small, uneven oscillations, and freeing them removed most of
+this irregularity. The knee pitch shows that more upper-body
+motion is consistently accompanied by less knee flexion across
+the objectives. The largest reduction occurs from the legged to
+the whole-body policy, where the robot no longer counteracts
+the momentum of its walk with rigidly held arms, and a
+further, smaller one follows with the reference motion. Left-
+right similarity of the arm joints rose from 46.8% to 95.3%,
+with the elbow rising from 51.2% to 98.1%, and that of the
+legs from 74.7% to 80.8%. The wider arm movement makes
+this policy less efficient overall than the whole-body one, but
+it places the lowest load on the legs, which receive the most
+strenuous forces. Where preserving the legs is the priority,
+as they are the joints most prone to wear, it may therefore
+
+
+9
+Booster T1
+Training step [#103]
+0
+10
+20
+30
+40
+50
+60
+Reward / plateau [-]
+0
+0.5
+1
+Unitree G1
+Training step [#103]
+0
+10
+20
+30
+40
+50
+60
+Reward / plateau [-]
+0
+0.5
+1
+Booster K1
+Training step [#103]
+0
+10
+20
+30
+40
+50
+60
+Reward / plateau [-]
+0
+0.5
+1
+With reference motion
+Without reference motion
+Fig. 12. Normalized Training Reward of the Walking Policy With (Green) and Without (Red) the Reference Motion, for the T1, G1 and K1.
+Each curve is rescaled from its initial value to its plateau, so the curves compare how fast training stabilizes. Dashed lines mark convergence.
+Fig. 13.
+Deployment of the Reference Motion Policy on the Real
+T1 at the Maximum Forward Command, with the Wide, Articulated
+Arm Swing Validated in Simulation (Video).
+Shoulder Pitch Joint
+Time [ms]
+0
+1000
+2000
+3000
+4000
+5000
+Angle [rad]
+0
+0.2
+0.4
+Knee Pitch Joint
+Time [ms]
+0
+1000
+2000
+3000
+4000
+5000
+Angle [rad]
+0.2
+0.4
+0.6
+0.8
+1
+Elbow Pitch Joint
+Time [ms]
+0
+1000
+2000
+3000
+4000
+5000
+Angle [rad]
+0.4
+0.6
+0.8
+1
+1.2
+1.4
+Reference Motion Policy
+Whole-Body Policy
+Legged Policy
+Fig. 14. Right Shoulder Pitch, Elbow Pitch and Knee Pitch of the
+Legged, Whole-Body and Reference Motion T1 Policies in Real
+Deployment. Shading marks right and left foot forward.
+be the preferable option. The contribution of this objective is
+thus not simply a larger arm swing, but a movement that is
+more structured across joints and between sides, with velocity-
+dependent upper-body motion and a lower load on the legs,
+which becomes the walking foundation for the stair objective.
+E. Perceptive Stair Traversal
+The climbing policy approaches with the regular walking
+gait and, at each step, lifts the lead leg with pronounced hip
+and knee flexion, places it on the tread, and brings the trailing
+leg up beside it (Fig. 5).
+This is a much more strenuous motion than walking, using
+considerably larger joint ranges and torques.
+Fig. 16. Ascent Validation in Isaac Sim across All Studied Robots
+(Video).
+Six robots climbing the same flight of 15 cm steps converge
+to the same basic strategy (Fig. 16). The lead leg flexes
+strongly at the hip and knee at the start of each step, and
+the trailing leg follows with a smaller excursion (Fig. 17).
+The smaller T1 and K1 reach about twice the hip flexion of
+the taller A3 and GR3, and the K1 needs more than twice as
+long per step, taking extra repositioning steps on each tread.
+The narrow deviation bands show that each robot repeats its
+own pattern consistently from one step to the next.
+Over full 12-step flights at three tread depths, in both
+MuJoCo and Isaac Sim, the T1 ascends in virtually every
+episode up to 25 cm steps, well beyond the 18 cm regulated
+range, after which success collapses within 2–3 cm (Fig. 15).
+The limit is nearly the same across tread depths and simulators,
+which is consistent with a reach-related limitation but does not
+establish a purely kinematic bound.
+TABLE IV: Ascent Success at High Steps and Measured Stepping
+Behavior. Lift is the peak sole height above the tread left, relative
+to leg length L. Swing RMS is the deviation of each swing from
+the mean swing, lower meaning more repeatable.
+Success [%]
+Tread Lead lift
+Swing
+Robot
+24 cm 28 cm 32 cm time [s]
+[% L] RMS [% L]
+T1
+98
+0
+0
+1.17
+39.8
+4.2
+K1
+4
+0
+0
+2.14
+54.3
+15.9
+G1
+99.5
+47
+0
+1.24
+33.3
+5.7
+GR3
+100
+92
+0
+1.18
+26.4
+7.4
+A3
+100
+100
+41
+1.42
+28.0
+5.7
+DR02
+100
+96
+24
+1.02
+43.7
+10.9
+Kangaroo
+67
+20
+0
+1.58
+38.1
+6.4
+Across the other robots, the reachable heights follow leg
+length (Table IV), from about 21 cm for the K1 to above 28 cm
+for the A3 and DR02, and all show near-perfect success within
+the regulated range. The taller GR3, DR02 and A3 also decay
+more gradually past their limit, over 6–10 cm, whereas the T1
+drops within about 2 cm. The Kangaroo’s parallel leg linkage
+
+
+10
+Tread Depth 0.4 m
+Riser height [cm]
+3
+5
+7
+9 11 13 15 17 19 21 23 25 27 29 31 33 35 37 39
+Success [%]
+0
+25
+50
+75
+100
+Tread Depth 0.6 m
+Riser height [cm]
+3
+5
+7
+9 11 13 15 17 19 21 23 25 27 29 31 33 35 37 39
+Success [%]
+0
+25
+50
+75
+100
+Tread Depth 0.8 m
+Riser height [cm]
+3
+5
+7
+9 11 13 15 17 19 21 23 25 27 29 31 33 35 37 39
+Success [%]
+0
+25
+50
+75
+100
+MuJoCo
+Isaac
+18 cm Accessibility Limit (PT)
+Fig. 15. T1 Stair Ascent Success in MuJoCo and Isaac Sim across Step Heights and Tread Depths. Each condition contains 400 randomized-
+start episodes on a 12-step staircase. Error bars show 95% Wilson intervals.
+Lead Leg: Hip Pitch
+Riser cycle [%]
+0
+50
+100
+150
+200
+250
+300
+Flexion [rad]
+0
+0.5
+1
+1.5
+Lead Leg: Knee Pitch
+Riser cycle [%]
+0
+50
+100
+150
+200
+250
+300
+Flexion [rad]
+0
+1
+2
+Lead Leg: Ankle Pitch
+Riser cycle [%]
+0
+50
+100
+150
+200
+250
+300
+Dorsi.exion [rad]
+0
+0.5
+1
+Trailing Leg: Hip Pitch
+Riser cycle [%]
+0
+50
+100
+150
+200
+250
+300
+Flexion [rad]
+0
+0.5
+1
+Trailing Leg: Knee Pitch
+Riser cycle [%]
+0
+50
+100
+150
+200
+250
+300
+Flexion [rad]
+0
+1
+2
+Trailing Leg: Ankle Pitch
+Riser cycle [%]
+0
+50
+100
+150
+200
+250
+300
+Dorsi.exion [rad]
+0
+0.5
+1
+T1 (0.73 s/riser)
+G1 (0.72 s/riser)
+K1 (1.66 s/riser)
+GR3 (0.96 s/riser)
+A3 (0.86 s/riser)
+DR02 (0.90 s/riser)
+Fig. 17. Leg Pitch Joints of Six Robots Climbing the Same Flight of Twelve 15 cm Steps with 0.4 m Treads at a Commanded 0.5 m/s. Each
+cycle runs from one lead-leg lift-off to the next, so it climbs exactly one step. Lines show the mean and bands ±1 standard deviation across
+step cycles.
+gives it a reach similar to the T1’s despite its size. The K1
+keeps a very high success rate up to 21 cm, climbing entire
+flights of steps taller than 23% of its height. The arms take
+part in the climb without any reward forcing it, with their
+angular momentum opposing that of the body for about 60%
+of the ascent on the T1 and G1. Relative to leg length, the K1
+and DR02 lift their feet the highest, and the T1 has the most
+repeatable swing of the group.
+Fig. 18.
+Simulated Stair Descent of the Booster T1 Guided by its
+Simulated Head Camera. Green heightmap samples are observed in
+the current frame, yellow ones are read from memory, and limb
+occlusions are filtered out. (Video)
+Adding descent did not degrade ascent, and a single policy
+performs both, distinguishing them from the heightmap. De-
+scent needs different placements and timings, with the focus
+on never speeding through the steps, so the robot must be able
+to halt its momentum at every drop. Going down, it uses long
+horizontal strides with the full hip range to plant firmly, and the
+arms counterbalance to stop the forward momentum at each
+drop (Fig. 18). At these heights the robot stands on a single
+foot while fully spread, so the arms even out its weight before
+the next step. The figure also shows the perception at work,
+with the head turned down to see as much of the heightmap
+as possible, rows out of view read from memory, and limb
+occlusions filtered out.
+Hip Pitch Joint
+Height Expert
+Blend
+Walking Policy
+Time [s]
+0
+1
+2
+3
+4
+5
+6
+7
+8
+9
+10
+Flexion [rad]
+0
+0.5
+1
+Knee Pitch Joint
+Time [s]
+0
+1
+2
+3
+4
+5
+6
+7
+8
+9
+10
+Flexion [rad]
+0
+0.5
+1
+Left Leg Joint
+Right Leg Joint
+Height Policy Interval
+Policy Blend Interval
+Walking Policy Interval
+Fig. 19.
+T1 Hip and Knee Pitch across the Hand-off from Stair
+Descent to Walking. Shading marks the policy in control: height
+expert, blend and walking policy. The uneven stair gait gives way
+to regular, alternating walking cycles of about 1 s.
+Descent reaches the same robustness as ascent except on
+the shallowest 0.4 m treads, barely longer than the robot’s feet,
+where momentum accumulates over steps on 14–18 cm drops
+until a placement is missed.
+When the heightmap no longer detects steps, control returns
+to the walking policy through a blend of about 2.8 s, and the
+joints settle into the regular 1 s cycles of the reference gait
+within another 1.5 s, without the robot stopping or moving
+erratically (Fig. 19).
+The DR02, with the longest reach, additionally learned the
+alternating stride over two treads where geometry allows, on
+0.40–0.50 m treads within a set height interval and at its max-
+imum leg reach, falling back to step-to climbing elsewhere.
+This lunge needs the longest reach of the group, as the shorter,
+bulkier legs of the T1 leave no margin to touch down two
+treads ahead with the required precision.
+
+
+11
+(a) Simulated Head Camera in
+MuJoCo.
+(b) Real Point Clouds Replayed in
+Simulation.
+(c) Deployment Script in Webots through the Booster SDK.
+Fig. 20. Validation of the Camera-Based Stair Pipeline. Heightmap
+samples are green when observed in the latest depth frame and orange
+when read from the map’s memory.
+F. Camera-Based Perception
+In the evaluated simulation conditions, the heightmap im-
+perfections had a limited effect on the measured performance:
+with exact heights, ascent progress rose by only 8%, episodes
+without a fall by 7%, and descent progress not at all. With the
+heightmap reconstructed from a simulated head camera, with
+its depth noise, dropouts and latency, the robot climbed with
+the same controlled stepping (Fig. 20a). In Webots, through
+the SDK, the deployment script climbed four steps, crossed a
+landing and descended four more in one continuous run, with
+limb occlusions removed, remembered rows covering the area
+under the feet, and the blend handing back to the walker after
+the last step (Fig. 20). On 58 s of point clouds recorded by the
+real head camera and replayed in simulation, the depth feed
+delivered every frame at 30 Hz with a longest gap of 46 ms,
+well below the drops randomized in training, every far-row cell
+received depth returns in every frame, and the blend held the
+walking policy on flat floor for all 2,880 control steps without
+a single false detection.
+VIII. DISCUSSION AND LIMITATIONS
+A. Morphology, Efficiency and Naturalness
+The hardware comparisons indicate that coordinated upper-
+body motion can coexist with lower mechanical demand
+and reduced knee flexion. The cost-focused policies reveal
+different arm-swing patterns across robots at matched Froude
+numbers, while the T1 retains a restrained swing and a
+flexed posture. These observations motivate treating natural-
+ness and energetic efficiency as related but distinct objectives.
+The reference-guided policy produces a more symmetric and
+speed-dependent gait, with lower ankle power, although its
+wider arm motion reduces overall efficiency relative to the
+whole-body policy. The appropriate trade-off depends on the
+locomotion task.
+The comparison with the proprietary T1 controller evaluates
+the complete learned controller, not an isolated change in
+arm motion. Controlled experiments with otherwise matched
+rewards, arm mass and arm length would help establish the
+mechanisms underlying the differences. Similarly, compar-
+isons with a single-reference policy and repeated training runs
+would help quantify the independent effect of the velocity-
+indexed library. The reported convergence improvement is spe-
+cific to the T1 learning curves and is not observed uniformly
+across the other robots. Mechanical power and joint motion
+metrics should not be interpreted as direct measurements of
+electrical consumption or long-term actuator wear.
+B. Perceptive Locomotion and Transfer
+The stair expert demonstrates repeatable step-to-step behav-
+ior and a transition to reference-guided walking in simulation.
+The results support a modular separation of terrain-specific
+stepping and flat-ground gait generation. Nevertheless, the stair
+evaluation uses structured staircases and the reported height
+limits are empirical limits of the trained policies under those
+conditions, not guaranteed physical limits. Performance on
+shallow treads during descent remains a limitation.
+The stair policy and blending system have not yet been
+deployed on the physical robot. The camera-to-heightmap
+pipeline was evaluated using simulated sensing, the SDK
+deployment script in Webots, and real camera data replayed
+in simulation. These tests are complementary to, but do
+not replace, closed-loop hardware validation. Safe physical
+stair deployment, repeated robustness trials, and comparisons
+against alternative stair controllers and reward formulations
+are important next steps. Further directions include step-level
+operator control, mapping stairs from a distance, a dedicated
+policy for pre-step adjustments, and manipulation on top of
+stabilized locomotion.
+IX. CONCLUSION
+This
+work
+investigates
+natural
+humanoid
+locomotion
+through three connected questions: morphology-dependent
+whole-body coordination, human motion guidance, and the
+extension of walking to perceptive stair traversal. On the
+physical Booster T1, the learned whole-body controller re-
+duces mean absolute mechanical power by 41.2% and torque-
+rate RMS by 29.5% relative to the official controller in the
+reported three-lap trial. The five-robot energy study suggests
+that emergent gait characteristics depend on morphology and
+that energy minimization alone does not necessarily produce a
+human-like gait. Morphology-adapted retargeting and velocity-
+indexed motion references produce a more symmetric, less
+crouched gait on the real T1 and accelerate the observed
+training convergence. Finally, a heightmap-conditioned expert
+learns ascent and descent and blends into the walking policy;
+the simulated T1 ascends steps up to 25 cm, with stair per-
+formance evaluated across multiple humanoid morphologies.
+Together, these findings provide a framework for studying the
+trade-offs between efficient and natural walking and extending
+that behavior to structured uneven terrain, with physical stair
+validation remaining future work.
+
+
+12
+REFERENCES
+[1] M. Y. Galliker, N. Csomay-Shanklin, R. Grandia, A. J. Taylor,
+F. Farshidian, M. Hutter, and A. D. Ames, “Planar bipedal locomotion
+with nonlinear model predictive control: Online gait generation using
+whole-body dynamics,” in 2022 IEEE-RAS 21st International Confer-
+ence on Humanoid Robots (Humanoids).
+IEEE, 2022, pp. 622–629.
+[2] I. Radosavovic, T. Xiao, B. Zhang, T. Darrell, J. Malik, and K. Sreenath,
+“Real-world humanoid locomotion with reinforcement learning,” Sci-
+ence Robotics, vol. 9, no. 89, p. eadi9579, 2024.
+[3] Z. Fu, Q. Zhao, Q. Wu, G. Wetzstein, and C. Finn, “Humanplus:
+Humanoid shadowing and imitation from humans,” arXiv preprint
+arXiv:2406.10454, 2024.
+[4] H. Zhang, L. Zhang, Z. Chen, L. Chen, Y. Wang, and R. Xiong,
+“Natural humanoid robot locomotion with generative motion prior,”
+arXiv preprint arXiv:2503.09015, 2025.
+[5] S. Fujimoto, H. Hoof, and D. Meger, “Addressing function approxi-
+mation error in actor-critic methods,” in International conference on
+machine learning.
+PMLR, 2018, pp. 1587–1596.
+[6] Y. Seo, C. Sferrazza, H. Geng, M. Nauman, Z.-H. Yin, and P. Abbeel,
+“Fasttd3: Simple, fast, and capable reinforcement learning for humanoid
+control,” arXiv preprint arXiv:2505.22642, 2025.
+[7] L. Pinto, M. Andrychowicz, P. Welinder, W. Zaremba, and P. Abbeel,
+“Asymmetric actor critic for image-based robot learning,” arXiv preprint
+arXiv:1710.06542, 2017.
+[8] V. A. Tucker, “The energetic cost of moving about,” American Scientist,
+vol. 63, no. 4, pp. 413–419, 1975.
+[9] Z. Fu, A. Kumar, J. Malik, and D. Pathak, “Minimizing energy consump-
+tion leads to the emergence of gaits in legged robots,” in Conference on
+Robot Learning (CoRL), 2021.
+[10] S. H. Collins, P. G. Adamczyk, and A. D. Kuo, “Dynamic arm swinging
+in human walking,” Proceedings of the Royal Society B, vol. 276, no.
+1673, pp. 3679–3688, 2009.
+[11] R. M. Alexander and A. S. Jayes, “A dynamic similarity hypothesis for
+the gaits of quadrupedal mammals,” Journal of Zoology, vol. 201, no. 1,
+pp. 135–152, 1983.
+[12] X. B. Peng, Z. Ma, P. Abbeel, S. Levine, and A. Kanazawa, “Amp:
+Adversarial motion priors for stylized physics-based character control,”
+ACM Transactions on Graphics (ToG), vol. 40, no. 4, pp. 1–20, 2021.
+[13] X. B. Peng, P. Abbeel, S. Levine, and M. Van de Panne, “Deepmimic:
+Example-guided deep reinforcement learning of physics-based character
+skills,” ACM Transactions On Graphics (TOG), vol. 37, no. 4, pp. 1–14,
+2018.
+[14] F. G. Harvey, M. Yurick, D. Nowrouzezahrai, and C. Pal, “Robust motion
+in-betweening,” ACM Transactions on Graphics, vol. 39, no. 4, 2020.
+[15] L. Yang et al., “OmniRetarget: Interaction-preserving data generation for
+humanoid whole-body loco-manipulation and scene interaction,” arXiv
+preprint arXiv:2509.26633, 2025.
+[16] E. S. L. Ho, T. Komura, and C.-L. Tai, “Spatial relationship preserving
+character motion adaptation,” ACM Transactions on Graphics, vol. 29,
+no. 4, 2010.
+[17] X. Gu, Y.-J. Wang, X. Zhu, C. Shi, Y. Guo, Y. Liu, and J. Chen,
+“Advancing humanoid locomotion: Mastering challenging terrains with
+denoising world model learning,” in Robotics: Science and Systems
+(RSS), 2024.
+[18] J. Zhang, W. Xu, S. Ye, Y. He, W. Qi, Q. Sun, N. Ding, and L. Zhou,
+“Explicit stair geometry conditioning for robust humanoid locomotion,”
+arXiv preprint arXiv:2605.09944, 2026.
+[19] A. Agarwal, A. Kumar, J. Malik, and D. Pathak, “Legged locomotion
+in challenging terrains using egocentric vision,” in Conference on Robot
+Learning (CoRL), 2023.
+[20] Z. Zhuang, S. Yao, and H. Zhao, “Humanoid parkour learning,” in
+Conference on Robot Learning (CoRL), 2024.
+[21] N. Rudin, D. Hoeller, P. Reist, and M. Hutter, “Learning to walk
+in minutes using massively parallel deep reinforcement learning,” in
+Conference on Robot Learning (CoRL), 2022.
+[22] T. Miki, J. Lee, J. Hwangbo, L. Wellhausen, V. Koltun, and M. Hutter,
+“Learning robust perceptive locomotion for quadrupedal robots in the
+wild,” Science Robotics, vol. 7, no. 62, p. eabk2822, 2022.
+[23] H. Wang, Z. Wang, J. Ren, Q. Ben, T. Huang, W. Zhang, and J. Pang,
+“BeamDojo: Learning agile humanoid locomotion on sparse footholds,”
+in Robotics: Science and Systems (RSS), 2025.
+[24] D. Wang, X. Wang, X. Liu, J. Shi, Y. Zhao, C. Bai, and X. Li, “MoRE:
+Mixture of residual experts for humanoid lifelike gaits learning on
+complex terrains,” arXiv preprint arXiv:2506.08840, 2025.
+[25] D. A. Winter, Biomechanics and Motor Control of Human Movement,
+4th ed.
+Hoboken, NJ: John Wiley & Sons, 2009.
