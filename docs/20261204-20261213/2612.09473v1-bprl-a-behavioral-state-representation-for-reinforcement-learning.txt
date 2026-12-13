@@ -1,0 +1,330 @@
+Title: BPRL: A Behavioral State Representation for Reinforcement Learning
+
+URL Source: https://arxiv.org/pdf/2612.09473v1
+
+Published Time: Tue, 08 Dec 2026 03:24:23 GMT
+
+Number of Pages: 11
+
+Markdown Content:
+# BPRL: A Behavioral State Representation for Reinforcement Learning 
+
+Ron Tohar, Gilad Katz , Achiya Elyasaf 
+
+The Stein Faculty of Computer and Information Science Ben-Gurion University of the Negev 
+
+Beer-Sheva, Israel rontoh@post.bgu.ac.il, giladkz@bgu.ac.il, achiya@bgu.ac.il 
+
+Abstract —Building a reinforcement-learning (RL) system typ-ically begins with implementing the environment as an object-oriented program—a simulator, from which the programmer manually derives the agent’s observation by deciding which variable values to expose. This raises two issues. First, the manual derivation is error-prone and must be redone for every new environment. Second, the result is a static snapshot of what is currently true, not of where the system is in its behavioral progression: a door may be open, but the agent cannot tell whether it was closed before or required a key to unlock it. We present BPRL (Behavioral-Programming Reinforcement Learning), a model-driven approach that addresses both issues. We specify the environment in Behavioral Programming (BP), a scenario-based modeling paradigm, as a set of behavioral threads (b-threads), each implementing one behavioral aspect, e.g., door locking or key possession. The same model is dual-used: executing the b-threads drives the environment dynam-ics, and reading off each b-thread’s current synchronization point automatically yields the agent’s observation—no manual derivation, and a single source of truth that cannot drift out of sync. Moreover, this observation is dynamic rather than static: each dimension records where a behavior is in its lifecycle (e.g., locked → unlocked → open), exposing temporal structure that a flat variable snapshot cannot. Environments are built by composing a small set of reusable behaviors, and the observation scales automatically with the model. Across six MiniGrid environments of increasing difficulty and two RL algorithms (PPO and A2C), the auto-derived repre-sentation consistently matches or substantially outperforms the conventional hand-built grid input without any manual feature engineering, and often learns tasks that the grid baseline fails to solve. 
+
+Index Terms —behavioral programming, model-driven engi-neering, scenario-based modeling, reinforcement learning, state representation 
+
+I. I NTRODUCTION 
+
+Reinforcement learning (RL) is a standard way to build systems that make sequential decisions, from robotics and games to autonomous control. Yet engineering such a system is not a single programming task but two. The developer must build the environment —the executable simulator that encodes the domain’s objects, rules, and dynamics—and, separately, the agent’s observation encoder —the feature representation that translates raw environment state into the vector or tensor the learner consumes. These two artifacts encode heavily overlapping domain knowledge: the same notion of, e.g., “a door that can be locked, unlocked, and opened” appears once in the simulator’s transition logic and again, restated, in whatever features expose that door’s status to the agent. In practice, these artifacts are often implemented separately and evolve independently. When the environment changes, the encoder must be updated manually, which can introduce in-consistencies and lead to repeated feature engineering efforts. This maintenance and consistency burden is exactly the kind of problem that model-driven engineering addresses by deriving multiple artifacts from a single model rather than hand-writing each one [1], [2]. Beyond this maintenance issue, there is also a representation issue: even a correctly hand-designed encoder is typically a static snapshot of variable values, capturing what is true now but not where the system is in the progression of each behavioral aspect. We propose BPRL , a model-driven approach in which a 
+
+single behavioral specification is used both to execute the environment dynamics and to derive the agent’s observations. We use Behavioral Programming (BP) [3], an aspect-oriented modeling paradigm with formal, executable semantics, to spec-ify the environment as a set of behavioral threads (b-threads), each capturing one behavioral aspect. The representation is obtained automatically from the b-threads’ states. This creates a single source of truth for dynamics and observation, avoiding a separate manual encoding step and, more importantly for learning, yielding a structured observation in which each dimension corresponds to where a behavior is in its lifecycle rather than only to current variable values. The resulting observation emphasizes temporal-behavioral structure. For example, a door-related dimension can encode progression such as locked → unlocked → open, rather than only whether a door is currently open. This is the core modeling intuition behind our approach, and we discuss its relation to other modeling paradigms in Section VI-A. Because BP composes behaviors incrementally, the speci-fication is assembled from a small, reusable set of behaviors combined non-intrusively—an agent, a map, a door, a key. New environments are built by composing existing behaviors with new ones, rather than by rewriting; and, crucially, the observation scales automatically with the model, so adding a behavior never requires using a separate encoder. We illustrate the approach with MiniGrid [4], a widely used grid-world suite, by building six environments of increasing difficulty from a single shared set of behaviors. arXiv:2612.09473v1 [cs.LG] 6 Dec 2026 The derived observation is not smaller than the raw sym-bolic grid, but it is structured : it exposes each behavior’s latent, temporally evolving state—such as an object’s pickup status or the current task phase—as separable, semantically typed dimensions, rather than leaving the agent to infer this structure from a flat grid tensor. In this paper, we evaluate this idea through learning outcomes: does the auto-derived representation train agents as effectively as, or better than, the conventional hand-built grid input? 
+
+Contributions. This paper makes three contributions:  
+
+> •
+
+An automatic BP-derived state representation from a single source of truth. One model-driven behavioral specification is used to execute the environment and derive observations, eliminating a separate manual encoding step.  
+
+> •
+
+A compositional BP implementation pattern for MiniGrid-style tasks, where new mechanics are added by composing behaviors non-intrusively.  
+
+> •
+
+An empirical study across six environments and two RL algorithms (PPO and A2C) showing that BP-derived observations learn as well as or better than the conventional hand-built grid input. Beyond these, specifying the environment in BP may also provide software-engineering benefits, which we discuss as secondary implications and future work. II. P RELIMINARIES 
+
+A. Behavioral Programming (BP) 
+
+BP is a well-established paradigm for constructing reac-tive systems through the incremental composition of desired behaviors [3], [5], with robust mathematical semantics and implementations in languages such as JavaScript and Python. This foundation has supported extensive research in fields such as model checking [6], compositional verification [7], and synthesis [8]. Recent work has also explored the integration of BP with DRL (see Section VI-C). In BP, developers implement 
+
+behavioral threads (b-threads), each specifying what the sys-tem may, must, or must not do. For example, a b-thread might enforce that “at each timestep, the agent may move forward or rotate 90 ◦ left/right.” The collection of such b-threads forms a behavioral program (b-program). Each b-thread can be viewed as a labeled transition system (LTS), with each state being a synchronization point , at which the b-thread specifies its stance toward upcoming system events by declaring:  
+
+> •
+
+Requested events: events the b-thread actively proposes,  
+
+> •
+
+Blocked events: events it seeks to prevent,  
+
+> •
+
+Waited-for events: events it observes but does not influ-ence. Once all b-threads reach a synchronization point and place their declarations, they suspend. An event arbitrator selects a single requested, unblocked event and resumes all b-threads that requested or waited for it. Upon resuming, they move to their next synchronization point. To illustrate these concepts, we implement several MiniGrid environments using BP.   
+
+> (a) Empty (b) DoorKey (c) Blocked-Unlock-Pickup
+
+Fig. 1: MiniGrid environments. Empty requires the agent to reach a goal. DoorKey requires finding a key and opening a door to reach the goal. Blocked-Unlock-Pickup requires the agent to move a blocking object, pick up a key, open a door, and pick up a box. The full semantics of BP are provided in [9]. We do not reproduce them here, as they are defined for general-purpose programming rather than specifically for DRL. We do focus on the components relevant to our RL framework. 
+
+B. MiniGrid MiniGrid is a suite of lightweight, configurable, grid-world environments widely used in RL research [4]. Each environ-ment presents goal-driven tasks in a discrete space where an agent interacts with objects such as doors, keys, and boxes. The layout is randomized each episode, encouraging gener-alization rather than memorization. Agents operate under a limited action space, which includes moving forward, rotating, picking up and dropping objects, and opening or closing doors. Representative environments are depicted in Figure 1. A major challenge in MiniGrid is its sparse reward structure: a non-zero reward is given only upon task completion, 
+
+R =
+
+
+
+1 − 0.9 tT , if the task is solved at step t, 
+
+0, otherwise, where t is the number of steps taken and T is the max-imum episode length. This leads to difficult long-horizon credit assignment, exploration challenges, and an absence of intermediate feedback signals—all recognized as challenging problems in RL [10], [11]. III. T HE PROPOSED METHOD : BPRL 
+
+This section is organized as follows. We first describe how to implement environments using our BP-based approach. We then elaborate on the BPRL framework and its novel automated state encoding process. Finally, we describe how BPRL can be applied to improve learning in existing non-BP environments. 
+
+A. Implementing MiniGrid with BP 
+
+As is standard in DRL, manual implementation of the environment is a prerequisite. Our method is no different in this regard; we simply propose that this implementation be done using Behavioral Programming (BP) instead of a general-purpose language like Python. Although this approach requires some familiarity with the BP paradigm, we note that recent advancements can lower this barrier, as Large Language Models (LLMs) have proven effective in translating natural language requirements into BP code [12], [13]. To demonstrate the implementation process, we use the MiniGrid-Empty and MiniGrid-DoorKey environments. These examples show how BP’s features facilitate modular and incremental development while also serving to clarify the paradigm’s core concepts. Our implementation is written in BPpy, a Python-based framework for Behavioral Programming [14]. In this frame-work, b-threads are implemented as generator functions, and synchronization points are represented by yield sync(...) calls, which halt the b-thread until the next event selection. Each sync statement encapsulates the blocked, requested, and waited-for events. The full implementations can be found at https://github.com/ronTohar1/Minigrid_BP_ implementation. 
+
+a) MiniGrid-Empty: Listing 1 shows the b-program for the MiniGrid-Empty environment. Each b-thread in the pro-gram specifies and enforces a particular aspect of the environ-ment’s logic – such as blocking agent movement into walls (wall ), placing the agent at the initial location to start the simulation ( start ), or waiting for the agent to reach the goal before ending the episode ( goal ). Rotation b-threads manage orientation, as detailed in our repository. Notably, the Move_forward_only b-thread constrains the agent to move only forward relative to its current orientation, blocking all other movement events by continuously monitoring the agent’s state and updating valid actions accordingly. 
+
+b) MiniGrid-DoorKey: The MiniGrid-Empty environ-ment features simple behaviors, with greater complexity aris-ing in each subsequent environment. We extend the MiniGrid-Empty implementation (Listing 1) to model the more com-plex MiniGrid-DoorKey environment by adding new b-threads (Listing 2) without modifying or refactoring the existing code . This demonstrates non-intrusive extensibility : the ability to scale system complexity by adding independent behavioral modules without altering previous functionality. We will show in the following section that, just as the code scales non-intrusively, the BPRL framework automatically scales the state vector σBP to include these new behaviors without manual re-engineering. For example, the door’s two states (close or open) are handled not by a boolean variable, but through the 
+
+door_alternate_open_close b-thread, which behav-iorally alternates between waiting for the door to open (while blocking closing) and waiting for it to close (while blocking opening), starting from the closed state. Similarly, the door_unlock_with_key b-thread tracks the agent’s interactions with the key: it enables unlocking the door only when the agent possesses the key and reverts to the locked state if the key is dropped before unlocking; once unlocked, the agent may freely open and close the door, regardless of the key. For brevity, some auxiliary behaviors related to the door and key are omitted. 
+
+B. Automatic State Representation 
+
+A key contribution of our framework is its ability to auto-matically derive a structured state representation directly from the BP environment model, eliminating the need for manual feature engineering. Crucially, the same behavioral model that enforces the environment dynamics is the one whose internal state is read out as the agent’s observation, so the two artifacts are a single source of truth and cannot drift apart. This process is rooted in the formal semantics of BP. As we recall, each b-thread is formally a labeled transition system (LTS), in which each state corresponds to a synchro-nization point and each transition represents an event. For in-stance, the door_alternate_open_close b-thread can be viewed as a simple LTS with two states representing the door being open or closed, and the Open and Close events trigger transitions between them. Our framework leverages this inherent structure to construct a state vector for the DRL agent. The encoding process is illustrated in Figure 2. Let Si
+
+denote the set of synchronization points for the i-th b-thread. At each time step t, the state of b-thread i is encoded as a one-hot vector hti ∈ { 0, 1}|Si|, which indicates its current synchronization point out of its |Si| possible points. We form the complete representation by concatenating these vectors across all n b-threads: ot 
+
+> BP
+
+= Lni=1 hti.The dimensionality of this concatenated vector is P 
+
+> i
+
+|Si|.For practical implementation, we pad each one-hot vector to a uniform maximum length K, yielding a fixed-size represen-tation of n × K. In our MiniGrid implementation K = 5 : a b-thread’s synchronization-point label ranges over five values, and b-threads that carry no informative state—such as wall and start markers—are excluded from the encoding. This sim-plification preserves modularity and interpretability without significant overhead, as most b-threads are concise, comprising only a few states. We refer to this final vector, ot
+
+> BP
+
+, as BP-observation .It is important to be precise about size. Because location-indexed behaviors are instantiated per cell and per object (e.g., one cell b-thread per interior position), the number of contributing b-threads n—and therefore the dimensionality of 
+
+ot 
+
+> BP
+
+in the MiniGrid case—grows as Θ( rows × cols ), the same order as the raw symbolic grid of size H ×W ×3. The derived observation is thus not smaller than the grid. Its value lies elsewhere, in how the same information is organized. This resulting BP-observation is not merely a structural artifact; it is a structured representation in which the ben-efit is semantic typing rather than compression. Because a synchronization point defines a b-thread’s current status in its event-driven sequence, each component of the vector is a separable, semantically typed dimension that exposes directly a latent state of a behavioral aspect rather than leaving the agent to infer it from a flat grid. Concretely, the vector captures two critical dimensions of the system’s state : (i) Temporal Structure: The progression and ordering of events for a specific behavioral aspect. (ii) Behavioral Intent: The functional goal or role encoded within each active b-thread. @b_thread def wall(x, y): yield sync( block =Move(x, y)) @b_thread def start(agent_x, agent_y): # Place agent at initial location yield sync( request =Move(agent_x, agent_y)) @b_thread def goal(x,y): yield sync( waitFor =Move(x,y)) yield sync( block =All(), terminated=True) # .... Rotation b−threads that manage the orientation of the agent. @b_thread def move_forward_only(initial_orientation): orientation = initial_orientation event = yield sync( waitFor =any_move_event) # initial move event x,y = event.data["x"], event.data["y"] while True: x_f,y_f = get_forward_location(x, y, orientation) # All Moves except for forward non_forward_moves = Any("Move").not(Move(x_f,y_f)) event = yield sync( block =non_forward_moves, 
+
+> waitFor =[any_move_event, any_rotate_event]) # .... Update location and orientation based on event
+
+Listing 1: A BPpy implementation of the MiniGrid Empty environment. Each b-thread is responsible for adifferent behavioral aspect, requesting, blocking, and waiting for events at synchronization points. A domain-agnostic execution engine runs these b-threads, creating a cohesive behavior consistent with all of them.       
+
+> # All b−threads of the empty environment ( Listing 1) plus the ←-
+> following b−threads: @b_thread def door(x,y): while True: yield sync( block =Move(x,y), waitFor =Open(x,y)) yield sync( waitFor =Close(x,y)) @b_thread def door_alternate_open_close(x,y): while True: yield sync( block =Close(x,y), waitFor =Open(x,y)) yield sync( block =Open(x,y), waitFor =Close(x,y)) @b_thread def door_unlock_with_key(x,y): while True: yield sync( block =Open(x,y),
+> waitFor =any_pickup_event) e = yield sync( waitFor =[any_drop_event, Open(x,y)]) if e == Open(x,y): return # Door has been unlocked; no further intervention is ←-
+> needed # ...
+
+Listing 2: MiniGrid DoorKey environment: This BPpy implementation extends the 
+
+MiniGrid-Empty environment with door-specific behavior. The door b-thread blocks movement into the door’s cell until it’s opened. The door_alternate_open_close 
+
+b-thread enables toggling the door state, and the 
+
+door_unlock_with_key b-thread allows the agent to unlock the door only if it holds a key; it terminates after unlocking, allowing unrestricted door access thereafter. Key-related b-threads are omitted for brevity. BProgram    
+
+> B-Thread 1 B-Thread 0
+> 3021
+> Current Synchronization point
+> 0
+> 1
+> BT-0 BT-1 Automatic Encoding of BP-State
+> 0
+> 1
+> 0000120
+> BP-State Encoding
+
+Fig. 2: The automated state encoding process. The environ-ment is modeled as a b-program composed of b-threads, where each b-thread is an LTS. The b-program’s state is automatically encoded by combining one-hot vectors representing the current state of each b-thread. It is important to distinguish between environment modeling 
+
+and feature engineering . All RL tasks require the former. In standard workflows, after modeling the environment, a researcher often must perform a second manual step: design-ing a feature vector . BPRL strictly automates this second step. By modeling the environment in BP, the structured, semantically typed representation is derived automatically, eliminating manual feature selection. Furthermore, BPRL preserves modularity: new b-threads can be added without refactoring (Listings 1, 2), and the observation expands automatically to include them—there is no separate encoder to update. This combination of a single source of truth, low overhead, and composable design is the core engineering advantage of BPRL. 
+
+C. Boosting Existing Implementations with BP-Strategies 
+
+Beyond implementing an entire environment in BP, our framework also offers a lightweight method for enhancing ex-isting non-BP implementations (e.g., those written in Python). This is achieved by augmenting the environment’s native observations with small, targeted b-threads that inject high-level, symbolic knowledge. We refer to these manually-defined b-threads as BP-strategies .It is crucial to distinguish this approach from our core proposal. In the core proposal, a complete, structured state representation is derived in full and automatically from the environment’s BP specification, exposing structure that the environment model already contains. BP-strategies serve a complementary and non-overlapping purpose: they are the principled channel for knowledge that lives outside the en-vironment model. A domain expert frequently holds heuristic priors that are not part of the environment’s dynamics—for instance, that spinning in place is wasteful, or that immediately undoing a move is unproductive. Such priors are navigation knowledge, not environment rules, and therefore can never be auto-derived from the model, however complete the derivation. BP-strategies make this extra-model knowledge injectable in a controlled way. This positions the two mechanisms as complementary by construction rather than competing. The choice of BP—rather than standard Object-Oriented Programming (OOP) feature engineering—to author these strategies rests on the same engineering property that motivates our core contribution: non-intrusiveness. Adding a temporal feature in OOP typically means threading mutable auxiliary state through the simulator: new fields, updated inside the environment’s step() logic, coupling the feature to the environment it observes. A BP-strategy, by contrast, is an independent b-thread over the event stream; the base environ-ment is never touched. Moreover, a procedural feature such as a consecutive-turn counter is not maintained as explicit bookkeeping state at all: it is implicit in the b-thread’s position within its own control flow (i.e., its current synchronization point), which is the very same mechanism underlying our au-tomatic BP-observation encoding (Section III-B). Traditional OOP naturally encourages modeling an environment as a static collection of variables; BP is designed to model independent, concurrent aspects of behavior over time. When an engineered feature represents an ongoing process or a temporal pattern rather than an instantaneous state, BP is therefore the more natural fit, expressing the heuristic as where the agent is in a scenario rather than as scattered counters. We explore this “manual boosting” approach for three reasons: 1) Complementary knowledge injection. To demonstrate that BP-strategies provide a controlled channel for inject-ing domain-knowledge, establishing the two mechanisms as complementary rather than redundant. 2) A paradigm-controlled baseline. To establish a base-line for comparing hand-crafted features against our automated representation, while holding the modeling paradigm fixed. Authoring the manual baseline in BP is a deliberate confound-control choice: had we built it with OOP features, any observed gap could be attributed to OOP-vs-BP rather than to manual-vs-automated design. By expressing both arms in BP, the only free variable is manual feature design versus automated derivation. 3) A low-commitment adoption path. To show that prac-titioners can obtain BP’s benefits without rewriting an existing environment. Most RL practitioners rely on benchmark suites they did not author and will not reim-plement; BP-strategies let them wrap rather than rewrite ,adding or removing individual features a la carte. The five configurations we evaluate can thus be read as points on a single manual-to-automated design spectrum, with strategies as its brownfield entry point. Our selection of specific strategies was guided by the principle of comparable human effort. The main advantage of using BP for state representation (BP-observation) is the natural alignment of the code to the requirements; the b-threads are essentially a formal representation of the require-ment text. To create a fair comparison, we sought a baseline that reflects a similar workflow: just as the BP-observation user translates requirements into BP, the BP-strategy user translates 
+
+simple heuristics into BP. We selected strategies representing a comparable level of human effort to writing the environment specs, avoiding overly complex algorithmic features to ensure a fair comparison of “natural” manual design vs. automated derivation. To demonstrate this flexibility, we implemented four BP-strategies. Two are simple, task-agnostic heuristics reflecting expert knowledge about efficient navigation: (i) counting con-secutive clockwise turns and (ii) counting consecutive coun-terclockwise turns. These features help the agent recognize redundant patterns such as repeatedly turning in the same di-rection or immediately undoing a movement. The other two are more complex, task-specific features: (iii) tracking the agent’s distance to its current objective (key or door), and (iv) encod-ing the current high-level task phase (e.g., a “search for key” phase followed by a “search for door” phase). Together, these provide explicit, high-level context about progress toward the goal. We note that the two navigation heuristics are written purely against the event vocabulary and are thus environment-agnostic and directly portable, whereas the distance and phase features are task-specific; we therefore claim broad reusability for the former and non-intrusive modularity for all four. All strategies and their observation vectors were manually designed and concatenated with the original MiniGrid ob-servation along the spatial dimension, yielding an extended representation that integrates raw sensory input with high-level procedural cues. IV. E XPERIMENTS 
+
+We now ask whether the unified, auto-derived representation trains agents as effectively as the conventional, separately engineered grid input. We evaluate BPRL by integrating it into two popular DRL algorithms: Proximal Policy Optimiza-tion (PPO) [15] and Advantage Actor-Critic (A2C) [16]. We evaluated the algorithms’ performance in multiple MiniGrid environments. All experiments were carried out using the Stable-Baselines3 (SB3) library [17]. 
+
+A. Baselines and Observation Variants 
+
+To evaluate the effectiveness of our BP-based state repre-sentation, we compare several configurations across PPO and A2C agents: 
+
+Standard Baselines:  
+
+> •
+
+Original: We use a fully observable H × W × 3 grid encoding the entire environment (object type, color, state), rather than the standard partially observable view. This ensures both agents possess identical global infor-mation; the difference lies solely in the representation PPO agent Empty 6x6 Unlock DoorKey 6x6 DoorKey 8x8 Unlock-Pickup Blocked-Unlock-Pickup Original 0.97 ± 0.007 0.971 ± 0.015 0.938 ± 0.063 0.958 ± 0.01 0.849 ± 0.249 0.001 ± 0.001 Frame-Stack 0.981 ± 0.014 0.973 ± 0.002 0.968 ± 0.002 0.942 ± 0.071 0.06 ± 0.085 0.0 ± 0.001 RPPO with Original 0.948 ± 0.006 0.843 ± 0.148 0.932 ± 0.172 0.733 ± 0.322 0.067 ± 0.149 0.0 ± 0.001 Original + Strategies 0.969 ± 0.005 0.963 ± 0.025 0.943 ± 0.061 0.951 ± 0.015 0.951 ± 0.015 0.017 ± 0.083 BP-obs 0.983 ± 0.022 0.974 ± 0.001 ‡ 0.963 ± 0.005 0.887 ± 0.185 0.955 ± 0.003 0.396 ± 0.456 †‡                                                            
+
+> BP-obs + Original 0.987 ± 0.006 0.975 ± 0.015 0.964 ± 0.018 0.965 ± 0.005 ‡∗ 0.951 ± 0.055 †‡ 0.408 ± 0.459 †‡
+> BP-obs + Original + Strategies 0.984 ± 0.011 ‡∗ 0.944 ± 0.141 0.966 ± 0.012 ‡0.957 ± 0.013 ‡0.959 ± 0.011 †‡ 0.485 ± 0.454 †‡
+> A2C agent Empty 6x6 Unlock DoorKey 6x6 DoorKey 8x8 Unlock-Pickup Blocked-Unlock-Pickup Original 0.989 ± 0.002 ‡0.055 ± 0.021 0.074 ± 0.038 0.012 ± 0.01 0.003 ± 0.002 –Frame-Stack 0.81 ± 0.017 0.052 ± 0.015 0.05 ± 0.009 0.033 ± 0.035 0.003 ± 0.002 –Original + Strategies 0.862 ± 0.011 0.051 ± 0.009 0.109 ± 0.056 0.127 ± 0.183 †0.005 ± 0.004 –BP-obs 0.991 ± 0.002 †‡ 0.946 ± 0.097 †‡ 0.877 ± 0.257 †‡ 0.907 ± 0.017 †‡ 0.848 ± 0.215 †‡ –BP-obs + Original 0.992 ± 0.0 †‡ 0.974 ± 0.006 †‡ 0.856 ± 0.229 †‡ 0.954 ± 0.02 †‡ 0.938 ± 0.025 †‡ –BP-obs + Original + Strategies 0.992 ± 0.0 †‡ 0.974 ± 0.006 †‡ 0.975 ± 0.005 †‡ 0.935 ± 0.025 †‡ 0.937 ± 0.032 †‡ –“Significantly better” denotes statistical significance according to unpaired two-sample t-tests ( p < 0.05 ).
+> ∗
+> Significantly better than Original observation.
+> †
+> Significantly better than all non-BP baselines ( Original, Frame-Stack, RPPO ).
+> ‡
+> Significantly better than Original + Strategies .
+> –: no A2C configuration solved Blocked-Unlock-Pickup .
+
+TABLE I: PPO and A2C performance: Mean ± Std final reward across environments for each configuration. Best-performing configurations per environment are boldfaced. structure (symbolic BP state vs. grid tensor), preventing any information asymmetry.  
+
+> •
+
+Frame-Stack: A stack of the last 4 original observations to provide temporal context.  
+
+> •
+
+Recurrent PPO: A PPO variant using an LSTM to model temporal dependencies (PPO only). Crucially, all configurations operate on the same fully ob-servable global state defined above: the BP-observation is a deterministic re-encoding of that state into per-behavior syn-chronization points rather than additional information. Every BP dimension is recoverable from the fully observable grid— for example, a key absent from all cells must be held by the agent—so the BP-observation introduces no privileged or hidden state and is Markovian, carrying the same information as the Original grid. Frame-Stack and Recurrent PPO are standard strong baselines that additionally grant the grid tem-poral modeling capacity—a four-frame history and an LSTM, respectively. Because these added-capacity baselines still do not close the gap, BP’s advantage is attributable to how the shared information is structured , not to extra information or added memory. 
+
+BP-based Variants:  
+
+> •
+
+Original + Strategies: Original observation augmented with manually engineered BP-strategies.  
+
+> •
+
+BP-obs: Our automatically generated representation de-rived solely from b-thread states (no grid input).  
+
+> •
+
+BP-obs + Original: Concatenation of the BP-obs and Original observations.  
+
+> •
+
+BP-obs + Original + Strategies: Concatenation of all three sources: Original, automated BP-obs, and manual BP-strategies. 
+
+B. Experimental Setup & Metrics 
+
+For the DRL agents, we used a fixed neural network architecture: a CNN for feature extraction followed by a fully connected network (FCN) for policy and value pre-diction. We evaluated our approach with six MiniGrid en-vironments of varying complexity: Empty 6x6 , DoorKey 6x6 , DoorKey 8x8 , Unlock , Unlock-Pickup , and 
+
+Blocked-Unlock-Pickup . Hyperparameters were opti-mized across all six MiniGrid environments. BP-observations were first processed through a dedicated two-layer FCN. When used alone, the resulting feature vector was passed directly to the main FCN for policy and value pre-diction. When combined with standard MiniGrid observations, these were first encoded by a CNN, and the resulting feature vector was concatenated with the BP-observation FCN output before being passed to the main FCN. The neural architecture and hyperparameters were optimized on the original MiniGrid observations, and the same configuration was then applied in our BPRL experiments to ensure comparability. Full architec-tural details are provided in the supplementary material. We evaluated performance by comparing sample efficiency ,
+
+convergence rate , and maximum reward across the different configurations. For each configuration, metrics were computed as the mean and standard deviation of episode rewards, aver-aged over at least 30 runs with different random seeds. 
+
+C. Results 
+
+Because every configuration is evaluated on the same fully observable, Markovian state, the differences reported below reflect how that information is represented, not any disparity in information access. Our results for the PPO and A2C algo-rithms are presented in Table I, with the corresponding training curves in Figures 3 and 4. Across almost all environments and under both algorithms, BP-based state representations out-perform the baseline configurations, with agents consistently achieving higher final rewards; in both cases, the manually crafted BP-strategies ( Original + Strategies ) underperform rel-ative to the automatically generated BP-derived observations. The contrast is sharpest for A2C. As a weaker on-policy learner, its non-BP baselines fail to learn nearly all of the harder tasks, yielding a final reward of just 0.055 on Unlock 
+
+and 0.003 on Unlock-Pickup . However, equipping the same agent with the BP-derived observation boosts its score to roughly 0.85 or higher on these tasks. When combined with the grid input, performance reaches up to 0.97. Ultimately, this representation turns otherwise unsolved tasks into solved ones, rather than merely improving an already-working agent. Note that while we evaluated A2C on all six environments, no configuration solved Blocked-Unlock-Pickup , so it is omitted from the A2C results. Unpaired two-sample t-tests confirm that BP-derived ob-servations significantly outperform baselines in most environ-ments under both algorithms ( p < 0.05 ), and this statistical evidence is complemented by a substantial practical advantage: agents using BP-observations demonstrate markedly improved 
+
+sample efficiency , reaching high performance with far fewer interactions than the baselines. This efficiency gain, analyzed in more detail below, underscores the strength and high applicability of BPRL to a range of DRL problems. Our experimental results support our central claim: deriving the agent’s observation from the same BP model that specifies the environment yields a structured, task-relevant representa-tion that enables more sample-efficient and stable learning in sequential decision-making tasks, without any separately engineered feature encoder. 
+
+D. Analyzing Convergence Speed 
+
+Our BP-based observations enable faster learning and con-vergence in DRL algorithms. As shown in Table II, BP-based methods – especially BP-obs + Original and BP-obs + Original + Strategies – consistently achieve significantly higher rewards than non-BP baselines throughout training steps, for both PPO and A2C. For example, PPO’s BP-observation variant reaches a mean reward of 0.409 after 150K steps, compared to 0.122 for the best non-BP baseline (a 235% increase), while A2C shows nearly a 600% improvement on the same task at 600K steps. These large margins highlight the improved sample effi-ciency of BP-derived observations: agents require substan-tially fewer interactions with the environment to achieve strong performance. Figures 3 and 4 visually reinforce this advantage for PPO and A2C respectively: because the two figures share the same observation configurations, the same pattern is visible across both algorithms—BP-based methods converge faster and more consistently across tasks, reaching high rewards in considerably fewer training steps. The effect is most pronounced for A2C, where the non-BP curves remain essentially flat on the harder environments while the BP-observation curves rise to convergence. Taken together, these results underscore the effectiveness of BP-derived observations in improving the efficiency of DRL training. Notably, the BP-based variants also surpass Frame-Stack and Recurrent PPO on the harder tasks—baselines that likewise inject temporal context—indicating that the gains stem from the structure 
+
+of the BP-observation rather than from any added temporal capacity. V. T HREATS TO VALIDITY 
+
+Our effectiveness measures—final episode reward, conver-gence rate, and sample efficiency—capture learning outcomes rather than direct software-engineering outcomes. The modu-larity and reuse claims are evidenced structurally from the im-plementation artifacts, not through a controlled human-effort study. To avoid attributing gains to information asymmetry, the grid baseline receives the same fully observable global state as the BP agent, and results are averaged over 30+ seeds with unpaired two-sample significance tests; hyperparameters were tuned on the grid observation and reused unchanged for the BP variants, if anything biasing against our method. A further construct-validity caveat concerns the Original + Strategies 
+
+baseline: our assumption that the hand-crafted BP-strategies represent a level of human effort comparable to writing the environment specification is an author judgment rather than a measured quantity, so a differently chosen strategy set could shift the manual-versus-automated comparison. We also do not provide a direct empirical comparison against declarative-modeling RL frameworks in this study; that comparison is conceptual and discussed in Related Work. Our study is confined to six discrete, fully observable MiniGrid environments and two on-policy algorithms (PPO, A2C), so generalization to continuous, partially observable, or higher-dimensional domains is not established. Finally, the observation’s Θ( rows × cols ) growth (Section III-B) is a property of our current MiniGrid modeling—behaviors are instantiated per cell and per object—rather than of Behavioral Programming itself. We therefore claim behavioral structure and a single source of truth, and neither claim nor rely on compression or lifted generalization. VI. R ELATED WORK 
+
+A. Declarative Environment-Modeling Languages 
+
+A long line of work in automated planning specifies envi-ronment dynamics declaratively. PDDL [18], descended from STRIPS, describes a state as a set of true predicates and actions as lifted precondition–effect schemas; RDDL [19] extends this to factored, stochastic MDPs and POMDPs whose semantics are a lifted dynamic Bayesian network. Recent frameworks make the link to RL explicit: PDDLGym [20] and pyRDDLGym [21] construct learning environments whose observations are the relational or factored state of the very model that defines the dynamics. In this sense, the single-source-of-truth idea at the heart of BPRL —one model serving as both environment and observation—has a precedent in the declarative-planning setting. 0 50000 100000 150000 200000 250000 
+
+Step 
+
+> 0.60 0.65 0.70 0.75 0.80 0.85 0.90 0.95 1.00
+
+(a) Empty 6x6 0 100000 200000 300000 400000 500000 600000 700000 800000 
+
+Step  
+
+> 0.0 0.2 0.4 0.6 0.8 1.0
+
+(b) DoorKey 6x6 0.0 0.5 1.0 1.5 2.0 2.5 3.0 
+
+Step 1e6  
+
+> 0.0 0.2 0.4 0.6 0.8 1.0
+
+(c) DoorKey 8x8 0 200000 400000 600000 800000 
+
+Step 
+
+> 0.0 0.2 0.4 0.6 0.8 1.0
+
+(d) Unlock 0 1 2 3 4
+
+Step 1e6  
+
+> 0.0 0.2 0.4 0.6 0.8 1.0
+
+(e) Unlock Pickup 0 1 2 3 4 5
+
+Step 1e6  
+
+> 0.0 0.1 0.2 0.3 0.4 0.5 0.6
+
+(f) Blocked Unlock Pickup BP-obs + Original + Strategies BP-observation BP-observation + Original Frame-Stack Original Original + Strategies RPPO 
+
+Fig. 3: Mean episode reward and standard error (shaded) of PPO agents throughout training across all six MiniGrid environments, comparing different observation configurations and Recurrent PPO. Figure 4 reports the corresponding A2C results under the same observation configurations. 0 200000 400000 600000 800000 
+
+Step 
+
+> 0.65 0.70 0.75 0.80 0.85 0.90 0.95 1.00
+
+(a) Empty 6x6 0.0 0.5 1.0 1.5 2.0 2.5 
+
+Step 1e6  
+
+> 0.0 0.2 0.4 0.6 0.8 1.0
+
+(b) DoorKey 6x6 0 1 2 3 4 5 6
+
+Step 1e6  
+
+> 0.0 0.2 0.4 0.6 0.8 1.0
+
+(c) DoorKey 8x8 0.0 0.5 1.0 1.5 2.0 2.5 3.0 
+
+Step 1e6 
+
+> 0.0 0.2 0.4 0.6 0.8 1.0
+
+(d) Unlock 0.0 0.2 0.4 0.6 0.8 1.0 
+
+Step 1e7  
+
+> 0.0 0.2 0.4 0.6 0.8 1.0
+
+(e) Unlock Pickup BP-obs + Original + Strategies BP-observation BP-observation + Original Frame-Stack Original Original + Strategies 
+
+Fig. 4: Mean episode reward and standard error (shaded) of A2C agents throughout training across five MiniGrid environments, under the same observation configurations as Figure 3. Blocked-Unlock-Pickup is omitted because no configuration solved it under A2C. Each curve averages approximately 30 runs. PPO agent Unlock Unlock Pickup R@50k R@150k R@450k R@700k % Solved R@500k R@1 m R@2.5 m R@3.75 m % Solved Original 0.055 ± 0.018 0.122 ± 0.050 0.579 ± 0.103 0.958 ± 0.015 100.000 0.003 ± 0.003 0.002 ± 0.003 0.216 ± 0.298 0.807 ± 0.280 86.538 Frame-Stack 0.048 ± 0.015 0.089 ± 0.042 0.761 ± 0.095 0.954 ± 0.009 100.000 0.002 ± 0.003 0.005 ± 0.004 0.023 ± 0.034 0.057 ± 0.080 0.000 RPPO with Original 0.045 ± 0.021 0.060 ± 0.028 0.182 ± 0.117 0.498 ± 0.226 74.194 0.003 ± 0.004 0.003 ± 0.005 0.006 ± 0.011 0.034 ± 0.108 0.000 Original + Strategies 0.050 ± 0.021 0.231 ± 0.095 0.908 ± 0.028 0.964 ± 0.028 100.000 0.038 ± 0.057 0.267 ± 0.215 0.911 ± 0.133 0.948 ± 0.022 100.000 BP-obs 0.048 ± 0.020 0.409 ± 0.131 0.969 ± 0.003 0.974 ± 0.002 100.000 0.241 ± 0.173 0.785 ± 0.325 0.954 ± 0.008 0.956 ± 0.004 100.000 BP-obs + Original 0.050 ± 0.020 0.327 ± 0.105 0.951 ± 0.107 0.967 ± 0.074 100.000 0.216 ± 0.199 0.745 ± 0.366 0.914 ± 0.183 0.948 ± 0.093 98.000 BP-obs + Original + Strategies                                                                                
+
+> 0.056 ± 0.024 0.338 ± 0.124 0.970 ± 0.027 0.976 ± 0.010 100.000 0.310 ± 0.193 0.865 ± 0.229 0.937 ± 0.086 0.958 ± 0.015 100.000
+> A2C agent Unlock Unlock Pickup R@300k R@600k R@1.50 m R@2.25 m % Solved R@1 m R@2 m R@5 m R@7.50 m % Solved Original 0.052 ± 0.015 0.059 ± 0.019 0.053 ± 0.019 0.058 ± 0.016 13.333 0.002 ± 0.001 0.003 ± 0.001 0.005 ± 0.002 0.001 ± 0.001 0.000 Frame-Stack 0.059 ± 0.023 0.061 ± 0.021 0.045 ± 0.020 0.063 ± 0.016 6.667 0.003 ± 0.001 0.003 ± 0.001 0.004 ± 0.001 0.002 ± 0.001 0.000 Original + Strategies 0.052 ± 0.016 0.046 ± 0.016 0.053 ± 0.015 0.058 ± 0.020 0.000 0.005 ± 0.002 0.003 ± 0.001 0.004 ± 0.001 0.005 ± 0.002 0.000 BP-obs 0.145 ± 0.063 0.406 ± 0.133 0.920 ± 0.037 0.971 ± 0.004 100.000 0.007 ± 0.003 0.009 ± 0.004 0.146 ± 0.059 0.671 ± 0.112 85.000 BP-obs + Original 0.139 ± 0.070 0.438 ± 0.086 0.913 ± 0.032 0.966 ± 0.003 100.000 0.009 ± 0.004 0.018 ± 0.006 0.379 ± 0.084 0.814 ± 0.095 100.000 BP-obs + Original + Strategies
+> 0.178 ± 0.069 0.446 ± 0.095 0.911 ± 0.034 0.965 ± 0.003 100.000 0.007 ± 0.003 0.025 ± 0.007 0.369 ± 0.079 0.824 ± 0.098 100.000
+
+TABLE II: The mean rewards of each baseline after a fixed number of steps ( R@{steps} ) is used to measure the convergence rate of each algorithm. % Solved is the fraction of runs in which the agent reached a reward of over 0.9. We present the results for the Unlock and Unlock-Pickup environments. Results for all of the environments appear in the supplementary material. 
+
+BPRL differs in the nature of the model and of the structure it exposes. PDDL and RDDL states are declarative snapshots: assignments of truth values to predicates or fluents. A BP model is procedural and scenario-based, and the observation we read off captures temporal and behavioral structure (where each requirement is in its lifecycle) rather than a static fact set. Two further distinctions follow: BP composes non-intrusively ,so new mechanics are added as independent b-threads, and the observation expands automatically; and BPRL plugs into standard deep-RL pipelines rather than symbolic planners. Conversely, declarative languages retain strengths we do not claim—mature solver ecosystems and benchmarks, native stochastic and continuous dynamics (RDDL), and relational representations that learners can exploit to generalize across instance sizes—a direction we note as future work. 
+
+B. Representation Learning for State and Action Spaces 
+
+Efficient representation of states is a fundamental compo-nent for improving generalization, exploration, and learning efficiency in Deep Reinforcement Learning (DRL). Conse-quently, prior work has largely focused on the challenge of learning compact, meaningful features from high-dimensional data. For instance, in the context of exploration, [22] introduce an embedding network designed to aggregate similar states; by utilizing binary codes to track state visitation, their method explicitly encourages the agent to explore novel areas. Other approaches emphasize the importance of capturing temporal dynamics: [23] propose the use of variational methods to train probabilistic models for time-series data, while [24] incor-porate specialized Kalman filter layers to enable uncertainty-aware inference, particularly in partially observable domains. Beyond pure state representations, recent research has also explored joint state-action embeddings. [25] propose a unified embedding approach that effectively bridges the gap between model-based and model-free methods. Focusing on interaction granularity, [26] introduce SALE, which models fine-grained state-action interactions to improve performance in continuous control tasks using TD3, whereas [27] present STAR to specif-ically capture complex relationships in visually rich tasks. Finally, [28] incorporate relational inductive biases directly into the representation learning process, generating state-action embeddings that explicitly capture the underlying relational structures present in the environment. 
+
+C. BP-Based Approaches 
+
+The integration of BP with RL has been gaining attention as a way to inject modularity, domain knowledge, and constraints into the learning process. The central motivation is to leverage BP’s scenario-based modeling to define behavioral specifica-tions that guide or augment learning. For instance, BP has been used to create high-level behavior modules in robotics, ensuring DRL agents learn policies aligned with complex behavioral patterns [29]. BP has also been employed to inject expert knowledge into an agent’s reward structure, improv-ing adaptability to new requirements without retraining [30]. Scenario-based programming was introduced for constrained RL in robotics, enabling expert-defined safety and efficiency constraints and yielding agents that were both high-performing and compliant [31]. Beyond constraints specification, BP has also been proposed as a unifying abstraction to integrate formal methods with DRL, guiding policy learning to avoid undesired behaviors [14]. Unlike prior approaches that use BP to shape rewards or constrain behavior, we use BP to model the environment, leveraging its procedural structure to automatically extract symbolic, task-relevant state representations. This shifts BP’s role from policy supervision to observation construction, en-abling agents to learn from states that reflect the environment’s modular and procedural logic. 
+
+D. Foundational Algorithms and Structured Representations 
+
+Several foundational algorithms have shaped the landscape of representation learning in DRL. [32] introduce DDPG, which adapts Q-learning to continuous action spaces us-ing a model-free, off-policy actor-critic approach. SAC [33] achieves sample-efficient and robust performance by learn-ing stochastic policies in continuous action spaces. Other approaches focus on the state representation itself, such as learning structured world models that explicitly capture objects and their interactions [34]. Separately, HER [35] provides a novel way to learn from failures by relabeling them as successful attempts toward different goals, thus structuring the learning process more effectively. 
+
+E. Symbolic Task Specifications and State Abstractions in RL 
+
+Neuro-symbolic RL integrates symbolic reasoning into neu-ral learning to enhance efficiency and interpretability [36]. Common approaches utilize temporal logic or automata to guide learning, often through reward shaping or exploration. For instance, Reward Machines [37] and related methods [38], [39] use finite-state machines to decompose non-Markovian tasks or segment behaviors. However, these methods typically focus on guiding the reward signal or policy, rather than constructing the agent’s observation space. Other works target state abstraction directly. [40] derive abstractions via hierarchical planning, while others induce sub-MDPs through abductive reasoning [41] or embed task automata to represent symbolic goals [42]. These methods gen-erally rely on explicit logical specifications, learned predicates, or inference engines. In contrast, BPRL leverages the environment’s implemen-tation itself – specifically the Behavioral Programming (BP) model – to generate the state representation. Instead of synthe-sizing automata or defining auxiliary predicates, BPRL directly exposes the internal synchronization state of environment b-threads. This yields a structured, modular, and semantically typed observation derived inherently from the environment’s operational logic, eliminating the need for separate formal task specifications or predicate learning. VII. C ONCLUSIONS AND FUTURE WORK 
+
+We presented BPRL , a model-driven approach to building reinforcement-learning systems in which a single behavioral specification serves as both the environment and the agent’s observation encoder. By writing the environment as a set of b-threads and reading their synchronization state off automat-ically, BPRL collapses two artifacts that are conventionally written and maintained separately into one source of truth, removing a class of consistency defects and eliminating the manual feature-engineering step. The specification is assem-bled from a small, reusable set of behaviors composed non-intrusively, so new environments are built by composition rather than rewriting and the observation scales with the model automatically. Our study of six MiniGrid environments and two RL algorithms shows that this unified, auto-derived representation is not only an engineering convenience but is ef-fective : it matches or improves on the conventional hand-built grid input, and on the harder long-horizon tasks it substantially improves sample efficiency. The benefit is structural—the derived observation exposes each behavior’s latent, temporally evolving state as separable, semantically typed dimensions. Several directions follow naturally from the software-engineering framing. Because the specification is a BP model with formal, executable semantics, it is amenable to veri-fication and model checking: future work can analyze and prove properties of the very same artifact that runs the en-vironment and drives the observation. We also plan to grow the component library to richer domains, including continuous and robotic settings where BP has been applied using SMT solvers for real-valued constraints (Section VI-C). In parallel, we plan to study partial observability by using BP to model belief states or agent memory rather than global environment state. Relatedly, since the current observation flattens the b-program’s structure (Section V), exposing its lifted, relational form to a relational policy is a promising route to represen-tations that generalize across environment sizes—mirroring how relational learners exploit declarative planning models (Section VI-A). Finally, a controlled user/effort study would quantify the maintenance and reuse benefits the paper argues for structurally. VIII. D ATA AND ARTIFACT AVAILABILITY 
+
+To support reproducibility and independent verification, our complete implementation—the BP component library, all six MiniGrid environment specifications, the auto-matic observation-derivation wrapper, the PPO/A2C training pipeline, and the experiment configurations—is released as an open artifact. The repository is available at https://github.com/ ronTohar1/Minigrid_BP_implementation. REFERENCES [1] D. C. Schmidt, “Guest editor’s introduction: Model-driven engineering,”                                                         
+
+> Computer , vol. 39, no. 2, pp. 25–31, 2006. [2] R. France and B. Rumpe, “Model-driven development of complex software: A research roadmap,” in Future of Software Engineering (FOSE ’07) .IEEE Computer Society, 2007, pp. 37–54. [3] D. Harel, A. Marron, G. Wiener, and G. Weiss, “Behavioral programming, decentralized control, and multiple time scales,” in
+> Proceedings of the Compilation of the Co-Located Workshops on DSM’11, TMC’11, AGERE! 2011, AOOPES’11, NEAT’11, & VMIL’11 ,ser. SPLASH ’11 Workshops. New York, NY, USA: Association for Computing Machinery, 2011, p. 171–182. [Online]. Available: https://doi.org/10.1145/2095050.2095079 [4] M. Chevalier-Boisvert, B. Dai, M. Towers, R. de Lazcano, L. Willems, S. Lahlou, S. Pal, P. S. Castro, and J. Terry, “Minigrid & miniworld: Modular & customizable reinforcement learning environments for goal-oriented tasks,” CoRR , vol. abs/2306.13831, 2023. [5] A. Elyasaf, “Context-oriented behavioral programming,” Information and Software Technology , vol. 133, p. 106504, 2021. [Online]. Available: https://www.sciencedirect.com/science/article/pii/S095058492030094X [6] D. Harel, R. Lampert, A. Marron, and G. Weiss, “Model-Checking Behavioral Programs,” 2011 Proceedings of the Ninth ACM International Conference on Embedded Software (EMSOFT) , pp. 279–288, 2011. [7] D. Harel, A. Kantor, G. Katz, A. Marron, L. Mizrahi, and G. Weiss, “On Composing and Proving the Correctness of Reactive Behavior,” in Proceedings of the International Conference on Embedded Software (EMSOFT) .IEEE, Sep. 2013, pp. 1–10. [8] H. Kugler, C. Plock, and A. Roberts, “Synthesizing Biological Theories,” in CAV , 2011, pp. 579–584. [9] D. Harel, A. Marron, and G. Weiss, “Programming coordinated behavior in java,” ECOOP 2010–Object-Oriented Programming , 2010.
+
+[10] R. Raileanu and T. Rocktäschel, “RIDE: Rewarding impact-driven exploration for procedurally-generated environments,” in International Conference on Learning Representations (ICLR) , 2020. [11] A. Campero, R. Raileanu, H. Küttler, J. B. Tenenbaum, T. Rocktäschel, and E. Grefenstette, “Learning with AMIGo: Adversarially motivated in-trinsic goals,” in International Conference on Learning Representations (ICLR) , 2021. [12] T. Yaacov, A. Elyasaf, and G. Weiss, “Boosting llm-based software generation by aligning code with requirements,” in 2024 IEEE 32nd International Requirements Engineering Conference Workshops (REW) .IEEE, 2024, pp. 301–305. [13] D. Harel, G. Katz, A. Marron, and S. Szekely, “Enhancing scenario-based modeling using large language models,” in International Con-ference on Model-Driven Engineering and Software Development .Springer, 2024, pp. 43–68. [14] T. Yaacov, “Bppy: Behavioral programming in python,” p. 101556, 2023. [Online]. Available: https://www.sciencedirect.com/science/article/pii/ S2352711023002522 [15] J. Schulman, F. Wolski, P. Dhariwal, A. Radford, and O. Klimov, “Proximal policy optimization algorithms,” CoRR , vol. abs/1707.06347, 2017. [Online]. Available: http://arxiv.org/abs/1707.06347 [16] V. Mnih, A. P. Badia, M. Mirza, A. Graves, T. P. Lillicrap, T. Harley, D. Silver, and K. Kavukcuoglu, “Asynchronous methods for deep reinforcement learning,” 2016. [Online]. Available: https: //arxiv.org/abs/1602.01783 [17] A. Raffin, A. Hill, A. Gleave, A. Kanervisto, M. Ernestus, and N. Dormann, “Stable-baselines3: Reliable reinforcement learning implementations,” Journal of Machine Learning Research , vol. 22, no. 268, pp. 1–8, 2021. [Online]. Available: http://jmlr.org/papers/v22/ 20-1364.html [18] D. McDermott, M. Ghallab, A. Howe, C. Knoblock, A. Ram, M. Veloso, D. Weld, and D. Wilkins, “PDDL—The Planning Domain Definition Language,” Yale Center for Computational Vision and Control, Tech. Rep. CVC TR-98-003/DCS TR-1165, 1998. [19] S. Sanner, “Relational dynamic influence diagram language (RDDL): Language description,” Australian National University, Tech. Rep., 2010, modeling language of the ICAPS International Probabilistic Planning Competition. [Online]. Available: https://users.cecs.anu.edu. au/~ssanner/IPPC_2011/RDDL.pdf [20] T. Silver and R. Chitnis, “PDDLGym: Gym environments from PDDL problems,” in ICAPS 2020 Workshop on Bridging the Gap Between AI Planning and Reinforcement Learning (PRL) , 2020. [Online]. Available: https://arxiv.org/abs/2002.06432 [21] A. Taitler, M. Gimelfarb, J. Jeong, S. Gopalakrishnan, M. Mladenov, X. Liu, and S. Sanner, “pyRDDLGym: From RDDL to Gym environments,” 2022. [Online]. Available: https://arxiv.org/abs/2211. 05939 [22] X. Liu, Q. Li, and Y. Li, “Count-based exploration via embedded state space for deep reinforcement learning,” Wireless Communications and Mobile Computing , vol. 2022, no. 1, p. 1238571, 2022. [23] A. Doerr, C. Daniel, M. Schiegg, N.-T. Duy, S. Schaal, M. Toussaint, and T. Sebastian, “Probabilistic recurrent state-space models,” in Inter-national conference on machine learning . PMLR, 2018, pp. 1280–1289. [24] C. E. Luis, A. G. Bottero, J. Vinogradska, F. Berkenkamp, and J. Peters, “Uncertainty representations in state-space layers for deep reinforcement learning under partial observability,” arXiv preprint arXiv:2409.16824 ,2024. [25] P. J. Pritz, L. Ma, and K. K. Leung, “Jointly-learned state-action embedding for efficient reinforcement learning,” in Proceedings of the 30th ACM International Conference on Information & Knowledge Management , 2021, pp. 1447–1456. [26] S. Fujimoto, W.-D. Chang, E. Smith, S. S. Gu, D. Precup, and D. Meger, “For sale: State-action representation learning for deep reinforcement learning,” Advances in neural information processing systems , vol. 36, pp. 61 573–61 624, 2023. [27] M. Yan, J. Lyu, and X. Li, “Enhancing visual reinforcement learning with state–action representation,” Knowledge-Based Systems , vol. 304, p. 112487, 2024. [28] V. Zambaldi, D. Raposo, A. Santoro, V. Bapst, Y. Li, I. Babuschkin, K. Tuyls, D. Reichert, T. Lillicrap, E. Lockhart et al. , “Deep rein-forcement learning with relational inductive biases,” in International conference on learning representations , 2019. [29] A. Elyasaf, A. Sadon, G. Weiss, and T. Yaacov, “Using behavioural programming with solver, context, and deep reinforcement learning for playing a simplified robocup-type game,” in 2019 ACM/IEEE 22nd International Conference on Model Driven Engineering Languages and Systems Companion (MODELS-C) , 2019, pp. 243–251. [30] R. Yerushalmi, G. Amir, A. Elyasaf, D. Harel, G. Katz, and A. Marron, “Scenario-assisted deep reinforcement learning,” INSTICC, pp. 310– 319, 2022. [31] D. Corsi, R. Yerushalmi, G. Amir, A. Farinelli, D. Harel, and G. Katz, “Enforcing specific behaviours via constrained drl and scenario-based programming,” Berlin, Heidelberg, p. 284–302, 2024. [Online]. Available: https://doi.org/10.1007/978-981-96-6606-5_20 [32] T. P. Lillicrap, J. J. Hunt, A. Pritzel, N. Heess, T. Erez, Y. Tassa, D. Silver, and D. Wierstra, “Continuous control with deep reinforcement learning,” arXiv preprint arXiv:1509.02971 , 2015. [33] T. Haarnoja, A. Zhou, P. Abbeel, and S. Levine, “Soft actor-critic: Off-policy maximum entropy deep reinforcement learning with a stochastic actor,” in International conference on machine learning . Pmlr, 2018, pp. 1861–1870. [34] T. Kipf, E. Van der Pol, and M. Welling, “Contrastive learning of structured world models,” arXiv preprint arXiv:1911.12247 , 2019. [35] M. Andrychowicz, F. Wolski, A. Ray, J. Schneider, R. Fong, P. Welinder, B. McGrew, J. Tobin, O. Pieter Abbeel, and W. Zaremba, “Hindsight experience replay,” Advances in neural information processing systems ,vol. 30, 2017. [36] K. Acharya, W. Raza, C. Dourado, A. Velasquez, and H. H. Song, “Neurosymbolic reinforcement learning and planning: A survey,” IEEE Transactions on Artificial Intelligence , vol. 5, no. 5, p. 1939–1953, May 2024. [Online]. Available: http://dx.doi.org/10.1109/TAI.2023.3311428 [37] R. T. Icarte, T. Klassen, R. Valenzano, and S. McIlraith, “Using reward machines for high-level task specification and decomposition in reinforcement learning,” in Proceedings of the 35th International Conference on Machine Learning , ser. Proceedings of Machine Learning Research, J. Dy and A. Krause, Eds., vol. 80. PMLR, 10–15 Jul 2018, pp. 2107–2116. [Online]. Available: https://proceedings.mlr. press/v80/icarte18a.html [38] A. Camacho, R. Toro Icarte, T. Q. Klassen, R. Valenzano, and S. A. McIlraith, “Ltl and beyond: Formal languages for reward function specification in reinforcement learning,” in Proceedings of the Twenty-Eighth International Joint Conference on Artificial Intelligence, IJCAI-19 . International Joint Conferences on Artificial Intelligence Organization, 7 2019, pp. 6065–6073. [Online]. Available: https://doi.org/10.24963/ijcai.2019/840 [39] M. Hasanbeig, N. Y. Jeppu, A. Abate, T. Melham, and D. Kroening, “Deepsynth: Automata synthesis for automatic task segmentation in deep reinforcement learning,” 2021. [Online]. Available: https: //arxiv.org/abs/1911.10244 [40] A. Bai, S. Srivastava, and S. Russell, “Markovian state and action abstractions for mdps via hierarchical mcts,” in Proceedings of the Twenty-Fifth International Joint Conference on Artificial Intelligence ,ser. IJCAI’16. AAAI Press, 2016, p. 3029–3037. [41] Z. Wang, J. Wang, X. Chen, M. Wang, M. Ma, Z. Wang, Z. Zhou, T. Yang, and W.-Z. Dai, “From end-to-end to step-by-step: Learning to abstract via abductive reinforcement learning,” in Proceedings of the Thirty-Fourth International Joint Conference on Artificial Intelligence, IJCAI-25 , J. Kwok, Ed. International Joint Conferences on Artificial Intelligence Organization, 8 2025, pp. 6515–6523, main Track. [Online]. Available: https://doi.org/10.24963/ijcai.2025/725 [42] B. Yalcinkaya, N. Lauffer, M. Vazquez-Chanlatte, and S. A. Seshia, “Compositional automata embeddings for goal-conditioned reinforcement learning,” 2025. [Online]. Available: https://arxiv.org/abs/ 2411.00205

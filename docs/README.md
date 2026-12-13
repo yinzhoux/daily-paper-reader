@@ -51,14 +51,14 @@
       <span class="dpr-home-dashboard-kicker">2026-12-04 ~ 2026-12-13</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">共 16 篇</strong>
+    <strong class="dpr-home-dashboard-count">共 23 篇</strong>
   </div>
   <dl class="dpr-home-dashboard-stats">
-    <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>1 次</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>2 次</dd></div>
     <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>5</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>11</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>18</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-13 06:11:05 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-13 11:04:20 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,9 +69,7 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>2026-12-04 至 12-13 共读 16 篇论文，精读 5 篇、速读 11 篇，聚焦人形机器人交互重定向与 VLA 世界模型两大热点。</p>
-<p>最值得看的是《BeyondContact》用功能感知把人物交互重定向到人形与新物体（8.0），以及《RoboAct-WorldVLA》用潜动作理解世界模型强化动作生成（8.0），速读中的对抗力先验跑酷与记忆增强潜世界模型规划也值得顺带一读。</p>
-<p>普通读者可先读这两篇 8 分精读抓主线，再按兴趣挑 1~2 篇 7 分速读补足“力先验/记忆规划”视角。</p>
+<p>2026-12-04至12-13共筛出23篇论文（精读5篇、速读18篇），重点聚焦人形机器人与世界模型两条主线。最值得看的是《BeyondContact》的“功能感知”人机物交互重定向（8.0）和《RoboAct-WorldVLA》用隐动作理解世界模型强化动作生成（8.0），速读中SealWM的结构化视觉世界模型与对抗力先验人形跑酷也指向同一趋势。普通读者可先读这两篇精读的摘要与方法图，再顺着“世界模型+人形控制”这条线追踪后续工作。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -93,12 +91,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">速读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">11 篇</strong>
+    <strong class="dpr-home-dashboard-count">18 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Beyond Motion Priors: Adversarial Force Priors for Generalizable Humanoid Parkour">Beyond Motion Priors: Adversarial Force Priors for Generalizable Humanoid Parkour</span></li><li><span class="dpr-home-dashboard-paper-title" title="Action-Efficient Planning with Memory-Augmented Latent World Models">Action-Efficient Planning with Memory-Augmented Latent World Models</span></li><li><span class="dpr-home-dashboard-paper-title" title="State-Assisted Guidance for Efficient Visual Reinforcement Learning">State-Assisted Guidance for Efficient Visual Reinforcement Learning</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="A Minimax Theory for Strictly Feasible Reinforcement Learning in Factored CMDPs">A Minimax Theory for Strictly Feasible Reinforcement Learning in Factored CMDPs</span></li><li><span class="dpr-home-dashboard-paper-title" title="SealWM: Structured Visual World Model for Reinforcement Learning">SealWM: Structured Visual World Model for Reinforcement Learning</span></li><li><span class="dpr-home-dashboard-paper-title" title="Beyond Motion Priors: Adversarial Force Priors for Generalizable Humanoid Parkour">Beyond Motion Priors: Adversarial Force Priors for Generalizable Humanoid Parkour</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid-rl <strong>11</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid-rl <strong>11</strong></span><span class="dpr-home-dashboard-tag">struct-rl <strong>7</strong></span></div>
 </section>
 </div>
 

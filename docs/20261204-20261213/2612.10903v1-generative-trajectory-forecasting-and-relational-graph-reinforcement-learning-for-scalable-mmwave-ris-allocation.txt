@@ -1,0 +1,645 @@
+Title: Generative Trajectory Forecasting and Relational Graph Reinforcement Learning for Scalable mmWave RIS Allocation
+
+URL Source: https://arxiv.org/pdf/2612.10903v1
+
+Published Time: Tue, 08 Dec 2026 05:53:47 GMT
+
+Number of Pages: 8
+
+Markdown Content:
+# Generative Trajectory Forecasting and Relational Graph Reinforcement Learning for Scalable mmWave RIS Allocation 
+
+Martin Mark Zan, Markus Rupp, Fellow, IEEE , and Stefan Schwarz, Senior Member, IEEE 
+
+Institute of Telecommunications , TU Wien , Vienna, Austria firstname.lastname@tuwien.ac.at 
+
+IFIP, (2027). This is the author’s version of the work. It is posted here by permission of IFIP for your personal use. Not for redistribution. The definitive version will be published in Proceedings of the Annual Conference on Wireless On-Demand Network Systems and Services (WONS 2027) , (25–27 January 2027). 
+
+Abstract —Millimeter-wave (mmWave) networks suffer from severe blockage, which reconfigurable intelligent surfaces (RISs) can mitigate by creating virtual line-of-sight paths. Operating RISs as a shared infrastructure pool that is dynamically assigned to the base stations of a multi-cell network is attractive, but the resulting allocation problem is combinatorial and NP-hard, and vehicular mobility outdates any allocation within seconds. We propose a proactive framework that couples generative tra-jectory forecasting with relational graph reinforcement learning. Displacement forecasts of the vehicles, obtained from a recurrent encoder-decoder or a conditional variational autoencoder, enter a heterogeneous graph neural network (GNN) as node and edge attributes. The GNN selects all active RISs in a single forward pass via a Plackett-Luce distribution and associates them with base stations through a bilinear head, both guided by a diminishing-returns marginal-gain heuristic. In Manhattan-grid simulations at 26 GHz with about 1000 vehicles, the proposed policy outperforms iterative greedy allocation, most strongly under tight infrastructure budgets, and approaches an idealized upper bound at large budgets, while forecasting substantially reduces the coverage decay within a 10 s holding window. A decision takes only milliseconds on a GPU, orders of magnitude faster than greedy search on a CPU. 
+
+Index Terms —Graph neural networks, deep reinforcement learning, generative models, conditional variational autoencoders, trajectory forecasting, reconfigurable intelligent surfaces, 6G vehicular networks. 
+
+I. I NTRODUCTION 
+
+The evolution toward 6G is pushing wireless networks into millimeter-wave (mmWave) bands, where abundant spectrum enables multi-gigabit rates but severe propagation loss and blockage by buildings and vehicles create coverage holes [1]. Reconfigurable intelligent surfaces (RISs), passive planar ar-rays with tunable reflection phases, can restore coverage by establishing virtual line-of-sight (LOS) paths around obsta-cles [2]–[4]. Rather than dedicating surfaces to individual cells, an operator may treat RISs as a shared infrastructure pool dynamically assigned to base stations (BSs) under an activation or leasing budget, so that scarce surfaces serve the locations where they are needed most [5], [6]. Deciding which RISs to activate and which BS each of them should assist is, however, a combinatorial, NP-hard problem. 
+
+This research was funded in whole or in part by the Austrian Science Fund (FWF) 10.55776/PAT4490824; https://rl-core.project.tuwien.ac.at/. For open access purposes, the author has applied a CC BY public copyright license to any author accepted manuscript version arising from this submission. 
+
+The coverage objective is a sum of step-like indicators of the signal-to-noise ratio (SNR) under max-power association, which produces zero-gradient plateaus. Iterative greedy heuris-tics are the standard alternative, but every trial assignment requires evaluating the cascaded channel powers of all users, so that the complexity grows with the product of the budget K
+
+and the numbers of users, RISs, and BSs, and a decision takes more than 10 s on a CPU in our setting. Auction-based alloca-tion [5], [6] avoids centralized optimization but needs iterative bidding rounds, while our earlier GNN framework for static users [7] builds the allocation sequentially, requiring K serial inferences and suffering from reward-horizon collapse at large budgets. Under vehicular mobility, where allocations must be recomputed repeatedly, these bottlenecks are amplified. Mobility adds a second challenge. Updating the RISs’ configurations involves channel acquisition, beam training [8], and control signaling, so allocations must be held for awindow of several seconds, during which a vehicle may cover several street blocks. A myopic allocation therefore becomes progressively misaligned with the users it was meant to serve: the coverage decays within the window and jumps back up at the next reallocation, which results in a periodic saw-tooth dynamic. Proactive allocation requires forecasting where the users will be at the end of the window. This is nontrivial in Manhattan street grids, where vehicles decelerate, turn, or make U-turns at intersections. Constant-velocity (CV) extrapolation projects turning vehicles into wrong corridors, whereas data-driven sequence models [9] can anticipate decel-eration and turning geometry, and generative models [10], [11] additionally capture the uncertainty of multi-modal maneuvers. We therefore develop a proactive and scalable framework in which the network is represented as a heterogeneous graph [12], so that a single permutation-equivariant model applies to networks of arbitrary size [13], [14]. The forecasts enter the graph as node and edge attributes, and the forecaster is a modular component, either a deterministic recurrent neural network (RNN) encoder-decoder or a probabilistic conditional variational autoencoder (CVAE). A relational GNN scores all RISs in a single forward pass, a Plackett-Luce head [15], [16] selects the active RISs, and a bilinear head associates them with BSs. Both heads are augmented by a marginal-gain reach heuristic that suppresses redundant selections, and the policy is trained with proximal policy optimization (PPO) [17]. arXiv:2612.10903v1 [cs.NI] 7 Dec 2026 The main contributions of this work are as follows:  
+
+> •
+
+Mobility-aware heterogeneous graph formulation: A re-lational graph combines the physical network topology with temporal displacement forecasting and accommo-dates both deterministic (RNN) and probabilistic (CVAE) forecasters without architectural changes.  
+
+> •
+
+Single-shot Plackett-Luce allocation: Single-shot scoring and bilinear BS matching replace sequential allocation, which removes the horizon bottleneck and makes the GNN inference cost independent of the budget K. A budget-conditioned critic lets a single policy serve all budgets.  
+
+> •
+
+Comprehensive empirical validation: The policy outper-forms greedy allocation at every budget, with the largest gains under tight budgets, approaches an idealized upper bound at large budgets, and takes milliseconds per deci-sion. The RNN yields the highest coverage under scarce budgets, whereas the CVAE yields the flattest temporal profile. II. S YSTEM MODEL AND PROBLEM FORMULATION 
+
+We consider the downlink of a multi-cell mmWave network in which a set B of BSs serves a set U of vehicular user equipments (UEs) in a dense urban street grid. A pool R of shared RISs forms a common infrastructure layer that a central controller assigns to the BSs under an activation budget K.
+
+A. Network Topology and Vehicular Mobility 
+
+We consider an urban environment modeled as a Manhattan street grid: vehicles travel along regularly spaced street corri-dors confined by building blocks. BSs are placed by a Poisson disk process, shared RIS panels by a Poisson point process, and each panel is a planar array of Mris elements with half-wavelength spacing. The fleet size is Poisson distributed, with vehicles initialized at grid intersections and then moving along the corridors. Time is slotted into frames of duration ∆t = 1 s, and an episode lasts Tmax frames. Each vehicle u cruises with a speed vu ∈ [10 , 15] m/s ( 36 -54 km/h), representative of urban vehicular scenarios [1], [18], and its position evolves as 
+
+pu(t + 1) = pu(t) + vu(t) ∆ t eu(t), (1) where eu(t) is the unit heading vector along the current corridor. When approaching an intersection, the vehicle de-celerates over a distance ddecel and subsequently samples its new heading: straight with probability 0.50 , right turn 0.25 ,left turn 0.20 , and U-turn 0.05 .
+
+Holding window. Reconfiguring the RIS pool requires chan-nel state acquisition, beam training [8], and fronthaul distri-bution of the phase profiles, so reallocating too frequently would overwhelm the control plane and consume excessive airtime. Conversely, channel agility favors a short holding window of H frames: within H frames a vehicle is displaced by dH = vH ∆t, and the LOS/non-line-of-sight (NLOS) state of its links decorrelates over the distance Ddecorr (Section II-B). We select H = 10 frames ( 10 s, dH ∈ [100 , 150] m), so that a vehicle crosses several street blocks and typically turns at least once, while the signaling overhead stays low. Allocations are locked during a window and updated only at the epochs 
+
+t ∈ { 0, H, 2H, 3H}, i.e., Tmax /H = 4 epochs per episode. 
+
+B. mmWave Propagation Model 
+
+The propagation is governed by the distance-dependent 3GPP TR 38.901 Urban Micro path loss at the carrier fre-quency fc [19], with separate LOS and NLOS parameteri-zations for the three link types: direct BS-UE, BS-RIS, and RIS-UE. On top of the path loss, spatially correlated log-normal shadow fading with distinct standard deviations for the LOS and NLOS states is applied, and the RIS contributes the coherent array power gain Gris = cM 2
+
+> ris
+
+, where c is a proportionality constant. Ideally, when all Mris elements are coherently aligned, c = 1.0 the array power gain is 
+
+Gris = M 2 
+
+> ris
+
+[20], which yields 10 log 10 (M 2
+
+> ris
+
+) ≈ 84 .3 dB for 
+
+Mris = 16 384 . We focus on the network-level combinatorial allocation problem and therefore adopt an ideal coherent RIS gain model, setting aside hardware-level impairments such as phase quantization and mutual coupling. A link of type 
+
+ℓ and length d is in LOS state with the distance-dependent probability 
+
+PLOS ,ℓ (d) = exp   − d/d LOS ,ℓ 
+
+, (2) where dLOS ,ℓ is a link-type-dependent decay distance. The LOS/NLOS states are drawn as spatially correlated maps [21], so that neighboring positions are likely to share the same blockage state, which yields realistic temporal consistency as the vehicles move. The shadow fading is likewise correlated over the decorrelation distance Ddecorr .With the resulting path loss PL (t) of a link, including the shadow fading, its large-scale gain is 10 −PL (t)/10 . The 
+
+direct BS-UE link γdirect  
+
+> u,b
+
+(t) = 10 −PL u,b (t)/10 is frequently blocked. The BS-RIS link γr,b = 10 −PL r,b /10 connects two fixed nodes and is therefore static. The RIS-UE link γu,r (t) = 10 −PL u,r (t)/10 is time-varying because the UE moves, and its LOS/NLOS state and shadow fading evolve accordingly. The RIS adjusts the phases of its elements such that all contributions add up coherently at the UE, so that the effective link quality is determined by the large-scale gains. The cascaded BS-RIS-UE gain is 
+
+γu,r,b (t) = 
+
+(
+
+Gris γu,r (t) γr,b , if both hops are LOS ,
+
+0, otherwise. (3) That is, the cascaded gain drops to γu,r,b (t) = 0 if either the BS-RIS link or the RIS-UE link is in NLOS state, because a blocked segment interrupts the reflected path [22]. 
+
+C. Signal, Association, and Coverage Model 
+
+Let xr,b ∈ { 0, 1} indicate that RIS r is assigned to BS b. An unassigned RIS is not phase-aligned and acts as an ordinary wall; its diffuse reflections are treated as negligible. The total effective channel gain from BS b to UE u at frame t is 
+
+γtotal  
+
+> u,b
+
+(t) = γdirect  
+
+> u,b
+
+(t) + X
+
+> r∈R
+
+xr,b γu,r,b (t). (4) In (4), direct and reflected paths are combined in the power domain: coherent combination would require tracking and compensating their relative phase shifts, which is infeasible under vehicular mobility (carrier phases fluctuate on the wave-length scale) and cannot be satisfied concurrently for all UEs that an RIS illuminates. Uncompensated phases thus yield the average effective path gain in (4). Each UE associates with the BS providing the maximum received power, with the per-subcarrier transmit power Ps:
+
+Pu(t) = max 
+
+> b∈B
+
+ Ps γtotal  
+
+> u,b
+
+(t), SNR u(t) = Pu(t)
+
+σ2
+
+> n
+
+, (5) where σ2 
+
+> n
+
+= −114 .2 dBm is the noise power that follows from the thermal noise density, the subcarrier bandwidth, and the noise figure (Table I). A UE is covered if its SNR exceeds SNR th = 0 dB (spectral efficiency of 1 bps/Hz), and the fraction of covered users is Cov (t) = 1
+
+|U| 
+
+X
+
+> u∈U
+
+I SNR u(t) ≥ SNR th 
+
+. (6) 
+
+D. Problem Formulation 
+
+At each epoch t ∈ { 0, H, 2H, . . . , T max − H}, the operator determines the allocation matrix X = {xr,b } ∈ { 0, 1}|R|×|B| 
+
+that maximizes the coverage probability averaged over the subsequent holding window of H frames, subject to the activation budget K:
+
+max 
+
+> X
+
+1
+
+H
+
+> H−1
+
+X 
+
+> τ=0
+
+1
+
+|U| 
+
+X
+
+> u∈U
+
+I SNR u(t + τ ) ≥ SNR th 
+
+ (7a) s.t. X
+
+> r∈R
+
+X
+
+> b∈B
+
+xr,b ≤ K, (7b) 
+
+X
+
+> b∈B
+
+xr,b ≤ 1, ∀r ∈ R , (7c) 
+
+xr,b ∈ { 0, 1}, ∀r ∈ R , ∀b ∈ B . (7d) Constraint (7b) enforces the active RIS budget, and (7c) assigns each RIS to at most one BS. Problem (7) is a com-binatorial, NP-hard assignment problem whose objective con-tains step-like indicators and the non-smooth max-association in (5). Moreover, the objective depends on the future positions 
+
+pu(t + τ ), which are unknown when the decision must be taken; the allocation is therefore inherently proactive and has to rely on the mobility history of the UEs. III. H ETEROGENEOUS GRAPH REPRESENTATION AND 
+
+PROACTIVE MOBILITY FORECASTING 
+
+To solve (7) at every epoch with millisecond-scale latency, the network state is encoded as a heterogeneous graph, and the UE mobility over the holding window is injected through both node and edge attributes. 
+
+A. Heterogeneous Graph Formulation 
+
+The state at epoch t is represented by a directed heteroge-neous tripartite graph G = ( V, E) with V = B ∪ R ∪ U and six directed relations covering UE-RIS, BS-RIS, and UE-BS in-teractions in both directions. Although path loss is symmetric, independent directional message functions preserve the node-type interaction identity [12]. Edges are instantiated only for viable propagation links, keeping the graph sparse. 
+
+B. Node and Edge Embeddings 
+
+All spatial quantities are normalized by the area dimensions 
+
+Lx and Ly . Each node i carries a feature vector fi whose dimension depends on its type τ (i) ∈ {B , R, U} , where τ (·) is the node type function. Let ψ(x) = σ κ (x − SNR th )/SNR th 
+
+
+
+denote the smooth coverage function, with logistic sigmoid 
+
+σ(z) = 1 /(1 + e−z ), steepness κ, and SNR in linear scale. 
+
+BS nodes (dbs = 3 ): normalized position and transmit power 
+
+Pb = Ps,
+
+fb = xb/L x, y b/L y , P b
+
+. (8) 
+
+RIS nodes (dris = 6 ): normalized position, normalized budget, node degrees toward UEs and BSs, and the cascaded-gain sweet spot, 
+
+fr = xr /L x, y r /L y , K/ 100 , deg U (r), deg B(r), Γcas (r),
+
+(9) where Γcas (r) = 1100 10 log 10 
+
+  P  
+
+> u∈U
+
+γu,r max b∈B γr,b 
+
+
+
+quantifies the cumulative cascaded channel power panel r can deliver across the fleet under its best visible BS pairing, acting as a macroscopic indicator of whether the surface is situated in a high-utility propagation sweet spot, normalized by 100 
+
+to scale the dB quantities to order O(1) alongside the spatial coordinates. 
+
+UE nodes (due = 9 ): 
+
+fu = xu/L x, y u/L y , v x,u /L x, v y,u /L y , (10) 
+
+∆xH,u /L x, ∆yH,u /L y , σ x,H,u /L x, σ y,H,u /L y , c direct 
+
+> u
+
+,
+
+containing the normalized current position and velocity, the smooth direct-link coverage indicator cdirect  
+
+> u
+
+= ψ(SNR direct  
+
+> u
+
+),the spatial uncertainty (σx,H,u , σ y,H,u ) provided by the prob-abilistic forecaster, and the predicted displacement residual 
+
+∆xH,u = ˆ xH,u − xu, (11) i.e., the difference between the position ˆxH,u forecast at the end of the holding window and the current position xu =[xu, y u]T , where the velocity, residual, and uncertainty entries are normalized by the area dimensions in the same way as the positions. The residual tells the policy where each UE will be ,not only where it is. 
+
+C. Proactive Trajectory Forecasting 
+
+Each UE maintains a history buffer of W = 10 frames, 
+
+Wu(t) = {(xu, y u, v x,u , v y,u )( t − w)}W −1 
+
+> w=0
+
+, from which four forecasting modes of increasing sophistication are defined. The graph architecture is identical across modes, and only the inputs (∆ xH,u , σH,u ) and the edge attributes in Section III-D change. 
+
+1) None (static baseline): the UE is assumed to remain at its current position, ∆xH,u = 0 and σH,u = 0, which represents a myopic allocation without mobility awareness. 
+
+2) CV: kinematic linear extrapolation, ˆxH,u = xu +vuH∆t
+
+with σH,u = 0. CV is exact on straight corridors but ignores deceleration and turns at intersections (Section II-A), and thus projects turning UEs into the wrong corridor. 
+
+3) RNN: a sequence-to-sequence model, i.e., a recurrent encoder-decoder that maps the motion history to a sequence of future waypoints. A gated recurrent unit (GRU) encoder com-presses the history into a context vector cu = GRU enc (Wu(t)) ,and a GRU decoder generates the waypoints of the next H
+
+frames one after the other, {ˆxu(t+τ )}Hτ =1 = GRU dec (cu). The end-of-window position is ˆxH,u = ˆ xu(t + H), and σH,u = 0.Such recurrent models are the standard tool for trajectory prediction [9] and can learn deceleration and turning behavior from context, but they return a single deterministic hypothesis. 
+
+4) CVAE: a conditional variational autoencoder [10], [11] encodes the motion history into cu and models future motion with a 32 -dimensional latent variable. Different latent samples represent alternative maneuvers at intersections. At inference, 
+
+M = 20 samples are decoded into candidate trajectories; their mean gives ˆxH,u and their element-wise standard deviation gives σH,u . Thus, multimodal maneuvers translate into posi-tional uncertainty that the policy can exploit. 
+
+D. Temporal Edge Decomposition 
+
+Each edge (i, j ) carries a two-dimensional temporal path loss vector that captures the evolution of the link over the holding window, 
+
+ei,j =
+
+h
+
+− PL i,j (0) 100 , − PL i,j (H)100 
+
+iT
+
+∈ R2, (12) where PL i,j (0) is the path loss at the decision epoch and PL i,j (H) is the path loss at the end of the window, evaluated at the forecast position for UE-incident edges. Evaluating PL i,j (H) at the forecast position assumes the availability of a location-specific channel knowledge map (CKM) that stores large-scale channel gains across the street grid from measurement history [23]. In None mode, both entries equal −PL i,j (0) /100 , so that no information about the window evolution leaks into the policy. In the predictive modes, the second entry reflects the anticipated channel evolution as the vehicle traverses the street grid. Static BS-RIS edges satisfy PL (0) = PL (H).IV. R ELATIONAL GRAPH POLICY ARCHITECTURE AND 
+
+MARGINAL -G AIN ALLOCATION 
+
+The policy processes G once per epoch and outputs the complete joint action, i.e., the set of K active RISs and their BS associations, in a single shot. 
+
+A. Heterogeneous Relational Message Passing 
+
+Node features are first embedded into a common latent space of dimension d = dhidden = 32 by type-specific projections, h(0)  
+
+> i
+
+= ReLU (WTτ (i)fi + bτ (i)). We then apply L
+
+layers of a relational graph convolution over all six relations simultaneously. For a relation q ∈ E and a target node i with incoming neighbors Nq (i), each layer comprises three steps, with a relation-specific multi-layer perceptron (MLP) for the messages: 
+
+m(l) 
+
+> j→i
+
+= MLP q
+
+ [h(l) 
+
+> j
+
+∥ ej,i ], j ∈ N q (i), (13) 
+
+a(l) 
+
+> i,q
+
+= Wproj ,q max   
+
+> j∈N q(i)
+
+m(l)
+
+> j→i
+
+, (14) 
+
+h(l+1)  
+
+> i
+
+= LayerNorm 
+
+
+
+Wroot h(l) 
+
+> i
+
++ X
+
+> q∈T in (i)
+
+a(l)
+
+> i,q
+
+
+
+, (15) where ∥ denotes concatenation, max is taken element-wise, and Tin (i) is the set of relations with target type τ (i). The element-wise maximum isolates the strongest propagation path, which determines the SNR under max-power association, and was found to outperform mean-based aggregation [7]. Because all operators act on local neighborhoods with shared weights, the network is permutation-equivariant and indepen-dent of the numbers of BSs, RISs, and UEs [13], [14]. After 
+
+L layers, a scoring head maps each RIS embedding to a scalar score, 
+
+sr = MLP score 
+
+ h(L)
+
+> r
+
+ ∈ R, r ∈ R . (16) 
+
+B. Single-Shot Plackett-Luce Selection 
+
+The sequential allocation of [7] selects one RIS per step and thus requires K serial GNN inferences per decision, and its per-step rewards vanish over long horizons (reward-horizon collapse). Here, all scores {sr } are obtained from one forward pass. RISs without any visible BS cannot form a cascaded reflective path and are excluded a priori, so that the candidate set Rvalid ⊆ R comprises the RISs with at least one visible BS. To avoid score drift and gradient explosion, the raw scores are standardized over the candidates, 
+
+snorm  
+
+> r
+
+= sr − μs
+
+pσ2 
+
+> s
+
++ ϵ , r ∈ R valid , (17) where μs and σ2 
+
+> s
+
+are the mean and variance of {sj }j∈R valid ,which also fixes the scale against which the marginal-gain term of Section IV-C is weighted. An ordered selection 
+
+r = ( r1, . . . , r K ) of K distinct RISs is then sampled without replacement from the Plackett-Luce distribution [15], 
+
+P (r) = 
+
+> K
+
+Y
+
+> k=1
+
+exp  ˜srk (k)P 
+
+> j∈R valid \S k−1
+
+exp  ˜sj (k) , (18) where Sk−1 = {r1, . . . , r k−1} and ˜sj (k) is the augmented score of (19), which reduces to snorm  
+
+> j
+
+for β = 0 . Plackett-Luce sampling is equivalent to sequential softmax sampling without replacement, or, equivalently, to perturbing the scores with Gumbel noise and taking the top-K entries [16]. Only the lightweight score augmentation is evaluated sequentially; the GNN itself is never re-evaluated. 
+
+C. Dynamic Marginal Reach Heuristic 
+
+Pure GNN scores are computed independently per RIS and tend to place multiple RISs around the same UE hotspot, wasting the budget. We therefore augment the scores with the marginal coverage gain of each candidate given the RISs already selected. At step k,
+
+˜sr (k) = snorm  
+
+> r
+
++ β log  1 + ∆ Cr (k), (19) 
+
+∆Cr (k) = X
+
+> u∈U
+
+h
+
+ψ SNR u(k) + ∆ SNR u,r 
+
+ − ψ SNR u(k)i
+
+,
+
+(20) where ψ(·) is the logistic surrogate of Section III-B and 
+
+β weights the marginal-gain term. The logarithmic mapping 
+
+log(1 + ·) aligns the dynamic range of the marginal coverage reach with the standardized GNN score snorm  
+
+> r
+
+∼ O (1) , while enforcing diminishing returns that further penalize redundant clustering around already well-covered hotspots. The con-tinuous surrogate provides non-vanishing gains for partially covered UEs, whereas the indicator in (7a) would yield only zero-or-one gains. The incremental SNR, ∆SNR u,r , is the SNR that RIS r
+
+would add at UE u. It is evaluated on the temporal effec-tive channel PL eff  
+
+> u,r
+
+=  PL u,r (0) + PL u,r (H)/2. Averaging path loss in dB yields the geometric mean of linear gains pγ(0) γ(H), which prevents selecting links that are strong at 
+
+t = 0 but weak at t = H. Here, RIS r is tentatively paired with its preferred BS b⋆(r) = arg max b∈B (r) Logit (r, b ), where 
+
+B(r) is the set of BSs adjacent to RIS r and Logit (r, b ) is the unaugmented bilinear logit of Section IV-D: 
+
+∆SNR u,r = Ps
+
+σ2
+
+> n
+
+Gris 10 −PL eff   
+
+> u,r /10
+
+γr,b ⋆(r). (21) After each selection, the coverage state is updated as SNR u(k + 1) = SNR u(k) + ∆ SNR u,r k , (22) initialized with the direct-link SNR, so RISs whose UEs are already covered receive a vanishing boost. Because the logistic surrogate ψ(·) is concave only above SNR th and (21)-(22) accumulate SNR additively across tentative BS pairings rather than re-evaluating the per-BS maximum in (4)-(5), (19) acts as a lightweight diminishing-returns heuristic rather than an exact submodular evaluation. 
+
+D. Dynamic Marginal BS Matching (Stage 2) 
+
+Once a RIS rk is selected, its BS association bk ∈ B (rk) is drawn from a softmax over the candidates b ∈ B (rk) with the augmented logits ]Logit (rk, b ), which extend the unaugmented bilinear logit by a marginal boost, Logit (r, b ) = ϕris (r)T W ϕbs (b),
+
+]Logit (rk, b ) = Logit (rk, b ) + β log  1 + ∆ Crk ,b (k), (23) where ϕris (r) = MLP ris (h(L) 
+
+> r
+
+) and ϕbs (b) = MLP bs (h(L) 
+
+> b
+
+) are projections into a shared d-dimensional space, and W ∈ Rd×d
+
+is a learned bilinear interaction matrix, so that the bilinear form is independent of the numbers of RISs and BSs. The marginal term ∆Crk ,b (k) is the incremental smooth coverage if rk is paired with b, in the same additive form as (20), with ∆SNR u,r k ,b = Ps
+
+> σ2
+> n
+
+Gris 10 −PL eff   
+
+> u,r k/10
+
+γrk ,b . The RISs are matched in selection order, and SNR u is updated after ev-ery BS assignment with the realized increment. Hence, an assignment whose coverage gain has already been exhausted by earlier RISs receives a small marginal gain, which discour-ages multiple RISs from clustering on the same BS. During evaluation and deployment, both stages are deterministic: the sampling is replaced by the arg max of the (augmented) scores and logits at every step. 
+
+E. Budget-Conditioned Critic and PPO Training 
+
+At each epoch, the agent observes the graph state st and executes a single joint action At = {(rk, b k)}Kk=1 , whose probability under the policy pθ factorizes into the two stages via the probability chain rule as 
+
+pθ (At | st) = P (r | st)
+
+> K
+
+Y
+
+> k=1
+
+P  bk | rk, At,<k , s t
+
+, (24) where At,<k = {(rj , b j )}k−1 
+
+> j=1
+
+(with At,< 1 = ∅) denotes the preceding RIS-BS assignments that determine the accumulated network SNR, and each conditional factor is the softmax over (23) evaluated under At,<k . The reward is the window-averaged smooth coverage gain over the unassisted direct-link baseline, 
+
+rt = 1
+
+H
+
+> H−1
+
+X 
+
+> τ=0
+
+
+
+Csmooth (t + τ | At) − Cdirect smooth (t + τ )
+
+
+
+, (25) with Csmooth (t) = 1
+
+> |U|
+
+P 
+
+> u
+
+ψ(SNR u(t)) ; subtracting the direct-link term acts as an inherent variance-reducing baseline. The critic estimates V (s, K ) from the mean-pooled RIS and BS embeddings, concatenated with the normalized budget, 
+
+V (s, K ) = MLP value 
+
+ [¯hris + ¯hbs ∥ K/ 100] . (26) Conditioning on K/ 100 removes the value-estimation variance caused by the varying budget K ∈ [10 , 100] , so that a single policy serves all budgets. The policy is trained with PPO [17] using the standard clipped surrogate objective ( ϵ = 0 .2), value-loss coefficient c1 = 0 .5, entropy coefficient c2 = 0 .01 , and undiscounted GAE with λ = 0 .95 .
+
+Inference complexity. Let d = dhidden = 32 denote the latent hidden embedding dimension of the GNN. In a forward pass, the message evaluation and aggregation scale with O(L|E| d),while the root node projection scales with O(L|V| d2), so that the total cost O(L(|E| d + |V| d2)) is linear in the size of the sparse graph and completely independent of the allocation budget K. The selection of the candidate RISs adds O(K|R| )
+
+operations, and the BS matching adds O(K|B| ), where the marginal gains involve only the sparse RIS-UE edges. No dense network-wide channel sweep over |U||R||B| is required. V. S IMULATION SETUP AND PERFORMANCE EVALUATION 
+
+A. Simulation Setup 
+
+The framework is implemented in Python with PyTorch [24] and PyTorch Geometric [25]. The network, mobility, channel, and learning parameters are summarized in Table I. TABLE I SIMULATION PARAMETERS                                                                                                                        
+
+> Parameter Value
+> Area / street spacing Lx×Ly= 1024 m×1024 m / Dgrid = 64 mBSs /RIS panels /UEs
+> Nbs = 8 (Poisson disk, dmin = 100 m) / Nris ≈
+> 100 (PPP) / Nue ≈1000 (Poisson fleet size, initialized at grid intersections) RIS array Mris =16 ,384 (128 ×128 ,λ/ 2spacing, ≈
+> 0.74 m×0.74 m), c=1.0 Vehicle speed / De-celeration distance
+> 10 -15 m/s ( 36 -54 km/h) / ddecel = 20 mEpisode /holding window
+> Tmax = 40 frames ( ∆t= 1 s) / H= 10 frames Carrier /subcarrier bandwidth
+> fc= 26 GHz / Bs= 120 kHz Transmit /noise power
+> Ps=10 dBm / σ2
+> n=−114 .2dBm ( N0=
+> −174 dBm/Hz, F= 9 dB) SNR threshold SNR th = 0 dB ( 1bps/Hz) LOS decay distances (BS-UE /BS-RIS /RIS-UE)
+> dLOS = 25 m/400 m/120 mShadow fading std (LOS / NLOS)
+> σSF = 4 dB /8dB, Ddecorr = 50 mBudget sweep K= 10 ,20 , . . . , 100
+> GNN layers / hidden dim.
+> L= 2 /dhidden = 32
+> Marginal weight /steepness
+> β= 1 .0/κ= 2 .0
+> PPO rollout / mini-batch
+> 64 episodes / 256 samples
+
+The ratio of about ten vehicles per RIS panel and the budget sweep, which ranges from a scarce budget of 10% of the panels to a non-binding budget that covers all panels, span the regimes from combinatorially hard to trivial allocation. Each forecasting variant is trained with three random seeds, and all results are averaged over these seeds and over independent random network realizations. 
+
+Training and evaluation. The data-driven forecasters (RNN and CVAE) are pre-trained offline in a supervised manner on an independent dataset of trajectories generated from the Man-hattan mobility model, using the mean-squared displacement error and the evidence lower bound, respectively, and their weights remain frozen during RL policy training. A single policy is trained across the budget range, with K varying between episodes, and evaluated for the whole sweep without retraining. Performance is measured by the window-averaged coverage probability (7a), averaged over all epochs. 
+
+B. Baseline Algorithms 
+
+The proposed policy is compared against four baselines. 1) No RIS: the network relies exclusively on direct BS-UE links, which serves as the performance floor under severe blockage. 
+
+2) Random Allocation: at each epoch, a random subset of K
+
+RISs with at least one viable LOS link to a BS is selected, and each is assigned to a randomly chosen visible BS. 
+
+3) Iterative Greedy Optimization: at each allocation epoch, the heuristic first samples a subset Ract ⊆ Rvalid of K
+
+candidate RISs uniformly at random. It then processes these 10 20 30 40 50 60 70 80 90 100      
+
+> Maximum Active RIS Budget ( K)
+> 40 50 60 70 80
+> Global Coverage Probability (%)
+> No RIS (Direct Path) Random Assignment Iterative Greedy Baseline Idealistic Upper Bound GNN (No Forecasting) GNN (CV Kinematic) GNN (RNN Trajectory) GNN (CVAE Probabilistic)
+> Fig. 1. Global coverage probability versus active RIS infrastructure budget
+> K∈[10 ,100] for the proposed GNN policies (no forecasting, CV, RNN, and CVAE) and the No RIS, random, greedy, and idealistic baselines.
+
+surfaces sequentially, greedily pairing each RIS r ∈ R act with the visible BS maximizing instantaneous fleet coverage (6), 
+
+b⋆(r) = arg max  
+
+> b∈B (r)
+
+Cov  t | Xcur , x r,b = 1 , (27) where B(r) is the set of BSs visible to RIS r and Xcur is the current allocation. Recomputing the full cascaded channel via dense matrix multiplication at each trial costs O(|U||R||B| ),yielding an overall complexity of O(K|U||R||B| ).
+
+4) Idealistic Upper Bound: a theoretical ceiling obtained by relaxing the unique-assignment constraint (7c), so that every viable RIS is simultaneously active and coherently assists all UEs with perfect phase alignment. Although physically un-achievable, it bounds the coverage attainable through cascaded mmWave propagation. 
+
+C. Global Coverage and Budget Sweep 
+
+Fig. 1 shows the global coverage probability as a function of the active RIS budget K ∈ [10 , 100] . Without RIS assistance, only 35 .68% of the vehicles are covered. Random allocation raises the coverage from 42 .25% at K = 10 to 69 .86% at 
+
+K = 100 , the greedy heuristic from 46 .56% to 78 .45% , and the idealistic upper bound saturates at 79 .74% .The non-predictive GNN outperforms the greedy baseline over the whole sweep, and forecasting widens the margin considerably under tight budgets. At K = 10 , the RNN-based policy achieves 53 .02% , an absolute gain of 6.46 pp over greedy ( 13 .9% relative), and it exceeds the non-predictive GNN by 3.60 pp. The advantage persists with a margin of more than 5 pp up to K = 30 . We attribute this to the single-shot global scoring of all RISs, which accounts for the window-aware channel evolution jointly, whereas the greedy heuristic commits to one pair at a time based on the instantaneous channel and cannot revise earlier choices, which is particularly harmful when every activation is scarce. This marginal-gain heuristic is a key ingredient of this gain. A redundant selection is an activated RIS whose coverage 0 5 10 15 20 25 30 35                       
+
+> Simulation Frame t(seconds)
+> 62.5 63.0 63.5 64.0 64.5 65.0 65.5 66.0 66.5
+> Coverage Probability (%)
+> Epoch t= 10 sEpoch t= 20 sEpoch t= 30 s
+> No Forecasting CV Kinematic RNN Trajectory CVAE Probabilistic Fig. 2. Multi-horizon temporal coverage dynamics across four successive reallocations ( t= 0 , . . . , 39 s, H= 10 s, K= 30 ). All evaluated policies are GNN-based and differ only in the forecasting mode, as indicated by the legend labels.
+
+footprint illuminates UEs that are already covered above SNR th by direct BS links or by previously selected RISs, so that it provides a near-zero marginal coverage increment (∆Cr ≈ 0). Without the marginal-gain term, independently scored RISs cluster around the same hotspots, and about 15% 
+
+of the selections are redundant, whereas the marginal-gain head reduces them to below 1.8% and thereby eliminates hotspot clustering. As the budget grows, the margin over greedy shrinks, because the budget constraint becomes non-binding when K approaches the number of panels and the combinatorial selection problem vanishes. In this saturated regime at K = 100 , the non-predictive GNN reaches 78 .75% ,within 0.99 pp of the idealistic bound, i.e., the policy ap-proaches the physical ceiling. The forecast-augmented policies saturate marginally lower ( 77 .98% for RNN and 78 .18% for CVAE): when nearly all RISs are active, anticipating the user positions no longer matters, and the forecast-dependent inputs can only perturb the otherwise saturated allocation. 
+
+D. Forecasting Hierarchy and Temporal Stability Coverage under scarce budgets. The benefit of forecasting is concentrated in the resource-constrained regime. At K = 10 ,proactive modeling improves coverage along the forecasting hierarchy, from 49 .42% without forecasting to 50 .18% with CV, 51 .55% with CVAE, and 53 .02% with RNN. In this scarce regime, every activated surface must be placed where it can sustain vehicular clusters across the entire holding window, which makes motion prediction critical. For K ≥ 30 , the differences between the policies shrink to roughly 1 pp (with the CVAE trailing by up to 1.8 pp at the largest budgets), as abundant RIS infrastructure provides dense reflection paths that absorb user displacement. 
+
+Temporal stability. Fig. 2 shows the coverage over the four holding windows of an episode at K = 30 . The saw-tooth pattern has a clear physical meaning: after each reallocation, the allocation matches the current vehicle positions and the Straight Cruising 90° Turn U-Turn Full Fleet Average 010 20 30 40 50 60 70     
+
+> Displacement Error (meters)
+> -24.6% -34.2%
+> CV RNN CVAE
+> Fig. 3. Trajectory prediction displacement error across Manhattan street maneuvers ( H= 10 s) for the CV, RNN, and CVAE forecasters.
+
+coverage jumps up to a peak; during the window, the vehicles move away from the positions for which the RISs were selected, so that the coverage decays until the next reallocation restores it. The non-predictive policy suffers the most severe decay, from 66 .10% to 64 .07% within a window (mean intra-window drop of 1.71 pp). CV extrapolation halves this drop to 0.85 pp ( 2.0× stabilization), and the RNN reduces it to 
+
+0.66 pp ( 2.6×). The CVAE achieves the flattest profile, with a decay from 63 .85% to 63 .10% and a mean drop of only 
+
+0.55 pp ( 3.11 ×), which suggests that the spatial uncertainty 
+
+σH,u prevents the policy from over-committing to unverified turning branches. The CVAE thus trades peak coverage for temporal robustness: at K = 30 , its profile lies below that of the non-predictive policy in absolute terms, whereas the RNN delivers the highest coverage with a substantial stabilization. The flatter CVAE profile is nevertheless attractive in practice, because a slower decay would allow a longer holding window and thus a lower signaling overhead. 
+
+Forecasting accuracy. Fig. 3 breaks the displacement error at the end of the window down by maneuver. On straight corri-dors, CV and RNN perform similarly ( 35 .6 m versus 34 .3 m), because constant-velocity extrapolation is nearly exact there. At intersections, the CV error increases to 42 .3 m for 90 ◦ turns and 44 .8 m for U-turns, as linear extrapolation projects the vehicles into wrong corridors or behind building blockages, whereas the RNN error decreases to 31 .9 m ( −24 .6% ) and 
+
+29 .5 m ( −34 .2% ), respectively, i.e., it learns the deceleration and turning profiles of the intersections. Averaged over the fleet, the error drops from 39 .3 m (CV) to 32 .9 m (RNN), i.e., by 16 .3% . The CVAE exhibits larger point-forecast errors (61 .6 m on straight segments and 58 .0 m on average), because averaging over an ensemble that spreads over several maneu-vers places its mean between corridors. Its value lies in the accompanying uncertainty estimate, which the policy exploits for the temporal robustness in Fig. 2, whereas the smaller displacement error of the RNN explains its higher coverage under scarce budgets. E. Execution Latency and Computational Scaling 
+
+The single-shot GNN policy takes 18 -24 ms per epoch on an NVIDIA GeForce RTX 5070 Ti Laptop GPU, whereas the iterative greedy search requires 12 .4 s on an Intel Core Ultra 9 275HX CPU at K = 100 (≈ 500 -700 × faster), so that greedy allocation would exceed the 10 s holding window while the sub-30 ms GNN enables real-time updates. Although this wall-clock speedup partly reflects GPU versus CPU hardware differences, the underlying asymptotic advantage stems from Sections IV-E and V-B: the parallelizable tensor cost of the GNN is independent of K, whereas the sequential greedy steps scale as K|U||R||B| .VI. C ONCLUSION 
+
+We proposed a proactive and scalable framework for allo-cating shared RIS infrastructure in mobile multi-cell mmWave networks. Trajectory forecasting is coupled with a relational graph policy: forecast displacement and uncertainty enter the UE nodes, temporal path loss enters the edges, and one GNN forward pass scores all RISs. Plackett-Luce selection, bilinear BS matching, diminishing-return marginal gains, and a budget-conditioned PPO critic complete the allocation policy. Simulations in a Manhattan street grid showed that the non-predictive GNN outperforms iterative greedy allocation at every budget, that forecasting enlarges the gains under tight budgets, and that the policy approaches the physical ceiling at large budgets, where the benefit of forecasting vanishes. The forecasters reveal a clear trade-off: the RNN delivers the highest coverage under scarce budgets, whereas the CVAE achieves the flattest temporal profile. The single-shot design executes within milliseconds on a GPU, which makes real-time allocation in dynamic vehicular networks feasible. Future work could include the joint optimization of the RIS phase configuration and the allocation under forecast uncertainty, the joint end-to-end reinforcement learning of the trajectory forecaster and the allocation policy directly from network coverage rewards (as opposed to the decoupled supervised pretraining followed by PPO used here), and the evaluation on real vehicular trajectories with sensing-based po-sitioning. Moreover, the flat temporal profile of the probabilis-tic forecaster could be exploited to adapt the holding window and thereby reduce the signaling overhead, and hierarchical multi-operator allocation presents a further direction for large-scale deployments. REFERENCES [1] J. Choi, V. Va, N. Gonzalez-Prelcic, R. Daniels, C. R. Bhat, and R. W. Heath, “Millimeter-wave vehicular communication to support massive automotive sensing,” IEEE Communications Magazine , vol. 54, no. 12, pp. 160–167, 2016. [2] Q. Wu and R. Zhang, “Towards smart and reconfigurable environment: Intelligent reflecting surface aided wireless network,” IEEE Communi-cations Magazine , vol. 58, no. 1, pp. 106–112, 2019. [3] C. Huang, A. Zappone, G. C. Alexandropoulos, M. Debbah, and C. Yuen, “Reconfigurable intelligent surfaces for energy efficiency in wireless communication,” IEEE Transactions on Wireless Communica-tions , vol. 18, no. 8, pp. 4157–4170, 2019. [4] X. Pei, H. Yin, L. Tan, L. Cao, Z. Li, K. Wang, K. Zhang, and E. Bj¨ ornson, “Ris-aided wireless communications: Prototyping, adaptive beamforming, and indoor/outdoor field trials,” IEEE Transactions on Communications , vol. 69, no. 12, pp. 8627–8640, 2021. [5] M. M. Zan and S. Schwarz, “Auction-based RIS allocation with DRL: Controlling the cost-performance trade-off,” in ICC 2026 - IEEE In-ternational Conference on Communications , Glasgow, U.K., 2026, pp. 1–7. [6] M. M. Zan and S. Schwarz, “Cooperative deep reinforcement learning for fair RIS allocation,” in Proc. 24th Int. Symp. Modeling and Opti-mization in Mobile, Ad Hoc, and Wireless Networks (WiOpt) , Columbus, OH, US, 2026. [7] M. M. Zan and S. Schwarz, “Graph neural network-driven deep reinforcement learning for scalable RIS allocation,” 2026. [Online]. Available: https://arxiv.org/abs/2610.06295 [8] K. Xu, F.-C. Zheng, P. Cao, H. Xu, and X. Zhu, “Fast beam training for FDD multi-user massive MIMO systems with finite phase shifter resolution,” IEEE Transactions on Vehicular Technology , vol. 70, no. 1, pp. 459–473, 2021. [9] A. Alahi, K. Goel, V. Ramanathan, A. Robicquet, L. Fei-Fei, and S. Savarese, “Social LSTM: Human trajectory prediction in crowded spaces,” in Proc. IEEE Conf. Comput. Vis. Pattern Recognit. (CVPR) ,2016, pp. 961–971. [10] K. Sohn, H. Lee, and X. Yan, “Learning structured output representation using deep conditional generative models,” in Proc. Adv. Neural Inf. Process. Syst. (NeurIPS) , vol. 28, 2015, pp. 3483–3491. [11] T. Salzmann, B. Ivanovic, P. Chakravarty, and M. Pavone, “Trajectron++: Dynamically-feasible trajectory forecasting with heterogeneous data,” in 
+
+Proc. Eur. Conf. Comput. Vis. (ECCV) , 2020, pp. 683–700. [12] M. Schlichtkrull, T. N. Kipf, P. Bloem, R. van den Berg, I. Titov, and M. Welling, “Modeling relational data with graph convolutional networks,” in Proc. Extended Semantic Web Conf. (ESWC) , 2018, pp. 593–607. [13] M. Eisen and A. Ribeiro, “Optimal wireless resource allocation with random edge graph neural networks,” IEEE Transactions on Signal Processing , vol. 68, pp. 2977–2991, 2020. [14] Y. Shen, Y. Shi, J. Zhang, and K. B. Letaief, “Graph neural networks for scalable radio resource management: Architecture design and theoretical analysis,” IEEE Journal on Selected Areas in Communications , vol. 39, no. 1, pp. 101–115, 2021. [15] R. L. Plackett, “The analysis of permutations,” Journal of the Royal Statistical Society: Series C (Applied Statistics) , vol. 24, no. 2, pp. 193– 202, 1975. [16] A. Grover, E. Wang, A. Zweig, and S. Ermon, “Stochastic optimization of sorting networks via continuous relaxations,” in Proc. Int. Conf. Learn. Represent. (ICLR) , 2019. [17] J. Schulman, F. Wolski, P. Dhariwal, A. Radford, and O. Klimov, “Prox-imal policy optimization algorithms,” arXiv preprint arXiv:1707.06347 ,2017. [18] C. Pradhan, A. Li, L. Song, B. Vucetic, and Y. Li, “Hybrid precoding design for reconfigurable intelligent surface aided mmwave communication systems,” 2019. [Online]. Available: https://arxiv.org/abs/1912.00040 [19] 3GPP, “Study on channel model for frequencies from 0.5 to 100 GHz,” 3rd Generation Partnership Project (3GPP), Technical Report (TR) 38.901, 2022. [20] C. A. Balanis, Antenna Theory: Analysis and Design . John Wiley & Sons, 2005. [21] S. Schwarz, I. Safiulin, T. Philosof, and M. Rupp, “Gaussian modeling of spatially correlated LOS/NLOS maps for mobile communications,” in 2016 IEEE 84th Vehicular Technology Conference (VTC-Fall) , 2016, pp. 1–5. [22] T. Bai and R. W. Heath, “Coverage and rate analysis for millimeter-wave cellular networks,” IEEE Transactions on Wireless Communications ,vol. 14, no. 2, pp. 1100–1114, 2015. [23] Y. Zeng and X. Xu, “Toward environment-aware 6g communications via channel knowledge map,” IEEE Wireless Communications , vol. 28, no. 3, pp. 84–91, 2021. [24] A. Paszke, S. Gross, F. Massa et al. , “PyTorch: An imperative style, high-performance deep learning library,” in Proc. Adv. Neural Inf. Process. Syst. (NeurIPS) , 2019, pp. 8024–8035. [25] M. Fey and J. E. Lenssen, “Fast graph representation learning with PyTorch Geometric,” in ICLR Workshop on Representation Learning on Graphs and Manifolds , 2019.
