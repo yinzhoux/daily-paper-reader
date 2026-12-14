@@ -48,17 +48,17 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-04 ~ 2026-12-13</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-05 ~ 2026-12-14</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">共 23 篇</strong>
+    <strong class="dpr-home-dashboard-count">共 14 篇</strong>
   </div>
   <dl class="dpr-home-dashboard-stats">
-    <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>2 次</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>5</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>18</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>1 次</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>2</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>12</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-13 11:04:20 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-14 04:27:59 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,7 +69,7 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>2026-12-04至12-13共筛出23篇论文（精读5篇、速读18篇），重点聚焦人形机器人与世界模型两条主线。最值得看的是《BeyondContact》的“功能感知”人机物交互重定向（8.0）和《RoboAct-WorldVLA》用隐动作理解世界模型强化动作生成（8.0），速读中SealWM的结构化视觉世界模型与对抗力先验人形跑酷也指向同一趋势。普通读者可先读这两篇精读的摘要与方法图，再顺着“世界模型+人形控制”这条线追踪后续工作。</p>
+<p>2026-12-05 至 2026-12-14 共筛选出 14 篇论文，其中 2 篇精读、12 篇速读，聚焦人形机器人从仿真到现实的迁移和统一机器人学习。最值得看的是 9.0 分的《Humanoid World》，它提供人形移动操作从仿真到现实的全链路基准；8.0 分的《Genius-Holo》用语义世界预测统一机器人学习，同样值得关注。普通读者可先读这两篇精读文章，再按兴趣挑选 7 分的运动扩散对齐或视觉强化学习速读文章。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -78,12 +78,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">精读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">5 篇</strong>
+    <strong class="dpr-home-dashboard-count">2 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="BeyondContact: Function-Aware Retargeting of Human-Object Interactions to Humanoids and New Objects">BeyondContact: Function-Aware Retargeting of Human-Object Interactions to Humanoids and New Objects</span></li><li><span class="dpr-home-dashboard-paper-title" title="RoboAct-WorldVLA: Reinforcing Action Generation with a Latent Action-Understanding World Model">RoboAct-WorldVLA: Reinforcing Action Generation with a Latent Action-Understanding World Model</span></li><li><span class="dpr-home-dashboard-paper-title" title="WholeDex: Hand Pose as an Interface for Whole-Body Dexterous Interaction Generation from Human Videos">WholeDex: Hand Pose as an Interface for Whole-Body Dexterous Interaction Generation from Human Videos</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Humanoid World: A Comprehensive Benchmark for Humanoid Loco-Manipulation from Simulation to the Real World">Humanoid World: A Comprehensive Benchmark for Humanoid Loco-Manipulation from Simulation to the Real World</span></li><li><span class="dpr-home-dashboard-paper-title" title="Genius-Holo: Unified Robot Learning with Semantic World Prediction">Genius-Holo: Unified Robot Learning with Semantic World Prediction</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid-rl <strong>5</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid-rl <strong>2</strong></span></div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -91,12 +91,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">速读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">18 篇</strong>
+    <strong class="dpr-home-dashboard-count">12 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="A Minimax Theory for Strictly Feasible Reinforcement Learning in Factored CMDPs">A Minimax Theory for Strictly Feasible Reinforcement Learning in Factored CMDPs</span></li><li><span class="dpr-home-dashboard-paper-title" title="SealWM: Structured Visual World Model for Reinforcement Learning">SealWM: Structured Visual World Model for Reinforcement Learning</span></li><li><span class="dpr-home-dashboard-paper-title" title="Beyond Motion Priors: Adversarial Force Priors for Generalizable Humanoid Parkour">Beyond Motion Priors: Adversarial Force Priors for Generalizable Humanoid Parkour</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="PhysTune: Closed-Loop Physical Alignment of Autoregressive Motion Diffusion">PhysTune: Closed-Loop Physical Alignment of Autoregressive Motion Diffusion</span></li><li><span class="dpr-home-dashboard-paper-title" title="State-Assisted Guidance for Efficient Visual Reinforcement Learning">State-Assisted Guidance for Efficient Visual Reinforcement Learning</span></li><li><span class="dpr-home-dashboard-paper-title" title="Integrating Symbolic and World Model Planning via Learned Abstraction and Concretization">Integrating Symbolic and World Model Planning via Learned Abstraction and Concretization</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid-rl <strong>11</strong></span><span class="dpr-home-dashboard-tag">struct-rl <strong>7</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid-rl <strong>10</strong></span><span class="dpr-home-dashboard-tag">struct-rl <strong>2</strong></span></div>
 </section>
 </div>
 

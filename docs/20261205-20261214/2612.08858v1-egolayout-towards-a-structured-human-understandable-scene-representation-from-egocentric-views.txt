@@ -1,0 +1,3165 @@
+1
+EgoLayout: Towards a Structured
+Human-Understandable Scene Representation from
+Egocentric Views
+Yue Wang, Yu Zhao, Meishan Zhang, Guohong Fu, Min Zhang Member, IEEE
+Abstract—When a robot communicates its understanding of
+a scene to a person, both need a shared reference for where
+objects are and which way they face. Text descriptions and
+images can leave users to infer the overall arrangement, while
+detailed 3D reconstructions can require visual search to locate
+relevant objects. We present EgoLayout, a compact, object-
+centric representation that makes positions and headings explicit
+in a shared egocentric frame. It encodes object positions as
+integer coordinates on a 5×5×5 grid and represents horizontal
+headings using eight directions spaced 45◦apart. In a within-
+participant study with 16 participants, users reconstructed scene
+layouts from EgoLayout, text descriptions, multiview images, or
+3D Gaussian splatting. With EgoLayout, participants achieved
+96.93% spatial relation accuracy, compared with 65.24%–71.68%
+across the three alternatives. They also reported lower mental
+demand than with text or images and completed the task faster
+than with text. To examine whether vision-language models
+can generate EgoLayout, we introduce EgoLayout-Bench, which
+evaluates spatial attribute recovery for 7,240 specified objects
+across 1,584 scenes from two or three egocentric images per
+scene. Evaluations of ten models show that recovering positions
+and headings remains challenging. The study demonstrates the
+value of making object positions and headings explicit for human
+spatial understanding and highlights the need for more reliable
+layout generation in embodied human–robot interaction. The
+project page is available at https://egolayout.github.io/.
+Index Terms—Spatial reasoning, egocentric vision, Vision-
+language models, 3D scene representation, benchmark evaluation.
+I. INTRODUCTION
+Communicating the spatial organization of a scene is im-
+portant for intelligent systems that interact with people in
+the physical world. In robotic and embodied applications,
+users may need to understand where objects are, how they
+are oriented, and how they relate to the surrounding environ-
+ment [1]–[3]. An intelligent system must therefore do more
+than recognize scene content, and it must express spatial infor-
+mation in a form that people can readily interpret and use. As
+vision-language models (VLMs) increasingly connect visual
+perception with natural language interaction, the representation
+through which scene information is communicated becomes
+an important interface between machine perception and human
+understanding. This raises a central question: how can spatial
+information distributed across egocentric observations be
+Y. Wang and G. Fu are with School of Computer Science and Technology,
+Soochow University, Suzhou, China.
+Y. Zhao, M. Zhang and M. Zhang are with Institute of Computing and
+Intelligence, Harbin Institute of Technology (Shenzhen), Shenzhen, China.
+Corresponding Author: G. Fu (email: ghfu@suda.edu.cn)
+organized and presented to support accurate and efficient
+human understanding?
+Common scene representations, as illustrated in the left
+panel of Fig. 1(a)–(c), offer different advantages but also
+impose different demands on users. Natural language de-
+scriptions communicate object semantics and selected spatial
+relations, yet describing a scene through successive sentences
+requires users to mentally assemble those relations into an
+overall spatial configuration. Two-dimensional images pre-
+serve visual appearance, but depth, occlusion, and viewpoint
+differences can make the underlying three-dimensional ar-
+rangement difficult to recover. With multiple images, users
+must additionally identify corresponding objects and recon-
+cile observations across viewpoints. Rich three-dimensional
+reconstructions provide an alternative by preserving scene
+geometry and appearance, although extracting essential object
+positions and orientations may still require visual search
+and viewpoint manipulation, thereby increasing users’ cog-
+nitive load. Moreover, rendering and interacting with such
+reconstructions can incur substantial computational costs, po-
+tentially reducing system responsiveness and disrupting the
+fluidity of user interaction. These considerations motivate an
+explicit, object-centric representation that directly exposes the
+spatial information needed to understand a scene.
+We introduce EgoLayout, a spatial scene representation that
+organizes object identities, visibility, three-dimensional posi-
+tions, sizes, and headings within a simplified grid coordinate
+system. EgoLayout consolidates information into a unified
+object-level description, with its spatial axes aligned to a
+designated reference view. The resulting representation can
+be rendered as an explicit three-dimensional layout, allowing
+users to inspect the spatial arrangement of objects without
+reconstructing it fully. Object-centric abstraction emphasizes
+positions, extents, and orientations while reducing visual detail
+that is incidental to the spatial task. At the same time, its
+structured form supports computational processing, providing
+a common basis for machine-generated scene descriptions
+and human-facing spatial visualization. The motivation for
+EgoLayout is to make spatial information easier to access
+and use. As illustrated in the right panel of Fig. 1, human
+spatial cognition often integrates observations across view-
+points to maintain an understanding of objects and their
+relationships [4]–[7]. EgoLayout externalizes part of this
+integration, i.e., observations that would otherwise need to
+be mentally reconciled are organized into a shared spatial
+layout. We hypothesize that this explicit organization can
+arXiv:2612.08858v1  [cs.CV]  5 Dec 2026
+
+
+2
+(a) Natural Language
+“You stand toward the sofa.
+The sofa faces the television.
+A bar counter stands in the
+center of the room. A dining
+table is behind the sofa.”
+Fragmented
+(b) 2D Images
+View 1
+View 2
+View-Dependent
+(c) Full 3D
+Cumbersome
+(d) EgoLayout (ours)
+TV
+Sofa
+Table
+Bar
+X
+Y
+Z
+Effective
+(a) Communication Interface
+1 Egocentric Perception
+Multi-view Observations
+View 1
+View 2
+2 Human Understanding
+Spatial
+Memory
+Integrate multi-view observations
+Cognitive-Map Construction
+Dining Room
+Kitchen
+Living Room
+Door
+(b) Perception and Understanding
+Fig. 1.
+Spatial representations and human spatial cognition. The left panel compares different spatial representations, while the right panel illustrates the
+process of human spatial cognition through egocentric observations across viewpoints and the construction of a cognitive-map representation.
+help people recover scene configurations more accurately and
+reduce the effort required to interpret spatial information.
+Such a representation could support embodied applications
+in which an agent communicates its understanding of the
+environment to a person, including explaining object locations,
+establishing shared spatial references, and assisting with scene-
+related instructions.
+To investigate the effectiveness of EgoLayout as a repre-
+sentation, we designed a 16-participant within-participant user
+study. Friedman tests revealed significant condition effects
+across all four spatial-reconstruction measures (all Holm-
+adjusted p < 0.05; Kendall’s W = 0.389-0.713), with Holm-
+corrected pairwise comparisons confirming that EgoLayout
+significantly outperforms all alternative conditions. Subjective
+assessments further showed that EgoLayout leads to signifi-
+cantly lower mental demand and greater ease of understanding
+than Images and Text, and receives the most favorable overall
+preference ranking. These findings demonstrate that explicit
+object-centric three-dimensional representations provide effec-
+tive spatial references for accurate scene reconstruction while
+reducing users’ cognitive effort.
+For this representation to serve as an interface for intelligent
+systems, models must also be able to construct it from visual
+observations. We therefore formulate EgoLayout generation
+as a task in which a VLM receives multiple egocentric RGB
+images and a predefined set of target objects, and predicts
+their structured spatial states in the shared reference frame.
+We construct EgoLayout-Bench, comprising 1,584 scenes of
+diverse types and 7,240 targets, to assess this capability. Eval-
+uations of ten VLMs reveal substantial room for improvement,
+particularly in recovering object positions and headings. These
+findings identify a gap between the utility of explicit spatial
+layouts for human understanding and current models’ ability
+to generate their underlying spatial information reliably.
+Overall, our contributions can be summarized as follows:
+• We propose EgoLayout, a compact and unified object-
+centric representation, designed to provide essential spa-
+tial information for scene understanding while reducing
+human cognitive load.
+• We conduct a controlled user study, demonstrating that
+the proposed formulation is compatible with human inter-
+action and supports effective scene-layout reconstruction.
+• We construct EgoLayout-Bench and evaluate ten VLMs
+across different scales and training objectives, revealing
+persistent limitations in generating reliable object-level
+spatial representations for human understanding.
+II. RELATED WORK
+A. User-Facing Spatial Representations
+Spatial communication enables people to act on an embod-
+ied system’s observations, from locating misplaced items to
+guiding work at remote sites.
+With natural language, Do˘gan et al. [1] showed that
+perspective-aware spatial descriptions helped participants lo-
+cate target objects faster and identify them more accurately.
+WorldScribe [8] supports users in exploring their surroundings
+by providing brief descriptions during active scanning and
+richer spatial context when they focus on an area. Mem-
+Pal [9] helps users locate misplaced objects through spoken
+descriptions of their last-seen locations, including the room
+and surrounding scene context.
+GO-Finder [10] supports object finding through two-
+dimensional images. Users select an object from a timeline
+of thumbnails and view the first-person image of its last
+appearance to identify its location from the surrounding scene.
+In remote robot assembly, Fussell et al. [11] found that a
+fixed, wide-angle view of the workspace helped remote helpers
+coordinate more effectively and complete tasks faster than
+audio-only communication. Periscope [12] provides a shared
+live view of the workspace that both collaborators can adjust
+to inspect task objects, while the robot automatically tracks
+the worker’s hand to keep ongoing actions in view.
+
+
+3
+Fusing observations into a rich three-dimensional recon-
+struction provides intuitive spatial information and enables
+exploration from arbitrary viewpoints. Remote operators can
+interactively measure spatial dimensions in a 3D scene recon-
+structed by a mobile robot [13] or view a robot’s position
+and orientation within a building-scale point cloud [2]. Gaus-
+sianNexus [3] allows remote collaborators to freely explore a
+photorealistic room model and observe layout changes as local
+users move furniture.
+These forms of presentation place different demands on
+users seeking to understand the spatial distribution within a
+scene. Natural language descriptions present spatial relations
+sequentially, requiring users to mentally integrate separate
+statements into a coherent scene layout rather than perceive the
+configuration directly [14], [15]. A single camera view leaves
+depth implicit, and objects may occlude one another. Multiple
+views provide complementary visual cues, but require users to
+establish cross-view correspondences and align spatial infor-
+mation from different viewpoints within a common reference
+frame. [16]–[18]. In 3D point clouds, selecting key geometric
+features can be difficult due to distance-dependent point ren-
+dering and self-occlusion, which can cause multiple points to
+overlap in screen space [19]. For Gaussian-splatting scenes,
+updating dynamic content can be computationally demanding.
+In GaussianNexus [3], participants reported perceptible delays
+when furniture moved, reflecting latency in synchronizing
+object updates with the remote display.
+To mitigate these issues, we adopt a compact, object-
+centric representation that encodes object positions, dimen-
+sions and orientations in a common reference frame, providing
+consistent spatial cues across viewpoints while reducing the
+computational cost of scene rendering.
+B. Benchmarks for Spatial Intelligence
+Existing spatial intelligence benchmarks evaluate VLMs
+across a range of capabilities, including geometric perception,
+spatial relation understanding, and reasoning about object
+configurations.
+At the single-image level, SpatialSense [20] evaluates spa-
+tial relation recognition with reduced language and 2D layout
+biases, while EmbSpatial-Bench [21] uses an egocentric image
+to assess directional relations and object proximity to the
+camera. SpatialRGPT-Bench [22] assesses qualitative relations
+and metric estimates of object dimensions, distances, and
+directions, while 3DSRBench [23] covers height, location,
+orientation, and multi-object reasoning, including robustness
+to uncommon camera viewpoints. ViewSpatial-Bench [24]
+examines perspective-dependent localization through relative
+direction and orientation questions in camera and human
+reference frames.
+For multi-image understanding, MultiSPA [25] evaluates
+point correspondence and motion estimation from paired im-
+ages. SPAR-Bench [26] complements single-view tasks with
+questions that require combining views to judge object rela-
+tions from a designated viewpoint. MMSI-Bench [27] requires
+evidence across images for relational and multi-step questions,
+while MV-RoboBench [28] uses synchronized camera views
+to assess object matching and manipulation planning. In
+egocentric video, VSI-Bench [29] tests recall of scene layout
+and object appearance order, whereas Disjoint-3DQA [30]
+targets relations between objects never visible in the same
+frame. OmniSpatial [31] includes motion prediction from short
+frame sequences, while SpatialScore [32] combines single-
+image tasks with point tracking across images and temporal
+reasoning in videos. Task-specific scores leave open whether
+models can jointly associate objects across views and recover
+their spatial attributes in a shared 3D frame.
+Recent work has also begun to evaluate explicit structural
+outputs. CRISP [33] couples spatial QA with metric 3D scene
+graph construction and checks consistency between the two
+outputs. Its single-view, object-centered subgraphs provide an
+assessment of geometric grounding, leaving the integration
+of identities and spatial states across multiple observations
+outside its evaluation setting. Building on these progres-
+sion, EgoLayout-Bench evaluates EgoLayout through a unified
+structured output for the objects in a scene. Guided by human
+spatial cognition, models must consolidate multiple egocentric
+observations, associate object instances across views, and
+jointly predict visibility, 3D position, size, and orientation in
+the coordinate frame anchored to reference view.
+III. EGOLAYOUT
+A. Representation Design
+When a robot describes a scene to a person, both need to
+know which objects are being discussed, where they are, and
+which way they face. EgoLayout makes these attributes ex-
+plicit in a single schematic layout. The person can inspect the
+arrangement of objects from a shared reference frame without
+first reconciling separate images or locating each object in a
+detailed reconstruction. The representation stores a small set
+of attributes for each object and can be rendered with simple
+geometric proxies and direction cues. In embodied human-
+robot interaction, this layout could help a person identify an
+object, confirm which direction an instruction refers to, or
+correct the robot’s understanding before an action. We design
+the layout for spatial communication at this level of detail.
+a) Shared reference frame: A layout is expressed rel-
+ative to the observed scene region, with axes oriented by a
+designated reference view. The positive x-axis points to the
+observer’s right, the positive y-axis points upward against
+gravity, and the positive z-axis follows the reference viewing
+direction projected onto the horizontal plane. The layout origin
+is the estimated center of the scene region jointly observed
+across the input views. Thus, the first view sets the meaning of
+right and forward, while the layout origin sets the point relative
+to which positions are described. The interface indicates the
+axes so that these meanings stay fixed when the user rotates
+the display.
+b) Object positions: Each object is represented by its
+center on a 5 × 5 × 5 grid. Its position code is
+pi = (pi,x, pi,y, pi,z) ∈P,
+P = {−2, −1, 0, 1, 2}3. (1)
+We choose five levels per axis so that a central band is
+complemented by two levels of displacement on each side.
+
+
+4
+Three levels would indicate which side of the center an object
+is on, but would merge all displacements to that side. Five
+levels can distinguish, for example, two objects that both lie
+to the right of the scene center but differ in how far to the
+right they are. More levels would allow finer distinctions and
+would also require more precise estimates from sparse views.
+The five-level grid is a design choice for conveying coarse
+arrangements. Its integers are ordered, scene-relative labels.
+Equal steps in the schematic express changes in code, with
+physical distances depending on the scene scale and the code-
+assignment rule. Different objects may share a cell and are
+still represented by separate entries.
+c) Object headings: An object’s heading describes the
+direction in which its intrinsic front faces in the horizontal
+plane. For an object with a meaningful and inferable front,
+we project the front direction onto the xz-plane and represent
+it by one of eight directions at 45◦intervals. The code set is
+H8 =
+
+(a, 0, b) : a, b ∈{−1, 0, 1}, (a, b)̸ = (0, 0)
+	
+.
+(2)
+For example, (0, 0, 1) denotes forward, (1, 0, 0) denotes right,
+and (1, 0, 1) denotes diagonally forward and right. We take
++z as zero angle and measure heading angles toward +x. The
+code is the direction with the smallest circular angular differ-
+ence from the projected front. Diagonal codes are normalized
+when computing angles. The eight directions retain diagonal
+distinctions without requiring a precise angle. A heading is
+recorded as null if the object has no meaningful front or
+the front cannot be inferred from the available evidence. For
+example, an object at (1, 0, −1) with heading (1, 0, 1) lies to
+the right of the layout center and on its camera-facing side,
+and its front points diagonally forward and right.
+d) Core layout and auxiliary attributes: An EgoLayout
+is a set of entries {(qi, li, pi, hi)}i, where qi is an instance
+identifier, li is a category label, and hi ∈H8∪{∅}. Object size
+can supplement the display by indicating approximate extent.
+A list of views in which the object is visible can accompany
+the layout to record the observations that support an entry. Po-
+sition and heading are the core spatial attributes and the focus
+of the human reconstruction task. The benchmark additionally
+requests size and view visibility to assess how well models
+recover these attributes.
+B. EgoLayout Generation Task
+To put this representation into practice, we define a gen-
+eration task. Given two or three egocentric RGB images of
+the same scene I = (I1, . . . , IV ), where V ∈{2, 3} and I1
+is the reference view, the output places entities visible across
+the input views in a single grid (the EgoLayout presentation),
+with one entry per represented instance. Observations of the
+same object from different views are consolidated into the
+same entry. The task is illustrated in Figure 2.
+To enable systematic evaluation of EgoLayout generation,
+we further introduce EgoLayout-Bench, which pairs multi-
+view egocentric observations with reference annotations of
+object-level spatial attributes. To focus the evaluation on
+spatial attribute recovery, each benchmark sample includes a
+predefined set of target objects, denoted by Q = {(qi, li)}N
+i=1,
+Egocentric views
+View 1 (reference)
+View 2
+View 3
+Cross-view correspondence
+View
+1
+2
+3
+Meeting table
+Door
+—
+Window
+Ceiling light
+—
+—
+Screen
+—
+—
+EgoLayout
++x
++y
++z
+−2
+−2
+−2
+0
+0
+0
+2
+2
+2
+Object
+Size
+Heading
+Meeting table (3, 2, 3)
+—
+Door
+(2, 3, 1)
+—
+Window
+(3, 3, 2)
+—
+Ceiling light
+(2, 1, 3)
+—
+Screen
+(2, 3, 3)
+(1, 0, 0)
+Fig. 2. Overview of the EgoLayout Task.
+where qi and li represent the instance identifier and category
+label, respectively. For each target object, the expected output
+is a structured spatial description:
+ˆoi =
+ qi, li, ˆVi, ˆpi,ˆsi, ˆhi
+
+,
+(3)
+where ˆVi, ˆpi, ˆsi, and ˆhi denote the views in which the object
+is visible, its 3D position, 3D size, and horizontal orientation,
+respectively. Position and heading use the code sets defined
+above. The size code ˆsi gives the extents along the shared x,
+y, and z axes as small, medium, or large, encoded by 1, 2,
+and 3, respectively. A size component may be null if its extent
+cannot be estimated. Collectively, these object-centric spatial
+states constitute a unified, structured 3D representation of the
+scene.
+C. Scene Annotation Pipeline
+Constructing EgoLayout-Bench requires reference annota-
+tions that associate the same object across observations and
+specify its position, extent, heading, and visibility in a shared
+coordinate frame. These attributes are not all available in
+a consistent form across existing egocentric datasets. We
+therefore combine complementary sources and prepare object-
+level annotations that support a common evaluation protocol.
+We select data that capture real-world environments, provide
+observations from multiple viewpoints, and support 3D scene
+reconstruction and annotation. Based on these criteria, we use
+ScanNet++ [34] and Ego4D [35] as complementary sources.
+ScanNet++ provides high-quality indoor reconstructions, reg-
+istered multi-view images, and detailed 3D semantic and in-
+stance annotations. Ego4D contributes naturally captured ego-
+centric videos spanning diverse everyday environments, broad-
+ening the range of scenes and viewing conditions available for
+benchmark construction. Specifically, we consider all available
+ScanNet++ scenes as candidates and Ego4D videos annotated
+
+
+5
++Y
++Z
++X
+h
+w
+l
+front
+yaw
+Egocentric Video
+l Frame sampling
+l G3T-Long reconstruction
+Video Sampling & 
+3D Reconstruction
+l Gravity alignment
+l Canonical egocentric 
+coordinate system
+Egocentric Coordinate 
+Transformation
+l Open-vocabulary recognition
+l Text-guided segmentation 
+and tracking
+Open-Vocabulary Object 
+Discovery & Tracking
+table
+desk
+sofa
+l Project 2D masks onto 3D 
+points
+l Estimate object center, 3D 
+bbox and size
+3D Object Attribute 
+Recovery
+(x, y, z)
+l Orientation prediction
+l Coordinate transformation
+Object Orientation 
+Estimation
+3D bounding box
+Object center
+Gravity-Aligned Egocentric Frame
++Y
++X
++Z
+Object-level 3D Scene Annotation
+Object heading
+Fig. 3. Pipeline for constructing EgoLayout-Bench
+in EgoTracks [36]. EgoTracks provides long-term object track-
+ing annotations under substantial viewpoint changes, occlu-
+sions, and repeated object disappearance–reappearance cycles,
+making it well suited to studying cross-view object identity
+association.
+To include scenes that lack existing 3D annotations, we
+develop a reusable pipeline that produces object-centric scene
+representations with semantic labels, cross-frame instance
+associations, and 3D spatial attributes from egocentric RGB
+videos. As shown in Figure 3, it comprises five stages:
+Step-1 Video Sampling and 3D Reconstruction. We uni-
+formly sample RGB frames from each egocentric video to
+form a sequence spanning the observation period, and apply
+G3T-Long [37] for long-sequence 3D reconstruction. Built
+upon VGGT [38], G3T predicts gravity-aligned pointmaps
+directly from RGB images, while G3T-Long extends the
+overlapping-window reconstruction framework of VGGT-
+Long [39] to align local reconstructions into a unified scene
+representation. The resulting gravity-aligned geometry sup-
+ports subsequent coordinate transformation and object-level
+annotation.
+The reconstruction provides per-pixel 3D point maps and
+associated geometric confidence scores, together with camera
+intrinsics and poses for each frame. For frame t, the point map
+and confidence scores are denoted as
+Pt(u, v) ∈R3,
+Ct(u, v) ∈R,
+(4)
+where Pt(u, v) is the 3D coordinate corresponding to pixel
+(u, v) in the unified gravity-aligned reference frame, and
+Ct(u, v) is its geometric confidence score. The corresponding
+camera intrinsics and poses are denoted by Kt and Tt,
+respectively.
+Step-2 Canonical Egocentric Coordinate Transformation.
+Although G3T-Long provides gravity information, the horizon-
+tal axes may still vary with camera heading across different
+sequences. We therefore transform the reconstructed coordi-
+nates into a consistent egocentric frame anchored at the initial
+observation. Specifically, we use the gravity direction and the
+camera orientation of the first frame from G3T-Long outputs
+to define the vertical and horizontal axes. The initial viewing
+direction is projected onto the plane orthogonal to gravity to
+obtain the forward direction corresponding to the observer’s
+initial heading. Let o0 denote the camera center in the first
+frame, f0 its optical axis direction, and g the unit gravity
+vector. The horizontal forward direction is computed as
+f =
+f0 −(f ⊤
+0 g)g
+f0 −(f ⊤
+0 g)g
+
+2
+.
+(5)
+The upward direction is u = −g. With the standard cross
+product in the reconstruction frame, the observer-right direc-
+tion is
+r =
+f × u
+∥f × u∥2
+.
+(6)
+Any reconstructed point p is transformed into the canonical
+egocentric coordinate frame as
+pego =
+r
+u
+f⊤(p −o0).
+(7)
+All object-level 3D attributes are subsequently represented in
+this frame.
+Step-3 Open-Vocabulary Object Discovery and Tracking.
+To obtain semantically labeled object tracks with consistent
+identities across frames, we integrate open-vocabulary object
+discovery and tracking into a unified module for egocentric
+videos. Conventional closed-set detectors operate within a
+
+
+6
+predefined set of categories [40], whereas open-vocabulary de-
+tectors support text-guided detection beyond a fixed category
+set [41].
+Specifically, we first apply RAM++ [42] to frames selected
+to provide broad scene coverage to identify candidate object
+categories. We retain category labels based on prediction
+confidence and supporting evidence across views, and use
+them as text prompts for SAM 3.1 [43] to segment and track
+object instances. This produces initial track fragments, each
+comprising frame-level masks associated with a provisional
+instance ID and a semantic category label.
+To improve identity consistency under camera motion and
+occlusions, we associate and merge fragments with identical
+normalized labels based on spatiotemporal, geometric, and
+appearance evidence (Appendix A-B). The resulting tracks
+represent the associated object instances and are defined as
+T = {Ti}K
+i=1,
+Ti = (idi, li, Mi),
+Mi = {Mi,t | t ∈Fi},
+(8)
+where K is the number of retained object tracks, idi is
+the consistent instance ID assigned to track i, and li is its
+semantic category label. The set Fi contains the frame indices
+associated with the refined track, and Mi,t ∈{0, 1}H×W
+denotes the binary mask of its object instance in frame t, with
+H and W denoting the frame height and width, respectively.
+Step-4 3D Object Attribute Recovery. Given the object tracks
+T , we recover object-level 3D spatial attributes in the shared
+egocentric coordinate frame. For each track Ti and frame t ∈
+Fi, we extract the 3D points associated with its binary mask
+Mi,t:
+Si,t = {Pego
+t
+(u, v) | Mi,t(u, v) = 1, Ct(u, v) ≥τc} ,
+(9)
+where Pego
+t
+is the transformed point map, and τc is the geo-
+metric confidence threshold. We further apply median absolute
+deviation (MAD)-based outlier rejection to obtain the filtered
+point sets eSi,t. The frame indices retained for 3D attribute
+recovery are denoted by Fvalid
+i
+⊆Fi (Appendix A-C).
+We estimate the object center by aggregating frame-level
+median centers:
+ci = medt∈Fvalid
+i
+
+medp∈e
+Si,t p
+
+,
+(10)
+where
+both
+median
+operations
+med(·)
+are
+performed
+coordinate-wise.
+For 3D bounding-box estimation, we pool the filtered
+points across retained frames. Then, radial filtering around
+the coordinate-wise median of the pooled points yields a
+core point set Si, from which the bounds are estimated using
+coordinate-wise quantiles:
+bmin
+i
+= Q0.02(Si),
+bmax
+i
+= Q0.98(Si),
+(11)
+where Qα denotes the coordinate-wise α-quantile. The result-
+ing axis-aligned bounding box and extent vector are
+Bi = (bmin
+i
+, bmax
+i
+),
+ei = bmax
+i
+−bmin
+i
+.
+(12)
+Finally,
+we
+suppress
+duplicate
+instances
+based
+on
+3D
+bounding-box overlap and repeated 2D mask agreement, ob-
+taining a consolidated set of objects with their recovered 3D
+attributes.
+Step-5 Object Orientation Estimation. We estimate the
+horizontal heading of each object in the shared egocentric
+coordinate frame.
+For each retained instance i, we select the frame ti with
+the largest foreground mask area and extract a masked object
+crop. Then we apply Orient-Anything-V2 [44] to estimate
+the object’s front direction hOA
+i
+∈R3 under the model’s
+coordinate convention. This direction is transformed first to
+the camera frame and then to the shared egocentric frame:
+hego
+i
+= F⊤
+ego→c,tiAOA→chOA
+i
+,
+(13)
+where AOA→c maps direction vectors from the Orient-
+Anything-V2 coordinate convention to the camera coordinate
+convention, and Fego→c,ti denotes the orthogonal change of
+basis from the shared egocentric frame to the camera frame
+of the selected frame ti.
+We
+then
+project
+the
+transformed
+direction
+hego
+i
+=
+(hx, hy, hz)⊤onto the ground plane and normalize it to obtain
+the horizontal heading:
+hi = (hx, 0, hz)⊤
+p
+h2x + h2z
+.
+(14)
+During annotation compilation, we mark the heading as un-
+available (∅) if no valid orientation estimate is obtained.
+The pipeline produces detailed object-level 3D annotations
+in a unified format and coordinate convention, supporting con-
+sistent evaluation across data sources. Implementation details
+for each stage are provided in Appendix A.
+D. Benchmark Construction
+1) Evaluation Set Construction: The reconstruction and
+annotation pipeline provide object-level spatial annotations
+for each scene in the source datasets. To evaluate spatial
+integration across observations, we further select scene sam-
+ples whose views are semantically consistent and exhibit
+sufficient viewpoint variation. We adopt a semi-automated
+procedure that combining automatic candidate generation with
+subsequent manual filtering.
+For each annotated scene, we first generate candidate view
+sets based on potential information gain and viewpoint differ-
+ences relative to the reference view (typically the first frame
+in the continuous image sequence). Then we manually review
+the candidates for informative cross-view spatial observations.
+We adopt different view selection strategies for the two data
+sources. For ScanNet++, we select the first frame of the iPhone
+sequence as View 1 and manually choose one or two additional
+images from the generated candidates. These images should
+exhibit clear changes in camera position or orientation while
+retaining shared scene content with View 1. For Ego4D, we
+likewise select the first video frame as View 1 and auto-
+matically select two supplementary views using the camera
+trajectories recovered by G3T-Long. We then conduct a scene-
+level manual review to ensure sufficient viewpoint variation,
+
+
+7
+The agent is in an indoor environment.
+Currently positioned near the entrance
+of the living room. The TV is in front
+of the coffee table. The coffee table is
+in front of the sofa.
+The agent is in an indoor
+environment.
+Currently
+positioned in a living room.
+The TV and coffee table are
+in front of the sofa.
+Object
+Observed 
+views
+Position (x,y,z) Size (w,h,d)
+Heading
+television
+[1,3]
+(0,1,2)
+(3,2,1)
+(0,0,-1)
+coffee table
+[1,2,3]
+(-1,-1,1)
+(3,2,2)
+null
+window
+[1]
+(2,1,2)
+(3,3,1)
+null
+[
+{"object": "television", "observed_in": [1, 3], "position": 
+[0, 1, 2], "size": [3, 2, 1], "heading": [0, 0, -1]}, 
+{"object": "Coffee table", "observed_in": [1, 2, 3], 
+"position": [0, -1, 1], "size": [3, 1, 2], "heading": null},
+]
+16%
+13%
+11%
+10%
+9%
+5%
+5%
+4%
+4%
+23%
+kitchen
+apartment
+office
+bedroom
+workshop
+garage
+living room
+bathroom
+yard
+others
+15%
+14%
+10%
+10%
+9%
+9%
+9%
+8%
+8%8%
+chair
+box
+tool
+table
+window
+power socket
+ceiling lamp
+door
+book
+bottle
+a) Evaluation Set Construction
+Annotated Scenes & Original Videos
+Scenes annotations
+Sampled RGB frames
+Candidate Multi-view Generation
+Reference view
+(𝑡= 𝑡!)
+Candidate views
+(𝑡= 𝑡! ± ∆)
+Camera poses
+View diversity
+Information gain
+Geometric
+selection
+Manual Review & Filtering
+Keep if:
+View variation
+Semantic consistency
+Image quality
+Rejected examples:
+low quality
+Insufficient
+Spatial cues
+Selected Multi-views Scenes
+N scenes with M views each
+Spatial
+Descriptions
+Evaluation
+Queries
+b) Scene Composition
+c) Top 10 Categories
+d) Spatial Description Construction
+Multi-view
+images
+VLM
+generation
+Candidate
+description
+Human
+verification
+Adopted
+description
+Candidate Description (VLM)
+Refined description(human)
+Scene-level
+annotations
+Candidate
+description
+• Downsample frequent 
+labels
+• Multi-view visibility
+• Geometric validity
+visible
+occluded
+Visibility
+estimation
+Adopted 
+object queries
+e) Evaluation Query Construction
+f) Benchmark Example
+Multi-view inputs
+View1
+View2
+View3
+The agent is in an indoor environment.
+Currently positioned near the entrance
+of the living room. The TV is in front
+of the coffee table. The coffee table is
+in front of the sofa.
+Scene description
+Query object
+VLM output (example)
+Fig. 4. Overall construction process and statistics of the evaluation set, where (f) presents a complete example of the constructed evaluation sample.
+TABLE I
+STATISTICS OF THE MULTI-VIEW EGOCENTRIC EVALUATION SET AND
+OBJECT-LEVEL 3D ANNOTATIONS.
+Statistic
+ScanNet++
+Ego4D
+Total
+Scenes
+868
+716
+1,584
+Images
+2,447
+2,148
+4,595
+2-view Scenes
+157
+0
+157
+3-view Scenes
+711
+716
+1,427
+Scenes with Descriptions
+144
+281
+425
+Object Instances
+74,241
+13,190
+87,431
+3D Bounding Boxes
+74,241
+13,190
+87,431
+Available Headings
+73,418
+13,190
+86,608
+consistent scene content, and adequate image quality. The
+automatic selection algorithm, its parameters, and the manual
+filtering criteria mentioned above, together with the manual
+filtering interface, are provided in Appendix B-A.
+As summarized in Table I, the final evaluation set comprises
+1,584 scenes, corresponding to a total of 4,595 RGB images.
+We retain 868 of the 895 candidate scenes from ScanNet++
+and 716 of the 1,729 from Ego4D after manual review. The
+resulting set contains 157 two-view scenes and 1,427 three-
+view scenes. Across these scenes, we annotate 87,431 object
+instances, each with a 3D bounding box, of which 86,608
+(99.06%) have available orientation estimates. The ScanNet++
+subset contains 74,241 object instances with spatial attributes
+derived from official 3D scene annotations. Our pipeline
+further provides orientation estimates for 98.89% of these
+instances. The Ego4D subset combines EgoTracks annotations
+with our reconstruction pipeline to recover object-level 3D
+attributes, yielding 13,190 annotated instances across diverse
+egocentric video sequences. Fig 4(a) illustrates the evaluation
+set construction process, and Fig 4(b) presents the distribution
+of scene categories.
+Additionally, to assess the value of EgoLayout’s structured
+representations for human scene understanding, we manually
+select a subset of evaluation scenes and prepare a description
+for each. As illustrated in Fig 4(d), we first generate candidate
+descriptions using a frontier VLM, followed by manual ver-
+ification and refinement. The resulting subset comprises 425
+scenes with verified descriptions for the subsequent user study.
+Details of the model used, manual revision criteria, and review
+interface are provided in Appendix B-B.
+2) Evaluation Target Construction: Variations in object
+discovery capabilities and category naming across VLMs, as
+well as uncertainties in automatically generated annotations
+under an open-ended setting, may confound the evaluation of
+EgoLayout Generation. To mitigate these effects, a fixed set
+of target-object queries is defined for each scene. Thus, all
+models under evaluation are provided with the same prede-
+fined targets and required to construct the structured spatial
+representation specified by EgoLayout-Bench.
+Query targets are selected from the object annotations
+produced by the pipeline described in Section III-C. To limit
+the dominance of common categories and reduce ambiguity
+in target identification, we prioritize objects with distinctive
+category labels and assign each category a sampling weight
+inversely proportional to its instance count within each scene.
+We then filter candidates by visibility and geometric validity,
+
+
+8
+TABLE II
+STATISTICS OF EVALUATION QUERIES USED FOR METRIC COMPUTATION.
+Statistic
+ScanNet++
+Ego4D
+Total
+Query Objects
+4,430
+2,810
+7,240
+Visibility Evaluation
+4,430
+2,810
+7,240
+Cross-view Identity Evaluation
+2,596
+2,232
+4,828
+Position/Size Evaluation Axes
+13,290
+8,430
+21,720
+Heading Evaluation
+2,764
+1,721
+4,485
+favoring instances observed in multiple views. Detailed selec-
+tion criteria are provided in Appendix B-C.
+For each selected target, we determine the set of views in
+which it is visible by projecting its 3D bounding box onto each
+image plane using the corresponding camera parameters and
+applying depth-based occlusion checks. The resulting visible-
+view set serves as the reference annotation for the Object
+Visibility and Cross-view Identity metrics. Fig 4(e) illustrates
+the evaluation query construction process, while Fig 4(c)
+shows the distribution of the ten most frequent target object
+categories. Details of the projection and occlusion checks are
+provided in Appendix B-D.
+As summarized in Table II, the final query set spans all
+1,584 scenes and comprises 7,240 target objects: 4,430 from
+ScanNet++ and 2,810 from Ego4D. Object Visibility is eval-
+uated on all targets, whereas 4,828 targets visible in multiple
+views are eligible for Cross-view Identity. Position and Size
+are evaluated separately along each of the three spatial axes,
+yielding 21,720 axis-level evaluations per metric. Heading
+is evaluated on the 4,485 targets with eligible orientation
+estimates.
+3) Metric Definitions: To enable quantitative evaluation of
+EgoLayout, we establish a set of metrics for target matching,
+cross-view consistency, and 3D spatial attribute recovery.
+Given a set of scenes, let N denote the total number
+of selected query targets. For each target i, we introduce a
+matching indicator mi ∈{0, 1}, where mi = 1 indicates that
+the evaluation parser associates a predicted object entry with
+the requested target. The number of matched targets is denoted
+as M = PN
+i=1 mi. Let Vi and ˆVi denote the annotated and
+predicted sets of visible views for target i, respectively, where
+ˆVi = ∅for unmatched targets.
+The axis sets for position and size evaluation are defined as
+Ap = {x, y, z},
+As = {w, h, d}.
+(15)
+Here, x, y, and z denote the rightward, upward, and forward
+position axes, respectively, while w, h, and d represent object
+width, height, and depth, respectively.
+All metrics use the same prediction-to-query matching pro-
+cedure. Extra predictions outside the query set are excluded.
+a) Match Rate: Match Rate measures coverage of the
+predefined queries by matched output entries
+MatchRate = M
+N
+(16)
+b) Object Visibility: Object Visibility evaluates whether
+correctly predict the views in which each target object is
+visible. It is computed using the intersection over union (IoU)
+between the annotated and predicted view sets:
+Visibility = 1
+N
+N
+X
+i=1
+|Vi ∩ˆVi|
+|Vi ∪ˆVi|
+.
+(17)
+c) Cross-view Identity: Cross-view Identity measures ex-
+act visible-view-set agreement for matched targets observed in
+multiple views. It is computed over:
+C = {i : mi = 1, |Vi| > 1},
+(18)
+where C denotes the set of matched targets with observations
+in at least two views. The metric is defined as
+CrossViewID = 1
+|C|
+X
+i∈C
+I
+ˆVi = Vi
+
+,
+(19)
+where I[·] is the indicator function.
+d) Position Accuracy: Position Accuracy measures the
+recovery of annotated 3D position codes:
+PositionAcc =
+1
+3N
+N
+X
+i=1
+X
+a∈Ap
+I
+
+ˆpi,a = pi,a ∧mi = 1
+
+, (20)
+where pi,a and ˆpi,a denote the annotated and predicted position
+codes of target i along axis a, respectively.
+e) Size Accuracy: Size Accuracy evaluates the recovery
+of annotated 3D size levels:
+SizeAcc =
+1
+3N
+N
+X
+i=1
+X
+a∈As
+I
+
+ˆsi,a = si,a ∧mi = 1
+
+,
+(21)
+where si,a and ˆsi,a denote the annotated and predicted size
+levels along dimension a, respectively. Width, height, and
+depth correspond to the x, y, and z extents.
+f) Heading
+Accuracy:
+Heading
+Accuracy
+evaluates
+whether predicted horizontal orientations fall within an angular
+tolerance of 45◦from the annotated orientations, rather than
+requiring exact direction matching. Let H denote the set of
+targets with eligible orientation annotation and valid heading
+prediction, and let θi denote the angular error between valid
+predicted and annotated headings. The metric is defined as
+HeadingAcc45◦=
+1
+|H|
+X
+i∈H
+I
+
+mi = 1 ∧ˆhi valid ∧θi ≤45◦
+.
+(22)
+Only the horizontal components of the orientation vectors
+are considered:
+hxz
+i
+= (hi,x, hi,z)⊤,
+ˆhxz
+i
+= (ˆhi,x, ˆhi,z)⊤.
+(23)
+The angular error is computed as
+θi = 180◦
+π
+arccos
+ 
+clip
+ 
+(hxz
+i )⊤ˆhxz
+i
+∥hxz
+i ∥2∥ˆhxz
+i ∥2
+, −1, 1
+!!
+.
+(24)
+g) Score Aggregation: For each metric, we first compute
+dataset-level micro-averaged scores separately on ScanNet++
+and Ego4D, and then aggregate them using weights pro-
+portional to the number of evaluation scenes. Specifically,
+ScanNet++ and Ego4D contribute 54.80% and 45.20% of the
+overall score, respectively. This aggregation strategy avoids
+bias from different object densities across scenes while main-
+taining a balanced contribution from the two environment
+sources.
+
+
+9
+IV. EXPERIMENTS
+We evaluate EgoLayout from two complementary perspec-
+tives. First, we examine whether its explicit object-centric
+layout helps people understand and reconstruct the spatial
+organization of a scene. Second, we evaluate whether current
+vision-language models can generate such layouts from two
+or three egocentric images. We address the first question
+through a within-participant user study and the second through
+EgoLayout-Bench. We present the user study first because
+the primary purpose of EgoLayout is to provide a clear and
+efficient spatial representation for human understanding.
+A. User Study
+The user study evaluates EgoLayout as a human-facing
+spatial representation. Specifically, we ask whether an explicit
+object-centric layout enables people to reconstruct a scene
+more accurately, efficiently, and easily than commonly used al-
+ternatives. We conducted a within-participant study (N = 16)
+to investigate this question. Based on a review of common
+scene representation formats, we selected four conditions for
+comparison: multi-view images (Images), spatial descriptions
+(Text), structured 3D layouts (3D Layout), and 3D Gaussian
+Splatting (3D GS). Under each condition, participants were
+asked to reconstruct a 3D scene based on the corresponding
+representation. Specifically, each trial required participants to
+use a shared editor to place three target objects relative to a
+fixed reference and specify their headings where applicable,
+within a 300-s time limit. Each participant completed four for-
+mal trials per condition, with condition order counterbalanced
+using a 4 × 4 balanced Latin square and scene assignments
+balanced across conditions. After excluding the 64 practice
+trials, all 256 formal trials were retained for analysis. The
+detailed allocation scheme is presented in the Appendix D-A.
+Building on prior multidimensional evaluations of 3D inter-
+action [45]–[47], we assessed twelve measures across three
+dimensions, spanning spatial reconstruction, task efficiency
+and interaction, and subjective experience. Table III reports the
+descriptive statistics and omnibus test results for all four con-
+ditions, with values presented as means ± between-participant
+SD across the 16 participant-level summaries. Specifically,
+position MAE and heading angular error are calculated using
+placed targets, with the latter further restricted to eligible
+targets with valid headings. Missing placements are counted as
+incorrect for relation accuracy. Task duration includes timeouts
+but excludes loading and the automatic orbit before timing
+in 3D Layout. Complete metric definitions, procedures, and
+rating anchors are provided in Appendix D-B.
+For statistical analysis, we performed 200,000 within-
+participant condition-label permutations of the Friedman
+statistic Q (df = 3), with Kendall’s W as the omnibus effect
+size. Table III reports Q, unadjusted permutation p-values,
+Holm-adjusted p-values across 12 measures, and W. Addition-
+ally, Appendix D-C reports two-sided exact paired signed-rank
+permutation tests with Holm correction across 72 comparisons.
+Significance is assessed at Holm-adjusted p < 0.05. The main
+findings from the user study are summarized below:
+a) 3D Layout improves reconstruction accuracy: All
+four spatial measures showed significant condition effects
+(W = 0.389–0.713). 3D Layout achieved 96.93% relation
+accuracy, 91.84% position-code accuracy, a position MAE of
+0.10 code levels, and a heading error of 1.76◦(Table III). It
+significantly outperformed each alternative on all four mea-
+sures after Holm correction (Appendix D-C), with relation
+accuracy higher by 25.24–31.69 percentage points.
+b) 3D Layout reduces task duration, but not adjustment
+counts: Timed duration differed across conditions (Q(3) =
+24.900, pH < 0.001, W = 0.519), with 3D Layout achieving
+the shortest mean duration (88.81 s) and significantly outper-
+forming Text (pH = 0.0038). Despite this time advantage,
+3D Layout had the highest mean adjustment count (6.65
+events per target). Adjustment counts also differed overall
+(Q(3) = 10.500, pH = 0.0242, W = 0.219), but no pairwise
+comparison involving 3D Layout reached significance after
+Holm correction, with all adjusted p-values being at least
+0.4636, as detailed in Appendix D-C
+c) 3D Layout is perceived as easier and less demanding:
+Overall condition effects were significant for mental demand,
+ease of understanding, temporal demand, self-rated perfor-
+mance, and final preference rank, but not for physical demand
+(Q(3) = 6.395, pH = 0.0931, W = 0.133). 3D Layout
+achieved the most favorable mean across all six measures.
+Pairwise comparisons showed that 3D Layout resulted in lower
+mental demand and greater ease of understanding than both
+Images and Text, as well as lower temporal demand than Text.
+3D Layout received the most favorable preference ranking,
+with the lowest mean rank (1.44), followed by 3D GS (2.25),
+Images (2.44), and Text (3.88). Eleven of the 16 participants
+ranked 3D Layout first, and fourteen placed it among their
+top two choices. Preference ranks differed significantly across
+conditions (Q(3) = 29.625, pH < 0.001, W = 0.617), with
+Holm-corrected pairwise comparisons confirming a significant
+preference for 3D Layout over Text. Together, these findings
+support the task-level utility of explicit object-centric spatial
+representations, which provide clear positional and directional
+references for layout reconstruction while offering a favorable
+subjective experience.
+B. EgoLayout-Bench Evaluation Setup
+To ensure fair comparisons, we use consistent inputs, task
+instructions, and output formats across all evaluated models.
+For each test sample, models receive two or three egocentric
+RGB images of the same scene, a selected list of target object
+IDs and category labels, together with the task instruction.
+The evaluation thus measures whether models can recover
+spatial information from multi-view RGB observations under
+a unified task setting.
+All spatial predictions follow the View 1-aligned spatial
+axes and scene-centered position convention defined in Sec-
+tion III-B. For each target object, VLMs are prompted to
+jointly analyze the input views and predict the views in
+which the object is visible, its 3D position and size, and
+its horizontal orientation. To simplify the experimental setup
+and facilitate practical evaluation, position is discretized into
+
+
+10
+TABLE III
+DESCRIPTIVE RESULTS AND OMNIBUS STATISTICS FOR ALL TWELVE USER-STUDY MEASURES (N = 16).
+Mean ± between-participant SD
+Friedman omnibus test (df = 3)
+Measure
+Images
+Text
+3D Layout
+3D GS
+Q
+pperm
+pH
+W
+Spatial reconstruction
+Relation accuracy (%) ↑
+71.68 ± 9.36
+65.24 ± 8.68
+96.93 ± 6.15
+69.64 ± 12.51
+31.125
+5.00×10−6
+6.00×10−5
+0.648
+Position accuracy (%) ↑
+46.35 ± 11.00
+39.41 ± 7.19
+91.84 ± 11.22
+47.22 ± 11.79
+34.212
+5.00×10−6
+6.00×10−5
+0.713
+Position MAE (code levels) ↓
+0.63 ± 0.17
+0.79 ± 0.15
+0.10 ± 0.14
+0.69 ± 0.19
+32.032
+5.00×10−6
+6.00×10−5
+0.667
+Heading error (◦) ↓
+13.36 ± 8.71
+24.84 ± 22.56
+1.76 ± 5.71
+15.82 ± 14.31
+18.685
+9.50×10−5
+2.85×10−4
+0.389
+Efficiency and interaction
+Timed duration (s) ↓
+110.57 ± 49.53
+147.70 ± 46.27
+88.81 ± 31.57
+110.38 ± 53.17
+24.900
+5.00×10−6
+6.00×10−5
+0.519
+Adjustments per target
+5.95 ± 0.97
+5.76 ± 0.82
+6.65 ± 1.15
+6.01 ± 1.16
+10.500
+0.0121
+0.0242
+0.219
+Subjective experience and preference
+Mental demand (0–10) ↓
+5.50 ± 1.59
+7.69 ± 1.35
+3.25 ± 1.81
+4.38 ± 1.93
+32.267
+5.00×10−6
+6.00×10−5
+0.672
+Ease of understanding (1–5) ↑
+3.38 ± 0.72
+2.19 ± 0.91
+4.62 ± 0.62
+3.81 ± 1.11
+33.565
+5.00×10−6
+6.00×10−5
+0.699
+Temporal demand (0–10) ↓
+3.56 ± 1.31
+5.62 ± 2.13
+2.31 ± 1.66
+3.56 ± 1.90
+24.800
+1.00×10−5
+6.00×10−5
+0.517
+Self-rated performance (0–10) ↑
+6.31 ± 1.08
+4.62 ± 2.13
+7.50 ± 2.31
+6.69 ± 1.54
+20.114
+3.00×10−5
+1.20×10−4
+0.419
+Physical demand (0–10) ↓
+4.88 ± 1.96
+5.31 ± 1.70
+4.12 ± 2.19
+4.69 ± 2.30
+6.395
+0.0931
+0.0931
+0.133
+Final preference rank (1–4) ↓
+2.44 ± 0.81
+3.88 ± 0.50
+1.44 ± 0.73
+2.25 ± 0.77
+29.625
+5.00×10−6
+6.00×10−5
+0.617
+Arrows indicate the favorable direction of condition means in the left-hand columns. Bold condition values indicate the best mean where a favorable direction
+is defined, while bold pH values indicate statistical significance after Holm correction (pH < 0.05).
+five levels, {−2, −1, 0, 1, 2}, along each spatial axis, while
+size is represented by three discrete levels, {1, 2, 3}, along
+each dimension. Horizontal orientation is represented by eight
+predefined directions at 45◦intervals. For objects without a
+meaningful or inferable front, their orientation is set to ∅.
+All models are instructed to return their predictions in a pre-
+defined JSON format while preserving the supplied target IDs
+and ordering. All predictions are automatically processed using
+the same parsing and matching procedures for evaluation. All
+prompts used in the evaluation are provided in Appendix C-A.
+C. Evaluated Models
+To evaluate contemporary VLMs under the proposed bench-
+mark, we select ten representative models, including six open-
+weight models and four proprietary models. Based on their
+design objectives and capability characteristics, we categorize
+them into three groups: general-purpose VLMs, spatially en-
+hanced VLMs, and proprietary VLMs.
+a) General-purpose
+Open-weight
+VLMs:
+We
+select
+Qwen3-VL-8B-Instruct, InternVL3.5-8B, and Gemma 4 12B.
+Designed for a broad range of multimodal tasks, these mod-
+els serve as general-purpose baselines for structured spatial
+representation.
+b) Spatially Enhanced VLMs: We evaluate SenseNova-
+SI-8B [48], SpatialStack-Qwen3.5-4B [49], and Cambrian-S-
+7B [50]. SenseNova-SI enhances spatial intelligence through
+specialized training data; SpatialStack fuses multi-level geo-
+metric features with language representations; and Cambrian-
+S incorporates spatial video instruction tuning. These models
+represent different approaches to enhancing spatial understand-
+ing.
+c) Proprietary VLMs: We evaluate Claude Sonnet 5,
+Gemini 3.1 Pro, GPT-5.6 Sol, and Qwen3.7 Plus as proprietary
+multimodal baselines.
+Together, these models enable comparison across different
+model development paradigms and accessibility settings. Exact
+checkpoint details and inference settings are provided in
+Appendix C-B.
+D. Evaluation Results
+Table IV summarizes the overall evaluation results on
+EgoLayout-Bench. The evaluated VLMs generally achieve
+strong performance on output matching and visibility predic-
+tion, while showing large variations in cross-view association
+and 3D spatial attribute recovery. Detailed analyses of these
+capabilities are discussed as follows:
+a) Proprietary VLMs Exhibit Varying Strengths Across
+Metrics: Among all evaluated models, GPT-5.6 Sol achieves
+the highest scores on three metrics: Object Visibility (77.23%),
+Position (34.21%), and Size (60.26%), with a Match Rate of
+98.19%. However, its Position accuracy of 34.21% indicates
+that jointly modeling depth information remains challenging.
+Among other proprietary models, Gemini 3.1 Pro achieves the
+highest Heading accuracy (50.33%), while Qwen3.7 Plus also
+performs competitively in Visibility and Size. Overall, despite
+their strong general capabilities, proprietary VLMs achieve
+only moderate performance on EgoLayout.
+b) General-purpose Models Show Competitive Cross-
+view
+Performance:
+Among
+general-purpose
+models,
+InternVL3.5-8B achieves the most balanced results, obtaining
+the highest Match Rate across all evaluated models (98.67%),
+a Cross-view Identity score of 68.61%, close to GPT-5.6
+Sol (69.98%) and Cambrian-S-7B (70.03%). Qwen3-VL-8B
+and Gemma4-12B achieve the highest Position (32.41%)
+and Heading (50.76%) accuracies among general-purpose
+models, respectively, both comparable to those of proprietary
+models. Overall, these models demonstrate competitive target
+matching and cross-view association, although accurate 3D
+attribute recovery, particularly for position and heading,
+remains challenging.
+c) Spatial Specialization Does Not Guarantee Improved
+Structured Representation Capabilities: Models with spatial-
+oriented training or explicit geometric modules, including
+
+
+11
+TABLE IV
+VLM PERFORMANCE ON EGOLAYOUT-BENCH (%). BOLD VALUES MARK COLUMN MAXIMA.
+Model
+MatchRate
+Visibility
+Cross-viewIdentity
+PositionAcc
+SizeAcc
+HeadingAcc
+General-purpose
+Qwen3-VL-8B
+98.34
+72.67
+56.01
+32.41
+47.88
+31.87
+InternVL3.5-8B
+98.67
+73.72
+68.61
+30.54
+45.92
+31.37
+Gemma4-12B
+95.56
+72.86
+65.46
+27.15
+54.27
+50.76
+Spatially Enhanced
+SenseNova-SI-8B
+79.97
+57.75
+59.08
+15.61
+40.81
+37.42
+SpatialStack-4B
+55.90
+41.71
+56.19
+18.07
+19.79
+22.99
+Cambrian-S-7B
+92.39
+66.85
+70.03
+29.93
+25.32
+54.76
+Proprietary
+Claude Sonnet 5
+97.29
+73.38
+62.82
+30.97
+55.90
+43.83
+Gemini 3.1 Pro
+89.65
+70.31
+67.20
+32.64
+55.04
+50.33
+GPT-5.6 Sol
+98.19
+77.23
+69.98
+34.21
+60.26
+51.09
+Qwen3.7 Plus
+97.48
+75.85
+66.18
+32.23
+57.20
+46.05
+SenseNova-SI-8B, SpatialStack-4B, and Cambrian-S-7B, ex-
+hibit varying spatial capabilities but no consistent advantage
+over general-purpose open-weight models on EgoLayout. For
+example, SpatialStack-4B achieves a Match Rate of 55.90%
+and relatively low scores on most spatial metrics, whereas
+Cambrian-S-7B obtains the highest Cross-view Identity score
+(70.03%) and Heading accuracy (54.76%) but only 25.32% on
+Size. These results indicate that improvements in specific spa-
+tial reasoning or geometric perception tasks do not necessarily
+transfer to structured 3D scene representation, which requires
+jointly modeling object identities, geometric attributes, and
+cross-view relationships.
+Overall, these results highlight the gap between models’
+ability to recognize objects across views and construct coher-
+ent 3D scene representations.
+V. CONCLUSION
+In this paper, we introduced EgoLayout, a compact, object-
+centric scene representation that makes object positions and
+headings explicit in a shared egocentric frame. In a controlled
+user study, participants reconstructed spatial relations more
+accurately with EgoLayout than with other representations.
+We then formulated the EgoLayout generation task to study
+how embodied systems can produce such layouts from their
+own observations. To support systematic evaluation of this
+task, we constructed EgoLayout-Bench, an accompanying
+dataset of 1,584 scenes with object-level spatial annotations.
+Evaluations on this benchmark show that recovering ob-
+jects’ spatial attributes within a scene remains challenging
+for vision–language models. To sum up, this work gives the
+spatial intelligence community a concrete way to study how
+embodied systems can recover scene layouts from egocentric
+observations and communicate them clearly to people.
+REFERENCES
+[1] F. I. Do˘gan, S. Gillet, E. J. Carter, and I. Leite, “The impact of
+adding perspective-taking to spatial referencing during human–robot
+interaction,” Robotics and Autonomous Systems, vol. 134, p. 103654,
+2020.
+[2] M. E. Walker, M. Gramopadhye, B. Ikeda, J. Burns, and D. Szafir,
+“The cyber-physical control room: A mixed reality interface for mobile
+robot teleoperation and human-robot teaming,” in Proceedings of the
+2024 ACM/IEEE International Conference on Human-Robot Interaction,
+2024, pp. 762–771.
+[3] X. Huang, D. Frehlich, Z. Xia, P. Gholami, and R. Xiao, “Gaussian-
+nexus: Room-scale real-time ar/vr telepresence with gaussian splatting,”
+in Proceedings of the 38th Annual ACM Symposium on User Interface
+Software and Technology, 2025, pp. 1–18.
+[4] R. F. Wang and E. S. Spelke, “Updating egocentric representations in
+human navigation,” Cognition, vol. 77, no. 3, pp. 215–250, 2000.
+[5] ——, “Human spatial representation: Insights from animals,” Trends in
+cognitive sciences, vol. 6, no. 9, pp. 376–382, 2002.
+[6] A. L. Shelton and T. P. McNamara, “Multiple views of spatial memory,”
+Psychonomic Bulletin & Review, vol. 4, no. 1, pp. 102–106, 1997.
+[7] N. Burgess, “Spatial memory: how egocentric and allocentric combine,”
+Trends in cognitive sciences, vol. 10, no. 12, pp. 551–557, 2006.
+[8] R.-C. Chang, Y. Liu, and A. Guo, “Worldscribe: Towards context-
+aware live visual descriptions,” in Proceedings of the 37th Annual ACM
+Symposium on User Interface Software and Technology, 2024, pp. 1–18.
+[9] N. Maniar, S. W. Chan, W. Zulfikar, S. Ren, C. Xu, and P. Maes,
+“Mempal: Leveraging multimodal ai and llms for voice-activated object
+retrieval in homes of older adults,” in Proceedings of the 30th Interna-
+tional Conference on Intelligent User Interfaces, 2025, pp. 993–1015.
+[10] T. Yagi, T. Nishiyasu, K. Kawasaki, M. Matsuki, and Y. Sato, “Go-
+finder: a registration-free wearable system for assisting users in finding
+lost objects via hand-held object discovery,” in Proceedings of the 26th
+International Conference on Intelligent User Interfaces, 2021, pp. 139–
+149.
+[11] S. R. Fussell, L. D. Setlock, and R. E. Kraut, “Effects of head-mounted
+and scene-oriented video systems on remote collaboration on physical
+tasks,” in Proceedings of the SIGCHI conference on Human factors in
+computing systems, 2003, pp. 513–520.
+[12] P. Praveena, Y. Wang, E. Senft, M. Gleicher, and B. Mutlu, “Periscope:
+A robotic camera system to support remote physical collaboration,”
+Proceedings of the ACM on Human-Computer Interaction, vol. 7, no.
+CSCW2, pp. 1–39, 2023.
+[13] P. Stotko, S. Krumpen, M. Schwarz, C. Lenz, S. Behnke, R. Klein,
+and M. Weinmann, “A vr system for immersive teleoperation and
+live exploration with a mobile robot,” in 2019 IEEE/RSJ International
+Conference on Intelligent Robots and Systems (IROS).
+IEEE, 2019, pp.
+3630–3637.
+[14] D. H. Uttal, J. A. Fisher, and H. A. Taylor, “Words and maps:
+Developmental changes in mental models of spatial information acquired
+from descriptions and depictions,” Developmental Science, vol. 9, no. 2,
+pp. 221–235, 2006.
+[15] T. T. Bruny´e and H. A. Taylor, “Working memory in developing and
+applying mental models from spatial descriptions,” Journal of memory
+and language, vol. 58, no. 3, pp. 701–729, 2008.
+[16] C. Adamou, M. N. Avraamides, and J. W. Kelly, “Integration of visu-
+ospatial information encoded from different viewpoints,” Psychonomic
+bulletin & review, vol. 21, no. 3, pp. 659–665, 2014.
+[17] T. Meilinger, A. Berthoz, and J. M. Wiener, “The integration of spatial
+information across different viewpoints,” Memory & cognition, vol. 39,
+no. 6, pp. 1042–1054, 2011.
+[18] M. J. Tarr, P. Williams, W. G. Hayward, and I. Gauthier, “Three-
+dimensional object recognition is viewpoint dependent,” Nature neu-
+roscience, vol. 1, no. 4, pp. 275–277, 1998.
+
+
+12
+[19] D. Kent, C. Saldanha, and S. Chernova, “Leveraging depth data in
+remote robot teleoperation interfaces for general object manipulation,”
+The International Journal of Robotics Research, vol. 39, no. 1, pp. 39–
+53, 2020.
+[20] K. Yang, O. Russakovsky, and J. Deng, “Spatialsense: An adver-
+sarially crowdsourced benchmark for spatial relation recognition,” in
+2019 IEEE/CVF International Conference on Computer Vision (ICCV).
+IEEE, 2019, pp. 2051–2060.
+[21] M. Du, B. Wu, Z. Li, X.-J. Huang, and Z. Wei, “Embspatial-bench:
+Benchmarking spatial understanding for embodied tasks with large
+vision-language models,” in Proceedings of the 62nd Annual Meeting of
+the Association for Computational Linguistics (Volume 2: Short Papers),
+2024, pp. 346–355.
+[22] A.-C. Cheng, H. Yin, Y. Fu, Q. Guo, R. Yang, J. Kautz, X. Wang,
+and S. Liu, “Spatialrgpt: Grounded spatial reasoning in vision-language
+models,” Advances in Neural Information Processing Systems, vol. 37,
+pp. 135 062–135 093, 2024.
+[23] W. Ma, H. Chen, G. Zhang, Y.-C. Chou, J. Chen, C. De Melo, and
+A. Yuille, “3dsrbench: A comprehensive 3d spatial reasoning bench-
+mark,” in 2025 IEEE/CVF International Conference on Computer Vision
+(ICCV).
+IEEE, 2025, pp. 6924–6934.
+[24] D. Li, H. Li, Z. Wang, Y. Yan, H. Zhang, S. Chen, G. Hou,
+S. Jiang, W. Zhang, Y. Shen et al., “Viewspatial-bench: Evaluating multi-
+perspective spatial localization in vision-language models,” in European
+Conference on Computer Vision.
+Springer, 2026, pp. 95–111.
+[25] R. Xu, W. Wang, H. Tang, X. Chen, X. Wang, F.-J. Chu, M. Feiszli, and
+K. J. Liang, “Multi-spatialmllm: Multi-frame spatial understanding with
+multi-modal large language models,” in Proceedings of the IEEE/CVF
+Conference on Computer Vision and Pattern Recognition, 2026, pp.
+31 078–31 088.
+[26] J. Zhang, Y. Chen, Y. Xu, Z. Huang, J. Mei, C. Chen, Y. Zhou, Y.-J.
+Yuan, X. Cai, G. Huang et al., “From flatland to space: Teaching vision-
+language models to perceive and reason in 3d,” Advances in Neural
+Information Processing Systems, vol. 38, 2026.
+[27] S. Yang, R. Xu, Y. Xie, S. Yang, M. Li, J. Lin, C. Zhu, X. Chen, H. Duan,
+X. Yue et al., “Mmsi-bench: A benchmark for multi-image spatial
+intelligence,” in International Conference on Learning Representations,
+vol. 2026, 2026, pp. 157 051–157 088.
+[28] Z. Feng, Z. Kang, Q. Wang, Z. Du, J. Yan, S. Shi, C. Yuan, H. Liang,
+Y. Deng, Q. Li et al., “Seeing across views: Benchmarking spatial
+reasoning of vision-language models in robotic scenes,” arXiv preprint
+arXiv:2510.19400, 2025.
+[29] J. Yang, S. Yang, A. W. Gupta, R. Han, L. Fei-Fei, and S. Xie, “Thinking
+in space: How multimodal large language models see, remember, and
+recall spaces,” in 2025 IEEE/CVF Conference on Computer Vision and
+Pattern Recognition (CVPR).
+IEEE, 2025, pp. 10 632–10 643.
+[30] S. Ravi, G. H. Sarch, V. Vineet, A. D. Wilson, and B. T. Kumaravel, “Out
+of sight, not out of context? egocentric spatial reasoning in vlms across
+disjoint frames,” in Proceedings of the 2025 Conference on Empirical
+Methods in Natural Language Processing, 2025, pp. 16 146–16 161.
+[31] M. Jia, Z. Qi, S. Zhang, W. Zhang, X. Yu, J. He, H. Wang, and L. Yi,
+“Omnispatial: Towards comprehensive spatial reasoning benchmark for
+vision language models,” in International Conference on Learning
+Representations, vol. 2026, 2026, pp. 35 634–35 670.
+[32] H. Wu, X. Huang, Y. Chen, Y. Zhang, Y. Wang, and W. Xie, “Spa-
+tialscore: Towards comprehensive evaluation for spatial intelligence,”
+in Proceedings of the IEEE/CVF Conference on Computer Vision and
+Pattern Recognition, 2026, pp. 31 029–31 041.
+[33] Z. Li and Y. Yu, “From hallucination to grounding: Diagnosing visual
+spatial intelligence via crisp,” in European Conference on Computer
+Vision.
+Springer, 2026, pp. 316–333.
+[34] C. Yeshwanth, Y.-C. Liu, M. Nießner, and A. Dai, “Scannet++: A high-
+fidelity dataset of 3d indoor scenes,” in 2023 IEEE/CVF International
+Conference on Computer Vision (ICCV).
+IEEE, 2023, pp. 12–22.
+[35] K. Grauman, A. Westbury, E. Byrne, Z. Chavis, A. Furnari, R. Girdhar,
+J. Hamburger, H. Jiang, M. Liu, X. Liu et al., “Ego4d: Around the
+world in 3,000 hours of egocentric video,” in Proceedings of the
+IEEE/CVF conference on computer vision and pattern recognition, 2022,
+pp. 18 995–19 012.
+[36] H. Tang, K. J. Liang, K. Grauman, M. Feiszli, and W. Wang, “Egotracks:
+A long-term egocentric visual object tracking dataset,” Advances in
+Neural Information Processing Systems, vol. 36, pp. 75 716–75 739,
+2023.
+[37] B. R. Nagoor Kani and N. Snavely, “G3t up! gravity aligned coordinate
+frames simplify pointmap processing,” arXiv e-prints, pp. arXiv–2605,
+2026.
+[38] J. Wang, M. Chen, N. Karaev, A. Vedaldi, C. Rupprecht, and D. Novotny,
+“Vggt: Visual geometry grounded transformer,” in 2025 IEEE/CVF Con-
+ference on Computer Vision and Pattern Recognition (CVPR).
+IEEE,
+2025, pp. 5294–5306.
+[39] K. Deng, Z. Ti, J. Xu, J. Yang, and J. Xie, “Vggt-long: Chunk it, loop
+it, align it–pushing vggt’s limits on kilometer-scale long rgb sequences,”
+arXiv preprint arXiv:2507.16443, 2025.
+[40] N. Carion, F. Massa, G. Synnaeve, N. Usunier, A. Kirillov, and
+S. Zagoruyko, “End-to-end object detection with transformers,” in
+European conference on computer vision.
+Springer, 2020, pp. 213–
+229.
+[41] S. Liu, Z. Zeng, T. Ren, F. Li, H. Zhang, J. Yang, Q. Jiang, C. Li,
+J. Yang, H. Su et al., “Grounding dino: Marrying dino with grounded
+pre-training for open-set object detection,” in European conference on
+computer vision.
+Springer, 2024, pp. 38–55.
+[42] X. Huang, Y.-J. Huang, Y. Zhang, W. Tian, R. Feng, Y. Zhang, Y. Xie,
+Y. Li, and L. Zhang, “Open-set image tagging with multi-grained text
+supervision,” in Proceedings of the 33rd ACM International Conference
+on Multimedia, 2025, pp. 4117–4126.
+[43] N. Carion, L. Gustafson, Y.-T. Hu, S. Debnath, R. Hu, D. Suris Coll-
+Vinent, C. Ryali, K. V. Alwala, H. Khedr, A. Huang et al., “Sam
+3: Segment anything with concepts,” in International conference on
+learning representations, vol. 2026, 2026, pp. 138 846–138 923.
+[44] Z. Wang, Z. Zhang, J. Xu, J. Wang, T. Pang, C. Du, H. Zhao,
+and Z. Zhao, “Orient anything v2: Unifying orientation and rotation
+understanding,” Advances in Neural Information Processing Systems,
+vol. 38, pp. 52 622–52 645, 2026.
+[45] L. Besanc¸on, P. Issartel, M. Ammi, and T. Isenberg, “Mouse, tactile, and
+tangible input for 3d manipulation,” in Proceedings of the 2017 CHI
+conference on human factors in computing systems, 2017, pp. 4727–
+4740.
+[46] T. Mikkelsen, Q. Zhou, M. N. Lystbæk, Y. Liu, H. Gellersen, and
+K. Pfeuffer, “Dof-separation for 3d manipulation in xr: Understanding
+finger-wrist separation to simultaneously translate and rotate objects,” in
+2025 IEEE International Symposium on Mixed and Augmented Reality
+(ISMAR).
+IEEE, 2025, pp. 1246–1256.
+[47] Z. Li, M. Buji´c, B. Kerouˇs, J. Hamari et al., “Natural manipulation of
+virtual reality: The effects of kinesthetic gloves with force feedback on
+user performance and experience for accurate 3d object manipulation,”
+International Journal of Human-Computer Studies, vol. 199, p. 103507,
+2025.
+[48] Z. Cai, R. Wang, C. Gu, F. Pu, J. Xu, Y. Wang, W. Yin, Z. Yang,
+C. Wei, T. Zhou et al., “Scaling spatial intelligence with multimodal
+foundation models,” in Proceedings of the IEEE/CVF Conference on
+Computer Vision and Pattern Recognition, 2026, pp. 7879–7890.
+[49] J. Zhang, S. Zhou, B. Liu, A. Kadambi, and Z. Fan, “Spatialstack:
+Layered geometry-language fusion for 3d vlm spatial reasoning,” arXiv
+preprint arXiv:2603.27437, 2026.
+[50] S. Yang, J. Yang, P. Huang, E. Brown, Z. Yang, Y. Yu, S. Tong, Z. Zheng,
+Y. Xu, M. Wang et al., “Cambrian-s: Towards spatial supersensing in
+video,” in International Conference on Learning Representations, vol.
+2026, 2026, pp. 78 185–78 225.
+[51] S. Bai, Y. Cai, R. Chen, K. Chen, X. Chen, Z. Cheng, L. Deng,
+W. Ding, C. Gao, C. Ge et al., “Qwen3-vl technical report,” arXiv
+preprint arXiv:2511.21631, 2025.
+[52] W. Wang, Z. Gao, L. Gu, H. Pu, L. Cui, X. Wei, Z. Liu, L. Jing,
+S. Ye, J. Shao et al., “Internvl3. 5: Advancing open-source multi-
+modal models in versatility, reasoning, and efficiency,” arXiv preprint
+arXiv:2508.18265, 2025.
+[53] G. Team, S. E. Abd, V. Aggarwal, R. Algayres, A. Andreev, O. Bachem,
+I. Ballantyne, C. Brick, V. C˘arbune, M. Casbon et al., “Gemma 4
+technical report,” arXiv preprint arXiv:2607.02770, 2026.
+[54] Anthropic, “System Card: Claude Sonnet 5,” https://www.anthropic.com/
+claude-sonnet-5-system-card, Jun. 2026, accessed: Nov. 16, 2026.
+[55] G. Team, R. Anil, S. Borgeaud, J.-B. Alayrac, J. Yu, R. Soricut,
+J. Schalkwyk, A. M. Dai, A. Hauth, K. Millican et al., “Gemini: a family
+of highly capable multimodal models,” arXiv preprint arXiv:2312.11805,
+2023.
+[56] A. Singh, A. Fry, A. Perelman, A. Tart, A. Ganesh, A. El-Kishky,
+A. McLaughlin, A. Low, A. Ostrow, A. Ananthram et al., “Openai gpt-5
+system card,” arXiv preprint arXiv:2601.03267, 2025.
+[57] A. Yang, A. Li, B. Yang, B. Zhang, B. Hui, B. Zheng, B. Yu, C. Gao,
+C. Huang, C. Lv et al., “Qwen3 technical report,” arXiv preprint
+arXiv:2505.09388, 2025.
+[58] G. Comanici, E. Bieber, M. Schaekermann, I. Pasupat, N. Sachdeva,
+I. Dhillon, M. Blistein, O. Ram, D. Zhang, E. Rosen et al., “Gem-
+ini 2.5: Pushing the frontier with advanced reasoning, multimodality,
+
+
+13
+long context, and next generation agentic capabilities,” arXiv preprint
+arXiv:2507.06261, 2025.
+
+
+14
+APPENDIX A
+SCENE ANNOTATION DETAILS
+This appendix provides implementation details and param-
+eter settings for the stages of our scene annotation pipeline.
+A. 3D Reconstruction Configuration
+We use the official G3T-Long implementation [37], pro-
+cessing the sampled sequence in reconstruction windows of
+50 frames with an overlap of 5 frames between consecutive
+windows. Loop closure is enabled to allow global optimization
+to jointly account for sequential submap alignments and de-
+tected loop-closure constraints. All remaining parameters for
+loop retrieval, registration, and global optimization follow the
+official default settings.
+B. Object Discovery and Track Refinement
+a) Category discovery: We apply RAM++ [42] to the
+manually selected multi-view frames of each video. For each
+view, category predictions with confidence scores of at least
+0.80 are retained. We normalize label formatting and count
+each label only once per view. For each label, we calculate
+the number of supporting views and the mean and maximum
+classification scores across these views. Labels are then ranked
+by mean score, with maximum score and support count used
+to break ties in that order. The top 12 labels are selected as
+prompts for subsequent segmentation.
+b) Segmentation and tracking: We use the SAM 3.1 mul-
+tiplex video predictor [43], processing each category prompt
+in a separate session. Tracking is performed on every second
+frame of the sampled sequence, including the final frame, with
+newly detected instances allowed to be added during forward
+propagation. The maximum number of tracked objects per
+session is set to 128, both grounding and post-processing batch
+sizes are set to 1, and the output probability threshold is set
+to 0.50.
+c) Track refinement: To maintain consistent object iden-
+tities across frames, we merge track fragments that may
+correspond to the same object. For each fragment k, which
+comprises frame-level masks assigned to a single object in-
+stance, we select up to five frames with the largest mask areas
+for geometric and appearance feature extraction. From these
+frames, we compute the 3D center ak as the coordinate-wise
+median of frame-level median centers, the radius rk as the
+median frame-level 75th-percentile point-to-center distance,
+and the appearance descriptor fk as an averaged, normalized
+within-mask color histogram.
+For track fragments with selected frames in common, we
+compute the maximum mask IoU over these frames; a value of
+at least 0.50 supports merging. For fragments without shared
+observation frames, merging requires:
+∆kℓ≤16,
+∥ck −cℓ∥2 ≤max{0.20, 1.25 min(rk, rℓ)},
+cos(ak, aℓ) ≥0.80.
+(25)
+Here, ∆kℓdenotes the minimum frame-index gap between
+fragments in the original sampled sequence, and cos(·, ·)
+denotes cosine similarity. Geometric distances are measured
+in reconstruction coordinate units.
+C. 3D Attribute Recovery and Filtering
+a) Object-point filtering and observation validation:
+To obtain reliable 3D points for each frame-level object
+observation within track Ti, we align its mask Mi,t with
+the corresponding point map using nearest-neighbor resizing
+when their resolutions differ. Observations with fewer than 100
+foreground pixels at the point-map resolution are discarded,
+and points with non-finite coordinates or confidence values
+are excluded.
+To remove spatial outliers from each point set Si,t, we
+compute the coordinate-wise median and median absolute
+deviation (MAD):
+ma = medp∈Si,t pa,
+da = medp∈Si,t |pa −ma|,
+(26)
+where a ∈{x, y, z}. We retain points satisfying |pa −ma| ≤
+10da for all axes with da > 0, obtaining the filtered point set
+eSi,t.
+Observations with empty filtered point sets are discarded.
+The remaining frame indices form Fvalid
+i
+⊆Fi.
+b) Bounding-box estimation: To estimate object bound-
+ing boxes, we pool the filtered point sets across retained
+frames:
+Ui =
+[
+t∈Fvalid
+i
+eSi,t.
+(27)
+When |Ui|
+≥
+20, we apply radial filtering around the
+coordinate-wise median of Ui. The resulting core point set
+Si ⊆Ui is used to estimate the axis-aligned bounds from its
+coordinate-wise 2nd and 98th percentiles.
+c) Instance filtering: To exclude object tracks with in-
+sufficient 3D evidence, we retain Ti if |Fvalid
+i
+| ≥5. For
+1 ≤|Fvalid
+i
+| < 5, Ti is retained only if its mean available
+SAM score is at least 0.75 and it contains at least 1,000 filtered
+3D points before bounding-box trimming.
+We suppress duplicate instances using 3D axis-aligned
+bounding-box IoU and mask agreement. An instance is sup-
+pressed when its 3D IoU with a higher-priority retained
+instance is at least 0.50 for identical normalized labels or
+0.85 for different labels. Alternatively, instances are considered
+duplicates if their 3D IoU is at least 0.05 and their median 2D
+mask IoU is at least 0.80, evaluated over at least two common
+frames.
+D. Object Orientation Estimation
+a) Frame selection and object cropping: We select the
+frame with the largest nonempty foreground mask:
+ti = arg max
+t
+X
+u,v
+Mi,t(u, v),
+(28)
+breaking ties by the earliest frame.
+The selected mask’s tight bounding box is expanded by 25%
+of its width and height on each side and clipped to the image
+boundaries. Pixels outside the mask are replaced with white.
+The masked RGB crop is resized while preserving its aspect
+ratio and then padded with white to 518 × 518 pixels.
+
+
+15
+Human-in-the-loop Annotation Interfaces
+Multi-view Selection
+57 / 179 reviewed
+Scene 58 / 179
+58960ff105
+View 1
+Candidates
+2 / 2 selected
+Reference view
+Final sample
+View 1 + C3 + C7
+C3 f2130
+C5 f2092
+C7 f1925
+C10 f3223
+3 unusable · 122 pending
+Unusable
+Confirm
+• View Selection: Select 1–2 supplementary views.
+• View Verification: Ensure shared objects and complementary viewpoints.
+• Quality Filtering: Discard redundant, blurred, or unrelated views.
+• Claim Filtering: Remove unsupported claims.
+• Error Correction: Fix object and spatial-relation errors.
+• Consistency Filtering: Discard inconsistent descriptions.
+Fig. 5. Simplified Manual Review Interfaces for Multi-view Selection and Scene Description Review.
+TABLE V
+MODEL IDENTIFIERS AND INFERENCE SETTINGS. DEFAULT DENOTES PROVIDER-DETERMINED SETTINGS NOT EXPLICITLY SPECIFIED IN THE REQUEST.
+Model
+Checkpoint / API ID
+Decoding
+Max output tokens
+Qwen3-VL-8B-Instruct [51]
+Qwen/Qwen3-VL-8B-Instruct
+Greedy
+1024
+InternVL3.5-8B [52]
+OpenGVLab/InternVL3_5-8B-HF
+Greedy
+1024
+Gemma 4 12B [53]
+google/gemma-4-12B-it
+Sampling
+1024
+SenseNova-SI-8B [48]
+sensenova/SenseNova-SI-1.3-InternVL3-8B
+Greedy
+1024
+SpatialStack-Qwen3.5-4B [49]
+Journey9ni/SpatialStack-Qwen3.5-4B
+Greedy
+1024
+Cambrian-S-7B [50]
+nyu-visionx/Cambrian-S-7B
+Greedy
+1024
+Claude Sonnet 5 [54]
+claude-sonnet-5
+Default
+4096
+Gemini 3.1 Pro [55]
+gemini-3.1-pro-preview
+Default
+Default
+GPT-5.6 Sol [56]
+gpt-5.6-sol
+Default
+Default
+Qwen3.7 Plus [57]
+qwen3.7-plus
+Default
+Default
+b) Orientation decoding and coordinate conversion: We
+decode azimuth ϕi, elevation θi, and in-plane rotation ψi
+by argmax over the corresponding angle logits, with angular
+offsets of 0◦, −90◦, and −180◦, respectively. After converting
+the decoded angles to radians, we compute the front direction
+as
+hOA
+i
+= Rx(ψi)Ry(θi)Rz(−ϕi)(1, 0, 0)⊤,
+(29)
+where local +X defines the object-front direction, and Rx,
+Ry, and Rz denote rotations about the corresponding coordi-
+nate axes.
+We convert this direction to the camera frame, with +x
+rightward, +y downward, and +z forward, using
+AOA→c =
+
+
+0
+1
+0
+0
+0
+−1
+−1
+0
+0
+
+.
+(30)
+The camera-frame direction is then mapped to the shared
+egocentric frame using F⊤
+ego→c,ti, followed by horizontal
+projection and normalization to obtain hi.
+c) Unavailable headings: We retain a heading only if
+its mask and crop are available, inference succeeds, and the
+transformed direction hego
+i
+is finite with a horizontal projection
+norm of at least 10−8. Under our annotation protocol, its
+orientation score must also be at least 0.5, and the horizontal
+bounding-box aspect ratio must satisfy
+ηi =
+max(ei,x, ei,z)
+max(min(ei,x, ei,z), 10−8) ≥1.25,
+(31)
+where ei,x and ei,z are the continuous horizontal extents of the
+axis-aligned 3D bounding box. Headings failing any of these
+conditions are marked as unavailable (∅).
+
+
+16
+APPENDIX B
+BENCHMARK CONSTRUCTION DETAILS
+This appendix details the procedures and parameter settings
+for view selection, scene description preparation, target object
+selection, and visibility estimation.
+A. Multi-view Selection and Manual Review
+a) ScanNet++ view selection: We use the first frame
+of the iPhone sequence as View 1 and uniformly sample
+up to 360 subsequent frames. Candidate frames are ranked
+by camera proximity, viewpoint variation, and approximate
+shared scene coverage, estimated using camera parameters
+and projected object annotations. Based on this ranking, we
+greedily select up to ten candidates while reducing pose and
+temporal redundancy. Each selected candidate is then locally
+refined to favor sharper frames with similar camera poses.
+Subsequently, five reviewers select one or two supple-
+mentary views that share recognizable objects with View 1
+while providing distinct viewpoints and complementary spatial
+information, as illustrated in Fig. 5. Redundant, blurred, or
+unrelated views are excluded, and scenes without suitable
+supplementary views are discarded.
+b) Ego4D view selection: We fix the first video frame as
+View 1 and greedily select two supplementary views from the
+Nf frames used for G3T-Long reconstruction, indexed by t =
+0, . . . , Nf−1. Let ct and ft denote the recovered camera center
+and unit forward direction of frame t, respectively. The set J
+contains the indices of frames already chosen as benchmark
+input views and is initialized as J = {0} for View 1. At each
+step, we select a frame t /∈J maximizing
+s(t; J ) = min
+j∈J arccos(f ⊤
+t fj) + 0.15minj∈J |t −j|
+Nf −1
+−0.05∥ct −c0∥2,
+(32)
+where angular distances are measured in radians. The score
+encourages angular and temporal separation from the views
+already chosen while penalizing camera displacement from
+View 1. At each step, candidates must satisfy ∥ct−c0∥2 ≤1.5
+in reconstruction units. If no unselected frame satisfies this
+constraint, we instead select the remaining frame maximizing
+minj∈J |t −j|. The selected frame index is then added to J .
+Finally, we manually filter the scene samples, retaining
+those with recognizable shared content, sufficient viewpoint
+variation, and adequate image quality.
+B. Scene Description Preparation
+a) Candidate description generation: We use Gemini 2.5
+Pro [58] to generate candidate descriptions from two or three
+images of manually selected high-quality scenes, following the
+prompt in Fig. 8. Each description covers the environment,
+agent location, prominent objects, and their spatial relation-
+ships.
+b) Manual verification and refinement: Following initial
+inspection and revision, two senior reviewers verify the de-
+scriptions against the multi-view images. Unsupported claims
+are removed, identified object or spatial-relation errors are
+corrected, and descriptions with unresolved inconsistencies are
+excluded. As shown in Fig. 5, the review interface presents
+the images alongside the original and revised descriptions,
+highlights changes, and allows senior reviewers to accept,
+reject, or edit revisions.
+C. Target Object Selection
+a) Category selection and balancing: We favor cate-
+gories with fewer instances within each scene by assigning
+each category l a sampling weight of 1/fl, where fl is its
+instance count. This reduces target ambiguity while allowing
+repeated categories to remain eligible. Each query set includes
+at most one instance per category, and generic labels are
+excluded.
+b) Instance filtering and query construction: Candidates
+must have valid 3D bounding boxes and be visible in at
+least one input view according to the projection and occlusion
+checks described in Appendix B-D. We use category-aware
+sampling with a fixed random seed to include heading-eligible
+and multi-view-visible targets where available, then fill the
+remaining slots using inverse-frequency sampling.
+D. Visible-view Annotation
+We approximate occlusion using a depth buffer constructed
+from projected 3D bounding boxes. Each projected box is
+assigned its object’s camera-space center depth.
+Within each projected box, pixels are treated as visible if
+the assigned center depth exceeds the buffer depth by no more
+than max(0.08 m, 0.02d) for ScanNet++ or max(0.05s, 0.02d)
+for Ego4D, where d is the object-center depth and s is the
+scene’s median 3D bounding-box diagonal length. An object
+is annotated as visible in a view when its visible region covers
+at least 10% of the projected box area, contains at least 256
+pixels, and spans at least 16 pixels along at least one image
+axis.
+APPENDIX C
+EXPERIMENT DETAILS
+This appendix provides the task prompt, model versions,
+and inference settings used in our evaluation.
+A. Task Prompt
+Figure 9 presents the evaluation prompt, including the
+input view ordering, target object specification, coordinate
+convention, and required output format.
+B. Model Versions and Inference Settings
+Table V summarizes the exact model identifiers and infer-
+ence settings used in our experiments. For Gemma, we use
+sampling with top-k = 64 and top-p = 0.95.
+
+
+17
+(a) Multiview images
+o2
+View 1
+o2
+View 2
+o2
+View 3
+View 1 defines the forward direction (+Z).
+Different views reveal the same scene.
+(b) Text description
+Spatial layout (excerpt)
+The white nightstand on the right (o2)
+stands beside the bed's head end; a
+second white nightstand is on the
+opposite side. A small table lamp (o3)
+rests on the right nightstand, above
+its open compartments.
+Object orientation
+o2 The nightstand's open compartments
+face diagonally toward you and to your
+left.
+(c) Structured 3D representation
++X
++Y
++Z
+O
+o1
+o2
+o3
+o4
+Orbit
+Reset
+(d) 3D Gaussian Splatting
+o2
+Interactive 3D view
+(e) Shared placement workspace
+Your layout
+3 / 3 targets placed · 1 fixed reference
+Reset view
++X
++Y
++Z
+O
+o1
+o4
+o2
+o3
++Z forward
++X right
++Y up
+O: reference center · Position levels: −2, −1, 0, 1, 2
+o2 · nightstand
+X 1 Y 1 Z 0
+Fixed reference
+Position & pose locked
+Object tray
+o1
+bed
+Placed · Return to tray
+o3
+table lamp
+Placed · Return to tray
+o4
+mirror
+Placed · Return to tray
+Fixed reference: o2 · nightstand · No adjustment needed
+Target controls shown for o1 · bed
+X
+−
+−1
++
+Z
+−
+0
++
+Y
+−
+2
++
+Orientation
+45°
+Drag objects or adjust discrete axis coordinates.
+Submit
+Fig. 6. Study interface. The reference panels show the four conditions: Images, Text, 3D Layout, and 3D GS. The shared workspace supports target placement
+and heading adjustment, with the highlighted nightstand (o2) serving as the fixed reference and the remaining objects as placement targets.
+APPENDIX D
+HUMAN INTERACTION STUDY DETAILS
+A. Allocation Scheme and Study Procedure
+Sixteen participants each completed four formal trials under
+each of the four conditions, yielding 256 trials across 16
+scenes. Condition order was counterbalanced using a 4 × 4
+balanced Latin square, with four participants assigned to each
+sequence. The 16 scenes were divided into four fixed sets (S1–
+S4), each containing four scenes. Within each sequence group,
+the first participant was assigned sets S1–S4 to conditions
+A–D, respectively, with this assignment cyclically shifted
+by one set for each subsequent participant. Each participant
+followed their assigned condition sequence and completed the
+corresponding four-scene set in each block without repeating
+scenes.
+Sixteen graduate students participated in the study (aged 23–
+27 years; mean age: 25 years). All participants were proficient
+computer users and had no prior experience with similar
+scene-layout reconstruction tasks. Before formal testing, each
+participant completed four practice trials, one per condition,
+using separate scenes to become familiar with the reference
+representations and placement controls. All participants pro-
+vided informed consent and received compensation.
+During the study, participants used the same editor across
+all conditions to reconstruct target positions and headings. The
+user-study interface is shown in Fig. 6.
+B. Measures and Aggregation
+Participants are the independent statistical units (N = 16).
+For trial-level measures, we first compute scene scores and
+then average the four scores within each participant and con-
+dition. Questionnaires and final preference ranks provide one
+observation per participant and condition. Table III in the main
+text reports means and sample SDs across the 16 participant-
+level observations. Table VI supplements these with medians
+and quartiles for rating and ranking data.
+Relation accuracy evaluates signs of axis-wise differences
+for annotated relations with unequal ground-truth coordinates;
+Position accuracy counts exact coordinate-code matches over
+all required target axes; Position MAE averages absolute co-
+ordinate errors over placed targets and axes; Heading angular
+error is the smallest horizontal angle in [0◦, 180◦] between
+the reconstructed and reference headings. Timed duration was
+capped at 300,s, with the respective loading times excluded.
+The numbers of timeout trials were 1, 4, 0, and 3 for Images,
+Text, 3D Layout, and 3D GS, respectively; Adjustments count
+valid placement, movement, elevation, rotation, and removal
+events per required target.
+C. Statistical Tests and Effect Sizes
+The omnibus Friedman tests reported are based on 200,000
+within-participant permutations of condition labels, using the
+tie-corrected Friedman statistic Q. The corresponding effect
+size is Kendall’s W = Q/[N(k −1)], where N = 16 and k =
+4. Permutation p-values are calculated as (b+1)/(200000+1),
+where b counts permuted statistics greater than or equal to the
+observed Q. We estimate bootstrap confidence intervals using
+50,000 participant-level resamples. For paired comparisons,
+each resample retains participants’ observations under both
+conditions as a pair, preserving the within-participant structure.
+
+
+18
+TABLE VI
+RATING AND RANKING SUMMARIES: MEDIAN [FIRST QUARTILE, THIRD QUARTILE].
+Measure
+Images
+Text
+3D Layout
+3D GS
+Mental demand (0–10)
+5.00 [4.75, 6.25]
+8.00 [7.00, 9.00]
+3.00 [2.75, 5.00]
+4.00 [3.00, 5.00]
+Ease of understanding (1–5)
+3.50 [3.00, 4.00]
+2.00 [1.75, 3.00]
+5.00 [4.00, 5.00]
+4.00 [3.00, 5.00]
+Temporal demand (0–10)
+3.00 [3.00, 4.25]
+5.50 [4.00, 7.25]
+2.00 [1.00, 4.00]
+3.00 [2.00, 5.00]
+Self-rated performance (0–10)
+6.00 [6.00, 7.00]
+5.00 [3.00, 5.25]
+8.00 [7.00, 9.00]
+6.50 [5.00, 8.00]
+Physical demand (0–10)
+5.00 [3.75, 6.00]
+5.00 [5.00, 6.00]
+4.50 [2.75, 6.00]
+5.00 [2.75, 6.00]
+Final preference rank (1–4)
+3.00 [2.00, 3.00]
+4.00 [4.00, 4.00]
+1.00 [1.00, 2.00]
+2.00 [2.00, 3.00]
+Rank 1
+Rank 2
+Rank 3
+Rank 4
+3D Layout
+11
+3
+2
+3D GS
+2
+9
+4
+1
+Images
+3
+3
+10
+Text
+1
+15
+0
+4
+8
+12
+16
+Fig. 7. Final preference distributions. Rank 1 is most preferred; 3D Layout
+received 11 first-place and 3 second-place rankings.
+For each pair of conditions, we define participant-level
+differences as di = xi,1 −xi,2 and perform a two-sided exact
+paired signed-rank permutation test. After excluding zero dif-
+ferences, we rank their absolute magnitudes, assigning average
+ranks to ties. Under the null hypothesis of sign symmetry, we
+enumerate all 2n̸=0 possible sign configurations, where n̸=0
+is the number of nonzero paired differences. For each con-
+figuration, we calculate the test statistic T = min(R+, R−),
+where R+ and R−denote the positive and negative rank
+sums, respectively. The exact two-sided p-value is obtained
+from the proportion of configurations yielding a statistic no
+greater than the observed T. We quantify the direction and
+magnitude of paired effects using the matched-pairs rank-
+biserial correlation, rrb = (R+ −R−)/(R+ + R−). Negative
+values favor the first condition for lower-is-better outcomes,
+whereas positive values favor it for higher-is-better outcomes.
+Table VII reports all 72 pairwise comparisons (twelve out-
+come measures × six condition pairs). For each comparison,
+we report the number of nonzero pairs, the test statistic T,
+raw and Holm-adjusted p-values (praw and pH), the effect size
+rrb, and the paired mean difference with its 95% bootstrap
+confidence interval. Holm correction is applied jointly across
+all 72 tests. Bold pH values indicate statistically significant
+differences after correction at α = 0.05.
+
+
+19
+TABLE VII: Exact paired comparisons for all twelve user-study measures (N = 16). Bold pH values indicate pH < 0.05.
+Condition 1
+Condition 2
+n̸=0
+T
+praw
+pH
+rrb
+Difference [95% CI]
+Relation accuracy (%)
+Images
+Text
+16
+19.0
+0.0092
+0.3674
++0.721
++6.442 [+2.092, +10.574]
+Images
+3D Layout
+16
+0.0
+3.05×10−5
+0.0022
+−1.000
+−25.243 [−29.811, −20.545]
+Images
+3D GS
+16
+57.0
+0.5966
+1.0000
++0.162
++2.045 [−4.254, +8.452]
+Text
+3D Layout
+16
+0.0
+3.05×10−5
+0.0022
+−1.000
+−31.685 [−35.872, −27.642]
+Text
+3D GS
+16
+45.0
+0.2522
+1.0000
+−0.338
+−4.397 [−11.724, +3.249]
+3D Layout
+3D GS
+16
+0.0
+3.05×10−5
+0.0022
++1.000
++27.288 [+21.258, +33.681]
+Position accuracy (%)
+Images
+Text
+15
+30.5
+0.0954
+1.0000
++0.492
++6.944 [−0.347, +14.062]
+Images
+3D Layout
+16
+0.0
+3.05×10−5
+0.0022
+−1.000
+−45.486 [−53.125, −38.368]
+Images
+3D GS
+16
+66.5
+0.9525
+1.0000
+−0.022
+−0.868 [−10.069, +8.160]
+Text
+3D Layout
+16
+0.0
+3.05×10−5
+0.0022
+−1.000
+−52.431 [−58.333, −46.007]
+Text
+3D GS
+13
+10.0
+0.0098
+0.3713
+−0.780
+−7.812 [−12.847, −2.951]
+3D Layout
+3D GS
+16
+0.0
+3.05×10−5
+0.0022
++1.000
++44.618 [+36.458, +52.431]
+Position MAE (code levels)
+Images
+Text
+15
+18.5
+0.0155
+0.5271
+−0.692
+−0.163 [−0.271, −0.052]
+Images
+3D Layout
+16
+0.0
+3.05×10−5
+0.0022
++1.000
++0.535 [+0.438, +0.635]
+Images
+3D GS
+16
+55.0
+0.5188
+1.0000
+−0.191
+−0.063 [−0.192, +0.069]
+Text
+3D Layout
+16
+0.0
+3.05×10−5
+0.0022
++1.000
++0.698 [+0.609, +0.790]
+Text
+3D GS
+15
+29.0
+0.0804
+1.0000
++0.517
++0.100 [+0.003, +0.196]
+3D Layout
+3D GS
+16
+0.0
+3.05×10−5
+0.0022
+−1.000
+−0.598 [−0.707, −0.481]
+Heading error (◦)
+Images
+Text
+15
+29.5
+0.0862
+1.0000
+−0.508
+−11.484 [−21.328, −1.875]
+Images
+3D Layout
+13
+1.5
+7.32×10−4
+0.0381
++0.967
++11.602 [+7.031, +16.055]
+Images
+3D GS
+14
+45.5
+0.6832
+1.0000
+−0.133
+−2.461 [−10.081, +4.805]
+Text
+3D Layout
+14
+4.0
+7.32×10−4
+0.0381
++0.924
++23.086 [+12.070, +34.922]
+Text
+3D GS
+15
+33.0
+0.1320
+1.0000
++0.450
++9.023 [−0.234, +18.984]
+3D Layout
+3D GS
+15
+3.0
+3.05×10−4
+0.0168
+−0.950
+−14.062 [−20.742, −8.086]
+Timed duration (s)
+Images
+Text
+16
+13.0
+0.0027
+0.1208
+−0.809
+−37.124 [−49.581, −21.354]
+Images
+3D Layout
+16
+26.0
+0.0290
+0.7820
++0.618
++21.765 [+5.800, +40.490]
+Images
+3D GS
+16
+59.0
+0.6685
+1.0000
+−0.132
++0.193 [−17.376, +21.647]
+Text
+3D Layout
+16
+1.0
+6.10×10−5
+0.0038
++0.985
++58.889 [+43.089, +74.981]
+Text
+3D GS
+16
+8.0
+7.63×10−4
+0.0381
++0.882
++37.317 [+20.752, +54.406]
+3D Layout
+3D GS
+16
+15.0
+0.0042
+0.1840
+−0.779
+−21.573 [−35.709, −8.967]
+Adjustments per target
+Images
+Text
+16
+64.5
+0.8681
+1.0000
++0.051
++0.193 [−0.401, +0.875]
+Images
+3D Layout
+15
+17.5
+0.0132
+0.4636
+−0.708
+−0.698 [−1.234, −0.214]
+Images
+3D GS
+16
+64.5
+0.8698
+1.0000
+−0.051
+−0.057 [−0.594, +0.490]
+Text
+3D Layout
+15
+17.5
+0.0129
+0.4636
+−0.708
+−0.891 [−1.505, −0.307]
+Text
+3D GS
+16
+59.0
+0.6594
+1.0000
+−0.132
+−0.250 [−1.010, +0.411]
+3D Layout
+3D GS
+16
+28.0
+0.0372
+0.9308
++0.588
++0.641 [−0.068, +1.339]
+Mental demand (0–10)
+Images
+Text
+14
+2.5
+6.10×10−4
+0.0323
+−0.952
+−2.188 [−3.000, −1.375]
+Images
+3D Layout
+13
+0.0
+2.44×10−4
+0.0139
++1.000
++2.250 [+1.312, +3.375]
+Images
+3D GS
+13
+13.0
+0.0232
+0.6726
++0.714
++1.125 [+0.312, +1.938]
+Text
+3D Layout
+14
+0.0
+1.22×10−4
+0.0072
++1.000
++4.438 [+3.188, +5.688]
+Text
+3D GS
+14
+2.0
+4.88×10−4
+0.0264
++0.962
++3.312 [+2.188, +4.375]
+3D Layout
+3D GS
+11
+3.5
+0.0068
+0.2871
+−0.894
+−1.125 [−1.875, −0.500]
+Ease of understanding (1–5)
+Images
+Text
+13
+4.0
+0.0020
+0.0918
++0.912
++1.188 [+0.688, +1.688]
+Images
+3D Layout
+14
+0.0
+1.22×10−4
+0.0072
+−1.000
+−1.250 [−1.625, −0.875]
+Images
+3D GS
+11
+12.0
+0.0654
+1.0000
+−0.636
+−0.438 [−0.750, −0.062]
+Text
+3D Layout
+15
+0.0
+6.10×10−5
+0.0038
+−1.000
+−2.438 [−3.000, −1.812]
+Text
+3D GS
+14
+7.5
+0.0024
+0.1123
+−0.857
+−1.625 [−2.375, −0.875]
+3D Layout
+3D GS
+11
+4.5
+0.0088
+0.3604
++0.864
++0.812 [+0.375, +1.312]
+Continued on the next page.
+
+
+20
+TABLE VII: Exact paired comparisons (continued).
+First
+Second
+n̸=0
+T
+praw
+pH
+rrb
+Difference [95% CI]
+Temporal demand (0–10)
+Images
+Text
+14
+5.0
+0.0013
+0.0645
+−0.905
+−2.062 [−3.000, −1.125]
+Images
+3D Layout
+14
+15.0
+0.0160
+0.5277
++0.714
++1.250 [+0.375, +2.250]
+Images
+3D GS
+10
+22.5
+0.6562
+1.0000
++0.182
++0.000 [−0.875, +0.688]
+Text
+3D Layout
+13
+0.0
+2.44×10−4
+0.0139
++1.000
++3.312 [+2.062, +4.688]
+Text
+3D GS
+13
+13.0
+0.0183
+0.5601
++0.714
++2.062 [+0.688, +3.250]
+3D Layout
+3D GS
+13
+14.5
+0.0239
+0.6726
+−0.681
+−1.250 [−2.312, −0.250]
+Self-rated performance (0–10)
+Images
+Text
+12
+5.5
+0.0063
+0.2729
++0.859
++1.688 [+0.750, +2.625]
+Images
+3D Layout
+14
+14.0
+0.0095
+0.3713
+−0.733
+−1.188 [−2.125, +0.125]
+Images
+3D GS
+12
+27.0
+0.3872
+1.0000
+−0.308
+−0.375 [−1.062, +0.312]
+Text
+3D Layout
+13
+13.0
+0.0181
+0.5601
+−0.714
+−2.875 [−4.500, −0.875]
+Text
+3D GS
+12
+9.5
+0.0166
+0.5312
+−0.756
+−2.062 [−3.375, −0.688]
+3D Layout
+3D GS
+12
+15.0
+0.0586
+1.0000
++0.615
++0.812 [−0.188, +1.688]
+Physical demand (0–10)
+Images
+Text
+10
+15.5
+0.2246
+1.0000
+−0.436
+−0.438 [−1.250, +0.438]
+Images
+3D Layout
+9
+10.0
+0.1758
+1.0000
++0.556
++0.750 [−0.062, +1.812]
+Images
+3D GS
+12
+32.5
+0.6592
+1.0000
++0.167
++0.188 [−0.562, +0.938]
+Text
+3D Layout
+11
+11.5
+0.0635
+1.0000
++0.652
++1.188 [+0.188, +2.500]
+Text
+3D GS
+9
+11.0
+0.2109
+1.0000
++0.511
++0.625 [−0.438, +1.562]
+3D Layout
+3D GS
+12
+25.0
+0.3052
+1.0000
+−0.359
+−0.562 [−1.438, +0.250]
+Final preference rank (1–4)
+Images
+Text
+16
+0.0
+3.05×10−5
+0.0022
+−1.000
+−1.438 [−1.812, −1.125]
+Images
+3D Layout
+16
+26.5
+0.0290
+0.7820
++0.610
++1.000 [+0.312, +1.625]
+Images
+3D GS
+16
+56.0
+0.5713
+1.0000
++0.176
++0.188 [−0.500, +0.875]
+Text
+3D Layout
+16
+1.5
+9.16×10−5
+0.0055
++0.978
++2.438 [+1.875, +2.875]
+Text
+3D GS
+16
+9.5
+7.63×10−4
+0.0381
++0.860
++1.625 [+1.000, +2.125]
+3D Layout
+3D GS
+16
+21.0
+0.0116
+0.4302
+−0.691
+−0.812 [−1.250, −0.312]
+
+
+21
+SYSTEM PROMPT:
+You are an expert multimodal scene analyst. Your task: given multiple images of the same scene taken 
+from different viewpoints, produce a careful scene analysis and structured annotation that is centered on 
+the first image (index 0), which is the MAIN viewpoint. All textual descriptions and relative-position 
+judgments must be made with respect to that MAIN viewpoint unless explicitly noted otherwise. The 
+other images are only auxiliary: use them to resolve occlusions and ambiguities in the MAIN view.
+USER PROMPT:
+You are given multiple images of the same scene.
+• Image 0 is the MAIN viewpoint, and all descriptions must be based on this view.
+• Images 1…N are AUXILIARY viewpoints used only to resolve occlusions or ambiguities.
+First, use all provided images to carefully analyze the entire scene, and then progressively complete the 
+following tasks.
+1. **Scene Type** Provide a concise label describing the type of scene (e.g., “indoor restaurant”, 
+“outdoor soccer field”, “kitchen”, “street intersection”).
+2. **Self Location (Main Viewpoint)** Describe the location of the photographer in the MAIN 
+viewpoint using surrounding reference objects. Use short, clear phrases such as “standing near…”, “in 
+front of…”, “slightly to the left of…”.
+3. **Relative Spatial Relations (Main Viewpoint)** Select several salient and scene-relevant objects 
+visible in the entire scene. Describe their relative positions using phrases such as “to the left of”, “in 
+front of”, “behind”, “slightly right of”, “near”, etc.
+Combine the above three parts into a single coherent paragraph that serves as the final annotation of the 
+scene.
+Output format:
+<Annotation> 
+The agent is in {Scene Type}. Currently positioned {Self Location}. {Relative Spatial Relations }.
+</Annotation >
+Do not include any explanation, steps, lists, or reasoning. Output only the final annotation paragraph.
+Fig. 8. Scene Annotation Prompt.
+
+
+22
+SYSTEM PROMPT:
+You are given 2-3 RGB images of the same scene from different viewpoints. The images are ordered as 
+View 1, View 2, and optionally View 3. You will also receive a fixed list of target object IDs and labels. 
+Evaluate only those targets. Return every requested target exactly once, preserve its supplied ID and 
+label exactly, preserve the supplied order, and do not add other objects. Use all views jointly and 
+associate each target with the same real-world object across views. Target labels are distinct within the 
+requested list, but a scene may contain multiple instances of a category. In that case, choose one clearly 
+identifiable instance and use that same instance consistently for observed_in, position, size, and heading.
+**Shared coordinate frame**
+Use View 1 as the anchor:
+* +x: right in View 1; * -x: left in View 1; * +y: upward, opposite gravity; * -y: downward; * +z: from 
+the View 1 camera into the scene; * -z: toward the View 1 camera.
+The origin is the approximate center of the commonly observed scene region. Estimate physical 3D 
+properties rather than 2D image coordinates.
+**Required fields**
+`observed_in` lists every view in which the target can be reliably identified. Use only valid view 
+numbers, sorted with no duplicates.
+`position_code` gives the target center on x/y/z. Each value must be one of -2, -1, 0, 1, 2:
+* -2: strongly negative; * -1: moderately negative; * 0: near the scene center; * 1: moderately positive;      
+* 2: strongly positive
+`size_code` gives physical extent along the shared axes:
+* w: x-axis extent; * h: y-axis extent; * d: z-axis extent
+Each size value must be 1 (small), 2 (medium), 3 (large), or null when it cannot be estimated.
+`heading_code` is the intrinsic front direction of the object. Use null when the object has no meaningful 
+front or it cannot be inferred. Otherwise use one of:
+* {"x":-1,"y":0,"z":-1}; * {"x":0,"y":0,"z":-1}; * {"x":1,"y":0,"z":-1}; * {"x":-1,"y":0,"z":0}; * 
+{"x":1,"y":0,"z":0}; * {"x":-1,"y":0,"z":1}; * {"x":0,"y":0,"z":1}; * {"x":1,"y":0,"z":1}
+**Output**
+Return exactly one valid JSON object conforming to this JSON Schema. The schema defines types and 
+allowed value sets only; it does not provide an example answer: …
+The top-level object must contain only `objects`. Every object must contain all six fields. Output JSON 
+only, without Markdown, comments, explanations, confidence scores, relations, or bounding boxes.
+USER PROMPT:
+The images show the same scene from different viewpoints. View 1 defines the shared coordinate 
+frame. Evaluate exactly these target objects:
+{{TARGET_OBJECTS}}
+Return each listed ID and label exactly once in the same order. Use all images jointly to estimate 
+observed_in, position_code, size_code, and heading_code. Do not discover or output additional objects.
+Complete all requested object entries and close the JSON object before ending the response. Never 
+emit a partial object or a Markdown code fence. Return compact single-line JSON with no indentation 
+or optional whitespace.
+Fig. 9. Evaluation prompt for fixed-target multi-view 3D scene representation.

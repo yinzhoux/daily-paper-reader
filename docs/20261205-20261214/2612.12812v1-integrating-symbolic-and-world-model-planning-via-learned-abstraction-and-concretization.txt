@@ -1,0 +1,230 @@
+Title: Integrating Symbolic and World Model Planning via Learned Abstraction and Concretization
+
+URL Source: https://arxiv.org/pdf/2612.12812v1
+
+Published Time: Wed, 09 Dec 2026 02:46:12 GMT
+
+Number of Pages: 6
+
+Markdown Content:
+# Integrating Symbolic and World Model Planning via Learned Abstraction and Concretization 
+
+Sungjin Park, Woojin Lee, Junho Lee †, and Changjoo Nam †
+
+Sogang University, South Korea 
+
+{sungjin.park, woojin2002, junho.lee, cjnam }@sogang.ac.kr 
+
+> †
+
+Corresponding authors 
+
+Abstract —We propose a planning framework for multi-stage robotic manipulation using latent world models. We consider tasks in which some operations must be performed before others can succeed. Solving such tasks requires both task planning (i.e., which operations to perform and in what order) and continuous action planning (i.e., how to execute each operation). Existing world model planners either plan directly toward the goal observation or decompose tasks into shorter-horizon or object-centric subproblems. In both cases, the planner does not explicitly consider what each operation requires and achieves. Symbolic planning represents these as the preconditions and effects of operations and orders operations accordingly. However, symbolic planning alone cannot determine continuous actions and requires symbolic states that are not directly available from observations. Our framework SLING connects symbolic planning with a frozen latent world model through two learned mappings. Abstraction maps latent representations of observations to symbolic states for task planning. Concretization maps each planned operation to a latent subgoal for continuous action planning. During execution, SLING updates the symbolic state from observations to monitor each operation and replan when necessary. On OGBench Scene and Cube-Triple, compared with using the frozen latent world model alone, SLING raises the success rates from 3.7% to 57.8% and from 3.3% to 65.2%, respectively. SLING also outperforms other world model planners by more than 20 percentage points in overall success rate on both benchmarks. 
+
+I. I NTRODUCTION 
+
+Latent world models [2, 8, 16] have emerged as a promising approach to planning from visual observations in robotic manipulation. These models predict future latent states, en-abling planners to search for continuous action sequences that minimize the distance between predicted and goal latent states. They have performed well on short-horizon tasks such as reaching and pushing. In multi-stage manipulation, however, an operation can often succeed only after another operation has been performed. For example, as shown in Fig. 1, a locked drawer must be unlocked before it can be opened. Solving such tasks requires both task planning to select and order operations and continuous action planning to execute each operation. Latent world model planners struggle with multi-stage ma-nipulation when they plan directly over continuous actions (i.e., flat planning). A single long action sequence must then cover all operations and implicitly determine their order, which enlarges the search space and accumulates prediction errors [14, 15]. Moreover, world models built on patch-level features tend to focus on the robot and background rather than small objects [6], so the distance to the goal latent state 
+
+Fig. 1. An example of a multi-stage manipulation task. The locked drawer can be opened only after the red button is pressed. Since unlocking reduces the latent distance to the goal observation only slightly, planning toward it can move only the arm (left) or pull the locked drawer (middle). With a task plan, the robot instead unlocks the drawer first (right). 
+
+reflects changes in object states only weakly. This distance can also trap the planner in local minima when a task requires temporarily moving away from the goal [15]. Hierarchical approaches alleviate these difficulties by decomposing tasks into shorter-horizon [14, 15] or object-centric [6] subgoals. However, decomposition alone does not consider what each operation requires and achieves. These approaches can still select a subgoal whose required conditions are not yet satisfied (e.g., pulling the drawer before unlocking it, as in Fig. 1). Symbolic planning explicitly represents what decomposition lacks: the preconditions and effects of operations. Using them, a symbolic planner orders operations so that earlier effects satisfy later preconditions. However, symbolic planning does not produce continuous actions. Latent world models can complement it by planning continuous actions for each short-horizon operation. Combining the two requires connecting their different state representations in both directions. In one direction, task planning requires symbolic states, which are not directly available from observations. In the other direction, continuous action planning requires a target latent state for each operation, which its symbolic effects do not determine. We hypothesize that a frozen latent world model can solve multi-stage manipulation tasks by planning toward latent subgoals derived from a symbolic plan. To test this hypothesis, we propose Symbolic-Latent IN te Gration (SLING), which arXiv:2612.12812v1 [cs.RO] 8 Dec 2026 connects the symbolic planner and the world model through learned abstraction and concretization. An abstractor maps the current and goal latent states to symbolic states, from which the symbolic planner constructs a task plan. For each planned operation, a concretizer generates a latent subgoal that satisfies its effects, and the world model planner searches for continuous actions toward this subgoal. Thus, the world model planner only needs to reach short-horizon subgoals, and the task plan ensures that each operation starts with its preconditions satisfied. During execution, the abstractor checks whether the effects have been achieved and whether the con-ditions required throughout the operation still hold (execution monitoring). When the effects are achieved or such a condition is violated, the symbolic planner recomputes the task plan from the updated symbolic state (symbolic replanning). Both modules are trained on an offline dataset while the world model remains frozen, so SLING can be added to an existing world model without retraining it. Our main contributions are summarized as follows:  
+
+> •
+
+We propose SLING, a framework that integrates sym-bolic planning with a latent world model for multi-stage manipulation while keeping the world model frozen.  
+
+> •
+
+We connect the two planners through an abstractor, which maps latent states to symbolic states, and a concretizer, which generates a latent subgoal for each planned op-eration. During execution, SLING performs execution monitoring and symbolic replanning from observations.  
+
+> •
+
+We show that, with the same frozen world model, inte-grating symbolic planning raises the success rate from 3.7% to 57.8% on OGBench Scene and from 3.3% to 65.2% on Cube-Triple, and that SLING outperforms flat and hierarchical world model baselines. II. R ELATED WORK 
+
+Recent work extends latent world model planning to long-horizon, multi-stage tasks through hierarchical decomposition. HWM [15] and H-JEPA [14] learn world models at multiple timescales and use high-level predictions as subgoals for low-level planning. WorldDP [6] plans subgoals for each object based on object-centric goal distances and uses a diffusion policy to reach them. LAGO [3] predicts latent subgoals from language instructions in the latent space of the world model. However, these approaches generate subgoals temporally, by object in a predefined order, or from language, without explic-itly considering what each operation requires and achieves. Several learning-based task and motion planning approaches use symbolic planning to select and order operations. In [11], neuro-symbolic skills consisting of symbolic operators, sub-goal samplers, and subgoal-conditioned policies are learned for bilevel planning. H-WM [7] uses a learned logical world model to generate symbolic plans and a visual world model to predict latent subgoals that guide vision-language-action policies. STRIPS-WM [1] learns STRIPS-style predicates and operators from images and executes each planned operation with a predefined high-level primitive. These approaches rely on learned policies or predefined high-level primitives to execute the planned operations. Unlike hierarchical world model planners, SLING uses symbolic planning to select and order operations based on their preconditions and effects. Instead of learned policies or predefined high-level primitives, SLING plans continuous actions toward latent subgoals with a pretrained world model. III. P ROBLEM FORMULATION 
+
+A. Preliminaries 1) Latent World Model Planning: Following [2, 13, 16], a latent world model consists of a visual encoder E and an action-conditioned predictor P . The encoder maps an observation ot to a latent state zt = E(ot) = {zt,i }Ni=1 , where 
+
+zt,i ∈ RD is the token of the i-th image patch. The predictor outputs the next latent state ˆzt+1 = P (zt, a t) from the current latent state zt and an action at.Given the current latent state zt and a latent target zg , the world model planner evaluates candidate action sequences over a planning horizon H. For each candidate action sequence 
+
+at:t+H−1, the predictor is rolled out autoregressively from 
+
+ˆzt = zt. The planner minimizes the squared distance between the predicted terminal latent state ˆzt+H and zg :
+
+a∗ 
+
+> t:t+H−1
+
+= arg min 
+
+> at:t+H−1
+
+zg − ˆzt+H
+
+> 22
+
+. (1) Equation (1) is typically solved with a sampling-based op-timizer such as the cross-entropy method [10] and applied in a receding-horizon manner as in model predictive control. In goal-conditioned visual planning, the latent target is the encoded goal observation, zg = E(og ).
+
+2) Symbolic Planning: Symbolic planning represents the environment with predicates that describe properties of and relations between objects. Let Ψ be a set of predicates over a finite set of objects, where each ψ ∈ Ψ takes ℓ ≥ 0 arguments. A ground atom ψ(c) is obtained by binding the arguments of 
+
+ψ to a tuple of objects c = ( c1, . . . , c ℓ). Let F denote the set of all ground atoms. A symbolic state s ⊆ F is the set of ground atoms that hold. Operators define transitions between symbolic states. An operator is defined over object variables, with preconditions and effects expressed as atoms over these variables. Binding its variables to objects yields a ground operator ω. Let Ω
+
+denote the set of all ground operators. Each ground operator 
+
+ω specifies four sets of ground atoms: preconditions Pre( ω),add effects Eff +(ω), delete effects Eff −(ω), and invariant conditions Inv( ω). A ground operator ω is applicable in a symbolic state s if Pre( ω) ⊆ s, and applying ω yields the successor state 
+
+s′ = ( s \ Eff −(ω)) ∪ Eff +(ω). (2) The invariant conditions must hold throughout the execution of ω [5]. A symbolic goal G ⊆ F is a set of ground atoms, and a symbolic state s satisfies G if G ⊆ s. Given a symbolic state 
+
+s and a goal G, a symbolic planner searches for a task plan Fig. 2. SLING connects symbolic planning with a frozen latent world model. Left: ① Grounding adds role embeddings to the patches of zt covered by object masks. ② Abstraction predicts whether each ground atom holds to form the symbolic state st. ③ The symbolic planner finds a task plan to the symbolic goal G. ④ Concretization maps the current ground operator ω to a latent subgoal zg in which its effects hold. ⑤ The world model planner finds continuous actions toward zg . As the robot executes them, st is updated from new observations, and the task plan is recomputed until G ⊆ st. Right: The abstractor is trained with a BCE loss on ground atom labels, and the concretizer with an MSE loss to a target latent state zt′ in which the effects hold. 
+
+π = ( ω1, . . . , ω K ) with ωk ∈ Ω. The plan is valid if each ωk
+
+is applicable in the state reached from s by Eq. (2), and the final state satisfies G.
+
+B. Problem Definition 
+
+We consider long-horizon, multi-stage manipulation tasks in which the robot receives a visual observation ot and takes a continuous action at at each time step t. Let ΨG ⊆ Ψ denote the designated goal predicates. The symbolic goal G is the set of their ground atoms that hold in the state represented by a goal observation og . The objective is to find a continuous action sequence that reaches a state satisfying G. At inference time, the robot observes ot and og , while the symbolic state 
+
+st, the goal G, and the task plan π are not given. For each environment, we are given an offline dataset of observations and actions, together with recorded robot states, object states, and object masks. For symbolic planning, we assume a predefined symbolic domain consisting of predicates 
+
+Ψ, including goal predicates ΨG, and ground operators Ω over a known set of objects. For continuous action planning, we use a latent world model pretrained on the observations and actions in this dataset. IV. M ETHOD 
+
+SLING (Fig. 2) connects a symbolic planner and a world model planner through two modules: an abstractor and a concretizer. Both modules operate on a grounded latent repre-sentation that incorporates object information into latent states. 
+
+A. Grounded Latent Representation 
+
+A latent state encodes the entire observation as a set of patch tokens. In contrast, each ground atom in a symbolic state refers to specific objects, and each object plays a distinct role. For example, in On( c1, c 2), the first argument is the object placed on top, and the second is the supporting object. Thus, for the same latent state, On( red_cube , blue_cube )
+
+may hold while On( blue_cube , red_cube ) does not. To map between latent and symbolic states, we therefore need to indicate which patch tokens belong to each object and which role each object plays. To encode this information, we construct a grounded latent representation zψ(c) 
+
+> t
+
+for each ground atom ψ(c). For the j-th object of ψ(c), we obtain its object mask in the current or goal observation and compute the fraction m(j) 
+
+> t,i
+
+of image patch i covered by the mask. To distinguish the roles of the objects, we add a learnable role embedding e(j) for the j-th argument, shared across all ground atoms. Each patch token is augmented with the role embeddings weighted by the mask coverage: 
+
+zψ(c) 
+
+> t
+
+= {zψ(c) 
+
+> t,i
+
+}Ni=1 , zψ(c) 
+
+> t,i
+
+= zt,i + X
+
+> j
+
+m(j) 
+
+> t,i
+
+e(j). (3) For each ground operator ω, we construct zωt in the same way from the objects of ω. During training, we use the recorded object masks, and at inference time, we predict them with SAM 3 [4] prompted by object names. Even from the same latent state, the grounded latent rep-resentation differs across ground atoms according to their objects and roles. For example, Holding( red_cube ) and 
+
+Holding( blue_cube ) have the same predicate but yield different representations. The abstractor and the concretizer take zψ(c) 
+
+> t
+
+and zωt as input, respectively, so they can be applied to different objects by changing only the object masks. B. Latent-to-Symbolic Abstraction 
+
+Abstraction maps a latent state to a symbolic state for symbolic task planning. The abstractor αθ evaluates each ground atom ψ(c) from two inputs: the grounded latent rep-resentation zψ(c) 
+
+> t
+
+, which specifies the objects, and a learnable predicate query, which specifies the predicate ψ. The abstractor is a transformer in which the predicate query attends to the grounded patch tokens to output the probability αθ (zψ(c) 
+
+> t
+
+, ψ ) ∈
+
+[0 , 1] that ψ(c) holds. Each ground atom is classified as True or False by the threshold τψ of its predicate ψ. The symbolic state is the set of ground atoms predicted to be True: 
+
+st =  ψ(c) ∈ F : αθ (zψ(c) 
+
+> t
+
+, ψ ) ≥ τψ . (4) The symbolic goal G is obtained in the same way from the goal observation og , using only the ground atoms of ΨG.To train the abstractor, we sample observations from the offline dataset and construct zψ(c) 
+
+> t
+
+for each ground atom ψ(c).Each sample is labeled from the recorded states with whether 
+
+ψ(c) holds. The abstractor is trained to predict these labels by minimizing the binary cross-entropy loss. After training, τψ
+
+is set for each predicate to the value that maximizes the F1 score on validation data. 
+
+C. Symbolic-to-Latent Concretization 
+
+Concretization maps a ground operator to a latent state in which its effects hold. This latent state is used as a latent subgoal for continuous action planning. Since many latent states satisfy the same effects, we choose the latent subgoal based on the current state. For example, the latent subgoal for 
+
+Approach( red_cube ) varies with the current position of the red cube. The concretizer γϕ generates a latent subgoal for each ground operator ω from two inputs: the grounded latent representation zωt , which specifies the objects, and a learnable operator embedding, which specifies the operator regardless of the objects. The concretizer is a transformer that outputs the latent subgoal by adding a predicted residual ∆zωt,i to each current patch token zt,i :
+
+zg = γϕ(zωt , ω ) = { zt,i + ∆ zωt,i }Ni=1 . (5) This residual formulation preserves the current visual context while capturing the changes required to achieve the effects of the ground operator ω.To train the concretizer, we first identify interaction intervals from the recorded states and actions, each corresponding to the execution of a ground operator. Within each interval, we select a target time step t′ at which the effects of the ground operator hold (e.g., for Unlock( drawer ), the time step at which the drawer becomes unlocked). We pair it with observations sampled at earlier times t < t ′ in the same interval. We train the concretizer by minimizing the mean squared error between its output zg and the latent state zt′ = E(ot′ ). Since zt′ is produced by the encoder of the world model, the predicted zg
+
+is used directly as the latent target in Eq. (1). 
+
+D. Integrated Symbolic and World Model Planning 
+
+At inference time, SLING alternates between symbolic task planning and continuous action planning while monitoring execution to update the task plan. The abstractor estimates the current symbolic state st and the symbolic goal G. Given st
+
+and G, the symbolic planner uses breadth-first search to find a valid task plan π = ( ω1, . . . , ω K ). The first ground operator 
+
+ω1 is then selected for execution. To execute ω1, the concretizer generates a latent subgoal 
+
+zg conditioned on the current latent state. Continuous action planning is then performed by solving Eq. (1). Opening and closing the gripper, which involve no arm motion, are instead executed with predefined commands. These commands are represented as separate operators so that the symbolic planner can determine when to execute them based on their preconditions. While ω1 is being executed, the abstractor checks whether 
+
+Eff +(ω1) ⊆ st or Inv( ω1)̸ ⊆ st (execution monitoring). In either case, we update the symbolic state and recompute the task plan (symbolic replanning). Otherwise, execution of the current operator continues, while the concretizer periodically regenerates the latent subgoal from the current latent state to account for state changes. This process repeats until the symbolic state st satisfies the symbolic goal G.V. E XPERIMENTS 
+
+To test our hypothesis, we evaluate SLING on long-horizon, multi-stage manipulation tasks and address the following re-search questions: 
+
+Q1. Does integrating symbolic planning enable a frozen latent world model to solve multi-stage manipulation tasks? 
+
+Q2. How does each component of SLING contribute to task success? 
+
+Q3. How does SLING compare with existing flat and hierar-chical world model planners? 
+
+A. Experimental Setup 1) Tasks and Datasets: We evaluate SLING in two OG-Bench manipulation environments [9]. Scene contains a cube, a drawer, a sliding window, and two buttons that toggle the locks of the drawer and window. Cube-Triple requires arranging three cubes into a goal configuration by pick-and-place. In both environments, the required operations and their order vary with the start and goal states. For each environment, we train all methods on 1,000 episodes from the OGBench play dataset and evaluate on 100 test episodes, using 256 ×256 
+
+RGB images from the front and side views as observations. For SLING, we define a symbolic domain with predicates such as Aligned, Holding, and Closed, and operators such as Approach, Lift, and Close. 
+
+2) Evaluation Protocol: To evaluate planning across hori-zons, we sample start–goal pairs separated by 50, 100, or 150 actions within test episodes, excluding pairs whose start state already satisfies the goal. We use 100 pairs per horizon for each of three sampling seeds (900 pairs per environment). All methods are evaluated on the same pairs with a budget of 300 TABLE I SUCCESS RATES (%) AT TASK HORIZONS OF 50, 100, AND 150 ACTIONS .MEAN ± STD OVER THREE SAMPLING SEEDS .Method 50 100 150 Overall                                                                                                 
+
+> Scene
+> HWM 24.0 ±2.6 18.7 ±4.6 10.0 ±2.0 17.6 ±1.7
+> H-JEPA 28.0 ±2.6 24.3 ±6.5 12.3 ±1.5 21.6 ±3.3
+> WorldDP 46.7 ±7.0 39.0 ±3.6 25.0 ±2.6 36.9 ±1.9
+> LeWM 46.7 ±0.6 27.0 ±4.6 14.7 ±1.5 29.4 ±2.1
+> JEPA-WM 4.7 ±2.1 5.0 ±1.0 1.3 ±0.6 3.7 ±0.9
+> SLING (Ours) 69.0 ±4.0 57.7 ±3.5 46.7 ±2.5 57.8 ±0.5
+> Cube-Triple  HWM 8.3 ±4.2 3.7 ±2.3 2.3 ±0.6 4.8 ±0.5
+> H-JEPA 6.3 ±1.2 1.3 ±1.5 1.0 ±1.0 2.9 ±1.0
+> WorldDP 51.3 ±8.5 26.3 ±3.8 17.7 ±4.5 31.8 ±4.7
+> LeWM 21.3 ±2.5 4.0 ±1.7 4.3 ±1.5 9.9 ±0.8
+> JEPA-WM 8.7 ±3.1 0.7 ±1.2 0.7 ±0.6 3.3 ±0.9
+> SLING (Ours) 80.3 ±4.0 66.3 ±4.9 49.0 ±2.6 65.2 ±2.2
+
+actions. Success is determined from simulator states using the OGBench criteria, which correspond to satisfying the symbolic goal G in the ground-truth state. 
+
+3) Baselines: We compare SLING against two flat world model planners, JEPA-WM [13] and LeWM [8], and three hierarchical world model planners, HWM [15], H-JEPA [14], and WorldDP [6]. Since no official implementation of WorldDP is publicly available, we reimplement it following the original paper. All methods that use a pretrained visual encoder share the same frozen DINOv3 encoder [12]. 
+
+4) Implementation Details: For each environment, SLING uses JEPA-WM as its frozen world model, and only the abstractor and concretizer are trained on the same play dataset. The abstractor checks the symbolic state every five actions, and the concretizer regenerates the latent subgoal every 30 actions. 
+
+B. Results and Analysis 
+
+We first compare SLING with JEPA-WM, which uses the same world model and planner without symbolic planning (Table I). SLING raises the success rate from 3.7% to 57.8% in Scene and from 3.3% to 65.2% in Cube-Triple. We observe that JEPA-WM tends to match the robot pose in the goal observation rather than the object states, which results in low success rates. In contrast, SLING plans toward a short-horizon latent subgoal that represents the outcome of the current operator. These results show that symbolic planning enables a frozen world model to solve multi-stage tasks, supporting our hypothesis. Next, we check whether the symbolic state and goal esti-mated by the abstractor lead to valid task plans. The initial task plan is valid with respect to the ground truth in 94.8% of Scene pairs and 98.3% of Cube-Triple pairs. Starting from these initial task plans, we then add the components of SLING to JEPA-WM one at a time (Fig. 3). Adding latent subgoals combines task planning and concretization: each operator in the initial task plan is executed toward its latent subgoal for 30 actions before the next one starts. Execution monitoring then moves to the next operator only after the effects of the current one are verified. Symbolic replanning additionally    
+
+> Fig. 3. Overall success rates (%) as the components of SLING are added one at a time to JEPA-WM, which uses the same world model. Mean ±std over three sampling seeds.
+
+recomputes the task plan from the updated symbolic state. With latent subgoals alone, the success rate reaches 55.3% in Scene and 40.0% in Cube-Triple, accounting for most of the gain. In Cube-Triple, execution monitoring adds 15.1 percentage points (pp) by verifying the completion of each operator, and symbolic replanning adds 10.1 pp by recovering from failures such as dropping a cube. In Scene, however, they yield only a modest gain, as waiting for verification helps ensure completion but can also exhaust the action budget. Finally, SLING outperforms the other flat and hierarchical world model planners at all task horizons in both environments (Table I). Its overall success rate exceeds that of WorldDP, the strongest baseline, by 20.9 pp in Scene and 33.4 pp in Cube-Triple. We further analyze the 229 of the 900 Scene pairs in which an operation can succeed only after an operation on another object has been performed (e.g., pressing the button before opening the locked drawer). On these pairs, SLING achieves 38.0%, more than twice the 16.6% of WorldDP. This highlights the benefit of considering preconditions and effects when the order of operations matters. VI. C ONCLUSION AND LIMITATIONS 
+
+In this work, we addressed multi-stage robotic manipulation tasks with latent world models. Such tasks require both task planning to select and order operations and continuous action planning to execute each operation. We developed SLING, which integrates symbolic planning with a frozen latent world model through learned abstraction and concretization. Ex-periments on OGBench Scene and Cube-Triple showed that this integration substantially improves the success rate of the frozen world model, which rarely solves the tasks on its own. These results support our hypothesis that a frozen latent world model can solve multi-stage manipulation tasks by planning toward latent subgoals derived from a symbolic plan. Our framework assumes a predefined symbolic domain. Learning predicates and operators directly from interaction data would make it easier to extend SLING to new domains. Moreover, a valid task plan does not guarantee success, since execution toward a latent subgoal can still fail. As in bilevel planning [11], the symbolic planner could switch to an alter-native task plan when the world model predicts that a latent subgoal cannot be reached. Finally, our current evaluation is limited to simulated benchmarks. In future work, we plan to evaluate generalization to additional objects, such as extra cubes of unseen colors, and validate SLING on real-robot tabletop manipulation under real-world observation noise and execution errors. REFERENCES 
+
+[1] Abhiroop Ajith and Constantinos Chamzas. STRIPS-WM: Learning grounded propositional STRIPS-style world models from images. In Conference on Robot Learning (CoRL) , 2026. [2] Mido Assran et al. V-JEPA 2: Self-supervised video models enable understanding, prediction and planning. arXiv:2506.09985, 2025. [3] Samuel Barbeau, Simon Roy, Giovanni Beltrame, Chris-tian Desrosiers, and Nicolas Thome. Latent goal prediction from language for model-based planning. arXiv:2606.20627, 2026. [4] Nicolas Carion et al. SAM 3: Segment Anything with concepts. In International Conference on Learning Representations (ICLR) , 2026. [5] Maria Fox and Derek Long. PDDL2.1: An extension to PDDL for expressing temporal planning domains. 
+
+Journal of Artificial Intelligence Research , 20:61–124, 2003. [6] Raktim Gautam Goswami, Prashanth Krishnamurthy, Yann LeCun, and Farshad Khorrami. Unifying object-centric world models and diffusion policy: A hi-erarchical framework for multi-stage robotic tasks. arXiv:2606.08775, 2026. [7] Jinbang Huang et al. H-WM: Robotic task and motion planning guided by hierarchical world model. arXiv:2602.11291, 2026. [8] Lucas Maes, Quentin Le Lidec, Damien Scieur, Yann LeCun, and Randall Balestriero. LeWorldModel: Stable end-to-end joint-embedding predictive architecture from pixels. In Advances in Neural Information Processing Systems (NeurIPS) , 2026. [9] Seohong Park, Kevin Frans, Benjamin Eysenbach, and Sergey Levine. OGBench: Benchmarking offline goal-conditioned RL. In International Conference on Learning Representations (ICLR) , 2025. [10] Reuven Rubinstein. The cross-entropy method for com-binatorial and continuous optimization. Methodology and Computing in Applied Probability , 1(2):127–190, 1999. [11] Tom Silver, Ashay Athalye, Joshua B. Tenenbaum, Tom´ as Lozano-P´ erez, and Leslie Pack Kaelbling. Learn-ing neuro-symbolic skills for bilevel planning. In Confer-ence on Robot Learning (CoRL) , pages 701–714, 2022. [12] Oriane Sim´ eoni et al. DINOv3. Transactions on Machine Learning Research , 2026. [13] Basile Terver, Tsung-Yen Yang, Jean Ponce, Adrien Bardes, and Yann LeCun. What drives success in physical planning with joint-embedding predictive world models? Transactions on Machine Learning Research ,2026. [14] Wancong Zhang, Basile Terver, Michael Rabbat, Yann LeCun, and Randall Balestriero. H-JEPA: End-to-end learning of hierarchical world models for visual planning. arXiv:2610.06805, 2026. [15] Wancong Zhang et al. Hierarchical planning with latent world models. In Conference on Robot Learning (CoRL) ,2026. [16] Gaoyue Zhou, Hengkai Pan, Yann LeCun, and Lerrel Pinto. DINO-WM: World models on pre-trained visual features enable zero-shot planning. In International Conference on Machine Learning (ICML) , pages 79115– 79135, 2025.

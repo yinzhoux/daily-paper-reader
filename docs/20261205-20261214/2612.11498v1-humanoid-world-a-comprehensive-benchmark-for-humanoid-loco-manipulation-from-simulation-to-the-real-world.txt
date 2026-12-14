@@ -1,0 +1,2762 @@
+Humanoid World: A Comprehensive Benchmark for
+Humanoid Loco-Manipulation from Simulation to
+the Real World
+Kuangji Zuo1,∗, Jiaqi Bai1,∗, Zhuoyuan Yu1,∗, Wenqi Liang2, Chuhao Zhou1, Bofan Lyu1, Hengyu Dai1,
+Junpeng Zhang1, Tong Li1, Yiyan He1, Zhiqin Zhang1, Fengrui Huang1, Wenrui Hu1, Daoyuan Zhu1,
+Yuhang Zhang1, Yuman Gao3, Jindou Jia1, Jiahua Dong1,†, Jianfei Yang1,4,†
+1MARS Lab, Nanyang Technological University, 2University of Trento, 3Sharpa, 4Singapore’s
+Embodied AI Centre
+∗Equal contribution, †Corresponding authors
+Humanoid robots need to coordinate locomotion, posture, and dexterous hand actions in human
+environments, yet collecting demonstrations by teleoperation is costly and hard to scale across
+embodiments. Simulation is a scalable alternative, but existing humanoid benchmarks assemble scenes
+from modeled assets rather than real deployment spaces, lack visual and geometric fidelity, focus on
+rigid and articulated objects, and rarely support cross-embodiment or cross-scene evaluation. To
+address these challenges, we propose Humanoid World, a comprehensive sim-to-real benchmark for
+whole-body loco-manipulation and dexterous manipulation. Specifically, we reconstruct 50 scenes
+from real-world homes, hotels, restaurants, and offices with LiDAR and 3D Gaussian Splatting, and a
+coding agent builds 1K physically validated assets spanning rigid, articulated, deformable, granular,
+and liquid interactions. A coding agent also generates demonstrations in these scenes, physically
+verifying each stage and reusing validated skills across tasks and embodiments. The benchmark
+provides 100 tasks for G1 and H2, including 40 foundational interaction, 20 dexterous manipulation,
+and 40 long-horizon compositional tasks, and supports within-scene, cross-scene, and sim-to-real
+evaluation. On Humanoid World, representative imitation-learning policies, vision-language-action
+models, and world action models struggle with long-horizon execution and dexterous manipulation
+and achieve limited success in unseen scenes. On the real Unitree G1, policies trained in simulation
+transfer zero-shot to foundational interaction tasks, whereas long-horizon compositional tasks require
+few-shot fine-tuning on real demonstrations for deployment.
+Correspondence: jianfei.yang@ntu.edu.sg, dongjiahua1995@gmail.com, kuangji001@e.ntu.edu.sg.
+Project page: https://humanoidworld.github.io/
+1
+Introduction
+Humanoid robots perform diverse tasks in environ-
+ments designed for people [1; 2; 3; 4], which requires
+coordinating locomotion, whole-body posture, and
+dexterous hand actions.
+Unlike fixed-base arms,
+a humanoid must coordinate locomotion, posture
+changes, and hand-object interaction while main-
+taining balance [5; 6]. Imitation-learning policies [7]
+and robot foundation models such as vision-language-
+action models [8; 9; 10; 11] and world action mod-
+els [12; 13; 14; 15] show strong potential for learning
+such skills, but further progress depends on large
+and diverse interaction data. Teleoperation, however,
+must capture this whole-body and multi-finger coordi-
+nation in real time, making collection far more labor-
+intensive than for fixed-base arms and hard to scale.
+Differences in body dimensions and dexterous-hand
+structures across robots also require embodiment-
+specific adaptation, which further raises the cost of
+cross-embodiment data collection [5].
+Simulation offers a scalable path through automatic
+demonstration generation, but the generated demon-
+strations differ substantially from reality in visual
+appearance, metric geometry, and object and robot
+dynamics, which limits sim-to-real deployment of
+policies trained on them [16; 17]. This gap arises be-
+cause simulated scenes are typically assembled from
+modeled assets rather than reconstructed from ac-
+tual deployment spaces [18; 19]. Although humanoid
+benchmarks such as HumanoidBench [20], Humanoid-
+1
+arXiv:2612.11498v1  [cs.RO]  7 Dec 2026
+
+
+2 Humanoids
+2 Dex Hands
+100 Tasks
+50 Reconstructed Scenes
+Sim-to-Real
+Agentic Data Engine
+40 Foundational Interaction Tasks
+20 Dexterous Manipulation Tasks
+40 Long-Horizon Compositional Tasks
+Lift box
+Carry basket
+Push cart
+Open cabinet
+Place object
+Press pedal
+1K Assets
+Articulated
+Liquid
+Deformable
+Bimanual · open bottle
+In-hand manipulation · screw bulb
+Tool use · floor scrubber
+Figure 1 Overview of Humanoid World. It comprises 100 tasks across 50 reconstructed scenes and 1K interactive assets,
+with G1-Inspire and H2-Sharpa configurations. Lower panels show example foundational, dexterous, and long-horizon
+tasks and articulated, liquid, and deformable assets. In the long-horizon example, the robot carries a bottle from the
+bathroom through the living area to the dining table.
+MimicGen [5], SIMPLE [21], and HumanoidArena
+[22] support humanoid policy learning, their scenes
+and assets are not reconstructed from real environ-
+ments and lack visual and geometric fidelity, hin-
+dering sim-to-real deployment. Moreover, their task
+suites focus on rigid and articulated interactions,
+leaving deformable objects, granular materials, and
+liquids underexplored (see Tab. 1). They also rarely
+support cross-embodiment evaluation, high-DoF dex-
+terous manipulation, or cross-scene generalization.
+To address these limitations, as illustrated in Fig. 1,
+we propose Humanoid World, a comprehensive sim-
+to-real benchmark for whole-body loco-manipulation
+and dexterous manipulation that is constructed from
+the real world. Specifically, we reconstruct 50 scenes
+from homes, hotels, restaurants, and offices in ev-
+eryday use, combining metric geometry from LiDAR
+with appearance reconstruction based on 3D Gaus-
+sian Splatting. A coding agent builds physical models
+for 1K interactive assets, each aligned with its real-
+world counterpart, calibrated to match its dynamics,
+and tested during task execution to ensure geometric
+and physical fidelity. Integrated with the Newton
+physics engine [25], these assets support rigid, articu-
+lated, deformable, granular, and liquid interactions.
+A coding agent also generates whole-body and dex-
+terous demonstrations in these scenes (Sec. 4). It
+divides each task into interaction stages, physically
+verifies every stage, and reuses validated skills across
+tasks and embodiments. To evaluate humanoid loco-
+manipulation, Humanoid World provides 100 tasks
+in three groups. Forty foundational interaction tasks
+each center on one primary whole-body interaction;
+40 long-horizon compositional tasks chain these in-
+teractions into extended activities, both within a
+room and across connected rooms; and 20 dexterous
+manipulation tasks, spanning bimanual manipula-
+tion, in-hand manipulation, and tool use, push the
+benchmark beyond whole-body loco-manipulation to-
+ward hand-object interaction. We support G1 with
+Inspire hands and H2 with Sharpa Wave hands for
+both training and evaluation. Our evaluation covers
+within-scene generalization over visual, spatial, geo-
+metric, and robot initial-state variations, cross-scene
+generalization of a loco-manipulation skill from one
+simulated scene to unseen scenes, and sim-to-real de-
+ployment on the real Unitree G1, both zero-shot and
+2
+
+
+Table 1 Comparison of humanoid manipulation benchmarks. Real-scene reconstruction indicates how the static
+scene is reconstructed from real images or scans. Appearance gives the method for scene visuals, and Geometry
+gives the source of collision geometry. Dexterous manipulation DoF is the number of actuated finger DoF per hand.
+Zero-shot denotes deploying policies trained on simulated demonstrations without task-specific real data. Few-shot
+denotes further fine-tuning these policies on a few real demonstrations. Tag: Non-rigid:
+D Deformable, G Granular,
+L Liquid.
+Demonstrations:
+T Teleoperation,
+U Automatic generation,
+A Agentic generation.
+Generalization:
+W Within-scene variation, C Cross-scene (held-out scenes). ✗denotes not supported.
+Benchmark
+Tasks
+Bipedal
+Loco-Manip.
+Real-Scene Reconstruction
+Appearance
+Geometry
+Multi-
+Humanoid
+Dexterous
+Manip. (DoF)
+Non-Rigid
+Demonstrations
+Generalization
+Bipedal
+Sim-to-Real
+RoboCasa Tabletop [8]
+24
+✗
+✗
+✗
+✗
+6
+✗
+U
+✗
+✗
+RealMirror [23]
+5
+✗
+3DGS
+✗
+✗
+6
+✗
+T
+✗
+✗
+Labimus [24]
+7
+✗
+✗
+✗
+✗
+6
+G
+T
+W
+✗
+HumanoidBench [20]
+27
+✓
+✗
+✗
+✓
+18
+✗
+✗
+✗
+✗
+HumanoidMimicGen [5]
+9
+✓
+✗
+✗
+✗
+3-Finger
+✗
+U
+W
+Co-Training
+SIMPLE [21]
+60
+✓
+✗
+✗
+✗
+3-Finger
+✗
+T
+U
+W
+Zero-Shot
+HumanoidArena [22]
+7
+✓
+✗
+✗
+✗
+3-Finger
+✗
+T
+W
+✗
+Humanoid World (Ours)
+100
+✓
+3DGS
+LiDAR
+Scan
+✓
+6 / 22
+D
+G
+L
+A
+W C
+Zero-Shot,
+Few-Shot
+after few-shot fine-tuning on real demonstrations.
+We benchmark representative imitation-learning poli-
+cies, vision-language-action models, and world action
+models on all three task groups and both embod-
+iments. The evaluated vision-language-action and
+world action models can transport a basket in the
+training scene, yet none completes the same task in
+an unseen scene. Dexterous manipulation is difficult
+even in the training scene, where these models open
+a bottle in only 10–42% of trials. On the longest
+cross-room task, both vision-language-action models
+succeed in just 2 of 50 trials. Stage-wise progress
+reveals failures at different points along the route. On
+the real G1, both models transfer zero-shot to three
+foundational tasks, but succeed on pedal-bin disposal
+only after fine-tuning on ten real demonstrations.
+Our contributions are as follows:
+• We
+propose
+a
+comprehensive
+sim-to-real
+bench-
+mark named Humanoid World for whole-body loco-
+manipulation and dexterous manipulation, comprising
+100 tasks, 50 scenes reconstructed from the real world,
+1K interactive assets, and two humanoid embodiments.
+• We design a comprehensive suite of 100 tasks to eval-
+uate humanoid loco-manipulation performance, con-
+sisting of 40 foundational interaction tasks, 40 long-
+horizon compositional tasks, and 20 dexterous manip-
+ulation tasks.
+• We propose Humanoid Composer, an agentic frame-
+work for generating demonstrations of whole-body loco-
+manipulation and dexterous manipulation in simula-
+tion.
+• We establish three evaluation settings to examine pol-
+icy generalization, namely within-scene generalization,
+cross-scene generalization, and sim-to-real deployment.
+2
+Related Work
+Humanoid manipulation benchmarks. Tabletop bench-
+marks [26; 18; 8; 23; 24] evaluate upper-body dexter-
+ous manipulation with a fixed lower body and thus
+do not test whole-body control. Loco-manipulation
+benchmarks [20; 5; 21; 22; 27] add walking and bal-
+ance, but most offer limited hand dexterity, such as
+three-finger hands [5; 21] or binary open-close com-
+mands [22]. Their scenes use modeled assets with
+only rigid and articulated objects, and most support
+a single embodiment without testing unseen scenes.
+Humanoid World instead provides 100 foundational,
+long-horizon, and dexterous tasks in 50 scenes re-
+constructed from the real world, with deformable,
+granular, and liquid materials, and cross-scene evalu-
+ation (Tab. 1).
+Robot learning from simulation. Learning from simu-
+lated data requires both realism and scale. Real-to-
+sim methods improve realism by matching simulated
+images to real ones [16], rendering real scenes with
+3D Gaussian Splatting [28; 29; 30], or building digi-
+tal twins and cousins [31; 32; 17], but mostly target
+fixed-base arms in tabletop workspaces rather than
+room-scale scenes. For scale, source-demonstration
+methods adapt a few teleoperated demonstrations to
+new configurations [33; 34; 5] but still need teleoper-
+ation for each task and embodiment, while program-
+generation methods let language models and coding
+agents write robot programs [35; 36; 37; 38; 39; 40; 41]
+but mainly target arms or humanoid upper bodies in
+modeled scenes. Zero-HLM [42] combines both lines
+for humanoids, yet each new task still requires tele-
+operation. Humanoid World uses a coding agent to
+generate whole-body and dexterous demonstrations
+in 50 reconstructed scenes, physically verifying each
+3
+
+
+(a) Real photograph
+4.78 / 5
+(b) Humanoid World (Ours)
+1.34 / 5
+(c) HumanoidBench
+3.76 / 5
+(d) HumanoidMimicGen
+2.30 / 5
+(e) SIMPLE
+2.81 / 5
+(f) HumanoidArena
+Figure 2 Visual realism across humanoid simulation plat-
+forms. (a) A photograph of the real scene. (b) A simulated
+view of the same scene reconstructed in Humanoid World.
+(c)-(f) Published simulation examples from the humanoid
+platforms in Tab. 1. Across the 50 scenes in Humanoid
+World, PSNR is 25.74, SSIM is 0.92, and LPIPS is 0.18.
+Scores in (b)–(f) represent the mean realism ratings on a
+five-point Likert scale, given by 96 human participants.
+stage and reusing validated skills across tasks, so its
+demonstrations do not rely on teleoperated data.
+3
+Humanoid World Benchmark
+3.1
+Real-to-Sim Scene Reconstruction
+Each scene is reconstructed from a real location, giv-
+ing every policy a simulated counterpart of its deploy-
+ment space (Fig. 1). We capture each location with
+a Hesai Kosmo One spatial camera, which records
+synchronized LiDAR scans and calibrated images.
+Task objects are separated from the static reconstruc-
+tion and modeled as interactive assets (Sec. 3.2). We
+characterize each reconstruction by its visual and
+geometric fidelity. All data were captured with the
+consent of site owners or operators, and personally
+identifiable information—including faces, documents,
+and photographs—was removed from the reconstruc-
+tions. User-study participants gave informed consent
+and responded anonymously. Scenes, assets, tasks,
+demonstrations, and evaluation code will be publicly
+released for research use.
+Visual Fidelity measures whether simulated robot
+views match what real cameras would capture. We
+reconstruct scene appearance with 3D Gaussian Splat-
+ting [28] and render robot views along whole-body
+execution, including viewpoint changes induced by
+walking, squatting, and bending. For held-out real
+views, we render the corresponding simulated views
+with matched intrinsics and poses, and report PSNR,
+SSIM, and LPIPS over static regions, averaged per
+scene and then across the 50 scenes (Fig. 2). Fol-
+lowing BEHAVIOR-1K [43], we further conduct a
+blinded user study in which 96 participants rate
+anonymized, shuffled views from our benchmark and
+other humanoid simulators on a scale from 1 (least
+realistic) to 5 (most realistic), using real photographs
+as references (Fig. 2). Fig. 2 thus shows that our
+benchmark achieves high visual fidelity in both re-
+construction metrics and human ratings.
+GeometricFidelity assesses whether distances, heights,
+and contact surfaces match the physical layout, which
+determines where a humanoid can stand, how far
+it must bend, and where contacts occur. LiDAR
+scanning achieves millimeter-level geometric accuracy
+and provides the metric layout and collision geometry
+of static structures such as walls, floors, and fixed
+furniture. The LiDAR-derived geometry is registered
+to the Gaussians in a shared metric frame, so that
+the surfaces the robot perceives coincide with those
+it physically contacts during whole-body execution.
+3.2
+Interactive Assets
+While reconstructed scenes determine what the robot
+sees and where it can move, interactive assets deter-
+mine how the environment responds to its actions,
+since daily activities require objects to react correctly
+to contact and some materials to deform or flow [43].
+Built on the Newton physics engine [25], Humanoid
+World provides 1K interactive assets spanning rigid,
+articulated, deformable, granular, and liquid mate-
+rials (Fig. 1). A coding agent builds the collision
+geometry, joint structure, and material parameters of
+each asset, which then passes three validation steps
+before humanoid demonstration collection. Geomet-
+ric alignment registers the asset to its reconstructed
+counterpart and sets its dimensions and joint ranges
+from measurements. Dynamics calibration sets mea-
+sured masses and tunes contact and joint parameters,
+such as friction, damping, and articulation resistance,
+to match reference real interactions. Execution tests
+verify that the calibrated model reproduces the re-
+sponses required by every task using the asset; in
+popcorn scooping, for example, individual pieces must
+move under contact, accumulate in the scoop, and
+spill when unsupported. Rendered observations fol-
+low the simulated states.
+3.3
+Cross-Embodiment Humanoids
+Humanoids differ in height, limb length, and hand
+structure, resulting in different posture, reach, and
+grasp requirements for the same task. To support
+cross-embodiment evaluation, Humanoid World in-
+cludes both Unitree G1 and Unitree H2 (Fig. 1 and
+4
+
+
+H2
+G1
+ADAPT
+COMPOSE
+REPAIR
+VERIFY
+Dynamic
+ManipulationTraversal
+Foot and Leg
+Interaction
+Pick and
+Place
+Whole-Body
+Carrying
+Push and Pull
+Articulation
+Switch
+Operation
+Dexterous
+Manipulation
+Deformable
+Manipulation
+Pick, Pedal-Press,
+Drop
+Open Washer,
+Load Clothes
+Hold Cup, Press,
+Fill Water
+Open Fridge,
+Store, Close
+Load, Push,
+Unload
+Fetch,
+Cross Rooms
+Open Fridge,
+Take, Close
+Uncap, Pour,
+Reseal
+A Foundational Interaction Tasks
+B Skill Library
+C Long-Horizon Compositional Tasks
+RETRIEVE
+Sharpa
+Wave
+Figure 3 From foundational interactions to long-horizon compositional tasks. (A) Foundational interaction tasks on G1
+and H2. (B) Humanoid Composer retrieves and adapts validated skills from a shared library and composes them into
+programs. (C) Long-horizon compositional tasks combine the foundational interactions into complete daily activities.
+Colors denote the foundational interactions that a task combines.
+Table 2 Humanoid embodiments. Body joints are those in
+the policy state, and H2 includes two head joints. Actions
+are executed at 30 Hz.
+G1
+H2
+Size
+Compact
+Full-size
+Body joints
+29
+31
+Hand
+Inspire
+Sharpa Wave
+Active DoF per hand
+6
+22
+Policy cameras
+Head, chest
+Head, chest
+State dimension
+44
+78
+Tab. 2), enabling policies and conclusions to be eval-
+uated across body scales and hand designs. G1 is
+a compact humanoid equipped with Inspire hands
+that provide six active degrees of freedom (DoF) per
+hand, while H2 is a full-sized humanoid equipped
+with human-scale, five-fingered Sharpa Wave hands
+that provide 22 active DoF per hand. To accommo-
+date these differences, tasks are defined using object
+states together with stage and success predicates,
+allowing the same task to be instantiated on either
+embodiment by adapting its initial states, reachable
+placements, and time limit. Each embodiment retains
+its native observation and action spaces, with demon-
+strations synchronizing robot-view images, body and
+hand proprioceptive states, and commanded body
+and hand actions. Hand commands are expressed in
+each robot’s native joint space.
+For G1, simulation matches the real robot in cal-
+ibrated dynamics, the SONIC whole-body con-
+troller [4], the body and hand command interface,
+and onboard camera poses (Appendix F.1), enabling
+the paired evaluation in Sec. 5.
+3.4
+Task Suite of Loco-Manipulation
+To evaluate humanoid loco-manipulation perfor-
+mance, we define a suite of 100 tasks organized into
+three broad categories: 40 foundational interaction
+tasks, 40 long-horizon compositional tasks, and 20
+dexterous manipulation tasks (Fig. 1). Fig. 3 shows
+how the long-horizon compositional tasks build on
+the foundational interactions.
+Fig. 3(A) presents
+the foundational interactions on G1 and H2. Hu-
+manoid Composer adds the skills verified on these
+interactions to a shared library, from which it re-
+trieves, adapts, and composes them for later tasks
+(Fig. 3(B)). The long-horizon compositional tasks
+combine several foundational interactions into one
+activity, and the colors in Fig. 3(C) mark the interac-
+tions that each task combines. Each task specifies a
+language instruction, a scene with its objects and fix-
+tures, an embodiment, a distribution of initial robot
+and object states, ordered skill stages with comple-
+tion predicates, a task-level success predicate, and
+criteria for success rate and task progress.
+▷40 Foundational Interaction Tasks: Each task iso-
+lates one recurring whole-body or hand-object in-
+teraction, covering retrieval and placement, carry-
+ing and pushing, articulated-object actuation, and
+foot- and leg-actuated interaction, as presented in
+Fig. 3(A) and Fig. 1. Each task has one primary goal
+and includes the approach and completion motions
+needed to achieve it; in floor retrieval, for example,
+the robot must pick up the object and return to stand-
+ing while holding it. These tasks require squatting,
+bending, reaching, and carrying objects between loca-
+tions, testing the coordination of posture, locomotion,
+5
+
+
+Lighting
+Distractors
+Texture
+Color
+Overexposure
+Sensor noise · Blur
+Original
+Pitch +12°
+Camera pose
+(a) Visual Appearance
+Robot position
+Bin position
+Object placement
+(b) Spatial Layout
+Taller canister
+Wider canister
+(c) Object Geometry
+Arm posture
+(d) Robot State
+Studio Apartment
+Living Room
+Office Lounge
+Reception Hall
+Event Hall
+Sunlit Room
+Modern Home
+(e) Cross Scene
+Figure 4 Generalization protocols. (a)-(d) Within-scene tests vary visual conditions, spatial configurations, object
+geometry, and robot initial states. (e) Cross-scene tests move the same task and interaction objects to an unseen
+simulated scene. The policy remains frozen, with no retraining or target-scene fine-tuning.
+and balance with ongoing object interaction.
+▷40 Long-Horizon Compositional Tasks combine the
+foundational interactions into complete daily activ-
+ities (Fig. 3(C)), comprising 38 within-room and 2
+cross-room tasks. Within-room tasks are completed
+inside a single room. In pedal-bin disposal, for ex-
+ample, the robot retrieves an object, carries it to the
+bin, holds the lid open with its foot while depositing
+the object, and then releases the pedal. This task
+combines two foundational interactions, Pick-and-
+Place and Foot & Leg Interaction (Fig. 3(C)). Such
+tasks test whether a policy can connect stages while
+preserving the conditions required by later stages.
+Cross-room tasks further extend the activity across
+connected rooms. As shown in Fig. 1, one retrieval
+task starts at the bathroom door, passes through the
+living area, and ends when the robot places the bottle
+on the dining table.
+▷20 Dexterous Manipulation Tasks extend the bench-
+mark from whole-body loco-manipulation to fine-
+grained hand-object interaction, comprising bimanual
+manipulation, in-hand manipulation, and dexterous
+tool-use tasks. As shown in Fig. 1, bimanual manip-
+ulation such as bottle opening and in-hand manip-
+ulation such as light-bulb installation and precision
+instrument assembly require precise finger coordina-
+tion and contact-force control [44], while tool-use
+tasks such as hammering, popcorn scooping, water
+pouring, and operating a floor scrubber require the
+robot to control a held object that in turn acts on the
+environment. These tasks involve interaction with
+rigid, articulated, deformable, granular, and liquid
+materials and demand coordinated finger, wrist, arm,
+and body motion, and are mainly instantiated on H2,
+whose 22-DoF dexterous hands support independent
+control of five fingers.
+3.5
+Evaluation Protocol
+Evaluation Metrics: We evaluate policy performance
+using two complementary metrics: success rate and
+task progress.
+Specifically, success rate measures
+the proportion of trials in which the task-level suc-
+cess predicate is satisfied within the allotted time.
+Task progress measures the fraction of task stages
+completed sequentially before the first stage failure,
+averaged across trials, providing a finer-grained as-
+sessment of partial completion and helping identify
+where task execution breaks down. Standard simu-
+lation evaluation uses 50 trials per policy and task.
+Only the initial poses vary, with small perturbations
+drawn from the same range as in the expert demon-
+strations. We report success rates for the ten tasks in
+Tab. 3 and use task progress to analyze cross-room
+bottle retrieval (Fig. 6). Our evaluation examines
+policy generalization across three settings, namely
+within-scene generalization, cross-scene generaliza-
+tion, and sim-to-real deployment.
+▷Within-Scene Generalization: We evaluate gener-
+alization along four axes of variation within each
+scene [45; 46].
+Visual variations modify lighting,
+textures, and distractor objects and introduce sen-
+sor noise, overexposure, and camera pose offsets
+(Fig. 4(a)). Spatial variations modify object place-
+ments and the robot’s initial position and heading
+(Fig. 4(b)). Geometric variations replace assets with
+held-out instances of different shapes and sizes that
+preserve task-relevant functions (Fig. 4(c)), and robot
+initial-state variations perturb arm, wrist, and finger
+configurations under a fixed base pose (Fig. 4(d)).
+Task goals, success predicates, and policy checkpoints
+are kept fixed, and test configurations and assets are
+held out from training.
+▷Cross-Scene Generalization assesses whether a loco-
+manipulation skill learned in one simulated scene can
+6
+
+
+(A) Real-to-Sim Capture
+(B) Skill Programming
+(D) Scalable Demos
+Kosmo One · LiDAR + RGB
+Build + Calibrate
+3DGS scenes
+Physical assets
+Human ego / exo priors
+Coding agents
+Retrieve, adapt and compose
+hold(object) || press(pedal)
+check_handoff(); release(object)
+Retrieve
+Validated
+update
+Self-evolving skill library
+Skills
+Repairs
+Checks
+Validated Program
++ checks
+Randomized parallel rollouts
+Screening + human review
+Physics
+Motion quality
+Human review
+Observations, states and actions
+Head
+Chest
+Repair & revalidate
+Reconstructed environment
+(C) Physics Verification
+Grasp
+Carry
+Hold + press
+Deposit
+Scanning schematic
+Whole-body Coordination
+Hold + press
+Release + press
+State, handoff and visual checks
+θ
+Figure 5 Demonstration collection with Humanoid Composer. (A) Real-to-sim scene and asset capture. (B) Coding
+agents can draw on first- and third-person human videos to plan grasps and whole-body movements. They reuse
+skills from a shared library and add new ones after verification. (C) Simulation checks state, handoff, and visuals;
+failures trigger repair, and validated skills update the library. (D) Frozen programs run in parallel under randomization;
+screened rollouts yield observations, states, and actions.
+be executed in unseen scenes. For example, a pedal-
+bin disposal policy trained in a studio apartment is
+evaluated in unseen scenes such as an office lounge
+and an event hall (Fig. 4(e)).
+▷Sim-to-Real Generalization: Simulation-trained poli-
+cies are evaluated on the real Unitree G1 either
+zero-shot or after few-shot fine-tuning on a few real
+demonstrations. To assess sim-to-real generalization,
+we evaluate identical policy checkpoints in simula-
+tion and the real world, using matched initial-state
+distributions and equivalent success criteria [47]. Fol-
+lowing SIMPLER [16], we report the Pearson correla-
+tion between simulated and real success rates across
+the nine policy–task pairs in the three foundational
+tasks, the Mean Maximum Rank Violation (MMRV),
+which quantifies ranking disagreement weighted by
+real-world performance gaps, and the mean absolute
+difference between simulated and real success rates.
+4
+Humanoid Composer
+Humanoid Composer is an agentic data engine that
+generates demonstrations for whole-body and dexter-
+ous tasks by composing reusable skills and physically
+verifying each stage in simulation (Fig. 5).
+Skill planning. Given a task instruction, the agent
+divides it into interaction stages. Each stage specifies
+target objects, limb actions, and spatial relationships.
+The agent can use human videos [48; 49] as visual pri-
+ors [50; 1; 51], termed Human2Sim2Humanoid priors
+(Appendix C), to reduce refinement iterations. First-
+person views show how people grasp objects, while
+third-person views show how they coordinate their
+limbs. The agent retrieves parameterized skills and
+execution records from a shared library. These are
+editable Markdown documents. Each skill specifies
+its inputs, applicability conditions, code, and verifica-
+tion criteria. Existing skills are adapted to the target
+embodiment. Missing ones are generated as code.
+Execution and verification. Skills are composed into
+programs under kinematic, reachability, and colli-
+sion constraints. SONIC [4] handles locomotion and
+balance on G1, and a similar controller does so on
+H2. Each stage is verified on simulator states. Com-
+pletion checks test whether its objective is achieved.
+Transition checks test whether the next stage can
+start. For example, pouring requires at least 150 mL
+of the initial 250 mL in the cup and at most 10 mL
+spilt. A failed check returns the stage and its state
+to the agent.
+Refinement. A vision-language model reviews ren-
+dered keyframes for awkward postures, long pauses,
+and poor limb coordination. The agent revises the
+code or parameters of the failed stage and first tests
+the revision on the configuration that caused the fail-
+ure. A revision is accepted only if it improves success
+across randomized configurations without reducing
+success on validated interactions. The agent adds ver-
+7
+
+
+ified skills to the shared library for later tasks. It also
+records accepted repairs and failures and turns mea-
+surable quality issues into screening criteria. Human
+feedback goes through the same process.
+Collection. Validated programs run in parallel under
+randomized object placements and initial robot states.
+State checks, motion-quality screening, and human
+spot-checks reject failures, constraint violations, and
+unnatural executions. About 10% of rollouts pass
+screening. Per-task human effort stays under two
+hours. Privileged simulator states used by programs
+and verifiers go unrecorded.
+5
+Experiments
+To measure what current humanoid policies can and
+cannot do in real living spaces, we train represen-
+tative visuomotor policies on the physically verified
+demonstrations of Sec. 4 and report simulation re-
+sults for six policies and evaluate three of them on
+the real Unitree G1. Specifically, our experiments
+address four questions. 1) How well do current visuo-
+motor policies complete foundational, long-horizon,
+and dexterous tasks on the two humanoids? 2) How
+well do these policies generalize to within-scene varia-
+tions and to unseen scenes? 3) Where do policies fail
+in long-horizon tasks? 4) Do simulation-trained poli-
+cies transfer to the real robot, and does simulation
+performance predict real-world performance?
+5.1
+Experimental Setup
+Tasks and Embodiments. We evaluate ten tasks that
+cover the three task groups of Section 3.4 and both
+embodiments (Tab. 3). The seven foundational in-
+teraction tasks are fridge opening, cabinet closing,
+trolley pushing, basket transport, table wiping, chair
+positioning, and garment collection. Pedal-bin dis-
+posal is the long-horizon compositional task in this
+evaluation. These eight tasks use G1 with Inspire
+hands. The dexterous manipulation tasks are biman-
+ual bottle opening and bimanual pouring, which use
+H2 with Sharpa Wave hands. Sec. 5.4 further ana-
+lyzes cross-room bottle retrieval on G1 stage by stage.
+Each task provides 100 physically verified demonstra-
+tions (Sec. 4) with randomized object placements
+and robot initial states.
+Policies map robot-view
+images and proprioceptive states to body and hand
+commands in each robot’s native action space.
+Baselines.
+We compare six visuomotor policies
+(Tab. 3). Three use imitation learning to predict
+action sequences. ACT [52] predicts an action chunk
+with a conditional variational autoencoder, and FM-
+DiT [53; 55] generates one with a flow-matching
+transformer.
+FLASH Policy (FLASH) [54] repre-
+sents an action trajectory with Legendre polynomi-
+als and predicts their coefficients in a single flow-
+matching step initialized from recent actions. The
+two vision-language-action (VLA) models, GR00T
+N1.7 [8] and Ψ0 [11], build on large-scale pretrain-
+ing. Fast-WAM [13] is a world action model (WAM)
+that learns future video dynamics together with ac-
+tions. Appendix D describes the policy architectures,
+training configurations, and action representations.
+Evaluation Metrics. We measure success on held-out
+trials using task predicates in Sec. 3.5. For cross-
+room bottle retrieval, we report the share of trials
+completing each stage and the mean task progress.
+5.2
+Benchmark Results
+Tab. 3 shows how success varies with the interac-
+tion required on G1.
+Chair positioning is harder
+than basket transport for both VLAs and Fast-WAM.
+All three must grasp the chair and maintain contact
+while walking, and their success rates range from
+28% to 58%. All six policies complete the founda-
+tional garment collection task more often than the
+long-horizon pedal-bin disposal task. For the VLAs
+and Fast-WAM, success ranges from 74% to 88% on
+garment collection and from 42% to 66% on pedal-bin
+disposal, where the robot must hold the lid open with
+its foot while depositing the object.
+On H2, bimanual bottle opening requires coordinated
+finger contact. ACT succeeds in 78% of trials, while
+GR00T N1.7, Ψ0, and Fast-WAM succeed in 10%,
+42%, and 16%, respectively. Bimanual pouring also
+remains challenging, with success ranging from 26%
+to 68% for the latter three models.
+5.3
+Generalization
+Within-scene generalization. Tab. 4 reports four G1
+tasks and bimanual pouring on H2. For each policy
+and task, we run 300 generalization trials covering all
+subtypes. We allocate 100 trials to visual variation
+(V) and 50 each to spatial (S), object-geometry (G),
+robot initial-state (I), and cross-scene (C) variation.
+On pouring, Ψ0 achieves 84% success under spatial
+variation and 64% under robot initial-state variation,
+but only 4% with unseen object geometry. GR00T
+N1.7 reaches 2% on unseen pouring geometry, and
+none of the other four policies succeeds in that set-
+ting. On G1, the highest success over all 300 trials is
+66% (Fast-WAM on cabinet closing), and on basket
+transport, policies that reach 86–88% under standard
+evaluation fall to at most 41.7%.
+8
+
+
+Table 3 Standard evaluation in simulation.
+G1 · Foundational interaction
+G1 · Long-horizon H2 · Dexterous manipulation
+Policy
+Fridge
+Opening
+Cabinet
+Closing
+Trolley
+Pushing
+Basket
+Transport
+Table
+Wiping
+Chair
+Positioning
+Garment
+Collection
+Pedal-Bin
+Disposal
+Bimanual Bottle
+Opening
+Bimanual
+Pouring
+ACT [52]
+70
+74
+46
+86
+6
+26
+84
+16
+78
+12
+FM-DiT [53]
+28
+12
+54
+72
+10
+74
+94
+32
+12
+50
+FLASH [54]
+34
+10
+48
+46
+46
+46
+90
+22
+8
+12
+GR00T N1.7 [8]
+74
+84
+72
+88
+40
+58
+80
+66
+10
+26
+Ψ0 [11]
+58
+76
+66
+86
+66
+38
+74
+64
+42
+68
+Fast-WAM [13]
+56
+94
+90
+88
+42
+28
+88
+42
+16
+46
+Values are success rates (%) over 50 trials per policy and task. G1 is a compact humanoid with Inspire hands, and H2 is a
+full-size humanoid with Sharpa Wave hands. Bold marks the best result for each task.
+Table 4 Generalization evaluation in simulation.
+Task
+ACT [52]
+FM-DiT [53]
+FLASH [54]
+V
+S
+G
+I
+C
+All
+V
+S
+G
+I
+C
+All
+V
+S
+G
+I
+C
+All
+Cabinet Closing
+67
+36
+56
+60
+0
+47.7
+24
+8
+28
+28
+0
+18.7
+11
+10
+16
+12
+0
+10
+Trolley Pushing
+23
+16
+0
+36
+2
+16.7
+42
+18
+4
+66
+2
+29
+28
+2
+2
+46
+0
+17.7
+Basket Transport
+57
+64
+18
+54
+0
+41.7
+14
+22
+4
+20
+0
+12.3
+2
+6
+0
+30
+0
+6.7
+Pedal-Bin Disposal
+15
+4
+0
+18
+0
+8.7
+28
+18
+26
+46
+0
+24.3
+6
+4
+0
+16
+0
+5.3
+Bimanual Pouring
+0
+0
+0
+4
+0
+0.7
+17
+46
+0
+8
+0
+14.7
+4
+2
+0
+12
+0
+3.7
+Task
+GR00T N1.7 [8]
+Ψ0 [11]
+Fast-WAM [13]
+V
+S
+G
+I
+C
+All
+V
+S
+G
+I
+C
+All
+V
+S
+G
+I
+C
+All
+Cabinet Closing
+70
+38
+68
+70
+2
+53
+74
+56
+74
+62
+4
+57.3
+80
+62
+80
+80
+14
+66
+Trolley Pushing
+43
+44
+6
+68
+18
+37
+51
+26
+0
+72
+0
+33.3
+61
+30
+0
+72
+4
+38
+Basket Transport
+35
+34
+10
+14
+0
+21.3
+52
+70
+16
+60
+0
+41.7
+8
+4
+0
+16
+0
+6
+Pedal-Bin Disposal
+63
+34
+74
+78
+4
+52.7
+50
+32
+64
+58
+0
+42.3
+32
+20
+10
+48
+0
+23.7
+Bimanual Pouring
+30
+28
+2
+34
+40
+27.3
+45
+84
+4
+64
+26
+44.7
+18
+34
+0
+0
+0
+11.7
+Values are success rates (%). V, S, G, I, and C denote visual, spatial, object-geometry, robot initial-state, and cross-scene
+variation (Fig. 4). All is computed over 300 trials (100 for V and 50 each for S, G, I, and C). G1 performs the first four tasks and
+H2 performs pouring. Bold marks the best All for each task.
+Cross-scene generalization.
+With the checkpoint
+frozen and the interaction objects held fixed, GR00T
+N1.7 and Ψ0 reach 40% and 26% success, respectively,
+on pouring in an unseen scene. On G1, even the
+most successful policy completes only 9 of 50 trolley-
+pushing trials (18%) in an unseen scene. Cross-scene
+success peaks at 14% on cabinet closing and 4% on
+pedal-bin disposal. None of the six policies transports
+the basket in the unseen scene.
+5.4
+Cross-Room Task Analysis
+Cross-room bottle retrieval is our longest task. G1
+opens the bathroom door, picks up a bottle, and
+carries it through the living area to the dining table,
+spanning seven stages and about 90 s (Fig. 6 and
+Appendix Table 10).
+GR00T N1.7 and Ψ0 both
+succeed in 2 of 50 trials but fail at different stages.
+Ψ0 stops at the closed door in 19 trials and drops the
+bottle while walking in 9. GR00T N1.7 passes the
+door in 80% of trials, knocks over or fails to lift the
+bottle in 21 trials, and stalls while carrying it in 12,
+reaching higher task progress (31% vs. 24%). Fewer
+than one in five trials leave the bathroom, so errors
+in the first three stages end most trials before the
+cross-room carrying begins. Both policies thus fail
+mostly at the door and at the bottle. Cross-room
+tasks therefore remain challenging for current policies,
+because a single early failure ends the whole task.
+5.5
+Sim-to-Real Deployment
+We deploy simulation-trained GR00T N1.7, Ψ0, and
+ACT on a real G1 with Inspire hands (Fig. 7 and
+Appendix Fig. 11).
+The simulation rates in this
+deployment study are paired with real trials of the
+same checkpoints (Appendix Table 13). Each real
+task has a reconstructed simulated counterpart, and
+each policy is evaluated over 50 real trials per task.
+Zero-shot transfer. We select three representative
+foundational interaction tasks, namely basket trans-
+port, chair positioning, and cabinet closing, and train
+each policy on 100 simulated demonstrations only.
+GR00T N1.7 and Ψ0 reach 78% and 70% real suc-
+cess on cabinet closing and 60% and 54% on basket
+9
+
+
+62%
+80%
+48%
+72%
+26%
+30%
+12%
+16%
+8%
+8%
+6%
+6%
+4%
+4%
+24%
+31%
+Ψ0
+GR00T N1.7
+1
+2
+3
+4
+5
+6
+7
+Start
+To bottle
+To table
+Figure 6 Cross-room evaluation in simulation. The seven stages follow G1 from the bathroom door to the dining table.
+Each bar shows the percentage of 50 trials per policy that completed the indicated stage and all preceding stages.
+Each policy finished the task in 2 of 50 trials. The bottom-right panel shows the route and mean task progress.
+Zero­Shot
+(a) Basket Transport
+Sim
+Real
+(b) Chair Positioning
+Sim
+Real
+(c) Cabinet Closing
+Sim
+Real
+(d) Success Rate
+Real
+Sim
+GR00T N1.7
+Ψ0
+ACT
+0
+50
+100%
+Basket
+Chair
+Cabinet
+0
+Few­Shot
+(e) Pedal­Bin Disposal
+Sim
+Real
+Sim
+Real
+Sim
+Real
+(f) Real Success Rate
+GR00T N1.7
+Ψ0
+ACT
+0
+50
+100%
+Sim only
+10 Real
+Sim+10 Real
+0
+0
+0
+0
+0
+0
+0
+Figure 7 Sim-to-real deployment on Unitree G1. (a)–(c) Paired views show three foundational tasks in simulation and
+on the real robot during zero-shot evaluation. (d) Hatched and solid bars show simulated and real success for the
+same checkpoints. (e) G1 presses the pedal and drops the canister into the bin. (f) Real success over 50 trials per
+policy is reported for simulation-only training, training on 10 real demonstrations alone, and fine-tuning on those
+demonstrations after simulation pretraining.
+transport, and on all three tasks no policy ranked
+lower in simulation ranks higher on the real robot.
+Over the nine policy-task pairs, simulated and real
+success rates have a Pearson correlation of 0.910 and
+an MMRV of 0.004, with real success 23.1 percent-
+age points lower on average (Sec. 3.5). ACT, which
+is trained on each task without large-scale pretrain-
+ing, shows the largest sim-to-real drops on basket
+transport and cabinet closing.
+Few-shot fine-tuning. In pedal-bin disposal, the robot
+grasps a canister, steps on the pedal, and drops the
+canister into the bin. All three policies fail both zero-
+shot and when trained on 10 real demonstrations
+only. Fine-tuning the simulation-trained checkpoints
+on these 10 demonstrations raises success to 40%
+for GR00T N1.7 and 20% for Ψ0.
+Zero-shot fail-
+ures mainly come from heading errors that accumu-
+late while walking, missed grasps, and missed pedal
+presses after off-position stops, so an early error car-
+ries over to later stages. Simulated demonstrations
+thus make a few real demonstrations sufficient for
+GR00T N1.7 and Ψ0 on this compositional task.
+6
+Conclusion
+We presented Humanoid World, a benchmark that
+brings humanoid loco-manipulation into simulated
+replicas of real homes and offices, covering whole-
+body and dexterous tasks on a compact and a full-
+size humanoid. A coding agent collects physically
+verified demonstrations stage by stage and reuses
+validated skills across tasks and embodiments. Our
+evaluation shows that current policies handle single
+interactions but remain far from solving long-horizon,
+dexterous, and cross-scene tasks, and task progress
+reveals the stages at which they break down. Poli-
+cies trained on the benchmark transfer to the real
+robot, zero-shot on foundational tasks and with a
+few real demonstrations on compositional ones, and
+their simulated success predicts how they rank in the
+real world. Humanoid World thus offers a common
+ground for measuring progress toward humanoids
+that work in human environments. It also opens the
+way to studying how humanoid policies scale with
+data and transfer across embodiments.
+10
+
+
+References
+[1] Jinhan Li, Yifeng Zhu, Yuqi Xie, et al. OKAMI:
+Teaching
+humanoid
+robots
+manipulation
+skills
+through single video imitation. In Conference on
+Robot Learning (CoRL), 2024.
+[2] Tairan He, Zhengyi Luo, Xialin He, et al. OmniH2O:
+Universal and dexterous human-to-humanoid whole-
+body teleoperation and learning. In Conference on
+Robot Learning (CoRL), 2024.
+[3] Yanjie Ze, Zixuan Chen, João Pedro Araújo, et al.
+TWIST: Teleoperated whole-body imitation system.
+In Conference on Robot Learning (CoRL), 2025.
+[4] Zhengyi Luo, Ye Yuan, Tingwu Wang, et al. SONIC:
+Supersizing motion tracking for natural humanoid
+whole-body control. Science Robotics, 2026.
+[5] Kevin Lin, Ajay Mandlekar, Caelan Reed Garrett,
+et al.
+HumanoidMimicGen: Data generation for
+loco-manipulation via whole-body planning. In Con-
+ference on Robot Learning (CoRL), 2026.
+[6] Bofan Lyu, Jindou Jia, Kuangji Zuo, et al. ADAPT:
+Analytical disturbance-aware policy training for hu-
+manoid locomotion. In Conference on Robot Learning
+(CoRL), 2026.
+[7] Jindou Jia, Jingliang Li, Kuangji Zuo, et al. ODE
+policy: Robot learning via action dynamics, not
+actions. arXiv preprint arXiv:2611.01729, 2026.
+[8] Johan Bjorck, Fernando Castañeda, Nikita Cher-
+niadev, et al.
+GR00T N1: An open foundation
+model for generalist humanoid robots. arXiv preprint
+arXiv:2503.14734, 2025.
+[9] Kevin Black, Noah Brown, James Darpinian, et al.
+π0.5:
+A vision-language-action model with open-
+world generalization. In Conference on Robot Learn-
+ing (CoRL), 2025.
+[10] Kuangji Zuo, Gen Li, Bofan Lyu, et al. Gaze2Act:
+Gaze-conditioned vision-language-action policies for
+interactive robot manipulation.
+arXiv preprint
+arXiv:2605.30282, 2026.
+[11] Songlin Wei, Hongyi Jing, Boqian Li, et al. Ψ0: An
+open foundation model towards universal humanoid
+loco-manipulation. In Robotics: Science and Systems
+(RSS), 2026.
+[12] Seonghyeon Ye, Yunhao Ge, Kaiyuan Zheng, et al.
+World action models are zero-shot policies. In Con-
+ference on Robot Learning (CoRL), 2026.
+[13] Tianyuan Yuan, Zibin Dong, Yicheng Liu, et al. Fast-
+WAM: Do world action models need test-time future
+imagination?
+In Advances in Neural Information
+Processing Systems (NeurIPS), 2026.
+[14] Kuangji Zuo, Tuo An, Xinying Guo, et al.
+∆
+flow matching for robot foundation models. arXiv
+preprint arXiv:2610.15794, 2026.
+[15] Teli Ma, Jia Zheng, Zifan Wang, et al. DiT4DiT:
+Jointly modeling video dynamics and actions for
+generalizable robot control. In Advances in Neural
+Information Processing Systems (NeurIPS), 2026.
+[16] Xuanlin Li, Kyle Hsu, Jiayuan Gu, et al. Evaluating
+real-world robot manipulation policies in simulation.
+In Conference on Robot Learning (CoRL), 2024.
+[17] Nadun Ranawaka, Josiah Wong, Wei-Lin Pai, et al.
+SimFoundry: Modular and automated scene genera-
+tion for policy learning and evaluation. In Conference
+on Robot Learning (CoRL), 2026.
+[18] Soroush Nasiriany, Sep Nasiriany, Abhiram Mad-
+dukuri, et al. RoboCasa365: A large-scale simulation
+framework for training and benchmarking general-
+ist robots. In International Conference on Learning
+Representations (ICLR), 2026.
+[19] Nikita Chernyadev, Nicholas Backshall, Xiao Ma,
+et al.
+BiGym: A demo-driven mobile bi-manual
+manipulation benchmark. In Conference on Robot
+Learning (CoRL), 2024.
+[20] Carmelo Sferrazza, Dun-Ming Huang, Xingyu Lin,
+et al. HumanoidBench: Simulated humanoid bench-
+mark for whole-body locomotion and manipulation.
+In Robotics: Science and Systems (RSS), 2024.
+[21] Songlin Wei, Zhenhao Ni, Jie Liu, et al.
+SIM-
+PLE: Simulation-based policy learning and evalua-
+tion for humanoid loco-manipulation. In Conference
+on Robot Learning (CoRL), 2026.
+[22] Taowen Wang, Zikang Xie, Bin Yang, et al. Hu-
+manoidArena: Benchmarking egocentric hierarchical
+whole-body learning. In Advances in Neural Infor-
+mation Processing Systems (NeurIPS), 2026.
+[23] Cong Tai, Zhaoyu Zheng, Haixu Long, et al. RealMir-
+ror: A comprehensive, open-source vision-language-
+action platform for embodied AI. In IEEE Inter-
+national Conference on Robotics and Automation
+(ICRA), 2026.
+[24] Yuhan Wu, Zhao Jin, Tao Li, et al. Labimus: A
+simulation and benchmark for humanoid dexterous
+manipulation in chemical laboratory. arXiv preprint
+arXiv:2606.31037, 2026.
+[25] The
+Newton
+Contributors.
+Newton:
+GPU-
+accelerated
+physics
+simulation
+for
+robotics
+and simulation research.
+https://github.com/
+newton-physics/newton, 2025.
+[26] Soroush Nasiriany, Abhiram Maddukuri, Lance
+Zhang, et al.
+RoboCasa: Large-scale simulation
+of everyday tasks for generalist robots. In Robotics:
+Science and Systems (RSS), 2024.
+[27] Kyochul Jang, Seohyeon Park, Ohchul Kwon, et al.
+HumanoidToolBench: Benchmarking humanoid tool
+use from selection to mobile execution.
+arXiv
+preprint arXiv:2610.02089, 2026.
+[28] Bernhard
+Kerbl,
+Georgios
+Kopanas,
+Thomas
+Leimkühler, et al. 3D Gaussian splatting for real-
+time radiance field rendering. ACM Transactions on
+Graphics (TOG), 2023.
+[29] M Nomaan Qureshi, Sparsh Garg, Francisco Yandun,
+et al.
+SplatSim: Zero-shot Sim2Real transfer of
+11
+
+
+RGB manipulation policies using Gaussian splatting.
+In IEEE International Conference on Robotics and
+Automation (ICRA), 2025.
+[30] Xinhai Li, Jialin Li, Ziheng Zhang, et al. RoboGSim:
+A Real2Sim2Real robotic Gaussian splatting simula-
+tor. arXiv preprint arXiv:2411.11839, 2024.
+[31] Marcel Torne, Anthony Simeonov, Zechu Li, et al.
+Reconciling reality through simulation: A real-to-
+sim-to-real approach for robust manipulation. In
+Robotics: Science and Systems (RSS), 2024.
+[32] Tianyuan Dai, Josiah Wong, Yunfan Jiang, et al.
+Automated creation of digital cousins for robust
+policy learning. In Conference on Robot Learning
+(CoRL), 2024.
+[33] Ajay Mandlekar, Soroush Nasiriany, Bowen Wen,
+et al.
+MimicGen: A data generation system for
+scalable robot learning using human demonstrations.
+In Conference on Robot Learning (CoRL), 2023.
+[34] Zhenyu Jiang, Yuqi Xie, Kevin Lin, et al. DexMim-
+icGen: Automated data generation for bimanual
+dexterous manipulation via imitation learning. In
+IEEE International Conference on Robotics and Au-
+tomation (ICRA), 2025.
+[35] Jacky Liang, Wenlong Huang, Fei Xia, et al. Code
+as policies: Language model programs for embod-
+ied control. In IEEE International Conference on
+Robotics and Automation (ICRA), 2023.
+[36] Lirui Wang, Yiyang Ling, Zhecheng Yuan, et al.
+GenSim: Generating robotic simulation tasks via
+large language models. In International Conference
+on Learning Representations (ICLR), 2024.
+[37] Tianxing Chen, Zanxin Chen, Baijun Chen, et al.
+RoboTwin 2.0: A scalable data generator and bench-
+mark with strong domain randomization for robust
+bimanual robotic manipulation.
+In International
+Conference on Machine Learning (ICML), 2026.
+[38] Zhi Jing, Siyuan Yang, Jicong Ao, et al. Humanoid-
+Gen: Data generation for bimanual dexterous manip-
+ulation via LLM reasoning. In Advances in Neural
+Information Processing Systems (NeurIPS), 2025.
+[39] Runyu Lu, Yubo Wu, Ethan Kou, et al. ASPIRE:
+Agentic/skills discovery for robotics. arXiv preprint
+arXiv:2607.00272, 2026.
+[40] Youhui Wang, Yunzhu Li, Li Fei-Fei, et al. Dex-
+Agent: An agentic Human2Sim2Robot framework
+for dexterous manipulation with self-evolving tool
+library. arXiv preprint arXiv:2609.35318, 2026.
+[41] Yecheng Jason Ma, William Liang, Guanzhi Wang,
+et al. Eureka: Human-level reward design via coding
+large language models. In International Conference
+on Learning Representations (ICLR), 2024.
+[42] Dianyi Yang, Mengya Liu, Zhumei Wang, et al. Zero-
+HLM: Generalizable humanoid loco-manipulation
+without
+real
+robot
+data.
+arXiv
+preprint
+arXiv:2610.35075, 2026.
+[43] Chengshu Li, Ruohan Zhang, Josiah Wong, et al.
+BEHAVIOR-1K: A benchmark for embodied AI with
+1,000 everyday activities and realistic simulation. In
+Conference on Robot Learning (CoRL), 2023.
+[44] Raymond R Ma and Aaron M Dollar. On dexter-
+ity and dexterous manipulation. In International
+Conference on Advanced Robotics (ICAR), 2011.
+[45] Bo Liu, Yifeng Zhu, Chongkai Gao, et al. LIBERO:
+Benchmarking knowledge transfer for lifelong robot
+learning. In Advances in Neural Information Pro-
+cessing Systems (NeurIPS), 2023.
+[46] Yunbei Zhang, Zijian Jin, Yuanzhe Liu, et al.
+LIBERO-MAX: Do robot policies adapt when the
+world changes?
+arXiv preprint arXiv:2609.36518,
+2026.
+[47] Tianxing Chen, Yue Chen, Zixuan Li, et al. Ro-
+boDojo: A unified sim-and-real benchmark for com-
+prehensive evaluation of generalist robot manipula-
+tion policies. arXiv preprint arXiv:2607.04434, 2026.
+[48] Kristen Grauman, Andrew Westbury, Lorenzo Torre-
+sani, et al. Ego-Exo4D: Understanding skilled human
+activity from first- and third-person perspectives. In
+IEEE/CVF Conference on Computer Vision and
+Pattern Recognition (CVPR), 2024.
+[49] Ryan Hoque, Peide Huang, David J. Yoon, et al.
+EgoDex:
+Learning dexterous manipulation from
+large-scale egocentric video. In International Con-
+ference on Learning Representations (ICLR), 2026.
+[50] Shikhar Bahl, Russell Mendonca, Lili Chen, et al.
+Affordances from human videos as a versatile repre-
+sentation for robotics. In IEEE/CVF Conference on
+Computer Vision and Pattern Recognition (CVPR),
+2023.
+[51] Kailin Li, Puhao Li, Tengyu Liu, et al. ManipTrans:
+Efficient dexterous bimanual manipulation transfer
+via residual learning. In IEEE/CVF Conference on
+Computer Vision and Pattern Recognition (CVPR),
+2025.
+[52] Tony Z Zhao, Vikash Kumar, Sergey Levine, et al.
+Learning fine-grained bimanual manipulation with
+low-cost hardware. In Robotics: Science and Systems
+(RSS), 2023.
+[53] Yaron Lipman, Ricky T. Q. Chen, Heli Ben-Hamu,
+et al. Flow matching for generative modeling. In In-
+ternational Conference on Learning Representations
+(ICLR), 2023.
+[54] Jiaqi Bai, Jindou Jia, Yuxuan Hu, et al. FLASH:
+Efficient visuomotor policy via sparse sampling. In
+Advances in Neural Information Processing Systems
+(NeurIPS), 2026.
+[55] William Peebles and Saining Xie. Scalable diffusion
+models with transformers.
+In IEEE/CVF Inter-
+national Conference on Computer Vision (ICCV),
+2023.
+12
+
+
+Appendix
+A
+Real-to-Sim Scene Reconstruction
+This section details how the scenes of Humanoid
+World are captured, reconstructed, and evaluated
+(Sec. 3.1).
+A.1
+Scene Acquisition and Dataset Statistics
+The scenes come from real homes, hotels, restaurants,
+and offices. Each location is captured with a Hesai
+Kosmo One spatial camera, which records synchro-
+nized LiDAR scans and calibrated images. All scenes
+were captured with authorization.
+Humanoid World contains 50 indoor scenes in four
+categories (Tab. 6). Commercial scenes include hotel
+rooms, restaurants, shops, and showrooms. Office
+scenes include meeting rooms, classrooms, and open
+offices. Residential scenes include apartments and
+dormitories, and industrial scenes include a workshop
+and an equipment room. Fig. 8 shows example scenes.
+A.2
+Visual Reconstruction and Geometric
+Alignment
+Scene appearance is reconstructed with 3D Gaussian
+Splatting (3DGS) from the calibrated images. LiDAR
+scans provide the metric layout and the collision
+geometry of static structures such as walls, floors,
+and fixed furniture.
+The 3DGS reconstruction is
+registered to the LiDAR geometry in a shared metric
+frame. The surfaces that the robot sees therefore
+coincide with those it contacts during whole-body
+execution.
+Task objects are separated from the static reconstruc-
+tion and modeled as interactive assets (Sec. B.1).
+Each asset is registered to its reconstructed coun-
+terpart, so rendered robot views combine the recon-
+structed scene and the simulated assets in one metric
+frame.
+A.3
+Reconstruction Fidelity Evaluation
+We render each test view from the 3DGS reconstruc-
+tion and compare it with the captured image using
+PSNR, SSIM, and LPIPS over static regions.
+Frames. From the capture trajectory of each scene,
+we sample 16 test frames uniformly in time. The
+test frames are disjoint from the frames used to train
+3DGS. For each test frame, we render the 3DGS
+reconstruction from its camera pose and intrinsics
+and compare it with the captured RGB image.
+Table 5 Visual fidelity by scene category. Each row averages
+the per-scene means with equal weight. PSNR is in dB.
+Category
+Scenes
+PSNR ↑
+SSIM ↑
+LPIPS ↓
+Commercial
+26
+25.290
+0.901
+0.187
+Office
+10
+26.140
+0.939
+0.169
+Residential
+12
+26.340
+0.945
+0.174
+Industrial
+2
+25.940
+0.923
+0.186
+All
+50
+25.740
+0.920
+0.180
+Mask. A binary mask keeps the static regions. It
+removes pixels without valid capture data and pixels
+of the task objects, which are separated from the
+static reconstruction (Sec. A.2).
+Metrics. PSNR, SSIM, and LPIPS are computed on
+the masked rendered and captured images. SSIM
+uses an 11 × 11 Gaussian window, and LPIPS uses
+AlexNet (v0.1).
+Averaging. Let Fs denote the set of test frames of
+scene s and qs,i the value of a metric on frame i.
+As in Sec. 3.1, we average each metric over the test
+frames of each scene and then across the 50 scenes
+with equal weight,
+¯qs =
+1
+|Fs|
+X
+i∈Fs
+qs,i,
+¯q = 1
+50
+50
+X
+s=1
+¯qs.
+(1)
+Results. Over the 50 scenes, the reconstructions reach
+a PSNR of 25.74 dB, an SSIM of 0.92, and an LPIPS
+of 0.18. Tab. 5 gives the means per category.
+Geometric fidelity. Geometry comes from the Kosmo
+One scans, whose ranging accuracy is at the millime-
+ter level.
+B
+Interactive Assets and Benchmark
+Specifications
+This section details the assets, embodiments, tasks,
+and generalization protocols of Humanoid World
+(Secs. 3.2 to 3.5).
+It also defines the comparison
+criteria of Tab. 1.
+B.1
+Interactive Asset Construction and Vali-
+dation
+Humanoid World provides 1K interactive assets built
+on the Newton physics engine. They span rigid, ar-
+ticulated, deformable, granular, and liquid materials
+(Tab. 7). A coding agent builds the collision geome-
+try, joint structure, and material parameters of each
+asset. Each asset then passes three validation steps
+13
+
+
+A Example environments
+Residential apartment
+B Additional environments
+Workplaces
+Equipment room
+Vehicle workshop
+Open-plan office
+Office suite
+Conference room
+Office lounge
+Residential
+Apartment lounge
+Furnished living room
+Apartment corridor
+Apartment dining area
+Staff dormitory
+Communal laundry
+Retail and dining
+Clothing store
+Furniture showroom
+Split-level retail
+Supermarket
+Staff cafeteria
+Restaurant dining room
+Recreation and services
+Table tennis hall
+Screening auditorium
+Clinic waiting area
+Digital exhibition hall
+Duplex hotel suite
+Studio apartment
+Figure 8 Example scenes. (A) Two example environments. (B) Additional environments from workplaces, residences,
+retail and dining, and recreation and services.
+before demonstration collection. Fig. 9 shows exam-
+ple assets.
+Geometric alignment. The asset is registered to its
+reconstructed counterpart. Its dimensions and joint
+ranges are set from measurements of the real object.
+Dynamics calibration. Masses are set from measure-
+ments. Contact and joint parameters, such as friction,
+damping, and articulation resistance, are tuned to
+match reference real interactions.
+Execution tests. The calibrated model must repro-
+duce the responses required by every task that uses
+the asset. In popcorn scooping, for example, individ-
+ual pieces must move under contact, accumulate in
+the scoop, and spill when unsupported. Rendered
+observations follow the simulated states.
+B.2
+Humanoid Embodiments and Interfaces
+Humanoid World includes two humanoids (Tab. 2).
+Unitree G1 is a compact humanoid with Inspire hands,
+which have six active degrees of freedom (DoF) per
+hand. Unitree H2 is a full-size humanoid with Sharpa
+Wave hands, which have 22 active DoF per hand.
+During demonstration generation, SONIC handles
+locomotion and balance on G1, and H2 uses hybrid
+control (Sec. C.2).
+Policies observe robot-view images together with
+body and hand proprioceptive states. They output
+body and hand commands in the native action space
+14
+
+
+Table 6 Scenes. Names describe the main space of each scene.
+Category
+Count
+Scenes
+Commercial
+26
+Supermarket floor, dining area, sofa showroom, split-level commercial space, tiered screening hall, indoor
+reception space, sales showroom, duplex hotel room, supermarket shelf area, private dining room, dining
+hall, two-floor interior, multi-floor commercial space, art and furniture showroom, small restaurant,
+furniture store, reception and service space, clinic waiting area, fabric showroom, clothing store, clothing
+market, dine-in restaurant, street-side restaurant, barber shop, fresh produce market, hall with side rooms
+Office
+10
+Office lounge, open office, office space, training classroom, interview room, two office areas, meeting room,
+workstation area, negotiation room
+Residential
+12
+Staff dormitory, public laundry room, three furnished apartments, five further apartments, residential
+lobby, dormitory room
+Industrial
+2
+Equipment room, vehicle workshop
+(a) Furniture and large objects
+(b) Tabletop objects
+Figure 9 Example interactive assets. (a) Furniture and large objects. (b) Tabletop objects.
+Table 7 Interactive assets by material. Examples are taken
+from the task suite.
+Material
+Examples
+Rigid
+Basket, bottle, canister
+Articulated
+Fridge, cabinet, pedal bin
+Deformable
+Garments
+Granular
+Popcorn
+Liquid
+Water
+of each robot (Sec. D.2). On G1, the body command
+is a SONIC motion token, and each Inspire hand
+takes six normalized joint commands, the same in-
+terface as on the real robot (Sec. F.1). On H2, the
+policy outputs absolute position targets for the 31
+body joints and the 44 joints of both Sharpa hands,
+in radians.
+Policy execution on H2. Each query returns one ac-
+tion chunk (Tab. 12), and the body and hand joints
+track their targets through joint-level position con-
+trol. As during demonstration generation, the torso
+is supported in stationary tabletop tasks.
+B.3
+Task Suite
+The suite contains 100 tasks in three categories.
+There are 40 foundational interaction tasks, 40 long-
+horizon compositional tasks, and 20 dexterous ma-
+nipulation tasks. The long-horizon tasks comprise
+38 within-room and 2 cross-room tasks. The dexter-
+ous tasks comprise bimanual manipulation, in-hand
+manipulation, and dexterous tool-use tasks. Sec. B.4
+defines the ten skill families shown in Fig. 3(A). Tab. 9
+lists the tasks evaluated in Sec. 5. Fig. 10 shows the
+first ten tasks in simulation.
+B.4
+Skill Families
+The ten foundational interactions in Fig. 3(A) define
+the skill families of the task suite (Tab. 8). A foun-
+dational interaction task has one primary goal and
+belongs to one family. A long-horizon compositional
+task combines several foundational interactions and
+is labeled once with each family it uses, as the colors
+in Fig. 3(C) show. The family does not depend on
+whether the robot walks or stands during contact, or
+acts at floor level, at tabletop height, or higher.
+15
+
+
+Fridge
+Opening
+Cabinet
+Closing
+Trolley
+Pushing
+Basket
+Transport
+Table
+Wiping
+Chair
+Positioning
+Garment
+Collection
+Pedal­Bin
+Disposal
+Bimanual
+Bottle
+Opening
+Bimanual
+Pouring
+Figure 10 Simulated executions of the evaluated tasks. Each row shows five frames of one task in simulation, covering the
+ten tasks of Tab. 3.
+16
+
+
+Table 8 Skill families. The families follow Fig. 3(A).
+#
+Family
+Definition
+Example tasks
+1
+Pick-and-Place
+Grasping an object and moving it to a target pose.
+Floor retrieval, basket transport,
+cup-on-tray placement, shelf box retrieval
+2
+Whole-Body Carrying
+Lifting a heavy, bulky, or orientation-constrained
+load and carrying it to a target location.
+Tray serving, tile box shelving, floorboard
+bundle shoulder-carrying, potted plant
+carrying
+3
+Push & Pull
+Pushing or pulling a wheeled or sliding object
+along the floor.
+Trolley pushing, chair positioning, shopping
+cart pushing, IV stand pushing
+4
+Articulation
+Opening or closing a hinged or sliding part of a
+fixture to a target joint position.
+Fridge opening, cabinet closing, drawer
+opening, sliding door opening
+5
+Switch Operation
+Pressing or turning a control to set a device to a
+target state.
+Light switching, microwave knob turning,
+faucet lever closing
+6
+Dexterous Manipulation
+Performing fine-grained hand-object interaction
+through bimanual manipulation, in-hand
+manipulation, or tool use.
+Bimanual bottle opening (bimanual),
+light-bulb installation (in-hand),
+hammering and floor-scrubber operation
+(tool use)
+7
+Deformable Manipulation
+Grasping a soft object whose shape changes under
+contact and moving it to a target configuration.
+Garment collection, blanket draping, towel
+hanging, cushion transfer
+8
+Foot & Leg Interaction
+Pressing or pushing an object with a foot or leg
+while maintaining balance.
+Pedal-bin opening, leg door pushing, barber
+chair pedal pumping, foot rag wiping
+9
+Traversal
+Moving the whole body through a narrow passage
+or over steps without collision.
+Parcel carrying through a doorway, bag
+carrying through a hallway, auditorium step
+climbing
+10
+Dynamic Manipulation
+Manipulating an object that is already moving.
+Conveyor belt sorting
+Table 9 Evaluated tasks. FI, LH, and DM denote founda-
+tional interaction, long-horizon compositional, and dex-
+terous manipulation. The first ten tasks form Tab. 3.
+# Task
+Category
+Robot
+1 Fridge Opening
+FI
+G1
+2 Cabinet Closing
+FI
+G1
+3 Trolley Pushing
+FI
+G1
+4 Basket Transport
+FI
+G1
+5 Table Wiping
+FI
+G1
+6 Chair Positioning
+FI
+G1
+7 Garment Collection
+FI
+G1
+8 Pedal-Bin Disposal
+LH (within-room) G1
+9 Bimanual Bottle Opening
+DM (bimanual)
+H2
+10 Bimanual Pouring
+DM (tool use)
+H2
+11 Cross-Room Bottle Retrieval LH (cross-room)
+G1
+Long-horizon labels. Pedal-bin opening is a Foot &
+Leg Interaction task, and pedal-bin disposal (Pick,
+Pedal-Press & Drop) adds Pick-and-Place.
+Load,
+Push & Unload is labeled Pick-and-Place and Push &
+Pull, although Pick-and-Place occurs both before and
+after the push. In cross-room bottle retrieval (Fetch
+& Cross Rooms), the robot opens the bathroom door
+(Articulation), lifts the bottle, carries it out through
+the bathroom doorway (Traversal), and places it on
+the dining table (Pick-and-Place), following the stages
+in Tab. 10.
+B.5
+Task Definitions and Success Predicates
+Each task specifies a language instruction, a scene
+with its objects and fixtures, an embodiment, and a
+Table 10 Stages of cross-room bottle retrieval. A stage is
+completed when its predicate holds and all earlier stages
+are completed. The last stage gives task success.
+#
+Stage
+Completion predicate
+1
+Open door
+The bathroom door is open by at
+least 30◦
+2
+Reach bottle
+A hand touches the bottle
+3
+Lift bottle
+The bottle is lifted by 3 cm and
+held for 0.5 s
+4
+Exit bathroom
+The bottle is carried out of the
+bathroom
+5
+Cross room
+The bottle is carried past halfway
+to the dining table
+6
+Place on table
+The bottle stands upright on the
+dining table
+7
+Release
+The hand releases the bottle
+distribution of initial robot and object states. It also
+defines ordered skill stages with completion predicates
+and a task-level success predicate. Predicates are
+evaluated on simulator states, such as object poses,
+articulation states, and contacts. A trial succeeds
+when the task-level predicate holds. Task progress
+counts the stages completed in order before the first
+stage fails (Sec. D.4).
+Tab. 10 gives the stages of cross-room bottle retrieval
+as an example. Bimanual pouring succeeds when at
+least 150 mL of the initial 250 mL of water is in the
+cup, at most 10 mL is spilt, and the kettle is released
+upright.
+17
+
+
+B.6
+Generalization Benchmark Protocols
+Generalization tests keep the task goal, success predi-
+cate, and policy checkpoint fixed (Fig. 4). The policy
+is evaluated in closed loop, and each category is evalu-
+ated separately. Tab. 11 gives the design for pedal-bin
+disposal, in which the robot picks up a chip canister
+from a trolley, walks to the pedal bin, steps on the
+pedal to open the lid, and drops the canister in.
+Visual variation. The visual trials cover seven types.
+They dim the scene, add static furniture along the
+path, change the floor texture, add color casts, over-
+expose the images, add image noise with blur, and
+change the pitch of the head and chest cameras to-
+gether.
+Spatial variation. The robot starts from a shifted and
+rotated pose, or the pedal bin and the canister are
+moved along their supporting surfaces.
+Geometric variation. Geometric trials replace the task
+object with held-out instances of different shapes and
+sizes that preserve its function. In pedal-bin disposal,
+the canister is replaced by a taller instance with 1.5
+times the height or a wider instance with 1.3 times
+the diameter, and its collision geometry, mass, and
+inertia are updated accordingly.
+Robot initial-state variation. At the start of each trial,
+the joint configuration of the robot is perturbed while
+the base pose stays fixed. Depending on the task,
+the perturbation covers the arms, wrists, and fingers.
+In pedal-bin disposal, five shoulder and elbow offsets
+are added to the ready pose.
+Cross-scenevariation. The task is evaluated in the un-
+seen reconstructed scene, while the interaction objects
+stay the same as in training, namely the trolley, the
+canister, and the pedal bin. The unseen scene differs
+substantially from the training scene in appearance
+and surrounding furniture. Training demonstrations
+for each task come from one scene. On pedal-bin
+disposal, GR00T N1.7 reaches 4% success in the un-
+seen scene, and the other evaluated policies record
+no successes (Tab. 4).
+B.7
+Criteria for Benchmark Comparison
+Tab. 1 compares Humanoid World with existing
+benchmarks. Entries follow the paper and project
+page of each benchmark. We define each column
+below.
+Tasks is the number of tasks released with the bench-
+mark.
+Bipedal loco-manipulation marks benchmarks whose
+tasks require a legged humanoid to walk while it
+Table 11 Generalization design for pedal-bin disposal. Each
+row gives one variation. Head and chest cameras are
+pitched together.
+Category
+Variation
+Visual
+Dimming with linear gain 0.25, 0.30, 0.35
+Static furniture along the path, three sets
+Wood, tile, and red-carpet floor
+Cool, warm, and green color cast
+Overexposure by +2 EV
+Image noise of 10/255 with blur
+Camera pitch of +12◦, −12◦
+Spatial
+Robot start shifted by 0.30–0.35 m and
+turned by ±15◦
+Pedal bin moved along the wall by +30,
+−30, −20 cm
+Canister moved along the trolley top by +9,
+−9, −6 cm
+Geometry
+Taller canister, height ×1.5
+Wider canister, diameter ×1.3
+Initial state
+Right arm raised forward by 30◦
+Left arm raised forward by 30◦
+Both elbows flexed by 30◦
+Both arms abducted by 20◦
+Mixed shoulder and elbow offset
+Cross-scene
+Unseen reconstructed scene
+manipulates objects.
+Real-scene reconstruction describes how the static
+scene is reconstructed from real images or scans. Ap-
+pearance gives the method for scene visuals, such as
+3DGS. Geometry gives the source of collision geome-
+try, such as LiDAR scans.
+Multi-humanoid marks benchmarks with more than
+one humanoid embodiment.
+DexterousmanipulationDoF is the number of actuated
+finger DoF per hand. Entries marked 3-Finger use
+three-fingered hands.
+Non-rigid lists the non-rigid materials that robots
+physically interact with, namely deformable, granular,
+and liquid materials.
+Demonstrations gives how training demonstrations
+are produced. Teleoperation means that human oper-
+ators control the robot. Automatic generation means
+that a fixed procedure produces the demonstrations,
+such as demonstration augmentation or motion plan-
+ning. Agentic generation means that a coding agent
+writes, verifies, and refines the programs that produce
+the demonstrations.
+Generalization marks within-scene variation and cross-
+scene tests on held-out scenes.
+Bipedal sim-to-real gives how simulation-trained poli-
+cies are deployed on a real legged humanoid that
+18
+
+
+walks while it manipulates objects. Zero-shot uses
+no task-specific real data. Few-shot first trains on
+simulated demonstrations and then fine-tunes on a
+few real ones. Co-training mixes real and simulated
+demonstrations from the start of training.
+C
+Implementation Details of Agentic
+Demonstration Generation
+This section describes the implementation of Hu-
+manoid Composer introduced in Sec. 4 (Fig. 5). The
+coding agents are Codex 6 Astra and Claude Opus
+5.5.
+C.1
+Skill Planning and Composition
+Stage plans.
+Given a task instruction, the agent
+divides the task into interaction stages. Each stage
+specifies target objects, limb actions, and spatial
+relationships.
+Human2Sim2Humanoid priors. Egocentric and exo-
+centric human videos, such as those of Ego-Exo4D
+and EgoDex, can be given to the agent as optional
+priors. In egocentric views, hand pose estimation
+gives the wrist pose and finger keypoints in each
+frame. The wrist pose shows the approach direction,
+and the finger keypoints show the grasp configura-
+tion and contact regions. In exocentric views, SMPL
+body estimation gives the pelvis pose and body joint
+rotations in each frame, which show body posture
+and limb coordination. The SMPL motion is then
+retargeted to robot joint poses. The human skeleton
+is first scaled to the robot’s size. Inverse kinematics
+then finds joint angles that match the pelvis, wrist,
+and foot poses within joint limits. The agent uses
+the retargeted motion to initialize skill parameters,
+which are then refined in simulation.
+The priors
+mainly reduce the number of refinement iterations.
+Skill library. Skills and execution records are stored
+in a shared library as Markdown documents that
+the agent reads and edits. Each skill specifies its
+inputs, applicability conditions, executable code, and
+verification criteria. Existing skills are adapted to the
+target embodiment, and missing ones are generated
+as code.
+Composition. Skills are composed into programs un-
+der kinematic, reachability, and collision constraints.
+Humanoid interactions often require concurrent ac-
+tions across limbs. In pedal-bin disposal, for example,
+the foot keeps the pedal pressed while the hand moves
+the grasped object above the opening.
+C.2
+Whole-Body Control and Physical Verifi-
+cation
+Whole-bodycontrolonG1. SONIC handles locomotion
+and balance. It takes a planner command for walking
+and standing, or a whole-body reference solved by
+inverse kinematics (IK) for actions such as pressing a
+pedal. Long-range arm motions follow collision-free
+paths planned by cuRobo, and short approaches are
+solved by IK.
+Whole-body control on H2. H2 uses hybrid control.
+For locomotion and balance, we train a whole-body
+controller similar to SONIC. Its upper-body control
+is not precise enough for dexterous manipulation, so
+PD controllers drive both arms and hands instead.
+The manipulating arm follows IK joint references,
+and the hands receive joint position targets from
+finger-level skills. In stationary tabletop tasks, the
+torso is supported.
+Physical verification. Each stage is verified on sim-
+ulator states. Completion checks test whether the
+stage objective is achieved, and transition checks test
+whether the next stage can start, for example whether
+a grasp encloses the object or a released object has
+settled. A failed check returns the failed stage and
+its physical state to the agent.
+C.3
+Refinement, Screening and Data Collec-
+tion
+Refinement. Vision-language models (VLMs), the
+same models as the coding agents, review multi-view
+keyframes rendered at 2 fps. They report awkward
+postures, long pauses, and poor limb coordination.
+The agent then revises the code or parameters of
+the failed stage. Each revision is first tested on the
+configuration that caused the failure and then across
+randomized configurations. It is accepted only if it
+improves overall success without reducing success on
+previously validated interactions. Accepted repairs
+and failure records enter the library, and measurable
+quality issues become screening criteria.
+Screening. A validated program is fixed and run in
+parallel under randomized object placements and
+robot initial states.
+Screening metrics are com-
+puted directly from rigid-body poses and joint states
+recorded at 30 Hz, so screening needs no rendering.
+Only rollouts that pass are rendered, and their cam-
+era views are checked for rendering failures. A human
+reviewer then spot-checks the retained trajectories.
+Yield. About 10% of rollouts pass screening overall,
+and the pass rate varies across tasks. For example, it
+is 34.1% for fridge opening, 6.5% for cabinet closing,
+19
+
+
+and 2% for a microwave task. It is about 50% for
+bimanual pouring and bimanual bottle opening and
+about 30% for light-bulb installation.
+D
+Experimental Implementation De-
+tails
+This section gives the checkpoints, data, training
+configurations, and metrics behind Sec. 5.
+D.1
+Policy Architectures and Checkpoints
+The standard simulation comparison reports six poli-
+cies from three families. Each model keeps its own
+architecture and preprocessing.
+Traditional imitation-learning policies. ACT predicts
+action chunks with a transformer trained as a con-
+ditional variational autoencoder. We use a latent
+of 32 dimensions, a hidden size of 512, four encoder
+layers, seven decoder layers, and a KL weight of 10.
+Its ResNet-18 image encoder is initialized from Ima-
+geNet, and the rest is trained from scratch. FM-DiT
+is a flow-matching policy whose diffusion transformer
+has four blocks, a width of 384, and eight heads, with
+conditioning through adaptive layer normalization. It
+predicts chunks of 16 actions from the state and from
+the features of both cameras, which share one ResNet-
+18 encoder initialized from ImageNet. The rest is
+trained from scratch, and the checkpoint keeps an ex-
+ponential moving average of the weights. FLASH [54]
+fits Legendre coefficients to action chunks and uses re-
+cent action history to initialize the flow. For FLASH,
+each camera has its own ResNet-18. We train these
+encoders from scratch with GroupNorm and apply
+ImageNet normalization to the input images.
+Vision-language-action models. GR00T N1.7 is fine-
+tuned from its 3B base checkpoint, including the
+language model, the vision encoder, the projector,
+and the action head. Ψ0 is fine-tuned from its public
+checkpoint for SONIC-based control. Its action-head
+blocks are loaded, while the input and output pro-
+jections are re-initialized for our state and action
+dimensions. Its vision-language backbone is tuned
+with layer-wise learning rates, and its flow-matching
+action head is trained in full.
+World action model.
+Fast-WAM uses the Wan2.2-
+TI2V-5B video backbone and initializes the backbone
+of its 1.02B-parameter action expert from the video
+weights. Both experts are fine-tuned, while the video
+autoencoder and the text encoder stay frozen.
+D.2
+Demonstration Data and Action Repre-
+sentation
+Demonstrations.
+Demonstrations are recorded at
+30 Hz with 480 × 640 images and randomized ob-
+ject placements and robot initial states. Programs
+and verifiers use privileged simulator states, includ-
+ing object poses, articulation states, and contacts.
+The recorded demonstrations contain only robot-view
+images, proprioceptive states, and the commanded
+actions. Each policy is trained on 100 demonstrations
+per task.
+Observations. Policies use the head and chest cameras.
+The proprioceptive state contains joint positions and
+the projected gravity direction, without joint veloc-
+ities. It has 44 dimensions, namely 29 body joints,
+six joints per hand, and three for gravity. Policies
+observe only the current frame.
+Actions. Actions are absolute, not deltas. The action
+has 76 dimensions, namely a 64-dimensional SONIC
+motion token and six commands per hand. Each
+model normalizes actions and states with its own
+scheme, using bounds for ACT and Ψ0, per-dataset
+statistics for GR00T N1.7, and minimum and maxi-
+mum values for Fast-WAM.
+Augmentation. All policies share one augmentation
+scheme. Images receive color, small geometric, local
+lighting, and sensor perturbations, and body joint
+positions in the state receive a small bias and noise.
+D.3
+Training Configurations
+Tab. 12 summarizes the training settings for the six
+policies in the standard simulation evaluation.
+D.4
+Evaluation Metrics and Reproducibility
+Success rate and task progress. Success rate is the
+fraction of trials in which the task-level success pred-
+icate holds within the allotted time. Task progress is
+the fraction of stages that a trial completes in order
+before its first stage failure, averaged over trials.
+Trials. Standard simulation evaluation uses 50 tri-
+als per policy–task pair, with only small initial-pose
+perturbations over the same range used to generate
+expert demonstrations. For each pair evaluated for
+generalization, we run 300 additional trials covering
+all subtypes, with 100 trials for V and 50 each for S,
+G, I, and C (Tab. 4). Policies share the same held-out
+initial states and random seeds within each simula-
+tion setting. Real-robot evaluation uses 50 trials per
+pair (Sec. F.2). Simulation pauses while views are
+rendered and the policy infers.
+20
+
+
+Table 12 Training configurations. LR denotes learning rate. For Ψ0, the three learning rates apply to the action head
+and projector, the vision encoder, and the language model. ACT and FM-DiT use one tenth of the listed LR for the
+image encoder. FLASH trains its image encoders at the listed LR.
+ACT
+FM-DiT
+FLASH
+GR00T N1.7 Ψ0
+Fast-WAM
+Image size
+168 × 224 168 × 224 168 × 224 256 × 256
+270 × 480
+224 × 224 per camera
+Action chunk
+16
+16
+16
+16
+30
+16
+Optimizer
+AdamW
+AdamW
+AdamW
+AdamW
+AdamW
+AdamW
+LR
+10−4
+10−4
+10−4
+10−4
+10−4, 10−5, 10−6
+10−4
+LR schedule
+Cosine
+Cosine
+Cosine
+Cosine
+Cosine
+Cosine
+Warmup
+200 steps
+500 steps
+500 steps
+5%
+2.5%
+5%
+Weight decay
+10−6
+10−6
+10−6
+10−5
+10−6
+10−2
+Global batch
+512
+512
+512
+512
+512
+512
+Steps
+4000
+60000
+12000
+4000
+4000
+6000
+Denoising steps –
+10
+1
+4
+10
+10
+Sim-to-real agreement. Let Sπ,t and Rπ,t denote the
+simulated and real success rates of policy π ∈Π on
+task t ∈T . We report their Pearson correlation, their
+mean absolute difference, and the mean maximum
+rank violation of SIMPLER
+MMRV =
+1
+|T |
+X
+t∈T
+1
+|Π|
+X
+π∈Π
+max
+π′∈Π vt
+ππ′
+Rπ,t −Rπ′,t
+,
+(2)
+where vt
+ππ′ = I
+
+(Sπ,t < Sπ′,t)̸ = (Rπ,t < Rπ′,t)
+
+.
+E
+Additional Benchmark Results and
+Analysis
+Cross-room bottle retrieval is the longest task of
+the benchmark (Sec. 5.4). G1 opens the bathroom
+door, picks up a bottle, carries it through the living
+area, and places it on the dining table, so the task
+spans connected rooms and seven stages. Each stage
+depends on the previous one, and an early failure
+ends the trial. Most failures occur before the bottle
+is lifted, in 37 trials for Ψ0 and 35 for GR00T N1.7.
+Ψ0 most often never touches the door, while GR00T
+N1.7 most often knocks the bottle over. After lifting,
+the long carry exposes a second failure mode, as
+Ψ0 drops the bottle and GR00T N1.7 stalls while
+carrying it. Current policies thus fail both at the
+precise interactions that start the task and during
+the long carry that follows.
+F
+Real-World Deployment Details
+This section details the real-robot experiments of
+Sec. 5.5.
+F.1
+Robot Setup and Sim-to-Real Alignment
+Real experiments use a Unitree G1 with Inspire hands.
+We align simulation with the real robot in dynamics,
+control, perception, and scene.
+Dynamics. Simulation uses the 29-DoF G1 model
+of Unitree (rev 1.0), the same model that SONIC
+uses, with the Inspire hands attached.
+Rotor ar-
+matures and torque limits follow the actuator con-
+figuration of SONIC, and joint friction follows the
+official per-motor values of Unitree. Replaying real
+loco-manipulation episodes in simulation with these
+friction values reduces the heading error against the
+real robot.
+Control. Simulation and the real robot run the same
+SONIC v1.1 controller with the same deployment
+gains kp and kd. Inspire hand commands use the
+same six-dimensional normalized interface. In both
+settings, the policy is queried every 0.4 s, and SONIC
+decodes the motion token every 20 ms.
+Perception. The policy sees the head and chest Re-
+alSense D455 cameras in both settings. Camera poses
+start from the CAD placement, and the head camera
+pitch is adjusted to match real images. Intrinsics
+follow the nominal D455 specification.
+Scene. Each real task scene is reconstructed in simu-
+lation (Sec. A.2), and its interaction objects are mod-
+eled from measured dimensions and masses (Sec. B.1).
+F.2
+Real-Robot Evaluation Protocol
+The real tasks are basket transport, chair position-
+ing, cabinet closing, and pedal-bin disposal. Each
+real task has a reconstructed simulated counterpart
+(Fig. 7). The same checkpoint is evaluated in simula-
+tion and on the real robot, with matched initial-state
+distributions and equivalent success criteria. Each
+policy is evaluated over 50 real trials per task. Fig. 11
+shows real-robot executions of the four tasks.
+21
+
+
+Basket
+Transport
+Chair
+Positioning
+Cabinet
+Closing
+Pedal­Bin
+Disposal
+Figure 11
+Real-robot executions on G1. Each row shows five frames from one real trial of basket transport, chair
+positioning, cabinet closing, and pedal-bin disposal.
+F.3
+Zero-Shot and Few-Shot Evaluation
+Zero-shot. For basket transport, chair positioning,
+and cabinet closing, each policy is trained on simu-
+lated demonstrations only and deployed without real
+data.
+Few-shot. Pedal-bin disposal compares three train-
+ing settings. Sim only trains on the 100 simulated
+demonstrations. 10 Real trains on 10 real demonstra-
+tions only. Sim+10 Real first trains on the simulated
+demonstrations and then fine-tunes that checkpoint
+on the 10 real ones.
+Tab. 13 lists all real-robot results. It also gives the
+simulated success of pedal-bin disposal, which Fig. 7
+does not show.
+F.4
+Sim-to-Real Agreement and Failure Anal-
+ysis
+Agreement. Over the nine policy–task pairs of the
+three zero-shot tasks, the Pearson correlation is 0.910,
+the MMRV is 0.004, and real success is 23.1 percent-
+age points lower on average (Sec. D.4). Per task,
+the MMRV is 0.013 on basket transport, 0 on chair
+positioning, and 0 on cabinet closing.
+Failures from limited pretraining. ACT, which lacks
+large-scale pretraining, shows the largest drop on the
+real robot on basket transport and cabinet closing.
+GR00T N1.7 and Ψ0 degrade less on the same tasks.
+Table13 Real-robotsuccessonG1withInspirehands(%). Sim
+and Real evaluate the same checkpoint in simulation and
+on the real robot. The upper rows train on 100 simulated
+demonstrations and deploy zero-shot. The lower rows
+train pedal-bin disposal on 10 real demonstrations only,
+or on the simulated ones followed by fine-tuning on the
+10 real ones.
+GR00T N1.7
+Ψ0
+ACT
+Task
+Sim
+Real
+Sim Real Sim Real
+Basket transport
+88
+60
+86
+54
+86
+50
+Chair positioning
+58
+30
+38
+16
+26
+0
+Cabinet closing
+84
+78
+76
+70
+74
+50
+Pedal-bin disposal
+66
+0
+64
+0
+16
+0
+Pedal-bin, 10 Real
+–
+0
+–
+0
+–
+0
+Pedal-bin, Sim+10 Real
+–
+40
+–
+20
+–
+0
+Failures from locomotion drift. On pedal-bin disposal,
+zero-shot failures stem mainly from locomotion errors
+of the whole-body controller. Although the body
+model, joint friction, and controller gains are aligned
+(Sec. F.1), real locomotion still deviates slightly from
+simulation, and the tracking error of the controller
+adds to this deviation. The resulting drift remains
+small in straight walking but accumulates in heading
+and position along the diagonal path to the pedal bin,
+so the robot stops with an offset from the intended
+stance. Both the canister grasp and the pedal press
+require precise placement of the hand and the foot,
+so this offset causes missed grasps and missed pedal
+presses, and early errors propagate to subsequent
+22
+
+
+stages. The other three tasks are less sensitive to this
+drift.
+Failures from difficult grasps. Among the three zero-
+shot tasks, chair positioning has the lowest success
+both in simulation and on the real robot. Its thin
+backrest is difficult to grasp, and the robot must walk
+forward while moving the chair.
+Few-shot adaptation.
+Training on the 10 real
+demonstrations alone yields no success for any pol-
+icy on pedal-bin disposal, whereas fine-tuning the
+simulation-trained checkpoints on the same demon-
+strations reaches 40% for GR00T N1.7 and 20% for
+Ψ0. For GR00T N1.7 and Ψ0, the 10 real demonstra-
+tions thus help only on top of simulation pretraining.
+23
