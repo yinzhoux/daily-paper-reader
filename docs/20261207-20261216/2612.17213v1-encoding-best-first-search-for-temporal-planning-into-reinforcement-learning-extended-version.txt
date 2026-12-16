@@ -1,0 +1,1065 @@
+Encoding Best-First Search for Temporal Planning into Reinforcement Learning
+(Extended Version)
+Irene Brugnara, Andrea Micheli
+Fondazione Bruno Kessler, Trento, Italy
+Abstract
+Recent works tackled the problem of learning domain-specific
+heuristics for automated temporal planning using reinforce-
+ment learning. The core idea is to learn a value function on
+an MDP defined on a set of training instances, and then con-
+vert the value function into a planning heuristic for instances
+drawn from the same distribution of problems.
+In this paper, we formulate a novel MDP on the training in-
+stances to closely capture, at learning time, the behavior of
+a queue-based search approach. An MDP state is the search
+frontier, that is an arbitrary-sized set of states possibly at differ-
+ent depths, and we learn a policy, i.e. a probability distribution
+over the frontier, instead of a value function. We prove that the
+optimal policy of this MDP expands states in the order induced
+by the optimal distance heuristic, and we parametrize the pol-
+icy so that a ranking function can be then directly extracted
+and used in a standard GBFS schema. We experimented on a
+selection of temporally expressive planning domains, show-
+ing that our approach learns a better guidance in less time in
+absence of symbolic heuristics.
+Introduction
+Automated temporal planning is the problem of synthesizing
+a course of action to achieve a desired goal condition, given
+a formal description of a timed system. It captures many
+application domains, such as robotics, logistics and process
+automation, where time is a first-class citizen, but scalability
+remains the key issue for temporal planners. Using machine
+learning to specialize a planner for a domain and distribution
+of problems is a promising way to mitigate this issue.
+A recent line of work tackles this specialization by means
+of Reinforcement Learning (RL): a set of training instances
+is encoded as a suitably designed Markov Decision Pro-
+cess (MDP), an estimate of its optimal value function is
+learned and transformed into a heuristic guiding a search-
+based planner on unseen instances drawn from the same dis-
+tribution (Micheli and Valentini 2021; Brugnara, Valentini,
+and Micheli 2025); a similar schema has also been explored
+for classical planning (Gehring et al. 2022). In all these ap-
+proaches, the MDP mirrors the execution of the plan: an
+episode is a single walk in the search space, where each
+action is the choice of one successor of the current state.
+This is the extended version of the paper with the same title accepted
+at the 41st AAAI Conference on Artificial Intelligence (AAAI-27).
+Learning thus happens on a hill-climbing-like process, while
+the learned guidance is eventually deployed inside a queue-
+based search algorithm such as Greedy Best-First Search
+(GBFS), which maintains a frontier of candidate states, pos-
+sibly at different depths, and can backtrack. This mismatch
+is a source of sub-optimality: the value function is trained to
+compare the children of a single state, but at planning time it
+must rank arbitrary states across the whole frontier.
+In this paper, we close this gap with a novel MDP over
+the training instances that directly captures, at learning time,
+the behavior of a queue-based search: an MDP state is the
+current search frontier, i.e. an arbitrary-sized set of planning
+states possibly at different depths of the search tree; an ac-
+tion is the selection of the frontier state to expand next, and
+a transition replaces it with its successors, exactly as in best-
+first search. The optimal policy of this MDP minimizes the
+number of expanded states, and coincides with the expansion
+order induced by the optimal distance heuristic. Instead of
+learning a value function, we learn a policy, i.e. a probability
+distribution over the frontier; crucially, we parametrize it so
+that a ranking function over individual search states can be
+directly extracted and plugged, unchanged, into a standard
+GBFS schema. Since GBFS only depends on the order its
+guidance induces, such a ranking is a weaker, and thus po-
+tentially easier, target than distance estimation, and we show
+that our policy class, thanks to a learnable frontier-aware soft-
+max temperature, is expressive enough to realize any target
+ranking as an almost deterministic policy. A further bene-
+fit is that episodes simulate a complete search rather than a
+single greedy walk: the agent can recover from mistakes by
+backtracking, so episodes reach a goal far more often, pro-
+viding informative reward from the start of training; learning
+is thus anytime, as it can be stopped at any point and the
+current ranking deployed. Despite an MDP state being an
+entire frontier, both learning rollout and planning cost one
+network evaluation per generated state, the same accounting
+as any other heuristic.
+We experimentally evaluate our approach on a selection of
+temporally expressive planning domains against the value-
+function-based schema of previous work, showing that it
+learns quicker and yields better guidance when no symbolic
+heuristic is available.
+arXiv:2612.17213v1  [cs.AI]  10 Dec 2026
+
+
+Related Work
+Combining automated planning and Machine Learning (ML)
+is an active research area, but almost all the literature tar-
+gets classical planning: ML has been used to learn plan-
+ning models (Asai and Fukunaga 2018; Rodriguez et al.
+2021), generalized policies (Toyer et al. 2018; Ståhlberg,
+Bonet, and Geffner 2023; Rossetti et al. 2024), plan cost es-
+timates (Percassi et al. 2023) and combinations of symbolic
+heuristics (Virseda, Borrajo, and Alcazar 2013). In tempo-
+ral planning, we are only aware of Micheli and Valentini
+(2021) and Brugnara, Valentini, and Micheli (2025), which
+we use as baselines, and of Buffet and Aberdeen (2009),
+who learn a factored policy with policy-gradient RL for con-
+current probabilistic problems. Many works learn classical
+planning heuristics from databases of plans or search spaces,
+using case-based reasoning (de la Rosa, Olaya, and Borrajo
+2007), control rules (Yoon, Fern, and Givan 2008), boot-
+strapping (Arfaee, Zilles, and Holte 2011), neural networks
+(Ferber, Helmert, and Hoffmann 2020; Chen, Thiébaux, and
+Trevizan 2024) and classical ML models (Chen, Trevizan,
+and Thiébaux 2024). Unlike these supervised approaches,
+we require no plans as input and we target temporal planning
+with intermediate conditions and effects.
+Closer to us, some works learn a ranking function instead
+of a distance estimate. Chrestien et al. (2023) propose loss
+functions for optimizing ranking functions and show that a
+ranking suffices for strictly optimal search efficiency, but they
+only compare the states on an optimal path with the open
+list of a search expanding optimal-path nodes exclusively,
+whereas we compare nodes in the frontier of a generic search.
+Hao et al. (2024) learn a ranking by pair-wise classification to
+guide GBFS, training only on the states of a solution plan and
+their siblings, while at planning time it must order a queue of
+states that can be far apart in the search space, a significant
+generalization challenge. Garrett, Kaelbling, and Lozano-
+Pérez (2016) learn a state ranking function for a multi-queue
+planner. All these works are supervised, whereas our learning
+is fully automatic.
+Ståhlberg, Bonet, and Geffner (2023) learn general poli-
+cies as state transition classifiers with actor-critic RL: they
+can only compare sibling states, because they select a suc-
+cessor of the current state, whereas the support of our policy
+is the whole frontier. Bhardwaj, Choudhury, and Scherer
+(2017) formulate a similar MDP as ours, whose policy de-
+cides which node to expand next, for robotic motion planning
+under uncertainty; like us they minimize the search effort in-
+stead of estimating a cost-to-go, but they learn by imitation
+of a clairvoyant oracle.
+Finally, Orseau et al. (2018) introduce LevinTS, a policy-
+guided search algorithm; the policy is a distribution over the
+frontier obtained from a learned policy over actions. Orseau
+and Lelis (2021) combine LevinTS with A∗in Policy-guided
+Heuristic Search; they train the frontier policy with the Boot-
+strap process of Arfaee, Zilles, and Holte (2011) and not with
+RL. Gehring et al. (2022) use symbolic heuristics as dense
+reward generators to improve the sample efficiency of RL for
+classical planning; as in previous temporal planning work,
+their MDP models a single walk in the search space.
+Problem Definition
+We borrow the problem setup of previous work (Micheli and
+Valentini 2021; Brugnara, Valentini, and Micheli 2025) and
+we use ANML (Smith, Frank, and Cushing 2008) to specify
+action-based temporal planning problems: the language al-
+lows durative actions (similarly to PDDL 2.1 (Fox and Long
+2003)) and “Intermediate Conditions and Effects”, that is,
+conditions checked and effects applied at arbitrary points in
+time during action execution; Valentini, Micheli, and Cimatti
+(2020) give the details of the language and of its semantics.
+As customary in planning, a planning instance is a pair
+⟨D, P⟩of a “domain” D, containing the set of predicates and
+action schemata, and a “problem” P ˙=⟨O, I, G⟩, where O is
+a finite set of objects to instantiate the domain elements and
+I and G are sets of ground atoms over the predicates of D
+representing the initial state and the goal. Semantically, we
+first ground the instance, getting rid of action parameters by
+substituting all the possible combinations of objects; a valid
+plan is then a simulation of the system from the initial state
+to a goal state.
+Given a ground planning instance, planners such as POPF
+(Coles et al. 2010) or Tamer (Valentini, Micheli, and Cimatti
+2020) search an interleaving of events (also called happen-
+ings, time-points or snap-actions) that represent the discrete
+changes of state in a plan: the abstract sequence of events
+can be concretized to a valid plan by scheduling the tem-
+poral constraints, which are collected during the search in a
+Simple Temporal Network (STN) (Dechter, Meiri, and Pearl
+1991). Search states record the true ground predicates, the
+active durative conditions to be maintained, the agenda of
+future commitments to be resolved and the STN; their for-
+mal definition is given by Brugnara, Valentini, and Micheli
+(2025). We indicate the (infinite) set of possible search states
+for a given instance ⟨D, P⟩as S⟨D,P⟩, with I⟨D,P⟩∈S⟨D,P⟩
+its initial search state and G⟨D,P⟩⊆S⟨D,P⟩its set of goal
+states. Given a state σ ∈S⟨D,P⟩, we write E(σ) for the set
+of events applicable in σ, ν(σ, e) for the state obtained by
+applying e ∈E(σ) in σ, and N(σ) ˙= {ν(σ, e) | e ∈E(σ)}
+for the set of successors of σ. Following Brugnara, Valentini,
+and Micheli (2025), we consider a tree-shaped search space
+rooted at I⟨D,P⟩, because most planners do not perform state
+merging as it is computationally heavy for temporal planning
+in general (Coles and Coles 2016).
+We assume that a bound k on the number of objects for both
+training and testing problems is known, since it is needed to
+construct the size of the first layer of the feed-forward neural
+network that we will learn; the set of k-bounded planning
+problems for a domain D is Pk
+D ˙={⟨O, I, G⟩| k ≥|O|}. We
+are interested in a particular subset ˜Pk
+D ⊆Pk
+D, we assume a
+uniform distribution over it, and we assume to have a sample
+of this distribution available as a subset Pk
+D ⊆˜Pk
+D, which
+will be our training set.
+Our aim is to synthesize guidance for a queue-based
+search planner, in particular for the Greedy Best-First Search
+(GBFS) schema: the planner maintains a priority queue of
+open search states (the frontier), initialized with the initial
+state; at each iteration, it extracts the most promising state
+from the queue and expands it, inserting its successors in the
+
+
+queue, until a goal state is extracted. In this schema, the only
+decision point is which state to extract from the queue, and
+the queue is ordered according to a function of the individual
+states, which we call a ranking function.
+Definition 1. A ranking function for a training set Pk
+D
+is a function r
+:
+(︂⋃︁
+P∈Pk
+D S⟨D,P⟩
+)︂
+× Pk
+D
+→
+R. A
+GBFS planner guided by r always expands a state σ ∈
+arg maxσ′∈F r(⟨σ′, P⟩), where F is the current frontier.
+Similarly to a heuristic, a ranking function takes in input a
+search state and the description of the problem being solved,
+so that a single function can be applied across different in-
+stances of the same domain. Differently from a heuristic,
+however, a ranking function is not required to estimate the
+distance from a state to the goal: since GBFS is only sensitive
+to the order its guidance induces on the frontier, the actual
+values of r are irrelevant as long as the induced order is
+good, and any strictly decreasing transformation of a heuris-
+tic (e.g. its negation) yields exactly the same GBFS behavior
+as the heuristic itself. In this sense, learning a ranking func-
+tion is a weaker (and thus potentially easier) learning target
+than the distance estimation target of previous work (Micheli
+and Valentini 2021; Brugnara, Valentini, and Micheli 2025):
+we do not need to regress the value of the optimal distance
+heuristic, but only to reproduce the expansion order it in-
+duces. Our aim is then to automatically learn from Pk
+D a
+ranking function r that minimizes the number of states ex-
+panded by a GBFS planner guided by r, with the overall idea
+that the learned ranking will generalize to problems “similar”
+to the ones in Pk
+D, i.e. problems in ˜Pk
+D \ Pk
+D.
+MDP Formulation
+We now encode a whole training set of planning problems
+as a single Markov Decision Process (MDP) whose policy
+mimics a queue-based search. Since the MDP mixes search
+states coming from different planning instances, we first in-
+troduce an auxiliary notation that pairs a search state with
+the problem it belongs to. Given a problem P ∈Pk
+D, we let
+˜S⟨D,P⟩˙={⟨σ, P⟩| σ ∈S⟨D,P⟩} be the set of its search states
+augmented with the problem itself, and we lift the successor,
+goal and initial-state notions accordingly:
+˜N(⟨σ, P⟩) ˙= {⟨σ′, P⟩| σ′ ∈N(σ)},
+˜G⟨D,P⟩˙={⟨σ, P⟩| σ ∈G⟨D,P⟩},
+˜I⟨D,P⟩˙=⟨I⟨D,P⟩, P⟩.
+We write ˜σ for a generic augmented state ⟨σ, P⟩.
+The optimality target of the search is captured by the opti-
+mal distance heuristic, which measures the minimum number
+of events separating a state from a goal of its own instance.
+Definition 2. The optimal distance heuristic is the function
+˜h∗: ⋃︁
+P∈Pk
+D ˜S⟨D,P⟩→R ∪{+∞} such that, for each P ∈
+Pk
+D and each ˜σ ∈˜S⟨D,P⟩, ˜h∗(˜σ) is the minimum d such
+that there exists a sequence ⟨˜σ0, ˜σ1, . . . , ˜σd⟩with ˜σ0 = ˜σ,
+˜σd ∈˜G⟨D,P⟩and ˜σj ∈˜N(˜σj−1) for all j ∈{1, . . . , d} (and
++∞if no such sequence exists).
+The MDP. Given a training set Pk
+D, its MDP encoding is
+the tuple ⟨S, A, A(·), T, R, ρ, γ⟩defined as follows.
+• The state space is S ˙={†}∪⋃︁
+P∈Pk
+D 2 ˜
+S⟨D,P⟩, where † is a
+fresh symbol denoting the terminal state: a non-terminal
+MDP state is a set of augmented search states, i.e. a search
+frontier, all belonging to the same instance.
+• The action space is A ˙= ⋃︁
+P∈Pk
+D ˜S⟨D,P⟩: an action is the
+choice of one augmented state to expand.
+• The set of applicable actions is the frontier itself, A(s) ˙=s
+for all s ∈S \ {†}: any state in the frontier can be ex-
+panded.
+• The transition function is deterministic; for all s ∈S\{†}
+and a ∈A(s),
+T(s, a) ˙=
+{︃†
+if ˜N(a) ∩˜G⟨D,P⟩̸ = ∅
+(s \ {a}) ∪˜N(a)
+otherwise.
+Hence, when we expand a state and we encounter a goal
+state among its successors, we end the episode. Instead,
+expanding any other state replaces it in the frontier with
+its successors.
+• The initial-state distribution selects one instance uni-
+formly at random and starts from its (singleton) frontier:
+for all s ∈S \ {†},
+ρ(s) ˙=
+{︄
+1
+|Pk
+D|
+if s = {˜I⟨D,P⟩} for some P ∈Pk
+D
+0
+otherwise.
+• The reward R and discount γ encode the objective of
+minimizing the number of expansions:1
+R(s, a, s′) ˙=
+{︃1
+if s′ = †
+0
+otherwise,
+0 < γ < 1.
+An MDP state is the current frontier of a best-first search:
+a set of planning states, possibly at different depths of the
+search tree. A transition corresponds to a single expansion:
+the policy picks the most promising state, which is removed
+from the frontier and replaced by its successors, exactly as in
+the GBFS schema of the previous section. An applicable ac-
+tion is thus the choice of which frontier state to extract next.
+The initial-state distribution reflects a uniform choice of the
+training instance to solve, after which the MDP dynamics
+simulate the search on that instance. Since one MDP step is
+one expansion, the length of an episode equals the number
+of expanded states, and the reward makes the optimal policy
+the one minimizing this number: the single unit of reward
+is discounted once per expansion, so reaching a goal earlier
+is worth more. Previous work (Micheli and Valentini 2021;
+Brugnara, Valentini, and Micheli 2025) aimed at transform-
+ing the value function into a heuristic, instead we do not learn
+the value function at all: we learn the policy directly.
+We assume all instances in Pk
+D are solvable; hence a reach-
+able frontier can never become empty, i.e. A(s)̸ = ∅for
+every s̸ = † reachable from the support of ρ. The state space
+S is infinite, because the planning search space is infinite,
+1Other reward schemata are possible (e.g. a constant −1 per
+expansion with γ = 1) and induce the same optimal policy; we
+adopt the binary one throughout this paper.
+
+
+yet every individual state s is a finite set (the frontier grows
+by a bounded branching factor at each step), so the policy
+always ranges over finitely many actions. The MDP is not
+guaranteed to terminate: a policy may keep expanding states
+along an infinite branch without ever extracting a goal. In
+practice we handle this by truncating episodes after a fixed
+budget of expansions (just like in a GBFS algorithm we can
+set a limit on the number of expanded states).
+An MDP state is simply the current frontier: it records the
+open states still to be expanded but, crucially, no closed set of
+already-expanded states. Omitting the closed set means the
+search performs no loop prevention by state merging. This is
+sound precisely because, as recalled in the previous section,
+temporal planners explore a tree rooted at I⟨D,P⟩: they do
+not merge states, since detecting that two search states are
+equivalent is computationally heavy for temporal planning
+in general (Coles and Coles 2016). In classical or numeric
+planning, where the search space is a graph and revisiting
+states is common, a closed set would be needed to avoid
+expanding the same state twice. Our formulation is therefore
+specific to the tree-shaped search of temporal planning.
+Optimal policy. Let π∗be a deterministic optimal policy
+of the MDP. Its behavior is characterized by the following
+proposition.
+Proposition 1. For every reachable frontier s ∈S \ {†},
+π∗(s) ∈arg min
+˜σ∈s
+˜h∗(˜σ).
+Proof sketch. The return of an episode of length T is γT −1,
+which is strictly decreasing in T because 0 < γ < 1, so
+maximizing the return is equivalent to reaching † in the
+fewest transitions. From a frontier s, the shortest expansion
+sequence that extracts a goal has length min˜σ∈s ˜h∗(˜σ), be-
+cause expanding a state ˜σ exposes exactly one successor
+with distance ˜h∗(˜σ) −1, and no expansion can decrease the
+frontier’s minimum distance by more than one. Repeatedly
+extracting a state of minimal ˜h∗therefore drives this min-
+imum to zero in the least number of steps, and any other
+choice can only delay termination. □
+A direct consequence is that following π∗from the initial
+frontier {˜I⟨D,P⟩} expands exactly ˜h∗(˜I⟨D,P⟩) states, and the
+sequence of extracted states is a minimum-length plan (in
+number of events) for P. This is precisely the expansion
+order that a GBFS planner ordered by increasing ˜h∗would
+follow: recovering this order is the learning target, and the
+ranking function of Definition 1 is the object that reproduces
+it.
+This encoding departs from the walk-based MDP of previ-
+ous work (Micheli and Valentini 2021; Brugnara, Valentini,
+and Micheli 2025) in two ways that matter in practice. First,
+because a state is the whole frontier, the policy compares ar-
+bitrary sets of search states across different depths, not only
+the siblings of a single node; this is exactly the comparison
+a queue-based planner performs at deployment, closing the
+train/test mismatch. Second, since an episode simulates a
+complete search rather than a single greedy walk, the agent
+can recover from a bad expansion (e.g. a dead-end state) by
+extracting another frontier state, so episodes reach a goal far
+more often and provide informative reward from the start
+of training. A further practical benefit is that the truncation
+horizon now has the clean semantics of an expansion bud-
+get, rather than an estimate of the expected plan length as
+in the walk-based encoding, which is why we can afford a
+comparatively large horizon.
+The Algorithm
+We learn the policy of the MDP directly with the REIN-
+FORCE policy-gradient algorithm (Sutton and Barto 2018),
+parameterizing it so that a ranking function over individual
+search states (Definition 1) can be read off the learned pol-
+icy and plugged, unchanged, into the GBFS schema of the
+previous section.
+Policy parametrization. A parameterized ranking function
+takes as input a single augmented state ˜σ and outputs a scalar
+rθ(˜σ) ∈R, where θ are the learnable parameters. The policy
+is the softmax over the frontier induced by these ranks:
+πθ(˜σ | s) ˙=
+exp(β(s) rθ(˜σ))
+∑︁
+˜σ′∈s exp(β(s) rθ(˜σ′))
+˜σ ∈s,
+(1)
+where β
+> 0 is the softmax temperature. The most
+probable action is the state of maximum rank, hence
+arg max˜σ∈s πθ(˜σ | s) = arg max˜σ∈s rθ(˜σ): the greedy ac-
+tion of the learned policy coincides with the state a GBFS
+planner would expand when ordered by decreasing rθ. Cru-
+cially, rθ scores each state independently, so once trained it
+is a ranking function in the sense of Definition 1 and can be
+used as the queue key of a standard GBFS, without looking
+at the other states in the queue. As Proposition 1 shows, the
+optimal such ranking reproduces the expansion order of ˜h∗.
+We consider a learnable, frontier-aware temperature
+β(s) ˙= 1
+∆log
+(︁
+(|s| −1) · cϵ
+)︁
+,
+(2)
+where cϵ is a learnable scalar. The presence of the state car-
+dinality |s| counteracts the natural flattening of the softmax
+as the frontier grows, keeping the sharpness of the policy
+roughly stable across frontier sizes, while cϵ lets the agent
+tune the overall exploration/exploitation balance.
+A policy parameterized by (1) and (2) is able to approxi-
+mate the optimal policy of the MDP up to arbitrary precision,
+and this is formalized by the following theorem.
+Theorem 1. Let rθ be an arbitrary ranking function, i.e.
+a function such that rθ(˜σ) < rθ(˜σ′) if ˜h∗(˜σ) > ˜h∗(˜σ′).
+Assume that such ranking breaks ties arbitrarily, and let
+∆be the minimum distance between two ranks. Then for
+each ϵ ∈
+(︁
+0, 1
+2
+]︁
+, and for each state s ∈S s.t. |s| > 1,
+the policy (1) with β given by (2) with cϵ =
+1−ϵ
+ϵ
+is ϵ-
+deterministic around the state with minimum optimal heuris-
+tic ˜σ⋆
+s = arg max˜σ∈s rθ(˜σ):
+πθ(˜σ⋆
+s | s) ≥1 −ϵ.
+(3)
+Proof sketch. Write r⋆= rθ(˜σ⋆
+s) and β = β(s). Since ϵ ≤
+1/2 we have cϵ ≥1, hence (|s| −1)cϵ ≥1 for |s| > 1 and
+β ≥0 by (2). Since r⋆≥rθ(˜σ) + ∆for all ˜σ ∈s \ {˜σ⋆
+s},
+
+
+frontier s: augmented states ˜σi = ⟨σi, P⟩of one instance
+σ1
+GP
+σ2
+GP
+σ|s|
+GP
+· · ·
+rθ
+r1
+rθ
+r2
+rθ
+r|s|
+· · ·
+one network,
+shared θ,
+|s| evaluations
+softmax: πθ(˜σi | s) ∝exp
+(︁
+β(s) ri
+)︁
+β(s) = log(|s| −1)
++ softplus(˜cϵ)
+|s|
+0
+1
+πθ(· | s)
+0.18
+0.62
+0.14
+· · ·
+at: expand ˜σ2
+Figure 1: Policy architecture. Each frontier state (oval: search
+state, instance encoding) is ranked by the same network rθ;
+a softmax with the temperature β(s) of Eq. (4) maps the
+ranks to the action distribution (illustrative values). Its greedy
+action is arg maxi ri: rθ is a GBFS queue key.
+and β ≥0,
+πθ(˜σ⋆
+s | s) =
+exp(βr⋆)
+exp(βr⋆) + ∑︁
+˜σ′̸=˜σ⋆s exp(βrθ(˜σ′))
+≥
+exp(βr⋆)
+exp(βr⋆) + (|s| −1) exp(β(r⋆−∆))
+=
+1
+1 + (|s| −1) exp(−β∆) = 1 −ϵ,
+where the last equality follows from exp(−β∆) =
+(︁
+(|s| −
+1)cϵ
+)︁−1 and 1/cϵ = ϵ/(1 −ϵ). □
+Intuitively, Theorem 1 says that the learnable temperature
+(2) makes the policy class expressive enough to realize any
+target ranking as an almost deterministic policy.
+Network architecture. A feed-forward network with param-
+eters θ maps each augmented state to a scalar rank rθ(˜σ) ∈R,
+using the fixed-size vectorization of ⟨σ, P⟩borrowed from
+previous work (Micheli and Valentini 2021; Brugnara, Valen-
+tini, and Micheli 2025) (the search state together with an
+encoding of the objects and the goal) and also the same
+network architecture (to allow for a fair comparison). The
+temperature contributes one further learnable scalar ˜cϵ, un-
+constrained, which enters (2) through log cϵ ˙= softplus(˜cϵ).
+Since the softplus is non-negative, this keeps β(s) ≥0 and
+confines cϵ ≥1, i.e. ϵ ≤1/2, which is exactly the regime
+covered by Theorem 1 and the only one of interest. The min-
+imum rank distance ∆, instead, is not learned separately: the
+overall scale of rθ is itself learned, so it absorbs ∆, and we
+instantiate (2) with ∆= 1, obtaining
+β(s) = log
+(︁
+max(|s| −1, 1)
+)︁
++ softplus(˜cϵ),
+(4)
+where the clipping handles the trivial case of the singleton
+frontiers, for which the choice of action is immaterial anyway.
+We initialize ˜cϵ = 0, i.e. cϵ = 2 and hence ϵ = 1/3, and let
+training sharpen the policy from there. Figure 1 summarizes
+the resulting architecture.
+Training algorithm.
+We train the policy with plain on-
+policy REINFORCE, updating the parameters after every
+episode. An episode is a rollout of Eq. (1): starting from a
+sampled initial frontier, at each step we sample a state to
+expand, apply the deterministic transition, and collect the
+reward. Because the MDP need not terminate, we truncate
+episodes after a budget of N expansions; the return-to-go of
+a truncated episode is completed with a constant terminal
+estimate of zero.2 Notably, the algorithm uses no symbolic
+heuristic: exploration is driven entirely by the stochastic soft-
+max policy and the entropy term below, rather than by an
+ε-greedy schedule or a heuristic-biased behaviour policy as
+in prior work.
+Let τ = (s0, a0, . . . , sT ) be a (possibly truncated) episode
+of length T, and let Gt = ∑︁T −1
+k=t γ k−tRk+1 be its return-
+to-go from step t (with the constant terminal estimate added
+when truncated). Both the ranking weights θ and the tem-
+perature parameter ˜cϵ are trained, so we collect them in
+ϕ ˙= (θ, ˜cϵ) and ascend the entropy-regularized objective
+whose per-episode gradient estimator is
+g(τ) ˙= 1
+T
+T −1
+∑︂
+t=0
+[︁
+∇ϕ log πθ(at | st) Gt+λ ∇ϕ ˆ︁H
+(︁
+πθ(· | st)
+)︁]︁
+,
+(5)
+where ˆ︁H(πθ(· | s)) ˙= H(πθ(· | s))/ log |s| is the Shannon
+entropy of the policy normalized by the frontier size and
+λ ≥0 is a constant coefficient. The entropy bonus keeps the
+policy stochastic during training, counteracting the sharpen-
+ing effect of the learnable temperature and thus preventing
+premature convergence to a suboptimal ranking. Since both
+terms depend on ˜cϵ through β, the temperature is shaped by
+the return and by the entropy bonus alike. The parameters
+are updated after each episode τ by the gradient ascent steps
+θ ←θ + α gθ(τ),
+˜cϵ ←˜cϵ + αc g˜cϵ(τ),
+(6)
+where gθ and g˜cϵ are the corresponding blocks of g(τ). The
+two learning rates are kept distinct because the single scalar
+˜cϵ tolerates, and needs, much larger steps than the network
+weights; our implementation realizes (6) with Adam, using
+α and αc as the learning rates of two separate parameter
+groups. Algorithm 1 summarizes the procedure.
+A practical strength of this scheme is that it is anytime:
+since we learn the policy rather than a value function tied to
+a fixed exploration schedule, training can be stopped at any
+point and the current rθ used as guidance.
+Planning. The planning dynamics closely follows the train-
+ing dynamics. Running the policy greedily is completely
+equivalent to doing GBFS with a queue ordered by decreas-
+ing trained ranking rθ.
+Computational efficiency. Because an RL state is an entire
+frontier, a naive implementation would score every state of st
+at every step, at a cost of ∑︁
+t<T |st| network evaluations per
+episode; since each expansion replaces one state by at most
+2We additionally grant a negligible reward “crumb” the first time
+each goal conjunct is satisfied within an episode; this densifies the
+otherwise sparse reward and is orthogonal to the formulation above.
+The same trick as in Brugnara, Valentini, and Micheli (2025).
+
+
+Algorithm 1 REINFORCE for search-state ranking
+Require: training set Pk
+D, horizon N, learning rates α, αc,
+entropy weight λ
+Ensure: ranking function rθ
+1: initialize θ; ˜cϵ ←0
+2: while training budget not exhausted do
+3:
+sample s0 ∼ρ; t ←0
+4:
+while st̸ = † and t < N do
+5:
+sample at ∼πθ(· | st) {Eq. (1)}
+6:
+st+1 ←T(st, at); t ←t + 1
+7:
+end while
+8:
+T ←t; compute returns Gt (constant terminal esti-
+mate if truncated)
+9:
+g ←
+∑︁
+t
+[︁
+∇ϕ log πθ(at|st)Gt+λ∇ϕ ˆ︁
+H(πθ(·|st))
+]︁
+T
+10:
+θ ←θ + α gθ
+11:
+˜cϵ ←˜cϵ + αc g˜cϵ {Eq. (4)}
+12: end while
+13: return rθ
+b successors, |st| ≤1 + t(b −1) and this cost is O(T 2b),
+quadratic in the very horizon we want to keep large. Two
+implementation choices bring it down to O(Tb), one evalu-
+ation per generated state, in the forward and in the backward
+direction alike.
+First, ranks are cached along the rollout: since θ is fixed
+within an episode, the ranks of the frontier states that survive
+a transition are unchanged, so the policy maintains a rank
+vector synchronized with the frontier, drops the entry of the
+extracted state, and runs a single batched forward pass on
+the newly generated successors only. The rollout is entirely
+gradient-free, as the normalized entropy (by log-sum-exp)
+and the sampled action (by the Gumbel-max trick) are com-
+puted from the cached rank vector, avoiding the per-operation
+overhead of the autograd on tensors as small as a frontier.
+Second, the gradient is computed in a single batch per
+episode: an episode keeps one pool of the distinct planning
+states it generates and represents each frontier as a list of
+indices into it, costing O(Tb) integers instead of T fron-
+tier copies. At update time we recompute the ranks of the
+whole pool in one pass and gather the per-step frontiers out
+of the resulting vector, so all T policy distributions, their
+log-probabilities and their entropies come from a single vec-
+torized softmax and each episode needs one backward call.
+Rebuilding the graph at update time rather than retaining
+it during the rollout is deliberate: retaining it would keep
+the activations of ∑︁
+t<T |st| rows alive, quadratic again and
+mostly for states that are never sampled.
+The same caching carries over to online planning, where
+the rank of a state is computed once, batched over the suc-
+cessors of an expansion, and stored with the state in the open
+list. Guiding GBFS with rθ therefore costs exactly one net-
+work evaluation per generated state, the same accounting as
+any other heuristic, and the frontier-level view of the MDP
+disappears entirely at planning time.
+Experiments
+Benchmark domains. We evaluate our approach on two
+temporally expressive (Cushing et al. 2007) domains used
+by Brugnara, Valentini, and Micheli (2025), MAJSP and
+Kitting, plus a new domain called Replenish. MAJSP is
+a job-shop scheduling problem in which a fleet of moving
+agents transports items and products between operating ma-
+chines; we use a variant in which each agent is equipped with
+a battery that is consumed by movement, so that plans must
+interleave transportation with recharging (1 robot, 3 pallets,
+3 treatments, 6 positions). In Kitting, some robots have to
+collect several components distributed in different locations
+of a warehouse in order to compose a kit and then deliver
+it to a specific location, synchronizing with a human oper-
+ator (3 component types, kits of size 3, one kit to deliver,
+1 robot); we remove a precondition of an action from the
+domain (specifically, a robot can load a kit component even
+if it is not the correct one in the target kit) in order to make
+the domain more challenging for the planner. Our MAJSP
+and Kitting configurations are smaller than the ones used by
+Brugnara, Valentini, and Micheli (2025), because the battery
+and the removed loading precondition make the instances
+considerably harder, so smaller configurations already stress
+both learners. Replenish models a packaging station: a set
+of drawers, each holding cardboard of a single type with a
+bounded capacity, is used to build boxes in a prescribed or-
+der. Building a box takes a type-dependent amount of time
+and consumes one unit of cardboard of the requested type
+from a drawer of that type. A drawer can be replenished with
+the type it already holds, or it can be re-typed, but only af-
+ter it has been completely emptied, which is strictly more
+expensive. Since only one box can be assembled at a time
+while several drawers can be replenished concurrently, the
+planner must decide when to interrupt production to prepare
+the drawers for the boxes still to come. Instances vary in the
+number of cardboard types (up to 5), of drawers (up to 4) and
+the length of the requested sequence of boxes (from 5 to 8).
+All the domains considered feature dead ends.
+Experimental Setup. We implemented the learning part
+of our framework in Python3, using the PyTorch frame-
+work (Paszke et al. 2019) for training the neural networks,
+and the rollout simulator in Rust. The baseline generates
+its own episodes with the very same Rust simulator, so the
+training times of the two approaches measure the respective
+learning formulations and not two different implementations
+of the temporal search. As a planner, we use the same re-
+implementation of Tamer (Valentini, Micheli, and Cimatti
+2020) used by Brugnara, Valentini, and Micheli (2025), so
+that the two approaches differ only in the learning formulation
+and in the way the learned network informs the search: ours
+is the queue key of a GBFS, theirs is the heuristic term of a
+weighted A∗. We used the following hyperparameters: learn-
+ing rate for the neural network weights α = 0.0001, learning
+rate for the ˜cϵ parameter αc = 0.1, maximum episode depth
+N = 500, entropy weight λ = 0.0001, discount rate of the
+MDP γ = 0.9. For the baseline of Brugnara, Valentini, and
+Micheli (2025) we use the same hyperparameters used by
+them (maximum episode depth 100 for Replenish).
+
+
+Baseline
+Our approach
+Domain
+#Inst.
+Blind (%)
+Ep.
+Time (minutes)
+Cov. (%)
+Time (minutes)
+Cov. (%)
+∆t (minutes)
+MAJSP
+120
+56%
+50000
+927
+86%
+320
+91%
+607 (65%)
+Kitting
+40
+18%
+100000
+2560
+76%
+700
+100%
+1860 (73%)
+Replenish
+656
+8%
+25000
+1158
+95%
+724
+98%
+434 (37%)
+Table 1: Comparison against the baseline (Brugnara, Valentini, and Micheli 2025). Training times are summed over the 10 runs
+(5 folds, 2 seeds) and coverages are averaged over them; Blind is the coverage of the planner guided by h = 0; ∆t is the baseline
+training time minus ours, in minutes and, in parentheses, as a percentage of it.
+All the experiments in this section are run blind, that is,
+no symbolic heuristic is available to either approach, neither
+during learning nor during search: otherwise, a coverage gap
+could be credited to hff rather than to the learning formula-
+tion under test, which is what this paper claims to improve.
+Moreover, the three components of Brugnara, Valentini, and
+Micheli (2025) that consume a heuristic (residual learn-
+ing, bootstrapping at truncation and the multi-queue search
+(Helmert 2006)) are agnostic to how the learned function
+is obtained and can apply verbatim to our ranking function.
+Consequently, the only eligible baseline is the configura-
+tion of Brugnara, Valentini, and Micheli (2025) that does
+not consume a symbolic heuristic in any of its components:
+bootstrapping at episode truncation with a constant value,
+learning from scratch rather than a residual, planning with a
+single queue running weighted A∗(w = 0.8) on the learned
+value function alone, and selecting the explorative action
+for off-policy learning uniformly at random. This setting is
+mostly equivalent to the one of Micheli and Valentini (2021),
+except that the counting reward is used instead of the binary
+one, as it was shown to perform better in general. As a further
+reference point, we also report the coverage of the same plan-
+ner with no guidance at all (h = 0), measuring how much of
+each benchmark is within reach of blind search.
+For each domain we perform a 5-fold cross validation,
+using each fold in turn as test set for planning and the re-
+maining 4 as training set for learning, and we repeat the
+learning process with 2 random seeds, resulting in 10 runs
+per approach and per domain; every run of our approach is
+compared against the run of the baseline sharing the same
+fold and seed. The coverage of a learned network is the frac-
+tion of instances of its test fold that the planner solves within
+the resource limits given below. For the baseline, we trained
+with a fixed number of episodes (as required by the fixed ex-
+ploration rate schedule), namely the smallest multiple of 25K
+that attains a mean coverage over the 10 runs of at least 80%;
+in Kitting no budget we ran reaches 80%, and we report the
+largest one. For our approach, we dump the network every
+minute of training, and for each of the 10 runs we identify
+the earliest dump whose coverage exceeds the coverage of
+the corresponding baseline run. For both we report the total
+training time over the 10 runs and the mean coverage, and
+the last column reports the difference between the two times.
+Training ran on AMD EPYC 7413 (2.65 GHz) and plan-
+ning on AMD EPYC 9634 (2.25 GHz) processors; each plan-
+ning run was allocated 20 GB of memory and a 600 seconds
+wall-clock limit. All the experimental data, benchmarks and
+code are available in the additional material.
+Results. Table 1 reports the outcome of the comparison. In
+all three domains our approach reaches and exceeds the final
+coverage of the baseline in a fraction of its training time, and
+it does so in every fold and for every seed. The advantage
+is largest in Kitting, where we save 73% of the baseline
+training time while raising coverage from 76% to 100%,
+and smallest in Replenish, where the saving is 37%. This
+is consistent with the design of our MDP: because a single
+episode reasons about an entire search queue rather than a
+single trajectory, it extracts substantially more information
+about the search behavior of the resulting guidance, which
+compensates for its higher cost. The Blind column shows
+that little of this coverage comes from the benchmarks being
+easy: without any guidance the planner solves only a small
+fraction of the test instances in every domain.
+The ablation of Brugnara, Valentini, and Micheli (2025)
+shows that their formulation relies on a symbolic heuristic
+to attain its best performance, be it as a bootstrapping value
+at truncation, as the base of a residual, or as a second queue
+at search time. Our formulation surpasses their blind config-
+uration without any symbolic information at all; whether it
+would benefit from such information to the same extent is
+left open.
+Conclusion
+We presented a novel MDP formulation for learning domain-
+specific guidance for temporal planning, which directly sim-
+ulates a queue-based search: a state is the search frontier and
+an action is the choice of the next state to expand. We proved
+that its optimal policy expands states in the order induced by
+the optimal distance heuristic, and that our policy class can
+realize any such ranking; the policy is parametrized so that
+a ranking function can be extracted and used in a standard
+GBFS schema, at one network evaluation per generated state.
+By aligning learning and search, our approach learns quicker
+and guides better than value-function-based schemata when
+no symbolic heuristic is available.
+As future work, we plan to integrate symbolic heuristics
+as in (Brugnara, Valentini, and Micheli 2025), to investigate
+richer policy parametrizations, to apply more advanced RL
+algorithms such as PPO, and to lift the encoding to the graph
+search of classical and numeric planning, which requires
+modeling a closed set.
+
+
+Acknowledgments
+This work has been supported by the STEP-RL project
+funded by the European Research Council under GA n.
+101115870. This work has been carried out while Irene Brug-
+nara was enrolled in the Italian National Doctorate on Ar-
+tificial Intelligence run by Sapienza University of Rome in
+collaboration with Fondazione Bruno Kessler.
+References
+Arfaee, S. J.; Zilles, S.; and Holte, R. C. 2011. Learning
+heuristic functions for large state spaces. Artificial Intelli-
+gence, 175(16-17): 2075–2098.
+Asai, M.; and Fukunaga, A. 2018. Classical Planning in Deep
+Latent Space: Bridging the Subsymbolic-Symbolic Bound-
+ary. In Proceedings of the AAAI Conference on Artificial
+Intelligence, volume 32, 6094–6101. AAAI Press.
+Bhardwaj, M.; Choudhury, S.; and Scherer, S. A. 2017.
+Learning Heuristic Search via Imitation. In 1st Annual Con-
+ference on Robot Learning, CoRL 2017, Mountain View,
+California, USA, November 13-15, 2017, Proceedings, vol-
+ume 78 of Proceedings of Machine Learning Research, 271–
+280. PMLR.
+Brugnara, I.; Valentini, A.; and Micheli, A. 2025. Exploiting
+Symbolic Heuristics for the Synthesis of Domain-Specific
+Temporal Planning Guidance using Reinforcement Learning.
+In ECAI.
+Buffet, O.; and Aberdeen, D. 2009. The factored policy-
+gradient planner. Artificial Intelligence, 173(5-6): 722–747.
+Chen, D. Z.; Thiébaux, S.; and Trevizan, F. W. 2024. Learn-
+ing Domain-Independent Heuristics for Grounded and Lifted
+Planning. In Proceedings of the AAAI Conference on Artifi-
+cial Intelligence, volume 38, 20078–20086. AAAI Press.
+Chen, D. Z.; Trevizan, F. W.; and Thiébaux, S. 2024. Re-
+turn to Tradition: Learning Reliable Heuristics with Classical
+Machine Learning. In Proceedings of the International Con-
+ference on Automated Planning and Scheduling, volume 34,
+68–76. AAAI Press.
+Chrestien, L.; Edelkamp, S.; Komenda, A.; and Pevný, T.
+2023. Optimize Planning Heuristics to Rank, not to Esti-
+mate Cost-to-Goal. In Oh, A.; Naumann, T.; Globerson, A.;
+Saenko, K.; Hardt, M.; and Levine, S., eds., Advances in Neu-
+ral Information Processing Systems 36: Annual Conference
+on Neural Information Processing Systems 2023, NeurIPS
+2023, New Orleans, LA, USA, December 10 - 16, 2023.
+Coles, A.; and Coles, A. 2016. Have I Been Here Before?
+State Memoization in Temporal Planning. In Proceedings
+of the International Conference on Automated Planning and
+Scheduling, volume 26, 97–105. AAAI Press.
+Coles, A. J.; Coles, A.; Fox, M.; and Long, D. 2010. Forward-
+Chaining Partial-Order Planning. In Proceedings of the Inter-
+national Conference on Automated Planning and Scheduling,
+volume 20, 42–49.
+Cushing, W.; Kambhampati, S.; Mausam; and Weld, D. S.
+2007. When is Temporal Planning Really Temporal? In Pro-
+ceedings of the International Joint Conference on Artifical
+Intelligence, 1852–1859.
+de la Rosa, T.; Olaya, A. G.; and Borrajo, D. 2007. Us-
+ing Cases Utility for Heuristic Planning Improvement. In
+International Conference on Case-Based Reasoning, vol-
+ume 4626 of Lecture Notes in Computer Science, 137–148.
+Springer.
+Dechter, R.; Meiri, I.; and Pearl, J. 1991. Temporal constraint
+networks. Artificial intelligence, 49(1-3): 61–95.
+Ferber, P.; Helmert, M.; and Hoffmann, J. 2020.
+Neural
+Network Heuristics for Classical Planning: A Study of Hy-
+perparameter Space. In European Conference on Artificial
+Intelligence, volume 325 of Frontiers in Artificial Intelli-
+gence and Applications, 2346–2353. IOS Press.
+Fox, M.; and Long, D. 2003. PDDL2.1: An extension to
+PDDL for expressing temporal planning domains. Journal
+of artificial intelligence research, 20: 61–124.
+Garrett, C. R.; Kaelbling, L. P.; and Lozano-Pérez, T. 2016.
+Learning to Rank for Synthesizing Planning Heuristics. In
+Proceedings of the International Joint Conference on Artifi-
+cial Intelligence, 3089–3095. IJCAI/AAAI Press.
+Gehring, C.; Asai, M.; Chitnis, R.; Silver, T.; Kaelbling, L. P.;
+Sohrabi, S.; and Katz, M. 2022. Reinforcement Learning for
+Classical Planning: Viewing Heuristics as Dense Reward
+Generators. In Proceedings of the International Conference
+on Automated Planning and Scheduling, volume 32, 588–
+596. AAAI Press.
+Hao, M.; Trevizan, F.; Thiébaux, S.; Ferber, P.; and Hoff-
+mann, J. 2024.
+Guiding GBFS through learned pairwise
+rankings. In Thirty-Third International Joint Conference on
+Artificial Intelligence {IJCAI-24}, 6724–6732. International
+Joint Conferences on Artificial Intelligence Organization.
+Helmert, M. 2006. The Fast Downward Planning System.
+Journal of Artificial Intelligence Research, 26: 191–246.
+Micheli, A.; and Valentini, A. 2021. Synthesis of Search
+Heuristics for Temporal Planning via Reinforcement Learn-
+ing. In Proceedings of the AAAI Conference on Artificial
+Intelligence, volume 35, 11895–11902. AAAI Press.
+Orseau, L.; and Lelis, L. H. 2021. Policy-guided heuristic
+search with guarantees. In Proceedings of the AAAI Confer-
+ence on Artificial Intelligence, volume 35, 12382–12390.
+Orseau, L.; Lelis, L. H.; Lattimore, T.; and Weber, T. 2018.
+Single-agent policy tree search with guarantees. In Advances
+in Neural Information Processing Systems, volume 31.
+Paszke, A.; Gross, S.; Massa, F.; Lerer, A.; Bradbury, J.;
+Chanan, G.; Killeen, T.; Lin, Z.; Gimelshein, N.; Antiga,
+L.; Desmaison, A.; Kopf, A.; Yang, E.; DeVito, Z.; Raison,
+M.; Tejani, A.; Chilamkurthy, S.; Steiner, B.; Fang, L.; Bai,
+J.; and Chintala, S. 2019. PyTorch: An Imperative Style,
+High-Performance Deep Learning Library. In Advances in
+Neural Information Processing Systems, volume 32, 8024–
+8035. Curran Associates, Inc.
+Percassi, F.; Gerevini, A. E.; Scala, E.; Serina, I.; and Val-
+lati, M. 2023.
+Improving Domain-Independent Heuristic
+State-Space Planning via plan cost predictions. Journal of
+Experimental and Theoretical Artificial Intelligence, 35(6):
+849–875.
+
+
+Rodriguez, I. D.; Bonet, B.; Romero, J.; and Geffner, H.
+2021.
+Learning First-Order Representations for Planning
+from Black Box States: New Results.
+In Proceedings of
+the International Conference on Principles of Knowledge
+Representation and Reasoning, 539–548.
+Rossetti, N.; Tummolo, M.; Gerevini, A. E.; Putelli, L.; Se-
+rina, I.; Chiari, M.; and Olivato, M. 2024. Learning General
+Policies for Planning through GPT Models. In Proceedings
+of the International Conference on Automated Planning and
+Scheduling, volume 34, 500–508. AAAI Press.
+Smith, D.; Frank, J.; and Cushing, W. 2008. The ANML lan-
+guage. In The ICAPS Workshop on Knowledge Engineering
+for Planning and Scheduling.
+Ståhlberg, S.; Bonet, B.; and Geffner, H. 2023. Learning Gen-
+eral Policies with Policy Gradient Methods. In Proceedings
+of the International Conference on Principles of Knowledge
+Representation and Reasoning, 647–657.
+Sutton, R. S.; and Barto, A. G. 2018. Reinforcement Learn-
+ing: An Introduction. The MIT Press, second edition.
+Toyer, S.; Trevizan, F. W.; Thiébaux, S.; and Xie, L. 2018.
+Action Schema Networks: Generalised Policies With Deep
+Learning. In Proceedings of the AAAI Conference on Artifi-
+cial Intelligence, volume 32, 6294–6301. AAAI Press.
+Valentini, A.; Micheli, A.; and Cimatti, A. 2020. Temporal
+Planning with Intermediate Conditions and Effects. In Pro-
+ceedings of the AAAI Conference on Artificial Intelligence,
+volume 34, 9975–9982. AAAI Press.
+Virseda, J.; Borrajo, D.; and Alcazar, V. 2013. Learning
+heuristic functions for cost-based planning. In Proceedings
+of the 4th Workshop on Planning and Learning, 6–13.
+Yoon, S. W.; Fern, A.; and Givan, R. 2008. Learning Con-
+trol Knowledge for Forward Search Planning. Journal of
+Machine Learning Research, 9: 683–718.

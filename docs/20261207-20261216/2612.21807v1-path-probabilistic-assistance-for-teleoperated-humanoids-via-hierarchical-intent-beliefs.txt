@@ -1,0 +1,1036 @@
+PATH: Probabilistic Assistance for Teleoperated Humanoids via
+Hierarchical Intent Beliefs
+Mincheol Kim1∗, Junwon Yang2∗, Gyuhyeun Song1, Cheolmin Park3, Chang Ki Sung3,
+Chanhyuk Lee3, Carroll Eunbin Lee3, Jun Seong Lee3 and Hyun Myung1,3†, Senior Member, IEEE
+Abstract— Humanoid teleoperation is an important tool for
+collecting whole-body manipulation demonstrations for large-
+scale robot learning. However, most existing systems mainly
+focus on reproducing human motion. For precise manipulation,
+even small errors in contact location or hand orientation can
+cause the robot to miss the intended interaction. We propose
+PATH, a belief-guided shared control framework that contin-
+uously infers fine-grained manipulation intent from operator
+motion and 3-D scene geometry. PATH represents intent using
+an object belief, an object-conditioned contact belief, and a
+separate hand-approach orientation belief. It also uses an
+evidence-adaptive belief transition that adjusts belief switching
+according to belief-weighted evidence dispersion. The inferred
+intent is converted into a smooth task-space reference and
+mapped to executable humanoid arm commands through con-
+strained bimanual inverse kinematics. This separates responsive
+intent estimation from smooth physical execution. Real-world
+humanoid manipulation experiments show that PATH reduces
+task completion time, translational and rotational end-effector
+path lengths, and trajectory jerk compared with matched
+teleoperation and conventional reference-generation baselines.
+Videos and additional results are available on our project
+website: https://path-icra.github.io/PATH/
+I. INTRODUCTION
+Recent advances in Vision Language Action (VLA) mod-
+els have increased the demand for diverse and high-quality
+robot demonstrations. Teleoperation offers a practical way
+to collect such data because human operators can directly
+demonstrate complex behaviors in real environments. This
+approach is increasingly used for humanoid robots, where
+recent systems collect whole-body manipulation demonstra-
+tions through human motion and VR interfaces [1], [2].
+Learning-based whole-body controllers further allow human
+motion to be mapped to robot references and tracked on
+physical humanoids [3], [4].
+These systems have greatly improved human-to-humanoid
+motion transfer. Despite this progress, their robot references
+are still largely derived from the operator’s motion. This can
+be a limitation for precise manipulation. Human and robot
+bodies differ, so some tracking error remains even with a
+† Corresponding author: Hyun Myung, ∗These authors contributed
+equally to this work.
+1Mincheol Kim, Mincheol Kim, Gyuhyeun Song and Hyun Myung
+are the Robotics Program, KAIST, Daejeon, 34141, Republic of Korea.
+{kmc96, khsong07, hmyung}@kaist.ac.kr
+2
+Junwon
+Yang
+is
+The
+department
+of
+Industrial
+and
+Systems
+Engineering,
+KAIST,
+Daejeon,
+34141,
+Republic
+of
+Korea.
+yangjunwon1309@kaist.ac.kr
+3 Cheolmin Park, Chang Ki Sung, Chanhyuk Lee, Carroll Eunbin Lee,
+Jun Seong Lee, and Hyun Myung are the School of Electrical Engineer-
+ing, KAIST, Daejeon, 34141, Republic of Korea. {2002pcm, cs1032,
+bright2001, carroll, js.lee, hmyung}@kaist.ac.kr
+Teleoperation
+Left camera
+Right camera
+Belief target
+Intent belief
+Belief target
+Candidate 1
+Candidate 2
+Inputs
+Belief-guided assistance
+Results
+1
+2
+Fig. 1: Overview of PATH for belief-guided humanoid teleoperation. PATH
+infers fine-grained manipulation intent from operator motion and 3-D scene
+geometry, including the target object, interaction contact, and hand approach
+orientation. The inferred intent is used to generate smooth assistance toward
+the intended interaction.
+high-performance whole-body controller. A small error in
+end-effector position can cause the hand to miss the intended
+contact point, while a small orientation error can lead to
+an unstable or failed grasp [2], [5]. As a result, improving
+motion tracking alone does not fully solve the problem of
+precise humanoid manipulation.
+A complementary approach is to infer the manipulation
+intent behind the operator’s motion and use it to assist exe-
+cution. Recent studies use gaze, hand motion, scene informa-
+tion, and vision-language models to estimate target objects,
+interaction locations, or higher-level manipulation goals [6]–
+[8]. These methods provide useful information beyond di-
+rect motion tracking. However, identifying the target object
+alone is not enough to specify many precise manipulation
+arXiv:2612.21807v1  [cs.RO]  14 Dec 2026
+
+
+tasks. The same object may contain several possible contact
+regions, and different interactions may require different hand
+approaches. Therefore, even if the correct object is identified,
+the robot can still approach the wrong part of the object
+or use an unsuitable hand orientation. Precise humanoid
+teleoperation must therefore reason about what object the
+operator intends to manipulate, where the interaction should
+occur, and how the hand should approach it.
+Manipulation intent is also uncertain and can change as
+the task progresses. Several targets may appear plausible
+while the hand is approaching an object, and the intended
+target may change when the task moves to the next stage.
+Previous shared-autonomy methods represent this uncertainty
+using probabilistic beliefs over possible user goals [9], and
+recent work has also considered changes in operator intent
+over time [10]. In doing so, the system must keep the
+intent estimate stable despite noisy observations and update
+it quickly when the operator changes the target. If the belief
+switches too easily, noisy observations can cause frequent
+target changes. If it switches too slowly, the system may
+continue to follow the previous target after the operator
+has changed intent. A fixed transition rate cannot easily
+balance these two requirements across different observation
+conditions.
+A separate challenge arises after the intent has been
+estimated. Intent estimation and physical robot control op-
+erate at different time scales. The estimated target may
+change quickly as new evidence arrives, while the robot re-
+quires smooth and physically feasible motion. If these target
+changes are directly reflected in the robot command, they
+can produce repeated corrective motion even when the intent
+estimator is behaving properly. Making the estimator slower
+can reduce this effect, but it also reduces the response to
+real changes in operator intent. This suggests that responsive
+intent estimation and smooth physical execution should be
+handled separately.
+To address these challenges, we propose Probabilistic
+Assistance for Teleoperated Humanoids (PATH), a belief-
+guided shared-control framework for intent-aware humanoid
+teleoperation, as illustrated in Fig. 1. PATH is built around
+three key design ideas. First, Hierarchical Intent Belief
+Estimation represents manipulation intent using an object
+belief, an object-conditioned contact belief, and a separate
+orientation belief. This structure captures not only the in-
+tended object but also the intended interaction location and
+hand approach. Second, Evidence-Adaptive Belief Transi-
+tion adjusts how readily the belief can switch according
+to the current evidence. When the current evidence differs
+more strongly across competing hypotheses, the belief can
+be redistributed more readily. Third, Belief-Guided Shared
+Control separates intent estimation from physical execution.
+The inferred intent is converted into a smooth task-space
+reference before it is mapped to executable humanoid com-
+mands through constrained bimanual inverse kinematics.
+The main contributions of this work are:
+• We propose a structured probabilistic formulation for
+fine-grained manipulation intent using an object belief,
+an object-conditioned contact belief, and a separate
+orientation belief. These beliefs are estimated from
+human teleoperation motion and 3-D scene geometry.
+• We introduce an evidence-adaptive belief transition that
+adjusts the switching transition using belief-weighted
+evidence dispersion. This allows the belief to redis-
+tribute according to differences in the current evidence
+instead of relying on a fixed transition rate.
+• We develop a belief-guided shared-control framework
+that separates responsive intent estimation from smooth
+physical motion generation. The resulting task-space
+reference is mapped to executable humanoid commands
+through constrained bimanual inverse kinematics.
+II. RELATED WORK
+A. Humanoid Teleoperation and Intent Inference
+Humanoid teleoperation has made rapid progress in trans-
+ferring human motion to physical humanoid robots. Recent
+studies have enabled real-time whole-body motion transfer
+using learned tracking policies and have connected teleoper-
+ation with humanoid skill learning [3], [11], [12]. Other work
+has further improved the robustness of whole-body tracking
+through learned controllers, motion priors, and improved
+retargeting [4], [13]–[15].
+Teleoperation has also become an important tool for
+collecting humanoid demonstration data. Recent systems
+support portable VR interfaces, long-horizon teleoperation,
+full-body control, and multimodal data collection for ma-
+nipulation [1], [2], [5], [16], [17]. These advances have
+greatly improved motion transfer and demonstration collec-
+tion. However, many humanoid teleoperation systems still
+generate robot references mainly from the operator’s motion.
+Precise manipulation often requires more than accurate mo-
+tion tracking because the robot must also understand which
+object is intended, where the interaction should occur, and
+how the hand should approach the target.
+Intent inference provides a way to estimate this informa-
+tion. Classical methods maintain probabilistic beliefs over
+possible user goals and update them from observed control
+inputs [9], [18]. More recent methods use behavioral and
+visual cues such as gaze, hand motion, and scene information
+to estimate target objects, placement goals, and interaction
+points [6], [7], [19].
+Still, manipulation intent is often represented as a task
+goal, a target object, or a single interaction point. This
+can be limiting because one object may contain several
+possible contact regions, while the desired hand orientation
+may depend on a different geometric structure in the scene.
+PATH therefore models object and contact intent hierar-
+chically while treating orientation intent separately. Some
+previous methods update goal beliefs over time, while other
+approaches model intent changes or resolve ambiguity using
+hybrid or hierarchical models [9], [18], [20], [21]. A fixed
+transition rule applies the same switching tendency across
+different observation conditions. PATH instead adjusts the
+transition mixture according to the current evidence using
+belief-weighted evidence dispersion. This allows the belief
+
+
+to redistribute more readily when the current evidence differs
+more strongly across competing hypotheses.
+B. Shared Autonomy for Robot Manipulation
+Shared autonomy combines human commands with au-
+tonomous assistance to reduce operator effort and improve
+task execution [22]. A common approach uses a belief over
+possible goals to determine how control is shared between
+the operator and the autonomous system. Policy blending
+directly combines the operator command and the autonomous
+command using an assistance weight [23]. Recent meth-
+ods adjust the amount of assistance using signals such as
+situational confidence [24] or perception uncertainty [25].
+This allows more control to return to the operator when the
+autonomous estimate becomes less reliable.
+Recent work has also explored learned models for gen-
+erating assistance. Diffusion-based methods guide operator
+commands toward demonstrated behaviors [26]. Policy steer-
+ing methods combine teleoperation commands with actions
+generated by pretrained VLA policies [27]. Another line
+of work guides robot motion through virtual fixtures or
+active constraints [28]. Although these methods generate
+assistance in different ways, many of them combine human
+and autonomous control at the command or action level.
+PATH takes a different approach by using the inferred
+intent to shape a desired task space reference rather than
+directly blending it with the operator action. The inferred
+target is first converted into a smooth reference before it is
+executed by the robot. This separates fast changes in intent
+estimation from physical motion generation. As a result,
+the intent estimate can remain responsive to changes in
+the operator’s intent, while the robot follows a smooth and
+feasible reference.
+III. THE PROPOSED METHOD
+Our goal is to assist humanoid teleoperation by continu-
+ously inferring the operator’s manipulation intent and using
+it to refine the commanded hand motion. As shown in Fig. 2,
+PATH consists of three stages. Probabilistic manipulation
+intent inference (Sec. III.A) estimates the intended object,
+contact, and hand orientation from operator motion and 3-D
+scene geometry. Belief guided shared reference generation
+(Sec. III.B) converts this intent into a smooth task space
+reference. Bimanual humanoid control (Sec. III.C) then maps
+the reference to executable joint commands through inverse
+kinematics.
+A. Probabilistic Manipulation Intent Inference
+Scene perception provides segmented object instances and
+local 3-D surface geometry. At time t, let Gt = {gi}Ng
+i=1
+denote the Ng candidate objects, Ci = {ci,j}Ni
+j=1 the Ni
+contact candidates associated with object gi, and Ot =
+{ok}No
+k=1 the No orientation hypotheses. We write x(·) ∈R3
+for a hypothesis position, so that x(gi) is an object centroid
+and x(ci,j) is a contact point.
+For each hand, pcmd
+t
+and Rcmd
+t
+denote the operator-
+commanded pose in the robot world frame, with correspond-
+ing linear and angular velocities vt and ωt. Inference is
+performed independently for the two hands. The inference
+pipeline is maintained independently for the left and right
+hands. Each segmented object defines an object hypothesis,
+feasible contacts are sampled from its visible surface, and
+persistent planar primitives extracted from the scene define
+orientation hypotheses.
+Hierarchical manipulation belief. An object label alone
+does not fully specify a manipulation because a single object
+may admit multiple contact regions. Therefore, we factor
+position intent into an object belief and an object-conditioned
+contact belief,
+bt(g, c) = bt(g) bt(c | g),
+(1)
+while maintaining a separate orientation belief bt(o). This
+factorization restricts contact competition to candidates be-
+longing to the same object. We represent orientation intent
+separately. This allows the hand approach to follow a geo-
+metric reference that is not necessarily defined by the target
+object. For example, a downward approach can be aligned
+with gravity across different objects.
+Object and contact evidence. The intended target cannot
+be identified reliably from distance alone. Hand motion
+and geometric feasibility provide useful information during
+different parts of the approach. For a position hypothesis
+h ∈Gt ∪Ci, PATH combines these cues as
+A(h) = wpAprox(h) + wdAdir(h)
++ wrAreach(h) + waAalign(h),
+(2)
+where wp, wd, wr, and wa are nonnegative weights. The
+proximity term is Aprox(h) = exp(−∥pcmd
+t
+−x(h)∥/d0),
+where d0 > 0 is a characteristic distance scale. The direction
+term indicates which candidate the hand is approaching and
+is defined as Adir(h) = ˆv⊤
+t ˆdh, where ˆvt = vt/∥vt∥and ˆdh
+is the unit vector from the hand toward x(h). The direction
+term is disabled below a minimum hand speed. We also use
+reachability and local surface geometry to reduce the score of
+physically infeasible targets. Areach(h) penalizes hypotheses
+outside the workspace of the corresponding arm. For contact
+hypotheses, Aalign(h) measures agreement between the hand
+approach axis and the contact surface normal. It is disabled
+when the surface estimate is unreliable and is zero for object
+centroids.
+Orientation evidence. Manipulation often requires a spe-
+cific hand approach direction relative to the scene, such
+as a top-down or horizontal side approach with respect
+to a tabletop. Therefore, we represent orientation intent as
+a geometric relation between the hand approach axis and
+a planar surface in the scene. Each orientation hypothesis
+ok = (sk, relk) ∈Ot associates a persistent planar primitive
+sk, with unit normal ˆn(sk), with a desired relation relk ∈
+{par, perp}. Here, par and perp denote alignment parallel
+and perpendicular to the plane normal, respectively.
+To evaluate each hypothesis, we measure how far the hand
+approach axis is from the satisfying desired relation. Let
+ˆht = Rcmd
+t
+ea denote the approach axis in the world frame.
+Here, ea is the local unit approach axis. For o = (s, rel),
+
+
+Fig. 2: Overview of the PATH framework. At time t, Gt = {gi} denotes the candidate objects, Ci = {ci,j} the contact candidates associated with object gi,
+and Ot = {ok} the orientation hypotheses. A(g), A(c), and Aori(o) denote the corresponding advantage scores, while bt(g), bt(c|g), and bt(o) denote
+the object, contact, and orientation posteriors, respectively. The selected hypotheses g∗
+t , c∗
+t , and o∗
+t represent the inferred object, contact, and orientation
+intents, respectively. These inferred targets are converted into a smooth task-space reference and executed through bimanual nonlinear inverse kinematics.
+define µt(o) = ˆh⊤
+t ˆn(s). The relation error is
+et(o) =
+{︄
+1 −µt(o)2,
+if rel = par,
+µt(o)2,
+if rel = perp.
+(3)
+Thus, et(o) ∈[0, 1] vanishes when the desired geometric
+relation is satisfied. The squared form is invariant to the sign
+of the estimated plane normal.
+The relation error et(o) indicates how well the current
+hand orientation matches each geometric relation. However,
+it does not show whether the hand is moving toward or
+away from that relation. Therefore, we also use the rate
+of change of the relation error. The alignment derivative is
+computed from the measured angular velocity as ˙µt(o) =
+(ωt×ˆht)⊤ˆn(s), which gives ˙et(o) = −2µt ˙µt for the parallel
+relation and ˙et(o) = 2µt ˙µt for the perpendicular relation.
+The orientation advantage is
+Aori(o) = −ℓ(et(o))
++ wh (1 −et(o)) 1[∥ωt∥< ωmin]
+−wc
+ωref
+˙et(o),
+(4)
+where ℓis a scaled Huber loss defined by ℓ(e) = e2/(2δ)
+for e ≤δ and ℓ(e) = e −δ/2 otherwise, where δ > 0 is the
+transition threshold. The weights wh and wc control the hold
+and convergence terms. Here, ωmin is the stationary-hand
+threshold, ωref > 0 normalizes convergence, and 1[·] is the
+indicator function. The first term favors current alignment,
+the second favors alignment held by a nearly stationary hand,
+and the third favors rotation that reduces et(o).
+Belief-weighted evidence dispersion and update. A fixed
+transition rate cannot easily balance belief stability with
+rapid target changes. Therefore, PATH adjusts its transition
+rate according to current evidence. For a generic hypothesis
+set H containing K candidates, let bt−1 ∈∆K−1 denote
+the previous belief, where ∆K−1 is the probability simplex
+over K hypotheses. Before belief updating, the resulting
+advantages are temporally smoothed using an exponential
+moving average (EMA), then scaled and clipped for each
+hypothesis set. We denote the resulting evidence vector by
+˜︁At ∈RK, with component ˜︁At,m for hypothesis m. We
+compute belief-weighted evidence dispersion as the variance
+of the processed evidence under the previous belief as
+¯Ab
+t =
+K
+∑︂
+m=1
+bt−1,m ˜︁At,m,
+Dt =
+K
+∑︂
+m=1
+bt−1,m
+(︂
+˜︁At,m −¯Ab
+t
+)︂2
+,
+λt = λ0 + κDt,
+ρt = clip(λt∆t, 0, 1),
+(5)
+where λ0 is the nominal switching rate, κ ≥0 controls its
+sensitivity to evidence dispersion, ∆t is the belief-update
+interval, and clip(·, 0, 1) bounds its argument to [0, 1]. Larger
+dispersion increases the switching-mixture coefficient until
+clipping saturates, giving greater weight to the switching
+transition. This statistic is motivated by the variance–mean
+relationship in selection dynamics [29]. For fixed evidence,
+the continuous-time limit of our correction step satisfies
+˙¯Ab = β Varb( ˜︁A), where β > 0 is the inverse-temperature
+parameter and Varb( ˜︁A) = ∑︁K
+m=1 bm( ˜︁Am −¯Ab)2. In PATH,
+Dt is evaluated under the previous belief before prediction
+and serves as a scheduling signal for the transition mixture.
+The belief is updated using the predict–correct recursion
+b−
+t = [(1 −ρt)P0 + ρtΠsw] bt−1,
+bt = softmax
+(︂
+log b−
+t + β ˜︁At∆t
+)︂
+,
+(6)
+where b−
+t is the predicted belief, and P0 and Πsw are the
+persistence and switching transitions, respectively.
+Persistence
+uses
+P0
+=
+exp(Q0∆t)
+with
+Q0
+=
+ε(K−111⊤−I), where ε > 0 is the leakage rate. The
+
+
+switching transition uses a softmax distribution shared across
+source hypotheses. It favors nearby position hypotheses
+along hand motion and orientation hypotheses with low and
+decreasing relation error.
+The recursion is applied to Gt, each Ci, and Ot. Applying
+it independently to each contact set produces bt(c | gi).
+Contact candidates are matched across geometry updates
+based on proximity. Matched candidates retain their belief,
+while unmatched candidates are initialized with the minimum
+belief in the corresponding contact set.
+The final intent hypotheses are selected as
+g∗
+t = arg max
+g∈Gt bt(g),
+c∗
+t = arg max
+c∈Cg∗
+t
+bt(c | g∗
+t ),
+o∗
+t = arg max
+o∈Ot bt(o).
+(7)
+Here, Cg∗
+t denotes the contact set matched with the selected
+object, while orientation intent is selected independently of
+the position hierarchy.
+B. Belief-Guided Shared Reference Generation
+The belief estimator can react quickly when the inferred
+target changes. However, directly applying these changes
+to the robot can produce abrupt motion. Therefore, we
+convert the inferred intent into a smooth task-space reference
+before applying it to the robot. For each assisted hand, the
+selected contact defines ptgt
+t
+= x(c∗
+t ) when the contact
+satisfies the workspace and validity conditions and the hand
+is not currently holding an object. Otherwise, the original
+operator position command pcmd
+t
+is retained. Similarly, let
+o∗
+t = (s∗
+t , rel∗
+t ) denote the selected orientation hypothesis.
+Define at = Rref
+t ea as the approach axis of the current robot
+orientation reference. The relation-consistent orientation is
+Rrel
+t
+= Rotmin(at, a∗
+t )Rref
+t . For rel∗
+t = par, the target axis
+a∗
+t is the nearer of ±ˆn(s∗
+t ). A tie selects +ˆn(s∗
+t ). For rel∗
+t =
+perp, a∗
+t is the normalized projection of at onto the selected
+plane. Assistance is suppressed when this projection is nearly
+zero. The minimum-angle rotation resolves the unconstrained
+roll. Rather than directly replacing the operator orientation,
+the assisted orientation target is
+Rtgt
+t
+= Slerp
+(︁
+Rcmd
+t
+, Rrel
+t ; wt
+)︁
+,
+wt = wbelief
+t
+wgate
+t
+,
+wt ∈[0, 1].
+(8)
+Here, Slerp(·) denotes spherical linear interpolation, and
+wbelief
+t
+is a hysteresis-smoothed function of the posterior con-
+fidence of o∗
+t . Low confidence preserves more of the operator
+command, whereas high confidence provides stronger assis-
+tance. The gate wgate
+t
+suppresses assistance for temporally
+inconsistent detections, excessive angular displacement, or
+discontinuous target motion. We define the task-space error
+maps
+ep(p, p′) = p −p′,
+eR(R, R′) = logSO(3)
+(︁
+RR′⊤)︁
+, (9)
+where logSO(3)(·) denotes the logarithmic map used to
+represent rotational error in the tangent space. The same
+maps are reused in Sec. III.C with different arguments.
+For either ξt ∈{ ep(pref
+t , ptgt
+t ), eR(Rref
+t , Rtgt
+t ) }, the
+reference evolves according to
+¨ξt + 2ζωn ˙ξt + ω2
+nξt = 0,
+(10)
+where ζ is the damping ratio1 and ωn > 0 is the natural
+frequency. The same dynamics acts on R3 for position and
+on so(3) for orientation. The target is held constant over
+each control interval, and the reference is propagated using
+the exact discrete transition of the second-order system.
+The reference pose and velocity are retained when the
+target changes. For orientation, the reference parameters
+are smoothly adjusted according to wt so that changes in
+assistance authority remain continuous.
+C. Bimanual Humanoid Control
+The generated task-space references are converted into
+executable joint commands by solving a nonlinear inverse-
+kinematics problem over both arms jointly. Let q ∈R14
+denote the bimanual arm joint vector. For each arm i ∈
+{L, R}, pi(q) and Ri(q) denote the end-effector position
+and orientation obtained from forward kinematics.
+Using the error maps in (9), we define the tracking errors
+for each arm as
+ep
+i = ep(︁
+pi(q), pref
+i,t
+)︁
+,
+eR
+i = eR(︁
+Ri(q), Rref
+i,t
+)︁
+.
+(11)
+We obtain the bimanual joint configuration by solving
+q∗
+t = arg min
+q
+∑︂
+i∈{L,R}
+(︂
+wpos∥ep
+i ∥2
+2 + wori∥eR
+i ∥2
+2
+)︂
++ wreg∥q∥2
+2
++ wsmooth∥q −q∗
+t−1∥2
+2
+s.t.
+q−≤q ≤q+.
+(12)
+Here, wpos, wori, wreg, and wsmooth weight position track-
+ing, orientation tracking, joint regularization, and temporal
+smoothness, respectively. q−and q+ denote the joint limits.
+We solve (12) using IPOPT [30] at every control step,
+warm-started from q∗
+t−1. The regularization resolves the
+redundancy of each seven-DoF arm, while the temporal
+term favors the least-displaced solution between consecutive
+control steps. The lower body is controlled independently by
+the whole-body locomotion controller.
+IV. EXPERIMENTS
+We evaluate PATH on real-world humanoid manipulation
+through four complementary evaluations: intent-belief abla-
+tion, temporal belief analysis, reference-generation compar-
+ison, and comparison with existing humanoid teleoperation
+systems.
+Platform and Tasks. All experiments are conducted on a
+Unitree G1 humanoid robot teleoperated through a Galaxy
+XR headset, with two Intel RealSense D405 RGB-D cameras
+mounted on the wrists. Object masks from SAM3 [31]
+define segmented object instances, while the wrist-mounted
+1In our implementation, ζ is chosen slightly above unity to obtain a non-
+oscillatory reference response.
+
+
+TABLE I: Ablation of the belief components and evidence-adaptive belief transition on the Bottle Opening task. Pos., Ori., and Adapt. trans. denote the
+position belief, orientation belief, and evidence-adaptive belief transition, respectively. Thirty successful trials are analyzed per condition across three expert
+operators. Jerk denotes the normalized, dimensionless trajectory-jerk metric, scaled by 1010 for readability. All metrics are reported as mean values over
+the trials. The best value in each column is shown in bold.
+Method
+Belief components
+Completion time (s)↓
+Motion smoothness
+Motion efficiency
+Pos.
+Ori.
+Adapt. trans.
+Jerk (×1010)↓
+Trans. path (m)↓
+Rot. path (rad)↓
+Teleoperation
+39.90
+4.328
+3.970
+37.490
+Pos. Belief
+✓
+35.90
+2.168
+4.290
+37.240
+Ori. Belief
+✓
+37.30
+2.760
+4.810
+39.120
+PATH w/o Adapt. Trans.
+✓
+✓
+29.10
+1.018
+3.730
+31.240
+PATH w/o Ori.
+✓
+✓
+34.30
+2.419
+4.390
+36.260
+PATH w/o Pos.
+✓
+✓
+31.30
+1.555
+3.910
+33.750
+PATH
+✓
+✓
+✓
+26.00
+0.805
+3.070
+26.510
+Fig. 3: Temporal evolution of hand-specific object beliefs during Sequential Cup Stacking. The top plots show the posterior probabilities over the right, left,
+and middle cup hypotheses for the left and right hands during a representative trial. Highlighted intervals correspond to the manipulation stages illustrated
+by the robot snapshots below. The belief remains concentrated on a dominant object within each stage and is redistributed among competing hypotheses
+around target transitions.
+RGB-D observations provide the local scene geometry used
+to construct contact and orientation hypotheses. For PATH
+and the matched teleoperation baseline, the resulting task-
+space references are executed through the bimanual inverse-
+kinematics controller described in Sec. III.
+We consider two manipulation tasks. Bottle Opening re-
+quires precise position and orientation control across multiple
+interaction stages and is used for component ablation and
+reference-generation evaluation. Sequential Cup Stacking re-
+quires repeated target changes while manipulating multiple
+cups and is used for temporal-belief analysis and end-to-
+end teleoperation evaluation. We focus on execution quality
+conditional on successful task completion, including com-
+pletion time, trajectory smoothness, motion efficiency, and
+reference-tracking accuracy. Because task success in teleop-
+eration reflects both robot assistance and operator-dependent
+intent and execution, success rate is not used as an evaluation
+metric. For each condition, operators repeat the task until
+the required number of successful trials is collected, and all
+reported metrics are computed from these successful trials.
+A. Intent Belief Evaluation
+We first evaluate the proposed intent-belief formulation on
+Bottle Opening. Each of three expert operators contributes
+ten successful trials per condition, yielding thirty success-
+ful trials for each configuration. Table I compares isolated
+position and orientation beliefs, leave-one-component-out
+variants, and the complete PATH configuration.
+The position and orientation beliefs reduce completion
+time and trajectory jerk, but neither consistently shortens
+both translational and rotational paths, reflecting their com-
+
+
+TABLE II: Comparison of reference-generation strategies on the Bottle Opening task. Thirty successful trials are analyzed per condition across three expert
+operators. All conditions use the same belief-estimation and downstream inverse-kinematics pipelines and differ only in how the inferred target is converted
+into the commanded task-space reference. Jerk denotes the normalized, dimensionless trajectory-jerk metric, scaled by 1010 for readability. Torque RMS
+and cumulative absolute torque characterize average and total actuation demand over the task, respectively. All metrics are reported as mean values over
+the trials, and the best value in each column is shown in bold.
+Method
+Task performance
+Motion smoothness
+Actuation demand
+Motion efficiency
+Time (s)↓
+Jerk (×1010)↓
+τRMS (Nm)↓
+Cum. |τ| (N·m·s)↓
+Trans. path (m)↓
+Rot. path (rad)↓
+Alpha Blend
+32.65
+0.521
+3.833
+1280.6
+4.925
+39.062
+Alpha Blend + LPF
+30.35
+0.424
+3.976
+1229.3
+4.338
+34.654
+PATH (Ours)
+22.70
+0.109
+3.688
+879.7
+3.432
+27.764
+TABLE III: Comparison with existing teleoperation systems on the Sequential Cup Stacking task. Fifteen successful trials are analyzed per condition across
+three expert operators. SONIC [13] and TWIST2 [1] provide system-level references, while XR-Teleop [16] serves as the matched baseline using the same
+retargeting and inverse-kinematics pipeline as PATH but without intent-guided assistance. Jerk denotes the normalized, dimensionless trajectory-jerk metric
+scaled by 1010. Ref. trans. error and Ref. ori. error denote end-effector tracking errors relative to each method’s commanded task-space reference. Values
+are means over all trials; the best value in each column is shown in bold.
+Method
+Task performance
+Motion smoothness
+Motion efficiency
+Reference tracking
+Time (s)↓
+Jerk (×1010)↓
+Trans. path (m)↓
+Rot. path (rad)↓
+Ref. trans. error (m)↓
+Ref. ori. error (deg)↓
+SONIC [13]
+64.18
+15.751
+11.089
+43.518
+0.213
+40.28
+TWIST2 [1]
+56.42
+13.946
+8.151
+33.057
+0.266
+45.95
+XR-Teleop [16]
+55.04
+3.838
+6.062
+34.267
+0.034
+4.74
+PATH (Ours)
+42.82
+1.289
+5.658
+27.228
+0.033
+4.29
+plementary roles in determining where to interact and how
+to approach. Combining both beliefs further improves per-
+formance, and the complete PATH configuration achieves
+the lowest mean value across all reported metrics. Relative
+to unassisted teleoperation, PATH reduces completion time
+by 34.8%, normalized jerk by 81.4%, and translational and
+rotational path lengths by 22.7% and 29.3%, respectively.
+Adding the evidence-adaptive transition to the combined
+belief configuration further improves all four metrics.
+We also examine the temporal behavior of the inferred in-
+tent during Sequential Cup Stacking. As shown in Fig. 3, the
+left- and right-hand beliefs remain concentrated on dominant
+targets during sustained interaction and redistribute around
+target transitions. The two hands maintain independent be-
+lief trajectories, showing that PATH preserves stable intent
+estimates while adapting when the intended object changes.
+B. Reference Generation
+We next isolate the proposed second-order reference-
+generation strategy by comparing it with direct confidence-
+dependent alpha blending [23] and the same strategy fol-
+lowed by a low-pass filter (LPF). All methods use the
+same belief-estimation pipeline and downstream inverse-
+kinematics stack and differ only in how the inferred target
+is converted into the commanded task-space reference.
+Table II shows that the PATH reference generator achieves
+the lowest mean value across all reported metrics. Relative
+to direct blending, completion time decreases from 32.65 s to
+22.70 s, a 30.5% reduction, while normalized jerk decreases
+from 0.521×1010 to 0.109×1010, a 79.1% reduction. Adding
+an LPF reduces jerk to 0.424 × 1010, suggesting that part
+of the roughness of direct blending originates from high-
+frequency variations in the commanded reference.
+Unlike the LPF, which smooths the reference after blend-
+ing, the proposed second-order dynamics maintain an inter-
+nal velocity state and preserve reference continuity when the
+inferred target changes. Relative to direct blending, PATH
+also reduces translational and rotational path lengths by
+30.3% and 28.9%, respectively. The simultaneous reduc-
+tions in completion time, jerk, and path length indicate
+that smoother execution is achieved without slowing task
+completion.
+Cumulative absolute torque decreases by 31.3%, while
+torque RMS remains similar across the three strategies, sug-
+gesting that the lower cumulative actuation demand mainly
+results from shorter execution and reduced corrective motion
+rather than lower instantaneous joint loading. Overall, these
+results support separating responsive intent inference from
+second-order reference dynamics that smoothly transfer as-
+sistance to the robot.
+C. Comparison with Existing Teleoperation Systems
+Finally, we evaluate the complete PATH framework on
+Sequential Cup Stacking, which contains repeated target
+changes within a single manipulation sequence and therefore
+evaluates the combined effects of temporal intent inference,
+belief-guided reference generation, and humanoid execution.
+Table III compares PATH with SONIC [13], TWIST2 [1],
+and XR-Teleop [16]. SONIC [13] and TWIST2 [1] use
+different teleoperation and low-level control pipelines and
+are therefore treated as system-level external references. XR-
+Teleop [16] uses the same retargeting and inverse-kinematics
+stack as PATH but without intent-guided assistance and
+therefore serves as the matched baseline.
+PATH achieves the lowest mean value across all reported
+metrics. Compared with XR-Teleop [16], completion time
+decreases by 22.2%, while translational and rotational path
+lengths decrease by 6.7% and 20.5%, respectively. Normal-
+ized jerk decreases from 3.838 × 1010 to 1.289 × 1010,
+corresponding to a 66.4% reduction, while PATH maintains
+
+
+slightly lower translational and orientation reference-tracking
+errors.
+The larger improvements in rotational motion and trajec-
+tory smoothness are consistent with the roles of orientation-
+aware assistance and second-order reference generation.
+Importantly, PATH and XR-Teleop [16] exhibit similar
+reference-tracking errors, indicating that the gains are not
+primarily due to improved low-level tracking. Because
+XR-Teleop [16] shares the same retargeting and inverse-
+kinematics stack, this matched comparison supports the
+benefit of PATH’s intent-guided assistance and reference-
+generation framework, while SONIC [13] and TWIST2 [1]
+provide broader system-level references.
+V. CONCLUSION
+We proposed PATH, a belief-guided shared-control frame-
+work for precise humanoid teleoperation that represents
+manipulation intent using hierarchical object and object-
+conditioned contact beliefs together with a separate ori-
+entation belief. PATH combines evidence-adaptive belief
+transition with smooth task-space reference generation for
+bimanual execution. Real-world experiments on Bottle Open-
+ing and Sequential Cup Stacking showed reduced completion
+time, end-effector motion, and trajectory jerk compared with
+matched teleoperation and conventional reference-generation
+baselines. While the current evaluation mainly focuses on
+upper-body manipulation, future work will extend PATH to
+whole-body teleoperation tasks requiring coordinated loco-
+motion and manipulation.
+REFERENCES
+[1] Y. Ze, S. Zhao, W. Wang, A. Kanazawa, R. Duan, P. Abbeel, G. Shi,
+J. Wu, and C. K. Liu, “Twist2: Scalable, portable, and holistic
+humanoid data collection system,” arXiv preprint arXiv:2511.02832,
+2025.
+[2] B. Wu, Z. Xu, X. Fan, D. Li, and X. Huang, “Teleopit: A
+full-embodiment humanoid teleoperation system,” arXiv preprint
+arXiv:2608.01834, 2026.
+[3] T. He, Z. Luo, X. He, W. Xiao, C. Zhang, W. Zhang, K. Kitani,
+C. Liu, and G. Shi, “OmniH2O: Universal and dexterous human-
+to-humanoid whole-body teleoperation and learning,” in Conf. Robot
+Learning, 2024, pp. 1516–1540.
+[4] Y. Ze, Z. Chen, J. P. Araujo, Z.-A. Cao, X. B. Peng, J. Wu, and C. K.
+Liu, “TWIST: Teleoperated whole-body imitation system,” in Conf.
+Robot Learning, 2025, pp. 2143–2154.
+[5] Y. Li, Y. Lin, J. Cui, T. Liu, W. Liang, Y. Zhu, and S. Huang,
+“Clone: Closed-loop whole-body humanoid teleoperation for long-
+horizon tasks,” in Conf. Robot Learning, 2025.
+[6] K. Zuo, G. Li, B. Lyu, Y. Lu, B. Ma, S. Han, X. Zhou, X. Yuan,
+C. Zhou, J. Bai, et al., “Gaze2act: Gaze-conditioned vision-language-
+action policies for interactive robot manipulation,” arXiv preprint
+arXiv:2605.30282, 2026.
+[7] S. J. Kim, J. Lee, F. Spinola, T. Kwon, and M. Moghaddam, “AHEAD:
+Anticipatory hand-driven teleoperation via human intent prediction,”
+arXiv preprint arXiv:2607.15172, 2026.
+[8] H. Liu, R. Shah, S. Liu, J. Pittenger, M. Seo, Y. Cui, Y. Bisk,
+R. Mart´ın-Mart´ın, and Y. Zhu, “Casper: inferring diverse intents for
+assistive teleoperation with vision language models,” arXiv preprint
+arXiv:2506.14727, 2025.
+[9] S. Javdani, H. Admoni, S. Pellegrinelli, S. S. Srinivasa, and J. A.
+Bagnell, “Shared autonomy via hindsight optimization for teleopera-
+tion and teaming,” Int. J. Robot. Res., vol. 37, no. 7, pp. 717–742,
+2018.
+[10] P. Song, P. Li, E. Aertbeli¨en, and R. Detry, “Robot trajectron: Trajec-
+tory prediction-based shared control for robot manipulation,” in Proc.
+IEEE International Conference on Robotics and Automation (ICRA),
+2024, pp. 5585–5591.
+[11] T. He, Z. Luo, W. Xiao, C. Zhang, K. Kitani, C. Liu, and G. Shi,
+“Learning human-to-humanoid real-time whole-body teleoperation,”
+in Proc. IEEE/RSJ International Conference on Intelligent Robots and
+Systems (IROS), 2024, pp. 8944–8951.
+[12] Z. Fu, Q. Zhao, Q. Wu, G. Wetzstein, and C. Finn, “HumanPlus:
+Humanoid shadowing and imitation from humans,” in Conf. Robot
+Learning, 2024, pp. 2828–2844.
+[13] Z. Luo, Y. Yuan, T. Wang, C. Li, F. Casta˜neda, S. Chen, Z.-A. Cao,
+J. Li, D. Minor, Q. Ben, et al., “Sonic: Supersizing motion tracking
+for natural humanoid whole-body control,” Science Robotics, vol. 11,
+no. 117, p. eaed4592, 2026.
+[14] J. Li, B. Tang, and F. Wu, “Telegate: Whole-body humanoid teleop-
+eration via gated expert selection with motion prior,” arXiv preprint
+arXiv:2602.09628, 2026.
+[15] J. P. Araujo, Y. Ze, P. Xu, J. Wu, and C. K. Liu, “Retargeting
+matters: General motion retargeting for humanoid motion tracking,”
+arXiv preprint arXiv:2510.02252, 2025.
+[16] Unitree
+Robotics,
+“XR-Teleoperate:
+An
+open-source
+teleopera-
+tion framework and data collection toolkit for embodied intel-
+ligence,” https://github.com/unitreerobotics/xr teleoperate, 2024, ac-
+cessed: 2026-02.
+[17] Y. Niu, Z. Fang, B. Chen, S. Zhou, R. K. Senthilkumaran, H. Zhang,
+B. Chen, C. Qiu, H. E. Tseng, J. Francis, et al., “Learning ver-
+satile humanoid manipulation with touch dreaming,” arXiv preprint
+arXiv:2604.13015, 2026.
+[18] S. Jain and B. Argall, “Recursive bayesian human intent recognition in
+shared-control robotics,” in Proc. IEEE/RSJ International Conference
+on Intelligent Robots and Systems (IROS), 2018, pp. 3905–3912.
+[19] R. M. Aronson and H. Admoni, “Gaze complements control input for
+goal prediction during assisted teleoperation,” in Robotics: Science
+and Systems (RSS), 2022.
+[20] D. E. Gopinath and B. D. Argall, “Active intent disambiguation for
+shared control robots,” IEEE Trans. Neural Syst. Rehabil. Eng., vol. 28,
+no. 6, pp. 1497–1506, 2020.
+[21] Z. Huang, Y.-J. Mun, X. Li, Y. Xie, N. Zhong, W. Liang, J. Geng,
+T. Chen, and K. Driggs-Campbell, “Hierarchical intention tracking
+for robust human-robot collaboration in industrial assembly tasks,”
+in Proc. IEEE International Conference on Robotics and Automation
+(ICRA), 2023, pp. 9821–9828.
+[22] D. Gopinath, S. Jain, and B. D. Argall, “Human-in-the-loop optimiza-
+tion of shared autonomy in assistive robotics,” IEEE Robot. Automat.
+Lett., vol. 2, no. 1, pp. 247–254, 2017.
+[23] A. D. Dragan and S. S. Srinivasa, “A policy-blending formalism for
+shared control,” Int. J. Robot. Res., vol. 32, no. 7, pp. 790–805, 2013.
+[24] M. Zurek, A. Bobu, D. S. Brown, and A. D. Dragan, “Situational
+confidence assistance for lifelong shared autonomy,” in Proc. IEEE
+International Conference on Robotics and Automation (ICRA), 2021,
+pp. 2783–2789.
+[25] J. Lee, R. Balachandran, H. Singh, J. Feng, H. Mishra, M. De Stefano,
+R. Triebel, A. Albu-Schaeffer, and K. Kondak, “SPIRIT: Perceptive
+shared autonomy for robust robotic manipulation under deep learning
+uncertainty,” arXiv preprint arXiv:2603.05111, 2026.
+[26] T. Yoneda, L. Sun, G. Yang, B. Stadie, and M. R. Walter, “To the
+noise and back: Diffusion for shared autonomy,” in Robotics: Science
+and Systems (RSS), 2023.
+[27] C. Zhou, J. Yang, D. J. Weber, and Z. Erickson, “SAPS: Shared au-
+tonomy for policy steering by blending teleoperation with a pretrained
+vla,” arXiv preprint arXiv:2606.15568, 2026.
+[28] S. A. Bowyer, B. L. Davies, and F. Rodriguez y Baena, “Active
+constraints/virtual fixtures: A survey,” IEEE Trans. Robot., vol. 30,
+no. 1, pp. 138–157, 2014.
+[29] G. R. Price, “Fisher’s ‘fundamental theorem’ made clear,” Annals of
+Human Genetics, vol. 36, no. 2, pp. 129–140, 1972.
+[30] A. W¨achter and L. T. Biegler, “On the implementation of an interior-
+point filter line-search algorithm for large-scale nonlinear program-
+ming,” Mathematical Programming, vol. 106, no. 1, pp. 25–57, 2006.
+[31] N. Carion, L. Gustafson, Y.-T. Hu, S. Debnath, R. Hu, D. Suris Coll-
+Vinent, C. Ryali, K. V. Alwala, H. Khedr, A. Huang, et al., “SAM
+3: Segment anything with concepts,” in International Conference on
+Learning Representations, 2026.

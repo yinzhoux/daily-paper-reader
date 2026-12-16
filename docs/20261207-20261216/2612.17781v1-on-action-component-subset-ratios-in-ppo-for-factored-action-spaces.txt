@@ -1,0 +1,1824 @@
+Title: On Action-Component Subset Ratios in PPO for Factored Action Spaces
+
+URL Source: https://arxiv.org/pdf/2612.17781v1
+
+Published Time: Mon, 14 Dec 2026 01:36:18 GMT
+
+Number of Pages: 20
+
+Markdown Content:
+# On Action-Component Subset Ratios in PPO for Factored Action Spaces 
+
+## Mathis Le Bail 1, Clément Elliker 1, Alexi Canesse 1, Arthur Godet 2, Jesse Read 1, Sonia Vanier 1
+
+> 1
+
+LIX, École polytechnique, Institut Polytechnique de Paris, CNRS 
+
+> 2
+
+SNCF, France mathis.le-bail@polytechnique.edu 
+
+Abstract 
+
+Reinforcement learning policies over factored action spaces select joint decisions through multiple interdependent action components. In such spaces, Proximal Policy Optimization (PPO) may form its importance ratios over the full joint ac-tion or individual factors. Far from a benign implementation detail, this choice determines both which policy the surro-gate actually optimizes and how importance-ratio variance scales with the number of action components. Joint-ratio PPO remains faithful to the deployed policy but can become unsta-ble as the number of components grows. Single-component ratios are lower-dimensional but optimize a different target. We show that component-subset-ratio objectives are exact importance-sampling surrogates for mixtures of valid hybrid policies, each using the updated policy on one subset of ac-tion components and the behavior policy on the remaining components. This interpretation recovers single-component-ratio PPO and generalizes it to arbitrary partitions and mixture weights. Our analysis exposes a two-step improvement path from the behavior policy to the hybrid mixture and then to the deployed policy, revealing a distinct mixture-to-deployed transfer divergence. To study the practical relevance of this divergence, we use a simple transfer reweighting of subset contributions, termed Mixture-Transfer Weighting (MTW). On Lifelong Multi-Agent Path Finding with up to 50 action components, joint ratios perform best with few components, whereas single-component ratios achieve the best final perfor-mance on the larger instances. Observed improvements from the addition of MTW provide empirical evidence that account-ing for mixture-to-deployed transfer can benefit subset-ratio objectives. 
+
+Code — https://github.com/m-lebail/Action-Components-Subset-Ratio-PPO 
+
+## 1 Introduction 
+
+Many reinforcement learning problems require making struc-tured decisions rather than selecting a single action. An action is then naturally represented as a tuple of potentially inter-dependent components. The action space decomposes as a Cartesian product A = A1 × ... × A n, where each factor Ai
+
+represents a semantically distinct sub-decision, such as se-lecting an item, an agent action or a low-dimensional contin-uous quantity. Unlike scalar or atomic-vector formulations, each component therefore has an identifiable role in the joint decision. This setting is commonly described as a factored action space (Pierrot et al. 2020) or a combinatorial action space (Landers et al. 2026). It arises in combinatorial opti-mization (Mazyavkina et al. 2021; Luttmann and Xie 2025), multi-agent games (Vinyals et al. 2019; Berner et al. 2019), robotic control (Todorov, Erez, and Tassa 2012; Brockman et al. 2016), and multi-label classification (Read et al. 2021), where labels can be treated as primitive actions. For discrete factors, the number of joint actions grows exponentially with the number of components, making direct policy search im-practical at scale. Joint policies are therefore commonly rep-resented either as a product of state-conditionally indepen-dent distributions (Sharma et al. 2017; Tavakoli, Pardo, and Kormushev 2018; Spooner, Vadori, and Ganesh 2021) or as a product of conditional distributions via an autoregressive de-composition (Zhang et al. 2018; Metz et al. 2019; Pierrot et al. 2020), which generate components sequentially and can cap-ture their dependencies. Both factorizations are commonly trained with Proximal Policy Optimization (PPO) (Schulman et al. 2017). Because the joint policy is a product of action components probabilities, its joint importance ratio is simi-larly a product of component ratios. Standard joint-ratio PPO clips and optimizes this product as a whole, remaining faith-ful to the deployed joint policy but becoming increasingly un-stable as the number of action components grows, due to the increasing variance of the joint importance ratio. A common alternative uses individual-component or small-subset ratios, reducing the dimensionality of the importance weights and often simplifying optimization. However, the resulting objec-tive is no longer the deployed-policy surrogate derived from the usual Trust Region Policy Optimization (TRPO) lower bound (Schulman et al. 2015). Single-component ratios have been used as practical alternatives to the joint ratio in several domains (Wen et al. 2022; Shao et al. 2024). We therefore in-vestigate the question: what policy does a subset-component-ratio objective optimize and under which conditions does its improvement transfer to the updated joint policy? We answer this question by interpreting surrogate objectives based on component-subset ratios as policy-improvement surrogates for hybrid policies. Rather than directly optimizing the de-ployed joint policy, they optimize a mixture of intermediate policies: each uses the updated policy’s conditional proba-bility kernels for a selected subset of action components and the behavior policy’s kernels for the remaining components. We call these intermediate policies hybrid policies . The con-arXiv:2612.17781v1 [cs.LG] 10 Dec 2026 ventional single-component objective uses one hybrid policy per action component. Grouping components into larger sub-sets produces a general family of objectives between single-component and joint-ratio PPO. This interpretation reveals two successive policy movements. The first moves from the behavior policy to the mixture optimized by the subset-ratio objective; the second transfers this improvement from the mixture to the deployed joint policy. Our analysis shows that ordinary subset clipping targets only the first movement and exposes an additional uncontrolled divergence. To ex-amine its practical relevance, we introduce Mixture-Transfer Weighting (MTW), a simple mechanism that attenuates sub-set contributions likely to accentuate this transfer mismatch. It can simply be added to existing surrogate objectives with component-subset ratios. Our contributions are: (i) a hybrid-policy interpretation and generalization of component-ratio objectives; (ii) a two-step policy-improvement analysis exposing the mixture-to-deployed transfer divergence; and (iii) an empirical evalua-tion in a Lifelong MAPF environment showing that larger-subset ratios lead to faster learning on the smallest instance and that single-component ratios achieve the best final per-formance on the largest instances, especially when MTW reweights transition-subset contributions using the mixture-to-deployed transfer signal. 
+
+## 2 Preliminaries 
+
+Problem Formulation 
+
+We consider a discounted Markov Decision Process (MDP) defined by M = ( S, A, P, R, γ ). S is the state space, A is the action space, P : S × A → P(S) is the transition function, 
+
+R : S × A → R is the reward function and γ ∈ [0 , 1) is the discount factor. We aim to learn a parameterized stochastic policy πθ : S → P(A) that maximizes the expected dis-counted return J (θ) = Eτ ∼πθ [∑︁ ∞ 
+
+> t=0
+
+γtR(st, at)] , where 
+
+τ = ( s0, a0, s 1, a1, ... ) is a trajectory sampled from πθ . The setting considered in this paper is distinguished by a factored action space : the action space decomposes as a Cartesian product A = A1 × ... × A n, where each factor Ai corre-sponds to a semantically distinct sub-decision, and may be discrete or continuous. A joint action a = ( a1, ..., a n) ∈ A 
+
+is a tuple of n action components, which may be mutually interdependent. Although each factor space may be individ-ually small, the cardinality of the joint action space grows as |A| =∏︁ ni=1 |A i| when factors are discrete. It makes the direct flat policy search over A computationally impractical. To address this, factored policies and value functions exploit the action structure (Sharma et al. 2017; Tavakoli, Pardo, and Kormushev 2018; Pierrot et al. 2020; Spooner, Vadori, and Ganesh 2021). Related decompositions arise in multidi-mensional policy gradients and sequential discretizations of continuous control (Zhang et al. 2018; Metz et al. 2019). We decide to focus in this work on the following two joint policy factorizations. 
+
+State-conditionally Independent Factorization All ac-tion components are sampled simultaneously given the cur-rent state s, with no component depending on the sam-pling result of the others. The joint policy factorizes as 
+
+πθ (a | s) = ∏︁ ni=1 πiθ (ai | s).
+
+Autoregressive Factorization Given an ordering over ac-tion components, the joint policy is written as a product of conditional distributions πθ (at | st) = ∏︁ ni=1 πiθ (ait |
+
+st, a <i t ), where a<i = ( a1, ..., a i−1). Action selection pro-ceeds sequentially. The policy samples a1, then a2 condi-tioned on a1, and so on until an. This decomposition follows from the chain rule of probability. It can represent any joint distribution over A. This factorization is more expressive than the state-conditionally independent one. For discrete factors, an autoregressive policy represents the joint distri-bution using ∑︁ ni=1 |A i| categorical outputs across decoding steps, rather than a flat output distribution over ∏︁ ni=1 |A i|
+
+joint actions. In practice, the conditionals πiθ (ai | s, a <i ) are computed sequentially by a shared Transformer (Vaswani et al. 2017) or long short-term memory (LSTM) recurrent (Sutskever, Vinyals, and Le 2014) architectures that process the state s and the previously sampled action components 
+
+a<i (Wen et al. 2022). 
+
+Cooperative MARL under Centralized Training and Execution 
+
+Cooperative MARL under Centralized Training and Central-ized Execution (CTCE) is a direct instance of Section 2. A centralized planner conditions on the global state or joint observation and selects the joint action a ∈∏︁ ni=1 Ai, with each agent’s action constituting one action component. Un-der a shared team reward, all components use the same scalar advantage, matching our context. Recent CTCE methods in-stantiate this centralized factored-action view using central-ized planners and sequential policies (Wen et al. 2022; Liu and Liu 2024; Hu et al. 2025; Mahjoub et al. 2025; Elliker et al. 2026). 
+
+Actor-Critic Framework and PPO 
+
+Under the joint policy πθ , let Qπθ (s, a) and V πθ (s) denote the action-value and state-value functions, with advantage 
+
+Aπθ (s, a) = Qπθ (s, a) − V πθ (s). PPO (Schulman et al. 2017) optimizes a clipped surrogate objective as a tractable proxy for a trust-region constraint. Given a behavior policy 
+
+μ = πθold used to collect the current batch, the joint impor-tance ratio and its clipped counterpart are 
+
+ρ = πθ (a | s)
+
+μ(a | s) , ρclip = clip( ρ, 1 − ε, 1 + ε). (1) The standard joint-policy PPO objective is 
+
+LPPO Joint (θ) = Eμ[︂ min (︂ ρ ˆA, ρ clip ˆA)︂]︂ . (2) A centralized critic estimates Vϕ(s) and ˆA is computed using Generalized Advantage Estimation (GAE) (Schulman et al. 2018). Because reward is assigned to the joint decision, the same scalar advantage weights all action components. Ap-plying joint-ratio PPO to a factored action space nevertheless raises several challenges as discussed in Section 4, motivat-ing variant losses based on component-subset ratios. 3 Related Work 
+
+Multi-component action spaces in RL Song et al. (2023) compare joint, sub-action and mixed-ratio PPO losses for similar multi-component action settings. They argue that joint-ratio clipping can suppress useful action component-level learning signals. When PPO clips a sampled joint term, that term contributes zero actor gradient for all components. Their work establishes the empirical relevance of ratio gran-ularity, but does not characterize the policy optimized by a sub-action surrogate nor generalize to arbitrary partitions. 
+
+Cooperative multi-agent reinforcement learning. Under decentralized execution, PPO-family methods convention-ally construct actor losses from individual agents’ importance ratios, as in IPPO and MAPPO (Yu et al. 2022). This practice has motivated monotonic-improvement bounds and trust-region guarantees for decentralized actor-critic approaches, including sequential agent updates (Kuba et al. 2022; Sun et al. 2023). Zhao and Li (2026) further show that multiply-ing ratios across more agents increases variance without the bias reduction that may result from aggregating their rewards in the advantage. In decentralized context, agents generally execute from local observations and may use agent-specific rewards or advantages. We instead consider a centralized joint policy whose action components share the same state information, team reward and scalar advantage. Our analysis interprets simultaneous subset-ratio objectives as optimizing a mixture of hybrid policies and identifies the resulting di-vergence between the mixture and the deployed joint policy. 
+
+LLM reinforcement learning. The same granularity question arises when a sequence-level reward is assigned to a string of tokens. GRPO uses token-level ratios (Shao et al. 2024), whereas GSPO uses a length-normalized response-level ratio (Zheng et al. 2025). Recent variants con-sider subsentence ratios, cumulative-prefix correction or soft sequence-weight reshaping (Yang et al. 2026; Zhang et al. 2026; Shen et al. 2026). These methods vary importance-ratio granularity along the generation sequence, primarily to balance correction accuracy and variance. In our setting, ac-tion components form one joint environment action, allowing arbitrary partitions that encode which component interac-tions are credited jointly while controlling importance-ratio variance. 
+
+## 4 Structured Policies and Subset Ratios 
+
+We consider the same discounted MDP as defined in Sec-tion 2 with the structured action space A = A1×· · ·×A n and the action-component index set I = {1, ..., n }. Let μ = πθold 
+
+denote the joint behavior policy and πθ the joint policy de-ployed after the update. To unify the conditionally indepen-dent and autoregressive factorizations, we introduce the con-text 
+
+hi ={︃ s conditionally independent factorization, 
+
+(s, a<i ) autoregressive factorization. (3) We write the policy in a unified conditional factorized form 
+
+πθ (a | s) = 
+
+> n
+
+∏︂ 
+
+> i=1
+
+πiθ (ai | hi), μ(a | s) = 
+
+> n
+
+∏︂ 
+
+> i=1
+
+μi(ai | hi).
+
+For each action component, we assume that μi(· | hi)
+
+and πiθ (· | hi) are normalized probability kernels over ai,with common support. This notation does not require sep-arate neural-network parameters for each factor. The per-component score vector and importance ratio are denoted 
+
+ψi(θ) = ∇θ log πiθ (ai | hi), ρi(s, a) = πiθ (ai | hi)
+
+μi(ai | hi) .
+
+The joint importance ratio is ρ =∏︁ ni=1 ρi and, without clipping, ∇θ LJoint = Eμ[ ˆA ρ ∑︁ ni=1 ψi]. Its product form can become statistically unstable as the number of action components grows because component-level deviations ac-cumulate multiplicatively. Moreover, every component score is weighted by the same joint product, so an extreme ratio for one component can amplify or suppress the gradient con-tributions associated with all other components. This issue has led several works to instead attach a separate ratio to each component score (Yu et al. 2022; Wen et al. 2022; Shao et al. 2024). We call the generic clipped objective single-component-ratio PPO :
+
+LPPO 
+
+> Single
+
+(θ) = Eμ[︄ 1
+
+n
+
+> n
+
+∑︂ 
+
+> i=1
+
+min (︂ ρi ˆA, ρ i 
+
+> clip
+
+ˆA)︂]︄ . (4) Its unclipped gradient is ∇θ LSingle =
+
+Eμ[︂ n−1 ˆA∑︁ ni=1 ρiψi]︂ . Unlike in the joint-ratio gra-dient, each component score is weighted only by its corresponding component ratio. No product of all ratios rescales the complete sum of score vectors. This removes the direct multiplicative coupling among component ratios and can reduce importance-weight instability. However, 
+
+LSingle is not simply a more stable estimator of LJoint : once the updated policy departs from the behavior policy, the two objectives generally produce different gradients. This distinction creates the central theoretical problem studied in this paper. The joint ratio ρ is the exact importance ratio between the behavior policy μ and the deployed policy 
+
+πθ , which connects the joint surrogate to the usual TRPO analysis (Schulman et al. 2015). In contrast, an individual ratio ρi is not the importance ratio between these two joint policies. Consequently, improved optimization of 
+
+LSingle does not directly explain which policy is improved or why that improvement should transfer to πθ . The following section resolves this ambiguity. We show that subset-component ratios are exact importance ratios for valid intermediate policies that update selected action components while retaining the behavior policy on the others. Their weighted combination defines a mixture of such hybrid policies. Generalizing this construction to arbitrary subsets of action components reveals an additional requirement: the divergence between the optimized mixture and the deployed joint policy must also be controlled. 
+
+## 5 Hybrid Policy-Improvement Framework 
+
+We now formalize this partial-update interpretation. Proofs of the results stated in this section are deferred to Appendix A. For any subset G ⊆ I, we define the hybrid policy 
+
+qGθ (a | s) = ∏︂ 
+
+> i∈G
+
+πiθ (ai | hi)∏︂ 
+
+> j / ∈G
+
+μj (aj | hj ) (5) 
+
+qGθ uses the updated-policy conditional kernels for the action components in G and the behavior-policy kernels for all remaining components. Its importance ratio relative to μ
+
+is 
+
+qGθ (a | s)
+
+μ(a | s) =∏︂ 
+
+> i∈G
+
+ρi(s, a) =: ρG(s, a) (6) Let G = {G1, ..., G p} be a set partition of I, with weights 
+
+(wGk )k∈J1,p K verifying ∑︁ k wGk = 1 and wGk ≥ 0. The corresponding hybrid mixture policy is 
+
+qG 
+
+> θ
+
+(a | s) := ∑︂ 
+
+> G∈G
+
+wG qGθ (a | s) (7) Its importance ratio relative to μ is 
+
+qG 
+
+> θ
+
+(a | s)
+
+μ(a | s) =∑︂ 
+
+> G∈G
+
+wG ρG(s, a) =: ρG (s, a) (8) Consequently, the unclipped subset-ratio objective is exactly the TRPO surrogate of qG 
+
+> θ
+
+:
+
+Lμ(qG 
+
+> θ
+
+) = J(μ) + 11 − γ Es∼dμ
+
+> a∼μ
+
+[︄∑︂ G∈G 
+
+wG ρGAμ]︄ . (9) Replacing Aμ by ˆA and omitting the constants gives the actor objective LG (θ) = Eμ[∑︁ G∈G wGρG ˆA]. This identity supplies the missing policy interpretation of subset-ratio ob-jectives. Each ρG is an exact importance ratio for a normal-ized policy, rather than a truncated approximation to ρ. Their weighted sum is the exact importance ratio of the mixture of hybrid policies qG 
+
+> θ
+
+. The partition specifies which action components are updated together within each hybrid policy, while wG determines how much that hybrid contributes to the mixture. Consequently, different partitions and weights define genuinely different surrogate policies. Two familiar objectives are recovered immediately. With 
+
+GJoint = {I}, the only hybrid policy is qIθ = πθ , and LG
+
+is the usual joint-ratio objective. With the equally weighted singleton partition, 
+
+qSingle  
+
+> θ
+
+= 1
+
+n
+
+> n
+
+∑︂ 
+
+> i=1
+
+q{i} 
+
+> θ
+
+, qSingle 
+
+> θ
+
+μ = 1
+
+n
+
+> n
+
+∑︂ 
+
+> i=1
+
+ρi. (10) Applying the TRPO lower-bound theorem (Schulman et al. 2015) to the pair of policies (μ, q G 
+
+> θ
+
+) and then the performance difference lemma (Agarwal et al. 2021; Schulman et al. 2015) to the pair (qG 
+
+> θ
+
+, π θ ) gives us our central result. The derivation is in Appendix A. 
+
+Proposition 1 (Two-step hybrid lower-bound improvement) .
+
+Let qG 
+
+> θ
+
+be the hybrid mixture defined in Eq. (7) and ε(q) = max s, a |Aq (s, a)|. Under bounded advantages, 
+
+J(πθ ) ≥ J(μ) + 11 − γ Es∼dμ
+
+> a∼μ
+
+[︄∑︂ G∈G 
+
+wG ρGAμ]︄ 
+
+− 4ε(μ)γ
+
+(1 − γ)2 max  
+
+> s
+
+DKL (μ(· | s) ∥ qG 
+
+> θ
+
+(· | s)) 
+
+− 2ε(qG 
+
+> θ
+
+)1 − γ max  
+
+> s
+
+DTV (qG 
+
+> θ
+
+(· | s) , π θ (· | s)) .
+
+(11) 
+
+The two divergences can be written as expectations 
+
+DKL (μ(· | s) ∥ qG 
+
+> θ
+
+(· | s)) = Ea∼μ(·| s)[︁ − log ρG]︁ ,DTV (︁ qG 
+
+> θ
+
+(· | s), π θ (· | s))︁ = 12 Ea∼μ(·| s)[︁⃓⃓ ρG − ρ⃓⃓]︁ . (12) Eq. (11) separates three roles: the surrogate rewards im-provement of the hybrid mixture under collected transitions, the KL term penalizes its movement from the behavior pol-icy, and the TV term controls the transfer from this mixture to the real deployed policy. Figure 5 illustrates the difference in scale between these two policy movements for singleton ra-tios. The transfer term vanishes for joint-ratio but is generally nonzero for other partitions. This exposes a fidelity-variance trade-off: joint-ratio directly targets the deployed policy but uses the full product of action component ratios, whereas finer partitions use lower-variance ratios while optimizing a potentially mismatched mixture. This interpretation applies to the unclipped surrogate and does not make clipped PPO a guaranteed improvement step. It instead establishes that sub-set ratios target a different intermediate policy, rather than being merely lower-variance estimates of the joint ratio. Ev-ery partition defines a different hybrid mixture policy and a corresponding fidelity–variance trade-off. By convexity, DKL (μ∥qG 
+
+> θ
+
+) ≤∑︁ G∈G wGEμ[︁ − log ρG]︁ ,so clipping each subset ratio ρG is a natural PPO-style proxy for the first divergence. It does not directly control the second. The transfer importance ratio between the hybrid mixture and joint policy is 
+
+T (s, a) := qG 
+
+> θ
+
+(a | s)
+
+πθ (a | s) = ρG
+
+ρ =∑︁ G∈G wGρG∏︁  
+
+> G∈G
+
+ρG (13) 
+
+Why subset clipping does not control transfer. Extend-ing PPO clipping to a general partition gives 
+
+LP P O  
+
+> G
+
+(θ) = Eμ[︄∑︂ 
+
+> G∈G
+
+wG min( ρG ˆA, ρ G 
+
+> clip
+
+ˆA)]︄ . (14) Subset clipping targets the move from μ to qG 
+
+> θ
+
+through the subset ratios. Their combined effect on T can still grow with the number of subsets. 
+
+Proposition 2. Let p = |G| ≥ 2, and suppose that for a given (s, a), for every subset G ∈ G ,
+
+ρG(s, a) ∈ [1 − ε, 1 + ε], 0 < ε < 1.
+
+Then the transfer importance ratio satisfies 
+
+T (s, a) ∈ [(1 + ε)1−p, (1 − ε)1−p].For 0 < δ < 1, ensuring a fixed hybrid mixture-to-deployed interval T ∈ [1 − δ, 1 + δ] requires choosing ε so that 
+
+ε ≤ min (︂ (1 − δ)− 1 
+
+> p−1
+
+− 1, 1 − (1 + δ)− 1
+
+> p−1
+
+)︂ 
+
+= O
+
+> δ→0
+
+(︃ 
+
+δp − 1)︃ .
+
+To maintain a fixed worst-case transfer tolerance, the real-ized subset ratios must lie in [1 −ε, 1+ ε], with the half-width 
+
+ε decreasing as O(1 /(p−1)) . This motivates using the trans-fer ratio directly, while retaining the lower-variance subset ratios in the actor surrogate. The result is worst-case: it does not imply that transfer mismatch must grow for every batch or that singleton ratios are intrinsically unsafe. Rather, it shows that per-subset clipping may not be sufficient to control the second divergence term of Proposition 1 for a growing num-ber of action components, leaving a measurable quantity that an algorithm may monitor or regularize. 
+
+## 6 Mixture-Transfer Weighting 
+
+We now give a practical use of the transfer signal exposed by Proposition 1. We construct a minimal extension of subset PPO using the sampled transfer importance ratio defined in Eq. (13). The method follows two principles: (a) retain the ρG
+
+as the only importance weights multiplying the advantage; (b) use the mixture-to-deployed ratio only through detached weights that attenuate inconsistent subset contributions with-out replacing their importance ratios. 
+
+Subset-specific transfer calibration 
+
+The transfer ratio T in Eq. (13) aggregates all hybrid poli-cies and therefore assigns the same transition-level diagnosis to every subset. To isolate the effect of changing ρG, we decompose T as 
+
+T = wGρG
+
+ρ + (1 − wG)T −G,T −G := 11 − wG∑︂ H∈G  
+
+> H̸=G
+
+wH
+
+ρH
+
+ρ . (15) And because wGρG
+
+ρ = wG∏︁   
+
+> H̸=G
+
+ρH ,
+
+all coordinate dependence of T on ρG is therefore contained in T −G, the normalized transfer ratio of the hybrid mixture excluding qGθ . Indeed, 
+
+∂ log T∂ log ρG = wGρG∑︁  
+
+> H
+
+wH ρH − 1 < 0,∂ log T −G
+
+∂ log ρG = −1.
+
+(16) Thus T −G preserves the direction in which ρG changes the global transfer ratio while removing the mixture term that is insensitive to that action component subset. The variation of 
+
+T and T −G is monotone decreasing in each subset ratio. As with ordinary PPO clipping, this is a local coordinate crite-rion: shared network parameters may change several subset ratios simultaneously, so in practice a gradient descent update on ρG is not a monotonic-improvement guarantee. However, this remains an interesting approximation of the behavior of the transfer ratio. Let the ordinary PPO interval used for the subset ratio 
+
+ρG be [ℓG, u G]. To calibrate the control of the mixture-to-deployed transfer without introducing a second coefficient, we decide to consider a theoretical configuration where only 
+
+ρG varies and all the other subset ratios remain at one: ρH =1 for all H̸ = G. In that context, Eq. (15) simplifies to 
+
+T −G(s, a) = 11 − wG
+
+1
+
+ρG∑︂ H∈G  
+
+> H̸=G
+
+wH = 1
+
+ρG (17) We decide to define the thresholds for the transfer interval on the following principle: when only one subset moves from the behavior policy, transfer control should not penalize the actor gradient that would remain active under subset PPO. We therefore define the transfer interval as 
+
+T −G ∈[︃ 1
+
+uG , 1
+
+ℓG]︃ . (18) The transfer interval inherits the same ε and introduces no separate transfer threshold. 
+
+Advantage-directional transfer weighting 
+
+When the PPO gradient is active, a positive advantage in-creases ρG and locally decreases T −G, while a negative advantage has the opposite effect. This is a coordinate ap-proximation because shared parameters may also change the other ratios, although the same monotonic conclusion holds when the shared advantage moves them in a common direc-tion. Thus, the update can worsen transfer mismatch when 
+
+T −G < 1/u G for ˆA ≥ 0, or when T −G > 1/ℓ G for ˆA < 0.We therefore define the directional weight 
+
+αG(s, a) = {︄ min {1, u GT −G(s, a)}, ˆA ≥ 0,
+
+min {1, (ℓGT −G(s, a)) −1}, ˆA < 0. (19) Similarly to the PPO directional logic, αG = 1 inside the transfer interval or for an expected corrective direction, while a worsening direction is attenuated continuously rather than discarded. The resulting Mixture-Transfer Weighting (MTW) actor objective combined with standard PPO is 
+
+LMTW −PPO  
+
+> G
+
+(θ) = Eμ[︄∑︂ 
+
+> G∈G
+
+wG sg( αG)ℓPPO  
+
+> G
+
+(θ)]︄ . (20) Here ℓPPO  
+
+> G
+
+= min( ρG ˆA, ρ G 
+
+> clip
+
+ˆA) and sg( ·) is the stop-gradient operator. No gradient is propagated through T −G
+
+or αG. The actor gradient still flows only through the orig-inal subset surrogates. It is not a new importance ratio and does not claim to enforce the transfer divergence bound in Proposition 1. It is a local mechanism for reallocating gradi-ent mass using the transfer quantity exposed by that bound. The usual critic and entropy objectives are unchanged. Special cases. If G = {I}, then qG 
+
+> θ
+
+= πθ so we set αI = 1 
+
+and recover joint-ratio PPO. For equally weighted singleton subsets, w{i} = 1 /n , and 
+
+T −{ i} = 1
+
+n − 1∑︂ j̸ =i
+
+ρ{j}
+
+ρ . (21) The calibrated transfer interval is then [︁ 
+
+(1 + ε)−1, (1 − ε)−1]︁ for the usual PPO setting. Each action component receives its own transfer weight α{i}.
+
+## 7 Comparability across partitions 
+
+As we aim to compare different surrogate actor objectives associated with different partitions, it is important to remove two trivial optimization effects that could otherwise con-found a fair comparison. 
+
+First-order gradient-scale normalization. For uniform subset weights wG = 1 /|G| , we divide the actor objective by the expected subset size ¯m(G, w ) = ∑︁ G∈G wG|G| = n/ |G| .At the start of each iteration, ρG = αG = 1 and clipping is inactive. Therefore, 
+
+∇θ
+
+LG (θ)¯m(G, w )⃓⃓⃓⃓ θ=θold 
+
+= |G| 
+
+n Eμ[︄ ˆA 1
+
+|G| ∑︂ G∈G ∑︂ i∈G
+
+ψi]︄ 
+
+= Eμ[︄ ˆA 1
+
+n
+
+> n
+
+∑︂ 
+
+> i=1
+
+ψi]︄ .
+
+(22) The first normalized actor gradient is thus identical across complete partitions. Ratios, clipping and MTW become partition-dependent after the first step, so this removes only an initial scale discrepancy. 
+
+Subset-size clipping. Action component subset size also influences the clipping decision. If component log ra-tios are weakly dependent with comparable variance, then 
+
+Var(log ρG) ≈ | G|σ2 and its standard deviation grows as √︁ 
+
+|G|. A fixed interval would therefore clip larger subsets more often for purely statistical reasons. We instead use 
+
+ℓG = (1 − ε)
+
+√|G|, uG = (1 + ε)
+
+√|G| (23) scaling log bounds as √︁ |G|. A similar scaling is motivated for cumulative token importance ratios in LLM Reinforce-ment Learning (Zhang et al. 2026). This choice enables us to only have to sweep over one hyperparameter ε for comparing different partitions. This convention aims to approximately equalize clipping pressure, but is not a fairness guarantee under strongly correlated ratios. Together, both conventions remove two trivial effects of subset size. They are always active in the comparison protocol used in the following ex-periments. 
+
+## 8 Experiments 
+
+In this section, we examine how partition granularity and MTW scale with the number of action components under independent and autoregressive policy factorizations. 
+
+Lifelong MAPF benchmark 
+
+Lifelong Multi-Agent Path Finding (LMAPF) extends one-shot standard MAPF by assigning agents new goals through-out execution (Ma et al. 2017; Li et al. 2020). We imple-mented a vectorized cooperative LMAPF benchmark on an empty 10 × 10 grid with n ∈ { 10 , 30 , 40 , 50 } agents. Episodes last 30 steps. Each agent selects one of five ac-tions: wait, up, down, left or right. Each agent’s action set represents an action factor space and an agent’s choice cor-responds to an action component. We solve this environment under the Centralized Training and Centralized Execution (CTCE) paradigm (Section 2). The centralized controller re-ceives a single team reward, the number of goals reached per step, so all action components share the same scalar advantage, matching the setting analyzed in the preceding sections. We briefly describe the dynamics of the environ-ment. Invalid or conflicting moves are blocked and reaching a goal immediately assigns a new distinct, unoccupied goal. Further environment details are provided in Appendix B. 
+
+Policy architecture and training protocol 
+
+All objectives use the same centralized actor-critic archi-tecture adapted from MAT (Wen et al. 2022). Shared CNNs encode local observations and the global map, while a Trans-former exchanges information among agent tokens. We com-pare the fixed-order MAT autoregressive decoder with par-allel categorical heads defining an independent policy. The encoder and critic are shared. Architectural details are re-ported in Appendix B. 
+
+Compared partitions and actor objectives 
+
+To isolate the effect of ratio granularity, we instantiate three complete partitions of the agent index set I = {1, . . . , n }:
+
+GJoint = {I}, GSingle ={︁ {i} : i ∈ I}︁ , G5 ={︁ G5
+
+> j
+
+}︁ n/ 5
+
+> j=1
+
+,
+
+where G5 
+
+> j
+
+= {5( j −1)+1 , . . . , 5j} contains five consecutive agent indices. Subsets have uniform weights wG = 1 /|G| .The fixed partition G5 isolates intermediate granularity be-tween the full joint action and individual action compo-nents. We optimize with the component-subset PPO actor objective (Eq. (14)). This provides the objectives to com-pare: joint-component-ratio PPO (JR), single-component-ratio PPO (SR), and adjacent-component-ratio PPO (AR-5) with subsets of size 5. Here, “adjacent” means consecutive indices, not spatial proximity. We also combine Mixture-Transfer Weighting with SR (SR+MTW) and AR-5 (AR-5+MTW). They enable us to measure whether attenuating the contribution of transfer-inconsistent pairs (transition, action component subset) improves the performance of component-subset surrogate objectives. Figure 1 compiles the training curves of these five objectives across a varying number n of agents and both policy factorizations. 
+
+Training protocol. Following OpenAI Spinning Up (Achiam 2018), we use early stopping when the estimated joint-policy KL exceeds 1.5δKL , with δKL = 0 .03 and at most 30 epochs. Across 5 seeds, independent and autore-gressive policies train for 1M and 500 k steps, respectively. We report undiscounted goals per episode (Appendix B). 0 400k 800k                        
+
+> 010 20 30
+> 𝑛 =10 0400k 800k
+> 020 40 60 𝑛 =30 0400k 800k
+> 015 30 45
+> 𝑛 =40 0400k 800k
+> 15 30 45
+> 𝑛 =50 0200k 400k
+> 010 20 30
+> 0200k 400k
+> 15 30 45
+> 0200k 400k
+> 15 30 45
+> 0200k 400k
+> 15 30
+> Independent  Autoregressive
+
+Environment step Goals reached per episode     
+
+> JR SR SR+MTW AR-5 AR-5+MTW
+
+Figure 1: Training performance on Lifelong Multi-Agent Path Finding (LMAPF) for both policy factorizations. Each plot reports the mean number of goals completed per episode against environment steps. Curves and shaded regions denote the mean and standard deviation over five seeds. Columns vary the number of action components (agents). 
+
+Results 
+
+Effect of partition granularity. Figure 1 shows a perfor-mance reversal as the number of agents increases. At n = 10 ,JR and AR-5 learn faster, although all partitions eventu-ally achieve similar performance. From n = 30 onward, SR performs best, AR-5 remains intermediate and JR performs worst. This is consistent with a trade-off between surrogate fidelity and variance: JR directly targets the deployed policy, whereas finer partitions use lower-dimensional ratios. Diag-nostics in Appendix C show that the JR-to-SR importance-ratio variance gap grows from roughly 10 2 at n = 10 to over 
+
+10 3 on the largest instances, suggesting that the stability of finer ratios dominates as n grows. 
+
+Effect of Mixture-Transfer Weighting. MTW provides little benefit at n = 10 , but improves subset-ratio objectives as the number of components increases, with the clearest gains for SR at n = 40 and n = 50 and smaller gains for AR-5. With this many agents, SR+MTW lowers transfer TV under both factorizations (Figure 8). The weight diagnos-tics in Appendix C show that MTW selectively attenuates transition-subset contributions: for SR, the mean coefficient over PPO-active contributions remains 0.94 –0.97 , while its lower tail reaches 0.74 –0.83 and mixture-ratio variance is not systematically reduced. Together, these results are consistent with MTW shifting update weight away from contributions that can widen the transfer gap. 
+
+Effect of policy factorization. The qualitative ordering of actor objectives is preserved under independent and autore-gressive policies, indicating that the effects of subset granu-larity and MTW are not factorization-specific. 
+
+Discussion. We considered only three static partitions composed of equal-sized subsets. Our framework also admits richer, state-dependent partitions, which may be particularly relevant in LMAPF because agent interactions vary across states and throughout training. Whether learned or heuris-tic dynamic partitions can exploit this structure to improve credit assignment and outperform singleton ratios remains an open question. 
+
+## 9 Conclusion 
+
+Choosing how PPO forms importance ratios in factored action spaces is not a benign implementation detail: it changes the policy-improvement target. We showed that ac-tion component-subset objectives optimize mixtures of hy-brid policies, providing a common framework that recovers joint and single-component ratio objectives while allowing arbitrary partitions and subset weights. Crucially, improv-ing this mixture may not automatically imply improvement of the deployed joint policy. The mismatch between them must be considered. Our Lifelong MAPF experiments illus-trate a regime in which granularity and transfer both matter: larger-subset ratios perform best with few action compo-nents, whereas single-component ratios prevail on the largest tested instances. Combining single-component ratios with reweighting of transition contributions in the actor loss ac-cording to their transfer scores achieves the strongest re-sults on the benchmark. Our framework therefore makes ratio granularity an explicit design choice and opens the question of learning dynamic partitions that balance credit assign-ment, importance-ratio variance and transfer to the deployed policy. Ethical Statement 
+
+We used generative AI tools for language editing, proof re-view and assistance with developing the experimental code. 
+
+## Acknowledgments 
+
+This work received financial support from SNCF through the research chair “AI and optimization for mobility” with École polytechnique. This work was granted access to the HPC resources of IDRIS under the allocation AD011017427 made by GENCI. 
+
+## References 
+
+Achiam, J. 2018. Spinning Up in Deep Reinforcement Learn-ing. https://spinningup.openai.com/. Agarwal, A.; Kakade, S. M.; Lee, J. D.; and Mahajan, G. 2021. On the theory of policy gradient methods: optimality, approximation, and distribution shift. J. Mach. Learn. Res. ,22(1). Berner, C.; Brockman, G.; Chan, B.; Cheung, V.; Dębiak, P.; Dennison, C.; Farhi, D.; Fischer, Q.; Hashme, S.; Hesse, C.; Józefowicz, R.; Gray, S.; Olsson, C.; Pachocki, J.; Petrov, M.; d. O. Pinto, H. P.; Raiman, J.; Salimans, T.; Schlatter, J.; Schneider, J.; Sidor, S.; Sutskever, I.; Tang, J.; Wolski, F.; and Zhang, S. 2019. Dota 2 with Large Scale Deep Reinforcement Learning. arXiv:1912.06680. Brockman, G.; Cheung, V.; Pettersson, L.; Schneider, J.; Schulman, J.; Tang, J.; and Zaremba, W. 2016. OpenAI Gym. arXiv:1606.01540. Elliker, C.; Read, J.; Vanier, S.; and Bifet, A. 2026. Simulation-Driven Railway Delay Prediction: An Imitation Learning Approach. Proceedings of the AAAI Conference on Artificial Intelligence , 40(25): 20977–20984. Hu, K.; Wen, M.; Wang, X.; Zhang, S.; Shi, Y.; Li, M.; Li, M.; and Wen, Y. 2025. PMAT: Optimizing Action Generation Or-der in Multi-Agent Reinforcement Learning. In Proceedings of the 24th International Conference on Autonomous Agents and Multiagent Systems , AAMAS ’25, 997–1005. Richland, SC: International Foundation for Autonomous Agents and Multiagent Systems. ISBN 9798400714269. Kuba, J. G.; Chen, R.; Wen, M.; Wen, Y.; Sun, F.; Wang, J.; and Yang, Y. 2022. Trust Region Policy Optimisation in Multi-Agent Reinforcement Learning. arXiv:2109.11251. Landers, M.; Killian, T. W.; Hartvigsen, T.; and Doryab, A. 2026. SAINT: Attention-Based Policies for Discrete Combi-natorial Action Spaces. arXiv:2505.12109. Li, J.; Tinka, A.; Kiesel, S.; Durham, J. W.; Kumar, T. K. S.; and Koenig, S. 2020. Lifelong Multi-Agent Path Finding in Large-Scale Warehouses. In Proceedings of the 19th Inter-national Conference on Autonomous Agents and MultiAgent Systems , AAMAS ’20, 1898–1900. Richland, SC: Interna-tional Foundation for Autonomous Agents and Multiagent Systems. ISBN 9781450375184. Liu, C.; and Liu, G. 2024. JointPPO: Diving Deeper into the Effectiveness of PPO in Multi-Agent Reinforcement Learn-ing. arXiv:2404.11831. Luttmann, L.; and Xie, L. 2025. Multi-Action Self-Improvement for Neural Combinatorial Optimization. arXiv:2510.12273. Ma, H.; Li, J.; Kumar, T. S.; and Koenig, S. 2017. Life-long Multi-Agent Path Finding for Online Pickup and De-livery Tasks. In Proceedings of the 16th Conference on Autonomous Agents and MultiAgent Systems , AAMAS ’17, 837–845. Richland, SC: International Foundation for Au-tonomous Agents and Multiagent Systems. Mahjoub, O.; Abramowitz, S.; De Kock, R. J.; Khlifi, W.; Toit, S. V. D.; Daniel, J.; Nessir, L. B.; Beyers, L.; Formanek, J. C.; Clark, L.; and Pretorius, A. 2025. Sable: a Performant, Efficient and Scalable Sequence Model for MARL. In Singh, A.; Fazel, M.; Hsu, D.; Lacoste-Julien, S.; Berkenkamp, F.; Maharaj, T.; Wagstaff, K.; and Zhu, J., eds., Proceedings of the 42nd International Conference on Machine Learning ,volume 267 of Proceedings of Machine Learning Research ,42579–42614. PMLR. Mazyavkina, N.; Sviridov, S.; Ivanov, S.; and Burnaev, E. 2021. Reinforcement learning for combinatorial optimiza-tion: A survey. Computers and Operations Research , 134: 105400. Metz, L.; Ibarz, J.; Jaitly, N.; and Davidson, J. 2019. Discrete Sequential Prediction of Continuous Actions for Deep RL. arXiv:1705.05035. Pierrot, T.; Macé, V.; Sevestre, J.-B.; Monier, L.; Laterre, A.; Perrin, N.; Beguir, K.; and Sigaud, O. 2020. Factored Ac-tion Spaces in Deep Reinforcement Learning. OpenReview preprint. https://openreview.net/forum?id=naSAkn2Xo46. Read, J.; Pfahringer, B.; Holmes, G.; and Frank, E. 2021. Classifier chains: A review and perspectives. Journal of Artificial Intelligence Research , 70: 683–718. Schulman, J.; Levine, S.; Abbeel, P.; Jordan, M.; and Moritz, P. 2015. Trust Region Policy Optimization. In Bach, F.; and Blei, D., eds., Proceedings of the 32nd International Conference on Machine Learning , volume 37 of Proceedings of Machine Learning Research , 1889–1897. Lille, France: PMLR. Schulman, J.; Moritz, P.; Levine, S.; Jordan, M.; and Abbeel, P. 2018. High-Dimensional Continuous Control Using Gen-eralized Advantage Estimation. arXiv:1506.02438. Schulman, J.; Wolski, F.; Dhariwal, P.; Radford, A.; and Klimov, O. 2017. Proximal Policy Optimization Algorithms. arXiv:1707.06347. Shao, Z.; Wang, P.; Zhu, Q.; Xu, R.; Song, J.; Bi, X.; Zhang, H.; Zhang, M.; Li, Y. K.; Wu, Y.; and Guo, D. 2024. DeepSeekMath: Pushing the Limits of Mathematical Rea-soning in Open Language Models. arXiv:2402.03300. Sharma, S.; Suresh, A.; Ramesh, R.; and Ravindran, B. 2017. Learning to Factor Policies and Action-Value Functions: Fac-tored Action Space Representations for Deep Reinforcement learning. arXiv:1705.07269. Shen, G.; Zhao, C.; Cheng, X.; Huang, L.; and Yu, X. 2026. VESPO: Variational Sequence-Level Soft Policy Optimiza-tion for Stable Off-Policy LLM Training. arXiv:2602.10693. Song, X.; Jin, Y.; Slabaugh, G.; and Lucas, S. 2023. Joint action loss for proximal policy optimization. arXiv:2301.10919. Spooner, T.; Vadori, N.; and Ganesh, S. 2021. Factored Pol-icy Gradients: Leveraging Structure for Efficient Learning in MOMDPs. In Ranzato, M.; Beygelzimer, A.; Dauphin, Y.; Liang, P.; and Vaughan, J. W., eds., Advances in Neural Infor-mation Processing Systems , volume 34, 5481–5493. Curran Associates, Inc. Stern, R.; Sturtevant, N. R.; Felner, A.; Koenig, S.; Ma, H.; Walker, T. T.; Li, J.; Atzmon, D.; Cohen, L.; Kumar, T. K. S.; Barták, R.; and Boyarski, E. 2019. Multi-Agent Pathfind-ing: Definitions, Variants, and Benchmarks. In Surynek, P.; and Yeoh, W., eds., Proceedings of the Twelfth International Symposium on Combinatorial Search, SOCS 2019, Napa, California, 16-17 July 2019 , 151–158. AAAI Press. Sun, M.; Devlin, S.; Beck, J.; Hofmann, K.; and Whiteson, S. 2023. Trust Region Bounds for Decentralized PPO Under Non-stationarity. In Proceedings of the 2023 International Conference on Autonomous Agents and Multiagent Systems ,AAMAS ’23, 5–13. Richland, SC: International Founda-tion for Autonomous Agents and Multiagent Systems. ISBN 9781450394321. Sutskever, I.; Vinyals, O.; and Le, Q. V. 2014. Sequence to Sequence Learning with Neural Networks. In Ghahramani, Z.; Welling, M.; Cortes, C.; Lawrence, N.; and Weinberger, K., eds., Advances in Neural Information Processing Sys-tems , volume 27. Curran Associates, Inc. Tavakoli, A.; Pardo, F.; and Kormushev, P. 2018. Action branching architectures for deep reinforcement learning. In 
+
+Proceedings of the Thirty-Second AAAI Conference on Arti-ficial Intelligence and Thirtieth Innovative Applications of Artificial Intelligence Conference and Eighth AAAI Sym-posium on Educational Advances in Artificial Intelligence ,AAAI’18/IAAI’18/EAAI’18. AAAI Press. ISBN 978-1-57735-800-8. Todorov, E.; Erez, T.; and Tassa, Y. 2012. MuJoCo: A physics engine for model-based control. In 2012 IEEE/RSJ Interna-tional Conference on Intelligent Robots and Systems , 5026– 5033. IEEE. Vaswani, A.; Shazeer, N.; Parmar, N.; Uszkoreit, J.; Jones, L.; Gomez, A. N.; Kaiser, L.; and Polosukhin, I. 2017. Attention is all you need. In Proceedings of the 31st International Con-ference on Neural Information Processing Systems , NIPS’17, 6000–6010. Red Hook, NY, USA: Curran Associates Inc. ISBN 9781510860964. Vinyals, O.; Babuschkin, I.; Czarnecki, W. M.; Mathieu, M.; Dudzik, A. J.; Chung, J.; Choi, D.; Powell, R.; Ewalds, T.; Georgiev, P.; Oh, J.; Horgan, D.; Kroiss, M.; Danihelka, I.; Huang, A.; Sifre, L.; Cai, T.; Agapiou, J. P.; Jaderberg, M.; Vezhnevets, A. S.; Leblond, R.; Pohlen, T.; Dalibard, V.; Budden, D.; Sulsky, Y.; Molloy, J.; Paine, T. L.; Gulcehre, C.; Wang, Z.; Pfaff, T.; Wu, Y.; Ring, R.; Yogatama, D.; Wünsch, D.; McKinney, K.; Smith, O.; Schaul, T.; Lillicrap, T. P.; Kavukcuoglu, K.; Hassabis, D.; Apps, C.; and Silver, D. 2019. Grandmaster level in StarCraft II using multi-agent reinforcement learning. Nature , 575: 350 – 354. Wang, Y.; Duhan, T.; Li, J.; and Sartoretti, G. 2025. LNS2+RL: combining multi-agent reinforcement learning with large neighborhood search in multi-agent path find-ing. In Proceedings of the Thirty-Ninth AAAI Conference on Artificial Intelligence and Thirty-Seventh Conference on Innovative Applications of Artificial Intelligence and Fif-teenth Symposium on Educational Advances in Artificial In-telligence , AAAI’25/IAAI’25/EAAI’25. AAAI Press. ISBN 978-1-57735-897-8. Wen, M.; Kuba, J. G.; Lin, R.; Zhang, W.; Wen, Y.; Wang, J.; and Yang, Y. 2022. Multi-agent reinforcement learning is a sequence modeling problem. In Proceedings of the 36th International Conference on Neural Information Processing Systems , NIPS ’22. Red Hook, NY, USA: Curran Associates Inc. ISBN 9781713871088. Yang, K.; chen, Z.; Wang, Y.; Li, Z.; Cheng, N.; Wang, S.; and Xiao, J. 2026. SSPO: Subsentence-level Policy Opti-mization. arXiv:2511.04256. Yu, C.; Velu, A.; Vinitsky, E.; Gao, J.; Wang, Y.; Bayen, A.; and Wu, Y. 2022. The Surprising Effectiveness of PPO in Cooperative, Multi-Agent Games. arXiv:2103.01955. Zhang, Y.; Vuong, Q. H.; Song, K.; Gong, X.-Y.; and Ross, K. W. 2018. Efficient Entropy for Policy Gradient with Mul-tidimensional Action Space. arXiv:1806.00589. Zhang, Y.; Ye, C.; Jin, S.; Yu, C.; Xiong, W.; Sahu, S.; and Jiang, N. 2026. Rethinking Importance Sampling in LLM Policy Optimization: A Cumulative Token Perspective. arXiv:2605.07331. Zhao, Z.; and Li, S. 2026. Aggregate in the Advantage, Not the Ratio: A Canonical-Form Analysis of Cooperative Multi-Agent Policy Optimization. arXiv:2607.17924. Zheng, C.; Liu, S.; Li, M.; Chen, X.-H.; Yu, B.; Gao, C.; Dang, K.; Liu, Y.; Men, R.; Yang, A.; Zhou, J.; and Lin, J. 2025. Group Sequence Policy Optimization. arXiv:2507.18071. A Proofs for the Hybrid Policy-Improvement Framework 
+
+This section provides the proofs and supporting derivations for the hybrid policy-improvement framework introduced in Section 5. For any policy ν, let 
+
+dν (s) = (1 − γ)
+
+> ∞
+
+∑︂ 
+
+> t=0
+
+γt Pr  
+
+> ν
+
+(st = s)
+
+denote its normalized discounted state-visitation distribu-tion. We write sums over discrete actions for readability. The same arguments hold for continuous action components by replacing sums with integrals and probability masses with densities. We assume that the behavior and updated policy component kernels have common support. 
+
+Validity of hybrid policies and their importance ratios 
+
+For a subset G ⊆ I, we define the component kernel 
+
+κi,G θ (ai | hi) := {︃ πiθ (ai | hi), i ∈ G, μi(ai | hi), i / ∈ G. 
+
+The hybrid policy in Eq. (5) can then be written as 
+
+qGθ (a | s) = 
+
+> n
+
+∏︂ 
+
+> i=1
+
+κi,G θ (ai | hi).
+
+State-conditionally independent factorization. In this context, hi = s for every action component. Since each 
+
+κi,G θ (· | s) is a normalized probability distribution, ∑︂ 
+
+> a
+
+qGθ (a | s) = 
+
+> n
+
+∏︂ 
+
+> i=1
+
+∑︂ ai
+
+κi,G θ (ai | s) = 1 .
+
+Thus, replacing any subset of the behavior-policy component kernels by their updated counterparts still defines a normal-ized joint policy. 
+
+Autoregressive factorization. Here, hi = ( s, a<i ) and each κi,G θ (· | s, a<i ) is normalized for every prefix. Because a kernel at position i depends only on preceding action com-ponents, we can marginalize the joint distribution in reverse decoding order: ∑︂ 
+
+> a
+
+qGθ (a | s) = ∑︂ 
+
+> a1
+
+· · · ∑︂ 
+
+> an−1
+
+[︄ 
+
+> n−1
+
+∏︂ 
+
+> i=1
+
+κi,G θ (ai | s, a<i )]︄ 
+
+×∑︂ 
+
+> an
+
+κn,G θ (an | s, a<n )
+
+⏞ ⏟⏟ ⏞
+
+> = 1
+
+=∑︂ 
+
+> a1
+
+· · · ∑︂ 
+
+> an−1
+> n−1
+
+∏︂ 
+
+> i=1
+
+κi,G θ (ai | s, a<i )= · · · =∑︂ 
+
+> a1
+
+κ1,G θ (a1 | s) = 1 .
+
+Each marginalization removes one normalized conditional kernel. Repeating this operation from an to a1 proves that the hybrid construction defines a normalized autoregressive policy. Under the common-support assumption, the importance ratio of the hybrid policy relative to the behavior policy is well defined. Cancelling the unchanged component kernels gives 
+
+qGθ (a | s)
+
+μ(a | s) =
+
+> n
+
+∏︂ 
+
+> i=1
+
+κi,G θ (ai | hi)
+
+μi(ai | hi)=∏︂ 
+
+> i∈G
+
+πiθ (ai | hi)
+
+μi(ai | hi) =∏︂ 
+
+> i∈G
+
+ρi(s, a) =: ρG(s, a).
+
+This proves Eq. (6) for both policy factorizations. 
+
+Hybrid Mixtures and Subset-Ratio Surrogate Objectives 
+
+Let G = {G1, . . . , G p} be a partition of the action-component index set I. Let their mixture weights satisfy 
+
+wG ≥ 0 and ∑︁ G∈G wG = 1 . The associated hybrid mixture policy is 
+
+qG 
+
+> θ
+
+(a | s) = ∑︂ 
+
+> G∈G
+
+wGqGθ (a | s).
+
+Because every hybrid policy qGθ is normalized and the weights form a convex combination, qG 
+
+> θ
+
+is also a valid policy: ∑︂ 
+
+> a
+
+qG 
+
+> θ
+
+(a | s) = ∑︂ 
+
+> G∈G
+
+wG∑︂ a
+
+qGθ (a | s)=∑︂ 
+
+> G∈G
+
+wG = 1 .
+
+Using the hybrid importance ratio identity, 
+
+qG 
+
+> θ
+
+(a | s)
+
+μ(a | s) =∑︂ 
+
+> G∈G
+
+wG
+
+qGθ (a | s)
+
+μ(a | s)=∑︂ 
+
+> G∈G
+
+wGρG(s, a) =: ρG (s, a).
+
+Consequently, at each state sampled from dμ, the expecta-tion over actions under qG 
+
+> θ
+
+can be rewritten, by importance sampling, using actions sampled from μ:
+
+Lμ(qG 
+
+> θ
+
+) = J(μ) + 11 − γ E s∼dμ 
+
+> a∼qG
+> θ(·| s)
+
+[Aμ(s, a)] = J(μ) + 11 − γ E s∼dμ
+
+> a∼μ(·| s)
+
+[︄∑︂ G∈G 
+
+wGρG(s, a)Aμ(s, a)]︄ .
+
+Thus, the unclipped subset-ratio actor objective associated with the partition G follows directly from the TRPO-style surrogate objective Lμ(qG 
+
+> θ
+
+), after replacing Aμ by its esti-mator and dropping the terms independent of θ. Importantly, ∑︁  
+
+> G∈G
+
+wGρG = qG 
+
+> θ
+
+/μ is the exact importance ratio of the hybrid mixture relative to the behavior policy, not an approx-imation of the deployed joint policy ratio ρ = πθ /μ .The two standard objectives follow immediately. If G =
+
+{I}, then qG 
+
+> θ
+
+= qIθ = πθ and ρG = ρ, recovering the joint-ratio objective. If G = {{ 1}, . . . , {n}} and w{i} = 1 /n ,then 
+
+qG 
+
+> θ
+
+= 1
+
+n
+
+> n
+
+∑︂ 
+
+> i=1
+
+q{i} 
+
+> θ
+
+, ρG = 1
+
+n
+
+> n
+
+∑︂ 
+
+> i=1
+
+ρi,which recovers the unclipped single-component ratio objec-tive. 
+
+Proof of Proposition 1: the Two-Step Hybrid Policy-Improvement Bound 
+
+Proposition 1 (restated) (Two-step hybrid lower-bound im-provement) . Let qG 
+
+> θ
+
+be the hybrid mixture defined in Eq. (7) 
+
+and ε(q) = max s, a |Aq (s, a)|. Under bounded advantages, 
+
+J(πθ ) ≥ J(μ) + 11 − γ Es∼dμ
+
+> a∼μ
+
+[︄∑︂ G∈G 
+
+wG ρGAμ]︄ 
+
+− 4ε(μ)γ
+
+(1 − γ)2 max  
+
+> s
+
+DKL (μ(· | s) ∥ qG 
+
+> θ
+
+(· | s)) 
+
+− 2ε(qG 
+
+> θ
+
+)1 − γ max  
+
+> s
+
+DTV (qG 
+
+> θ
+
+(· | s) , π θ (· | s)) .
+
+The two divergences can be written as expectations 
+
+DKL (μ(· | s) ∥ qG 
+
+> θ
+
+(· | s)) = Ea∼μ(·| s)[︁ − log ρG]︁ ,DTV (︁ qG 
+
+> θ
+
+(· | s), π θ (· | s))︁ = 12 Ea∼μ(·| s)[︁⃓⃓ ρG − ρ⃓⃓]︁ .
+
+Proof. The argument separates the movement from the be-havior policy μ to the hybrid mixture qG 
+
+> θ
+
+from the subsequent transfer to the deployed policy. 
+
+Step 1: behavior policy to hybrid mixture. Applying the TRPO lower bound (Schulman et al. 2015) to the pair (μ, q G 
+
+> θ
+
+)
+
+gives 
+
+J(qG 
+
+> θ
+
+) ≥ J(μ) + 11 − γ E s∼dμ 
+
+> a∼qG
+> θ(·| s)
+
+[Aμ(s, a)] 
+
+− 4γε (μ)(1 − γ)2 max  
+
+> s
+
+DKL (︁ μ(· | s) ∥ qG 
+
+> θ
+
+(· | s))︁ ,
+
+where ε(μ) = max s, a |Aμ(s, a)| is a valid uniform bound on the advantage. The expectation over actions drawn from the hybrid mixture can be rewritten under the behavior policy using the exact change of measure ρG = qG 
+
+> θ
+
+/μ =∑︁  
+
+> G∈G
+
+wGρG:
+
+E s∼dμ 
+
+> a∼qG
+> θ(·| s)
+
+[Aμ(s, a)] = E s∼dμ
+
+> a∼μ(·| s)
+
+[︄∑︂ G∈G 
+
+wGρGAμ(s, a)]︄ .
+
+Step 2: hybrid mixture to deployed updated joint policy. 
+
+The performance-difference lemma (Agarwal et al. 2021; Schulman et al. 2015) applied to the pair (qG 
+
+> θ
+
+, π θ ) gives 
+
+J(πθ ) − J(qG 
+
+> θ
+
+) = 11 − γ E s∼dπθ 
+
+> a∼πθ(·| s)
+
+[︂ 
+
+AqG 
+
+> θ
+
+(s, a)]︂ .
+
+For every state, a policy’s advantage is centered under its own action distribution. Indeed, by definition, AqG 
+
+> θ
+
+=
+
+QqG 
+
+> θ
+
+−V qG 
+
+> θ
+
+and V qG 
+
+> θ
+
+(s) = Ea∼qG 
+
+> θ(·| s)
+
+[QqG 
+
+> θ
+
+(s, a)] . Therefore, 
+
+Ea∼qG 
+
+> θ(·| s)
+
+[︂ AqG 
+
+> θ
+
+(s, a)]︂ = 0 .
+
+And, 
+
+Ea∼πθ (·| s)[︂ AqG 
+
+> θ
+
+(s, a)]︂ 
+
+= Ea∼πθ (·| s)[︂ AqG 
+
+> θ
+
+(s, a)]︂ − Ea∼qG 
+
+> θ(·| s)
+
+[︂ AqG 
+
+> θ
+
+(s, a)]︂ 
+
+=∑︂ 
+
+> a
+
+(︁ 
+
+πθ (a | s) − qG 
+
+> θ
+
+(a | s))︁ AqG 
+
+> θ
+
+(s, a)
+
+≥ − ε(qG 
+
+> θ
+
+)∑︂ 
+
+> a
+
+⃓⃓ 
+
+πθ (a | s) − qG 
+
+> θ
+
+(a | s)⃓⃓ 
+
+= −2ε(qG 
+
+> θ
+
+)DTV (︁ qG 
+
+> θ
+
+(· | s), π θ (· | s))︁ .
+
+This statewise inequality applied to the performance-difference lemma gives 
+
+J(πθ )
+
+≥ J(qG 
+
+> θ
+
+) − 2ε(qG 
+
+> θ
+
+)1 − γ Es∼dπθ[︁ DTV (︁ qG 
+
+> θ
+
+(· | s), π θ (· | s))︁]︁ 
+
+≥ J(qG 
+
+> θ
+
+) − 2ε(qG 
+
+> θ
+
+)1 − γ max  
+
+> s
+
+DTV (︁ qG 
+
+> θ
+
+(· | s), π θ (· | s))︁ .
+
+Combining this inequality with Step 1 proves the lower bound stated in Proposition 1. 
+
+Expectation representations of the divergence terms. 
+
+The common-support assumption and qG 
+
+> θ
+
+/μ = ρG give 
+
+DKL (︁ μ(· | s) ∥ qG 
+
+> θ
+
+(· | s))︁ = Ea∼μ(·| s)[︄ log μ(a | s)
+
+qG 
+
+> θ
+
+(a | s)]︄ 
+
+= Ea∼μ(·| s)[︁ − log ρG (s, a)]︁ .
+
+Similarly, since πθ /μ = ρ,
+
+DTV (︁ qG 
+
+> θ
+
+(· | s), π θ (· | s))︁ 
+
+= 12∑︂ a⃓⃓ 
+
+qG 
+
+> θ
+
+(a | s) − πθ (a | s)⃓⃓ 
+
+= 12∑︂ a
+
+μ(a | s)⃓⃓⃓⃓⃓ qG 
+
+> θ
+
+(a | s)
+
+μ(a | s) − πθ (a | s)
+
+μ(a | s)⃓⃓⃓⃓⃓ 
+
+= 12 Ea∼μ(·| s)⃓⃓ ρG (s, a) − ρ(s, a)⃓⃓ .
+
+Proof of Proposition 2: Transfer Bounds Under Subset Clipping 
+
+Proposition 2 (restated). Let p = |G| ≥ 2, and suppose that for a given (s, a), for every subset G ∈ G ,
+
+ρG(s, a) ∈ [1 − ε, 1 + ε], 0 < ε < 1.
+
+Then the transfer importance ratio satisfies 
+
+T (s, a) ∈ [(1 + ε)1−p, (1 − ε)1−p].
+
+For 0 < δ < 1, ensuring a fixed hybrid mixture-to-deployed interval T ∈ [1 − δ, 1 + δ] requires choosing ε so that 
+
+ε ≤ min (︂ (1 − δ)− 1 
+
+> p−1
+
+− 1, 1 − (1 + δ)− 1
+
+> p−1
+
+)︂ 
+
+= O
+
+> δ→0
+
+(︃ 
+
+δp − 1)︃ .Proof. Because G is a partition of I,
+
+ρ =∏︂ 
+
+> G∈G
+
+ρG.
+
+The hybrid mixture-to-deployed transfer ratio can therefore be rewritten as 
+
+T (s, a) = ∑︁ G∈G wGρG∏︁  
+
+> H∈G
+
+ρH
+
+=∑︂ 
+
+> G∈G
+
+wG
+
+1∏︁  
+
+> H∈G
+> H̸=G
+
+ρH .
+
+If every subset ratio belongs to [1 − ε, 1 + ε], each product in the denominator contains p − 1 factors and satisfies 
+
+(1 − ε)p−1 ≤∏︂  
+
+> H∈G
+> H̸=G
+
+ρH ≤ (1 + ε)p−1.
+
+Taking reciprocals gives 
+
+(1 + ε)1−p ≤ 1∏︁   
+
+> H̸=G
+
+ρH ≤ (1 − ε)1−p.
+
+Since T is a convex combination of these quantities, 
+
+T (s, a) ∈[︁ (1 + ε)1−p, (1 − ε)1−p]︁ .
+
+To guarantee the fixed transfer interval T ∈ [1 − δ, 1 + δ]
+
+under this worst-case bound, it is sufficient to require 
+
+(1 + ε)1−p ≥ 1 − δ, (1 − ε)1−p ≤ 1 + δ. 
+
+For p ≥ 2, 0 < ε < 1 and 0 < δ < 1, all quantities are positive. The first inequality is equivalent to 
+
+(1 + ε)−(p−1) ≥ 1 − δ
+
+⇐⇒ (1 + ε)p−1 ≤ 11 − δ
+
+⇐⇒ ε ≤ (1 − δ)− 1 
+
+> p−1
+
+− 1.
+
+Similarly, the second inequality gives 
+
+(1 − ε)−(p−1) ≤ 1 + δ
+
+⇐⇒ (1 − ε)p−1 ≥ 11 + δ
+
+⇐⇒ ε ≤ 1 − (1 + δ)− 1 
+
+> p−1
+
+.
+
+Both conditions must hold simultaneously. Therefore, 
+
+ε ≤ min {︂ (1 − δ)− 1 
+
+> p−1
+
+− 1, 1 − (1 + δ)− 1
+
+> p−1
+
+}︂ .
+
+Finally, for fixed p and δ → 0,
+
+(1 − δ)− 1 
+
+> p−1
+
+− 1 = δp − 1 + O(δ2),
+
+1 − (1 + δ)− 1 
+
+> p−1
+
+= δp − 1 + O(δ2).
+
+Let εmax (δ, p ) denote the largest subset clipping coefficient satisfying both constraints above. For fixed p and small δ, a first-order expansion gives 
+
+εmax (δ, p ) = δp − 1 + O(δ2).
+
+Hence, maintaining a fixed worst-case mixture-to-deployed transfer tolerance requires the subset clipping coefficient to decrease approximately inversely with the number p − 1 of complementary subsets. This dependence arises because the transfer ratio contains the inverse product of the complemen-tary subset ratios. Even when every subset ratio lies within its clipping interval, their product can still depart substantially from one when the deviations ρH − 1 have the same sign. This is a uniform worst-case guarantee, attained when all complementary subset ratios lie at the same clipping bound-ary. Opposing deviations can make the observed transfer mis-match much smaller. Thus, the result does not predict typical training behavior, but shows that a fixed ε cannot guarantee a partition-independent transfer interval as the number of subsets grows. 
+
+## B Experimental Details 
+
+Lifelong Multi-Agent Path Finding Environment 
+
+Problem formulation. The Multi-Agent Path Finding (MAPF) problem (Stern et al. 2019; Wang et al. 2025) con-siders a set of agents moving on a graph M = ( V, E),whose vertices represent traversable locations and edges represent admissible moves between them. Let xit ∈ V de-note the location of agent i ∈ I at discrete time t. At each step, the agent may wait or move to an adjacent vertex, so 
+
+xit+1 ∈ { xit} ∪ { v ∈ V : ( xit, v ) ∈ E} . A joint transition is collision-free if, for every i̸ = j,
+
+xit+1 ̸ = xjt+1 , ¬(︂ xit = xjt+1 ∧ xjt = xit+1 )︂ ,
+
+excluding, respectively, vertex conflicts and pairwise edge swaps. Standard MAPF assigns each agent a fixed goal and seeks collision-free paths from all start locations to these goals. Lifelong MAPF (Ma et al. 2017; Li et al. 2020) extends this standard formulation by assigning an agent a new goal whenever it reaches its current one, so the problem continues indefinitely rather than terminating once every agent has been served. Let git be the current, agent-specific goal of agent i,and define cit = 1{xit+1 = git}. Whenever cit = 1 , that goal is completed and a new one is assigned. With the global reward rt =∑︁ ni=1 cit, we train the centralized joint policy under the discounted continuing objective 
+
+J(π) = Eπ[︄ 
+
+> ∞
+
+∑︂ 
+
+> t=0
+
+γtrt]︄ .
+
+We instantiate this continuing combinatorial task as a central-ized MDP as defined in Section 2: the state contains the map, agent locations and current goals. Each agent corresponds to one action component. For the joint action a = ( a1, . . . , a n),
+
+ai specifies the movement requested by agent i.
+
+Instances and goals. We use open 10 × 10 grids with 
+
+n ∈ {10 , 30 , 40 , 50 } agents. At the beginning of each episode, the n agents are placed uniformly without replace-ment on distinct cells. Each agent is then assigned its own goal, sampled without replacement. When an agent reaches its goal, the environment immediately assigns it a new goal. (a) LMAPF environment ( 𝑛 = 40 )                         
+
+> 1234
+> agent assigned goal movement selected
+> 1234
+> (b) LMAPF features inputs to one centralized controller
+> All goal coordinates
+> (𝑔 1, . . . , 𝑔 𝑛 ) ∈ R𝑛 ×2
+> Global occupancy map
+> 𝑚 𝑡 ∈R1×𝐻 ×𝑊
+> Centralized policy 𝜋 𝜃
+> Joint state 𝑠
+> Joint action
+> 𝒂 𝑡 =(𝑎 1
+> 𝑡 , . . . , 𝑎 𝑛 𝑡 )
+> Local observation 𝑜 𝑖
+> 3×9×9, for 𝑖 =1, . . . , 𝑛
+> agents obstacles cost-to-go
+
+Figure 2: Overview of the LMAPF environment and the features supplied to the centralized controller. (a) A dense instance with n = 40 : filled circles denote agents, outlined squares denote their distinct agent-specific goals, and arrows highlight four movements selected by the centralized joint action. All movements are resolved simultaneously. (b) The component-indexed local observations, all goal coordinates and the global map jointly form the joint state s, which the centralized policy processes to produce the joint action at.
+
+State-dependent interaction structure. LMAPF is par-ticularly suitable for comparing component-subset actor ob-jectives because the interactions among action components vary with the state. When an agent’s route is unobstructed, its movement can be selected largely from its own goal-directed shortest path. At higher occupancy, transient congestion and mutually blocking routes make the outcome of one move-ment depend on the simultaneous movements assigned to several nearby agents. Because agents continually move and receive new goals, the identities and sizes of these interacting subsets change throughout an episode. The benchmark there-fore exposes the centralized controller to decisions ranging from nearly componentwise movements to coordinated ma-neuvers involving variable-sized subsets, without imposing a fixed interaction hierarchy. 
+
+Actions, conflicts and reward. At each step, the central-ized controller selects a joint action at = ( a1 
+
+> t
+
+, . . . , a nt ) ∈∏︁  
+
+> ni=1
+
+Ai, where Ai = {wait , up , down , left , right } and ait
+
+specifies the movement requested for agent i. All movement requests are resolved and executed simultaneously. Moves outside the grid are converted to waits. If several agents are directed toward the same unoccupied cell, all corresponding moves are blocked. If a requested cell remains occupied by a waiting agent, only incoming moves are blocked. Pairwise edge swaps are also blocked. Conflict resolution is repeated until the resulting joint movement is collision-free. The controller receives a single shared reward equal to the number of agent-specific goals completed at the current step. We report the undiscounted episode return as the number of goals completed per episode. 
+
+Environment features. The joint state s supplied to the centralized policy combines component-indexed local ob-servations with global environment features. For each index 
+
+i, the local observation oi ∈ R3×9×9 is centered on the corre-sponding agent, giving a field-of-view radius of four cells. Its three channels encode the positions of the other agents, ob-stacles and out-of-grid cells, and the shortest-path cost from each visible cell to that agent’s current goal. Cost-to-go val-ues are computed by four-neighbor breadth-first search and normalized by the sum of the grid dimensions. In addition to the joint observation (o1, . . . , o n), the controller receives the 
+
+(x, y ) coordinates of all assigned goals and a one-channel global map. Goal coordinates are normalized by W − 1 and 
+
+H − 1, respectively. The global map represents free cells by 
+
+0, obstacles by −1 and occupied cells by 1.Figure 2 illustrates how these features jointly form s and are processed by πθ to produce the joint action a. The local observations are therefore component-indexed inputs to one centralized policy, not private observations supplied to sepa-rate decentralized controllers. The implementation supports obstacles, although all reported experiments use obstacle-free maps. A validity mask associated with each action com-ponent excludes moves outside the grid. Conflicts involving multiple components are resolved after the complete joint action has been selected. 
+
+Policy Architecture 
+
+Within each policy factorization, all actor objectives use the same centralized actor-critic architecture, adapted from the Multi-Agent Transformer (MAT) architecture (Wen et al. 2022). MAT was originally introduced for cooperative (a) Shared joint-state encoding                                         
+
+> JOINT STATE 𝑠
+> local observations
+> 𝑔 1, . . . , 𝑔 𝑛
+> goal coordinates global map 𝑚
+> State tokenization
+> Local CNN
+> MLP
+> Global CNN
+> Linear ∥agent tokens
+> 𝑧 1, . . . , 𝑧 𝑛
+> global token 𝑧 0
+> Joint-state Transformer encoder Multi-head self-attention +FFN +
+> 2 blocks ·4 attention heads contextualized agent tokens
+> ℎ1, . . . , ℎ 𝑛
+> global token ℎ0
+> Critic MLP 𝑉 𝜙 (𝑠 )
+> (b) State-conditionally independent action decoding
+> ℎ1, . . . , ℎ 𝑛
+> Shared action head 𝜋 𝑖 𝜃 (· | 𝑠 )
+> In parallel for all 𝑖
+> 𝒂 =(𝑎 1, . . . , 𝑎 𝑛 )
+> (c) Autoregressive action decoding fixed agent-index order autoregressive action-decoding block ×2
+> ⟨start ⟩,𝒂 <𝑖
+> shifted actions
+> Action embedding Masked attention +Masked attention +MLP +Output MLP 𝜋 𝑖 𝜃 (· | 𝑠, 𝒂 <𝑖 )
+> 𝐾, 𝑉
+> 𝑄
+> selected 𝑎 𝑖 becomes the next input
+
+Figure 3: Centralized actor-critic architecture used in the LMAPF experiments. (a) The component-indexed local observations and goal coordinates, together with the global map, form the joint state s. Each agent’s local observation and goal coordinates are encoded into an agent token, while the global map is encoded into a global token. The shared Transformer encoder jointly contextualizes these tokens, and the contextualized global token supplies the centralized critic. (b) The state-conditionally independent actor predicts all component distributions in parallel. (c) The autoregressive actor embeds the shifted sequence of preceding actions and processes it with two MAT decoder blocks. In each block, masked self-attention first contextualizes the action stream. A second masked-attention module then uses the contextualized agent tokens as queries and the causal actions as keys and values. A separate output MLP predicts the component distributions sequentially in fixed agent-index order. Panels (b) and (c) represent alternative policy factorizations rather than simultaneous branches of one policy. MARL as a centralized encoder-decoder that maps a se-quence of agent observations to a sequence of agent actions, making it a natural architectural basis for the CTCE formula-tion considered here. Figure 3 summarizes the shared joint-state encoder, centralized critic and the two alternative actor factorizations. The architecture first constructs one token for every agent. The 3 × 9 × 9 local observation passes through two 3 × 3 convolutional layers with 32 and 64 channels, respectively, each followed by a ReLU activation. Adaptive average pooling reduces the spatial representation to 3 × 3,before a linear projection and GELU activation produce a 96-dimensional representation. The agent’s normalized goal coordinates are processed by a two-layer MLP with a 16-dimensional output. Concatenating the local and goal repre-sentations and projecting them back to 96 dimensions pro-duces the agent token. A second CNN, with the same convolutional and pooling dimensions, maps the full global map to one 96-dimensional global token. Together, the global token and all agent tokens constitute the representation of the joint state s. They are processed jointly by a two-block Transformer encoder with four attention heads and an embedding dimension of 96. Consequently, every contextualized agent token can integrate information from the complete joint state before the action distributions are formed. A centralized critic applies an MLP to the contextualized global token and predicts one scalar value Vϕ(s).For the state-conditionally independent policy, a shared categorical action head is applied in parallel to every contex-tualized agent token: 
+
+πθ (a | s) = 
+
+> n
+
+∏︂ 
+
+> i=1
+
+πiθ (ai | s).
+
+For the autoregressive policy, a two-block causal MAT de-coder generates actions in the fixed agent-index order. Each action distribution conditions on the encoded state and the actions selected for preceding agents: 
+
+πθ (a | s) = 
+
+> n
+
+∏︂ 
+
+> i=1
+
+πiθ (ai | s, a<i ).
+
+During PPO optimization, collected actions are supplied to this decoder by teacher forcing. Except for this decoding mechanism, the two variants use the same joint-state en-coder architecture, centralized critic, action-mask and final categorical-head architecture. 
+
+Training configuration 
+
+Table 1 summarizes the environment, rollout and training set-tings used in all reported experiments. Each iteration collects Environment and rollout Training Setting Value Setting Value Grid size 10 × 10 Maximum PPO epochs 30 
+
+Number of agents {10 , 30 , 40 , 50 } Target joint KL 0.03 (stop above 0.045 )Obstacle density 0 Base clipping coefficient ε 0.1
+
+Actions per component wait, up, down, left, right Discount γ 0.99 
+
+Time-limit truncation 30 steps GAE parameter λ 0.95 
+
+Field-of-view radius 4 (3 × 9 × 9 local tensor) Advantage normalization enabled Shared reward goals completed; no shaping Minibatches per epoch 1 (complete rollout) Parallel environments 64 Optimizer Adam Rollout length 30 Adam ϵ 10 −5
+
+Joint transitions per rollout 1,920 Learning rate 3 × 10 −4; 10 −4 for n = 50 
+
+Independent-policy budget 540 iterations ( 1,036 ,800 steps) Entropy coefficient 0.01 
+
+Autoregressive-policy budget 260 iterations ( 499 ,200 steps) Value-loss coefficient 1
+
+Training seeds {1, 2, 3, 4, 5} Global gradient-norm bound 10 
+
+Deterministic PyTorch algorithms enabled ValueNorm / value clipping enabled / 0.2
+
+Huber critic loss / threshold enabled / 10 
+
+Adam coefficients (β1, β 2) (0 .9, 0.999) 
+
+Adam weight decay 0
+
+Architecture and objective configuration Setting Value Setting Value Model embedding dimension 96 Attention heads 4
+
+Encoder / autoregressive decoder blocks 2 / 2 Transformer MLP dimension 96 
+
+Local/global CNN channels (32 , 64) CNN pooled size 3 × 3
+
+Goal embedding dimension 16 Actor / critic hidden dimension 96 
+
+Activation functions ReLU (CNN), GELU (MLPs) Dropout 0
+
+Policy factorization independent / autoregressive Autoregressive order fixed agent-index order Partition subset size JR: n; SR: 1; AR-5: 5 Subset weights wG = 1 /|G| 
+
+Expected-subset-size normalization enabled MTW-specific hyperparameters none 
+
+Table 1: Environment, architecture, rollout and training settings. One environment step is one complete joint decision, indepen-dently of the number of action components. Settings are shared by all actor objectives unless an explicit dependence on n or the policy factorization is shown. 
+
+30 steps from 64 parallel environments, providing one roll-out batch of 1920 joint transitions. We formulate LMAPF as a discounted infinite-horizon Markov Decision Process and estimate advantages using GAE ( λ = 0 .95 ). At the 30-step cutoff, the GAE recursion stops and we bootstrap from the critic’s value of the next state before reset. We normalize advantages over the full batch and report undiscounted goals reached per episode. Before every optimizer step, we estimate the behavior-to-deployed joint KL from the sampled joint log-ratio 
+
+xt =
+
+> n
+
+∑︂ 
+
+> i=1
+
+[︁ 
+
+log πiθ (ait | hit) − log μi(ait | hit)]︁ 
+
+using ˆ︁ 
+
+DKL = 1
+
+B
+
+> B
+
+∑︂ 
+
+> t=1
+
+[exp( xt) − 1 − xt] .
+
+Following the PPO implementation in OpenAI Spinning Up (Achiam 2018), we terminate the remaining PPO epochs when this estimate exceeds 1.5δKL , where δKL = 0 .03 . Ev-ery actor objective is evaluated under the same joint-policy KL stopping criterion. This common stopping rule makes comparisons across partition granularities fairer: although subset size can change the joint-policy movement induced by each optimizer step, every actor objective is given the same approximate joint-policy KL budget per iteration. All objectives use uniform subset weights wG = 1 /|G| .The expected-subset-size normalization and subset-size clip-ping scaling conventions are applied following Section 7. When MTW is enabled, each transition-subset contribu-tion that remains active after ordinary PPO clipping is mul-tiplied by its detached transfer weight αG. All other training settings are identical to those of the corresponding objective without MTW. 
+
+Hyperparameter Selection 
+
+Most optimization settings follow the MAT training pipeline and were fixed before the final comparisons. Environment, rollout and architecture settings were calibrated in prelim-inary experiments to obtain stable optimization and clear learning progress, and were then fixed across all actor objec-tives rather than tuned separately for each method. The base clipping coefficient was selected from {0.05 , 0.1, 0.2, 0.5}, with ε = 0 .1 giving the best training performance. Importantly, ε is a shared calibration parame-ter, rather than being tuned separately for every partition. For a fixed environment and number of action components, the subset-size scaling in Section 7 derives all clipping intervals from this single coefficient. Its primary practical purpose is therefore to avoid prohibitively expensive partition-specific sweeps. The scaling mitigates the mechanical effect of sub-set size on clipping, while it does not make the partitions equivalent or guarantee identical clipping rates. We set the target KL to 0.03 , between the values 0.01 and 
+
+0.05 described as typical by OpenAI Spinning Up (Achiam 2018). Because optimization becomes more sensitive when each joint decision contains many action components, pre-liminary runs at n = 50 with a learning rate of 3 × 10 −4
+
+exhibited unstable learning. We therefore reduced it to 10 −4
+
+uniformly across all objectives and both factorizations at 
+
+n = 50 , while retaining 3 × 10 −4 otherwise. The size-five intermediate partition was fixed a priori as a common divisor of every tested number of components. 
+
+Computational Infrastructure 
+
+We ran experiments locally on an NVIDIA GeForce RTX 5090 GPU and on an HPC cluster with NVIDIA A100 and H100 GPUs. The runs used Ubuntu 24.04.3 LTS, Python 3.10.20 and PyTorch 2.11.0 with CUDA 12.8. 
+
+## C Additional Experimental Analysis 
+
+Final Training Performance 
+
+Table 2 reports the final training performance for every learn-ing curve in Figure 1. Each entry is the mean number of goals completed per 30-step episode at the final training iteration, with the standard deviation across five seeds. No temporal av-eraging is applied, consistently with the unsmoothed curves in Figure 1. 
+
+Effect of partition granularity 
+
+To examine the performance reversal discussed in Section 8, we consider the importance ratio of the policy targeted by the objective for each partition G,
+
+ρG (s, a) = ∑︂ 
+
+> G∈G
+
+wGρG(s, a) = qG 
+
+> θ
+
+(a | s)
+
+μ(a | s) .
+
+At each PPO update, we estimate Var μ[ρG ] from the rollout. We average it over training and report its ratio to the cor-responding SR variance, pairing runs by seed. Under both policy factorizations, Figure 4 shows that the JR-to-SR vari-ance ratio increases from approximately 10 2 at n = 10 to more than 10 3 on the largest instances. AR-5 remains inter-mediate, with a variance approximately 15 -28 times that of SR. This behavior reflects the structure of the objectives. JR uses one product of all n action component ratios, whereas SR averages n single-component ratios and AR-5 averages 
+
+n/ 5 products whose size remains fixed at five. Increasing n
+
+therefore increases the number of factors entering the JR product, while the finer objectives average an increasing number of lower-dimensional ratios. Importantly, JR already has substantially higher variance at n = 10 , where it nev-ertheless learns faster. Lower ratio variance is therefore not sufficient by itself to predict performance. The observed re-versal instead supports a fidelity-variance trade-off: with few components, the fidelity of JR to the deployed policy can outweigh the larger variance of its importance ratio. As n
+
+increases, the growing relative stability of finer subset ratios becomes more advantageous. 
+
+KL divergence along the two-step update 
+
+To compare the two policy movements in Proposition 1, we estimate DKL (μ∥qG 
+
+> θ
+
+) and DKL (qG 
+
+> θ
+
+∥πθ ) for the singleton-ratio objective. Figure 5 shows that the gap between the two divergences widens as the number of agents increases. Aver-aged over training, the mixture-to-deployed KL is about 80 
+
+times larger than the behavior-to-mixture KL at n = 10 and about 2,400 times larger at n = 50 under both factorizations. This widening is largely due to the decrease in behavior-to-mixture KL as the agent count grows. This separation is expected for small policy updates. For the equally weighted singleton partition, 
+
+ρG − 1 = 1
+
+n
+
+> n
+
+∑︂ 
+
+> i=1
+
+(ρi − 1) .
+
+For a small policy update, expanding the joint ratio to first order gives 
+
+ρ − 1 = 
+
+> n
+
+∏︂ 
+
+> i=1
+
+ρi − 1 ≈
+
+> n
+
+∑︂ 
+
+> i=1
+
+(ρi − 1) = n(ρG − 1) .
+
+Thus ρ − ρG ≈ (n − 1)( ρG − 1) . At a fixed state, E[ρG ] = 
+
+E[ρ] = 1 . With this and the second-order expansion of x −
+
+1 − log x around 1, we have 
+
+DKL (μ∥qG 
+
+> θ
+
+) = Eμ[ρG − 1 − log ρG ]
+
+≈ 12 Eμ[( ρG − 1) 2],DKL (qG 
+
+> θ
+
+∥πθ ) = Eμ[︃ ρG log ρG
+
+ρ + ρ − ρG]︃ 
+
+≈ 12 Eμ[( ρ − ρG )2].
+
+Therefore, 
+
+DKL (qG 
+
+> θ
+
+∥πθ ) ≈ (n − 1) 2DKL (μ∥qG 
+
+> θ
+
+).
+
+The predicted factors are 81 at n = 10 and 2,401 at n = 50 ,close to the separation observed in Figure 5. 
+
+Effect of Mixture-Transfer Weighting 
+
+We next examine how MTW modifies the subset contri-butions that survive ordinary directional PPO clipping. Let 
+
+M PPO  
+
+> t,G
+
+denote the corresponding binary activity indicator. We report the coefficient averaged conditionally over active contributions, 
+
+αactive =∑︁ t,G M PPO  
+
+> t,G
+
+αGt∑︁  
+
+> t,G
+
+M PPO 
+
+> t,G
+
+,n JR SR SR+MTW AR-5 AR-5+MTW                                                                                                                             
+
+> State-conditionally independent policy factorization 1,036 ,800 environment steps
+> 10 31 .74 ±0.46 31 .60 ±1.01 31 .47 ±0.38 32 .13 ±0.22 32 .13 ±0.22
+> 30 42 .86 ±1.81 55 .91 ±1.82 55 .20 ±2.45 47 .53 ±1.35 48 .07 ±0.45 40 40 .78 ±2.44 50 .55 ±2.04 54 .15 ±1.73 42 .14 ±0.73 43 .62 ±1.45 50 33 .86 ±3.01 41 .24 ±1.22 43 .85 ±1.06 34 .84 ±1.62 35 .73 ±1.82
+> Autoregressive policy factorization 499 ,200 environment steps
+> 10 29 .93 ±0.47 29 .70 ±0.54 30 .23 ±0.50 30 .55 ±0.45 30 .55 ±0.45
+> 30 35 .23 ±2.31 45 .70 ±2.92 46 .00 ±3.87 40 .53 ±2.18 41 .51 ±1.81 40 28 .93 ±3.54 35 .87 ±3.17 42 .53 ±4.07 33 .58 ±3.21 33 .77 ±5.57 50 17 .59 ±4.82 28 .95 ±4.87 38 .56 ±0.79 22 .05 ±2.73 25 .42 ±3.53
+
+Table 2: Final training performance for the learning curves in Figure 1. Values are the mean number of goals completed per 30-step episode at the final training iteration ± the standard deviation over five seeds. Bold values indicate the highest mean within each factorization and number of agents. 10 30 40 50 Number of action components 10 2     
+
+> 10 3
+> Variance ratio relative to SR
+> Independent
+> JR / SR AR-5 / SR
+> 10 30 40 50 Number of action components 10 2
+> 10 3
+> Variance ratio relative to SR
+> Autoregressive
+> JR / SR AR-5 / SR
+
+Figure 4: Mixture importance-ratio variance on the LMAPF environment for JR and AR-5 relative to SR, shown on a logarithmic scale under both policy factorizations. Curves and shaded regions denote the mean and standard deviation over five seeds after averaging over training. and the fifth percentile of αGt over all valid transition-subset pairs. For each PPO epoch, these statistics are computed over the rollout batch and then averaged over training it-erations and seeds. Figure 6 shows that MTW is selective rather than a uniform reduction. For SR+MTW, αactive re-mains between 0.951 and 0.963 across the instances and policy factorizations, while the fifth percentile lies between 
+
+0.772 and 0.823 . MTW changes approximately 25% -37% of valid SR transition-subset pairs, but most contributions re-tain nearly all their weight. Its effect is milder for AR-5: the active mean is at least 0.991 and the fifth percentile remains between 0.933 and 0.951 .Figure 7 compares the variance of ρG with and without MTW using paired seeds. MTW does not systematically re-duce this variance. The ratio is generally close to or above one. Its empirical gains therefore cannot be attributed to a generic reduction of mixture-ratio variance. They are instead consistent with MTW reallocating gradient mass away from the transition-subset contributions whose directions are con-sidered as accentuating the mixture-to-deployed mismatch. 
+
+Mixture-to-deployed transfer divergence We measure the transfer divergence between the hybrid mixture and the deployed joint policy throughout training. After the final PPO optimizer step of each iteration, we evaluate both importance ratios on the rollout collected by the behavior policy. For a rollout of B transitions, the estimate is ˆ︁ 
+
+DTV = 12B
+
+> B
+
+∑︂ 
+
+> t=1
+
+⃓⃓ 
+
+ρG 
+
+> t
+
+− ρt⃓⃓ .
+
+Figure 8 compares SR and SR+MTW across the number of agents and policy factorizations. At n = 40 and n = 50 ,SR+MTW almost consistently reaches lower mean transfer TV throughout training under both factorizations. Averaged over the full training run, the relative reduction ranges from 
+
+1.3% to 6.3% across these four settings. At n = 10 , the curves coincide after early training and at n = 30 , the addi-tion of MTW prevents the appearance of the largest spikes in mean transfer TV. 
+
+Ablation of MTW weight assignment We compare SR+MTW with two weighting controls under the indepen-10 −4                                   
+
+> 10 −3
+> 10 −2
+> 10 −1
+> Independent, 𝑛 =10 Independent, 𝑛 =30 Independent, 𝑛 =40 Independent, 𝑛 =50 0% 50% 100% 10 −4
+> 10 −3
+> 10 −2
+> 10 −1
+> Autoregressive, 𝑛 =10 0% 50% 100% Autoregressive, 𝑛 =30 0% 50% 100% Autoregressive, 𝑛 =40 0% 50% 100% Autoregressive, 𝑛 =50
+
+Training progress Mean KL divergence      
+
+> Behavior →mixture Mixture →deployed
+
+Figure 5: Behavior-to-mixture and mixture-to-deployed KL during training on the LMAPF environment with the singleton-ratio objective. Curves and shaded regions show the mean and standard deviation across five seeds. dent policy factorization. Both controls first compute the MTW weights on their current batch. Shuffled randomly re-assigns weights among transitions with the same advantage sign that have not been clipped. Uniform assigns a common weight equal to the mean MTW weight to all the transitions in the batch. Both controls preserve the mean weight over the active contributions in the batch. Figure 9 shows the learning curves for SR, SR+MTW and both controls. At n = 40 and n = 50 , SR+MTW finishes 
+
+3.71 and 3.52 goals per episode ahead of the better control, respectively. At n = 10 and n = 30 , the final means of all four methods are within one goal per episode. The benefit of MTW is clearest at larger agent counts, where both randomly reassigned weights and mean-matched uniform attenuation reach lower final mean returns than standard SR. 10 30 40 50 Number of action components 0.70.80.91.0MTW coefficient 
+
+Independent 10 30 40 50 Number of action components 0.70.80.91.0MTW coefficient 
+
+Autoregressive    
+
+> SR+MTW mean SR+MTW 5th percentile AR-5+MTW mean AR-5+MTW 5th percentile
+
+Figure 6: MTW coefficient statistics during training on the LMAPF environment under both policy factorizations. For each objective, curves report the mean coefficient among transition-subset pairs retained by ordinary PPO clipping and the fifth percentile among all valid pairs. Statistics are computed at every PPO epoch and averaged over training and five seeds. 10 30 40 50 Number of action components 1.01.11.21.3Variance relative to no MTW  Independent 10 30 40 50 Number of action components 1.01.21.4Variance relative to no MTW  Autoregressive  
+
+> SR+MTW / SR AR-5+MTW / AR-5
+
+Figure 7: Effect of MTW on mixture importance-ratio variance during training on the LMAPF environment. For each objective and seed, we divide the variance observed with MTW by that observed without MTW after averaging each over training. Curves and shaded regions show the mean and standard deviation of this ratio across five paired seeds. The dashed line at one indicates equal variance. 0.100 0.120 0.140 Independent, 𝑛 = 10 0.120 0.140 0.160 0.180 Independent, 𝑛 = 30 0.120 0.140 0.160 Independent, 𝑛 = 40 0.120 0.125 Independent, 𝑛 = 50 0% 50% 100% 0.100 0.150 Autoregressive, 𝑛 = 10 0% 50% 100% 0.125 0.150 0.175 Autoregressive, 𝑛 = 30 0% 50% 100% 0.120 0.140 0.160 0.180 Autoregressive, 𝑛 = 40 0% 50% 100% 0.115 0.120 0.125 0.130 Autoregressive, 𝑛 = 50 
+
+Training progress Mean transfer TV 
+
+SR SR+MTW Figure 8: Mixture-to-deployed total variation during training on the LMAPF environment for SR and SR+MTW under both policy factorizations. Curves and shaded regions show the mean and standard deviation across five seeds. 0 250k 500k 750k 1M 020 40 60 Goals reached per episode  𝑛 = 10 
+
+0 250k 500k 750k 1M 
+
+𝑛 = 30 
+
+0 250k 500k 750k 1M 020 40 60 Goals reached per episode  𝑛 = 40 
+
+0 250k 500k 750k 1M 
+
+𝑛 = 50 Environment steps 
+
+SR SR+MTW Shuffled Uniform 
+
+Figure 9: Weighting ablation on LMAPF for the independent policy at n ∈ { 10 , 30 , 40 , 50 }. Each panel shows the mean number of goals reached per 30-step episode during training. Curves and shaded regions show the mean and standard deviation across five seeds.

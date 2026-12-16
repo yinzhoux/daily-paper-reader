@@ -1,0 +1,3018 @@
+Redescription of Spatial Representations for Reinforcement Learning
+Oriane Demandolx1,*
+Augustin Chartouny1
+Benoît Girard1
+1Institut des Systèmes Intelligents et de Robotique, UMR 7222
+Sorbonne Université–CNRS, Paris, France
+*Corresponding author: oriane.demandolx [at] isir [dot] upmc [dot] fr
+Abstract
+In discrete reinforcement learning with continuous state spaces, coarse representations can hide
+important local differences, while fine representations increase learning and planning costs. This
+article studies adaptive state-space redescription for discrete model-based reinforcement learning
+in continuous, spatially structured tasks. The agent maintains a multiscale quadtree and uses
+reward-rate evidence to split cells where more detail is useful and merge them where it is not. When
+the partition changes, uniform transfer redistributes learned nonterminal transition counts over the
+new states. We compare the adaptive agent with fixed grids from coarse to fine under fixed and
+relocated rewards, using the same total traveled distance. In the main experiments, the adaptive
+agent collects more reward than each fixed grid in all 20 matched runs per reward condition.
+Separate controlled measurements show a lower median episode compute time per meter than
+the two finest fixed grids. The agent uses fewer active states than the finest grid, and refinement
+shifts toward the new goal after reward relocation. A supplementary inverse-temperature sweep
+examines the balance between reward, computation and partition stability. These findings support
+local adaptation of spatial resolution in the tested navigation task.
+Keywords: reinforcement learning; model-based planning; adaptive discretization; state-space
+redescription; nonstationarity; multiscale navigation
+1. INTRODUCTION
+1.1 Reinforcement learning and state representation
+Reinforcement learning (RL) studies how an agent improves its behavior through repeated interaction
+with an environment. At step t, the agent is in state st, selects action at, receives reward rt, and moves
+to state st+1. A standard formalization is the Markov decision process, which defines the possible
+states and actions, how actions change the state, and the rewards associated with those changes [1].
+RL methods differ in what they estimate and how they use experience. Temporal-difference methods
+update value estimates from prediction errors over one or more steps [2]. Q-learning is a model-free
+method that estimates state–action values directly from sampled experience without learning an
+explicit model of the transition dynamics [3]. By contrast, model-based methods learn transition and
+reward models and use them to plan through repeated Bellman updates [1].
+Finer discretizations in model-based RL create more state–action pairs and transition estimates,
+which increases the cost of learning and planning. We study this problem in a continuous spatial
+navigation task. A continuous situation x ∈X must be mapped to a discrete state s = ϕ(x). This
+mapping determines which positions share transition and reward statistics. Positions mapped to the
+same state use the same action values, even if an action reaches the goal from one position but misses
+1
+arXiv:2612.24115v1  [cs.AI]  15 Dec 2026
+
+
+it from another. Positions mapped to different states can have separate estimates of these outcomes,
+allowing planning to choose different actions at those positions [4–6].
+A fixed discretization creates a fundamental trade-off. If it is too coarse, a single state may combine
+positions with different transition patterns or reward outcomes. If it is too fine, the number of
+state–action pairs grows, observations become sparse, and planning becomes expensive. State-space
+design is therefore part of the learning problem in spatial RL [7, 8].
+A single resolution is rarely suitable everywhere. In spatial navigation, fine resolution can be useful
+near goals, obstacles, and bottlenecks, where small changes in position can alter the best action or its
+outcome. Coarser resolution is often sufficient in open regions. The representation should therefore
+refine only where local distinctions affect behavior.
+1.2 Related work
+Existing approaches to spatial resolution in reinforcement-learning navigation can be divided into
+two broad groups: methods that combine representations at several chosen scales, and methods that
+modify a single representation during learning.
+Predefined multiscale representations. One line of work represents the environment simulta-
+neously at several spatial resolutions. Llofriu et al. compare single-scale and multiscale place-field
+representations in goal-directed navigation, showing that larger fields allow learned value to spread
+quickly across the environment, while combining scales preserves some of the local precision of smaller
+fields [9]. Dukenbaev et al. maintain several fixed-resolution layers in parallel and dynamically combine
+their predictions at each decision point using replay-based reward propagation and scale-dependent
+weighting [11].
+Related work also distributes different field sizes non-uniformly across space. Scleidorovich et al.
+evaluate uniform multiscale layers, locally uniform layers, and non-uniform place-field distributions
+in cluttered environments [10]. Their non-uniform distributions use smaller fields near goals and
+obstacle corners and larger fields in open regions; they are manually constructed for each environment
+rather than adapted online during navigation. These approaches use spatial scales defined in advance,
+although their contributions to action selection can change.
+Online adaptation of the state space. A second line of work changes the state representation
+during learning. Parti-Game adapts the resolution of a continuous state space during model-based,
+goal-directed control [12]. Lee and Lau combine temporal-difference learning with adaptive vector
+quantization to update a discrete state representation online [13]. Sinclair, Banerjee, and Yu analyze
+both model-free and model-based methods that refine hierarchical partitions of the state–action space
+[14]. Their refinement criterion balances statistical uncertainty against region size. Child regions
+inherit estimates from their parent, and the model-based version also transfers transition estimates to
+the finer partition.
+Our method combines local refinement and coarsening with an explicit transition model. It reuses
+part of the learned transition information after a partition change and uses local reward outcomes
+to decide when more or less spatial detail is needed. The experiments compare this representation
+with fixed grids within the same learning framework; they do not directly benchmark the methods
+reviewed above.
+1.3 Aim and contributions
+We study whether a model-based RL agent can adapt a hierarchical spatial partition online while
+reusing learned transition information. The experiments use a quadtree in two dimensions. Extending
+2
+
+
+the method to other hierarchical partitions would require corresponding split, merge, and transfer
+rules.
+First contribution: reward-based split–merge. Our goal is to select, in each region of the
+environment, the spatial scale that maximizes the local reward signal. We quantify this signal as
+the reward rate: the fraction of recent executions of an action that obtain a reward. Our guiding
+hypothesis is that inconsistent reward outcomes may result from a representation that is too coarse:
+a single cell can group together positions from which the same action succeeds and positions from
+which it fails. Finer resolution can separate these positions and reveal where reward can be obtained
+more reliably.
+The agent therefore tests finer resolution where reward outcomes are mixed and compares the resulting
+reward rates with those observed at the coarser scale. It retains refinement when a higher local reward
+rate is observed; when this improvement is absent, or the reward disappears, the representation can
+return to a coarser scale. This lets the agent concentrate spatial detail where it improves the reward
+signal and reassign that detail when the reward moves (Figure 1). Recent reward rates are estimated
+from buffers of B outcomes; the buffer size is given in Table 1. The full split and merge criteria are
+described in Section 4, and buffer-length choices in Section 4.2.2.
+Second contribution: transition-model transfer. Transition-model transfer reuses learned
+counts when the topology changes. The uniform rule redistributes counts over the parent or children,
+and value iteration uses the resulting model. We also developed a geometric transfer method that
+routes counts using the relative positions of cells. It did not improve median cumulative reward over
+simple uniform transfer in our comparisons, so we use uniform transfer in the main experiments. The
+geometric method and the comparisons with uniform and reset transfer are presented in Supplementary
+Sections A.4 and B.1.
+The current rule reacts only to reward-rate evidence, not to obstacles, narrow passages, or other
+geometric constraints considered in related multiscale navigation work [9, 10].
+Coarse partition
+A
+Local refinement
+B
+Reward moves
+C
+Partition adapts
+D
+Reward
+Previous reward location
+Locally refined region
+Figure 1: Conceptual illustration of online adaptive quadtree discretization. (A) The initial partition is coarse.
+(B) Cells are refined near the reward. (C) The reward moves before the partition adapts. (D) The old reward
+region coarsens and refinement develops near the new reward. The sequence is schematic and does not show
+measured data.
+The main empirical question is whether local adaptation can provide precise behavior with fewer
+active states and less planning than a uniformly fine grid. Figure 2 summarizes this expected trade-off.
+Coarse cells can combine positions from which an action has different reward consequences. Fine
+grids can distinguish these positions, but create more state–action pairs to sample and more entries
+3
+
+
+to update during planning. The adaptive method is expected to occupy an intermediate regime,
+retaining much of the navigational benefit of fine resolution while activating fewer states.
+We evaluate this expectation against fixed-scale baselines under fixed and relocated rewards. The
+fixed-reward condition tests whether resolution concentrates where it is repeatedly useful. Relocation
+tests whether that detail can be withdrawn and reassigned. We first present the results and discussion,
+followed by the detailed learning and transfer procedures in Section 4.
+Coarse scale
+A
+Adaptive multiscale
+B
+Fine scale
+C
+Spatial
+partition
+Local
+precision
+Low
+High near reward
+High throughout
+Number
+of states
+Few
+Intermediate
+Many
+Compute
+time
+Low
+Intermediate
+High
+Figure 2: Expected trade-off among spatial discretizations. Coarse grids use few states but provide little
+local detail. Adaptive discretization concentrates fine cells near the reward, while a fine grid maintains detail
+throughout the arena. Dots mark the reward location. The lower rows are qualitative expectations, not
+measured results.
+2. RESULTS
+2.1 Overview of the method and evaluation
+The task is continuous two-dimensional navigation toward a rewarded region. Fixed-scale agents use
+a uniform grid at one of five resolutions, while the adaptive agent uses a quadtree whose leaves define
+its current discrete states. Scale 1 is the coarsest resolution and Scale 5 the finest. The adaptive
+agent uses recent binary reward outcomes to decide when to split or merge cells. Uniform transfer
+redistributes transition counts when the partition changes, and value iteration updates action values
+on the current representation. Geometric transfer and reset are comparison variants. The full learning
+and transfer procedures are described in Section 4.
+We compare fixed scales 1–5 with the adaptive multiscale agent over 6000 m of cumulative distance,
+with N = 20 runs per condition and the same environment geometry. The fixed-reward condition
+keeps the reward at its first position throughout. In the relocation condition, the reward moves at
+1500, 3000, and 4500 m through the four positions shown in Figure S7A. Unless noted otherwise, all
+fixed-scale and adaptive results use a softmax inverse temperature of β = 5. Both conditions use a
+1.5 m square arena and a reward radius of 0.09375 m. This radius is determined by the quadtree
+4
+
+
+geometry: a Scale 4 cell has width 1.5/24−1 = 0.1875 m, so the reward disk has half this width as its
+radius. At the cell-centered reward positions of the main experiments, the disk is inscribed in one
+Scale 4 cell. All agents use the same center-lock movement rule and scale-dependent discounting; these
+are detailed in Supplementary Section A.2 and Section 4.5, respectively, with discount parameters in
+Supplementary Section A.3.
+The softmax inverse temperature controls how strongly action selection favors larger Q-values. We
+use β = 5, which permits broader action selection than 10 or 20 for the same values. In this task, 5
+also produces fewer rapid changes that undo an earlier split or merge, although 10 and 20 yield more
+reward. Supplementary Section B.5 reports the full sweep over β ∈{1, 3, 5, 10, 20} for all six agents.
+Reaching the goal gives a reward of 1 and ends the current episode in all experiments. After each
+reward collection, the agent starts a new episode from a random position, retaining its learned model.
+Reward relocation occurs at fixed cumulative distances, making the task nonstationary. The main
+experiments use a fixed sequence of positions; supplementary tests use randomly generated location
+sequences at the same relocation distances, either varying the sequence across runs or holding one
+sequence fixed for every run (Section B.1). Movement and reward detection are deterministic; action
+selection and episode starts are randomized. The supplementary inverse-temperature sweep uses the
+same task, planning rule, and uniform transfer as the main adaptive experiments.
+We assess behavior using cumulative reward and episode distance, and describe the represented state
+space using known leaf states and visited state–action pairs. Path inefficiency is episode distance
+divided by the straight-line distance from its starting position to the reward region. The compute
+time comparisons use 20 additional runs per agent and reward condition under the same computing
+conditions. They include value iteration, action selection, split–merge checks and the work needed to
+apply accepted changes. Measurement details are given in Supplementary Section B.4.1.
+Plot conventions. Lines show medians and shaded bands extend from the first to the third quartile
+(the interquartile range, IQR) across runs. In the compute time breakdown, colored areas show
+median component costs and the gray band shows the IQR of total cost. In episode comparisons,
+dots show individual episodes pooled across runs; white markers and black bars show their median
+and IQR. Dashed vertical lines mark reward relocations. Scale k denotes a fixed grid, and Multiscale
+denotes the adaptive agent. Episode filtering is described in Section 4.8.
+2.2 Experiment 1: Fixed reward
+Learning curves and state usage. In the fixed-reward setting, median cumulative reward at
+6000 m is 1314 for uniform multiscale and 978.5 for fixed Scale 3, the best fixed grid by this measure
+(Figure 3). Multiscale earns more reward than each fixed grid in all 20 paired runs. Against Scale 3,
+the mean paired difference is 310.65 rewards, with a nominal 95% bootstrap interval of [266.45, 354.95]
+and a Holm-adjusted sign-test p < 0.001 (Section 4.6).
+Splits and merges continue beyond the initial period during the 6000 m fixed-reward runs. Supple-
+mentary Figure S15 shows their separate cumulative counts and their frequency over distance.
+Path inefficiency and compute time by agent. In these controlled comparisons, pooled median
+path inefficiency is 4.91 for multiscale and 6.31 for fixed Scale 3 (Figure 4). Multiscale has a higher
+median compute time than Scales 1–3 and a lower median cost than Scales 4 and 5.
+5
+
+
+0
+250
+500
+750
+1000
+1250
+Cumulative reward
+A
+101
+102
+Episode distance
+(m, log scale)
+B
+0
+50
+100
+150
+200
+250
+Known leaf states
+C
+0
+1000
+2000
+3000
+4000
+5000
+6000
+Cumulative distance (m)
+0
+500
+1000
+1500
+Visited state-action pairs
+D
+Scale 1
+Scale 2
+Scale 3
+Scale 4
+Scale 5
+Multiscale
+Figure 3: Fixed-reward experiment (β = 5, uniform multiscale transfer): fixed scales 1–5 and the adaptive
+multiscale agent. Panel (A) plots cumulative reward against cumulative distance. Panel (B) plots episode
+distance against cumulative distance on a log-scaled y-axis. Panel (C) plots the number of known leaf states
+against cumulative distance. Panel (D) plots the number of visited state–action pairs against cumulative
+distance. At each x-position, solid lines show the median across N = 20 runs and shaded bands show the IQR
+across runs.
+6
+
+
+100
+101
+102
+103
+104
+Episode distance /
+straight-line distance
+A
+Scale 1
+Scale 2
+Scale 3
+Scale 4
+Scale 5
+Multiscale
+Agent
+10−1
+100
+101
+102
+Compute time per metre (ms/m)
+B
+Median ± IQR
+Figure 4: Episode performance and compute time with a fixed reward (β = 5, 20 runs per agent). (A)
+Episode distance divided by the straight-line distance from its starting position to the reward region. (B) Total
+measured compute time per meter, including value iteration, action selection, split–merge checks and accepted
+updates. Dots show completed episodes within 6000 m; white markers and black bars show pooled medians
+and IQRs. Both axes are logarithmic. All agents were measured under the same computing conditions.
+7
+
+
+2.3 Experiment 2: Reward relocation
+Learning curves and state usage. For the adaptive agent, each reward move is followed by a
+temporary increase in median episode distance (Figure 5). At 6000 m, median cumulative reward
+is 1322 for uniform multiscale and 962 for fixed Scale 3. Multiscale earns more reward than every
+fixed grid in all 20 paired runs. Against Scale 3, the mean paired difference is 342.85 rewards, with a
+nominal 95% bootstrap interval of [311.75, 373.80] and Holm-adjusted sign-test p < 0.001 (Section 4.6).
+Fixed-grid state–action counts can level off once the available pairs have been visited. Adaptive
+counts can also decrease after a merge, so a rise is not expected at every reward move.
+Path inefficiency and compute time by agent. With reward relocation, pooled median path
+inefficiency is 4.70 for multiscale and 6.31 for fixed Scale 3 (Figure 6). Its median compute time again
+falls between those of Scales 3 and 4.
+8
+
+
+0
+250
+500
+750
+1000
+1250
+Cumulative reward
+A
+101
+102
+Episode distance
+(m, log scale)
+B
+0
+50
+100
+150
+200
+250
+Known leaf states
+C
+0
+1000
+2000
+3000
+4000
+5000
+6000
+Cumulative distance (m)
+0
+500
+1000
+1500
+Visited state-action pairs
+D
+Scale 1
+Scale 2
+Scale 3
+Scale 4
+Scale 5
+Multiscale
+Figure 5: Reward-relocation experiment (β = 5, uniform multiscale transfer) using the positions shown in
+Fig. S7A. Panel (A) plots cumulative reward against cumulative distance. Panel (B) plots episode distance
+against cumulative distance on a log-scaled y-axis. Panel (C) plots the number of known leaf states against
+cumulative distance. Panel (D) plots the number of visited state–action pairs against cumulative distance.
+Vertical dashed lines mark reward relocations. Solid lines and shaded bands show the median and IQR across
+N = 20 runs.
+9
+
+
+100
+101
+102
+103
+104
+Episode distance /
+straight-line distance
+A
+Scale 1
+Scale 2
+Scale 3
+Scale 4
+Scale 5
+Multiscale
+Agent
+10−1
+100
+101
+102
+Compute time per metre (ms/m)
+B
+Median ± IQR
+Figure 6: Episode performance and compute time with reward relocation every 1500 m (β = 5, 20 runs per
+agent). (A) Path inefficiency. (B) Total measured compute time per meter, including planning, action selection
+and split–merge work. Dots show completed episodes within 6000 m; markers and bars show pooled medians
+and IQRs. Nine path ratios above 105 are omitted from A; all compute time measurements are retained. The
+measurement setup and axis limits match Figure 4.
+10
+
+
+2.4 Breakdown of compute time
+Figure 7 breaks down cumulative compute time for multiscale, complementing the episode comparisons
+in Figures 4 and 6. Value iteration accounts for about 60% of the measured time. Split–merge checks
+account for about 10%. Applying accepted changes, including transferring the learned model, clearing
+reward buffers and changing the partition, accounts for about 7% with a fixed reward and 10% with
+relocation. The remaining time is spent selecting actions.
+0
+1,500
+3,000
+4,500
+6,000
+Distance travelled (m)
+0
+1
+2
+3
+4
+Cumulative compute time (s)
+Fixed reward
+62.5%
+20.0%
+10.2%
+7.4%
+5,000
+6,000
+2.7
+3.0
+3.3
+Total time: last 1,000 m
+A
+0
+1,500
+3,000
+4,500
+6,000
+Distance travelled (m)
+Cumulative compute time (s)
+Reward relocation
+61.0%
+19.2%
+9.7%
+10.0%
+5,000
+6,000
+2.8
+3.2
+Total time: last 1,000 m
+B
+Median ± IQR
+Total
+Split–merge decisions
+Value iteration
+Topology updates
+Action selection
+Figure 7: Cumulative compute time for the multiscale agent with a fixed reward (A) and reward relocation
+every 1500 m (B), using 20 runs per condition at β = 5. Colored areas show median costs for value iteration,
+action selection, split–merge checks and accepted updates. The black line and gray band show the median and
+IQR of total cumulative compute time. Percentages are calculated from median component costs at 6000 m.
+Insets enlarge the final 1000 m; dashed lines mark reward moves.
+Compute time breakdowns for each fixed-scale agent are given in Supplementary Figures S18–S22.
+Cumulative compute time is compared across agents in Supplementary Figure S17.
+2.5 How the multiscale representation changes
+The share of leaves at each scale changes as the agent adapts to reward relocation (Figure 8). This
+plot and the value maps in Figure 9 describe the same episodic run.
+Supplementary Figures S15 and S16 show when splits and merges occur with fixed and relocated
+rewards. Median counts of both operations rise in the first 100 m after each reward move.
+Value-map evolution (multiscale). After each reward move, fine cells develop near the new
+reward, while regions near the old reward become coarser (Figure 9). Fixed-scale snapshots are shown
+in Supplementary Section B.2.
+Comparison of transfer methods. Uniform transfer has the highest median reward in all six tested
+reward-location conditions at β = 5, including the two random-location conditions (Supplementary
+11
+
+
+0
+1000
+2000
+3000
+4000
+5000
+6000
+Cumulative distance (m)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Fraction of leaf states
+Scale 1
+Scale 2
+Scale 3
+Scale 4
+Scale 5
+Figure 8: Fraction of active leaf states at each scale during a representative reward-relocation run (β = 5,
+uniform transfer), also shown in Figure 9. Fractions sum to 1, and straight lines connect saved snapshots.
+Vertical dashed lines mark reward moves at 1500, 3000, and 4500 m.
+Figure S9). It also has the highest median at β = 1 and 10 in the main reward layout (Supplementary
+Figure S8). These comparisons evaluate reward collection, not transition-model accuracy.
+12
+
+
+0 m
+200 m
+400 m
+600 m
+800 m
+1000 m
+1500 m
+1700 m
+1900 m
+2100 m
+2300 m
+2500 m
+3000 m
+3200 m
+3400 m
+3600 m
+3800 m
+4000 m
+4500 m
+4700 m
+4900 m
+5100 m
+5300 m
+5500 m
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Best Q value
+R1
+0 m
+R2
+1500 m
+R3
+3000 m
+R4
+4500 m
+Figure 9: Value maps for the same representative uniform-transfer run as Figure 8 (β = 5). Each row starts a
+reward phase at 0, 1500, 3000, or 4500 m and shows snapshots every 200 m for the next 1000 m. The first
+image after a reward move shows the new goal and the values learned before adapting to it. Cell size shows
+spatial resolution, arrows show the greedy action, color shows the best Q-value on a shared 0–1 scale, opacity
+shows visit count, and the star marks the goal.
+2.6 Sensitivity to action selection
+Median multiscale reward at 6000 m increases from 370.5 at β = 1 to 4554 at β = 20 with a fixed
+reward, and from 396.5 to 4524 with reward relocation. All 1200 runs in the sweep reached 6000 m.
+Supplementary Figure S23 summarizes reward across inverse temperatures, and Figure S24 compares
+multiscale with each fixed grid at the same value.
+Larger inverse temperatures also produce more changes that are soon undone: a split followed by
+a merge of the same region, or a merge followed by a split. During the later periods after reward
+relocation, the median percentage undone within 10 m is 0.40% at β = 5, 3.51% at 10, and 12.88% at
+20 (Supplementary Figure S25). These changes measure how often the partition switches back and
+forth; some may be useful as new evidence arrives. The sweep therefore shows a trade-off between
+reward collection and the frequency of these changes, rather than a single best inverse temperature
+for every objective.
+3. DISCUSSION AND CONCLUSIONS
+This study examined whether reward-based split and merge decisions allow a discrete model-based RL
+agent to adapt its spatial resolution during learning in a continuous, nonstationary navigation task.
+13
+
+
+The agent uses recent reward outcomes to refine or coarsen quadtree cells. Uniform transition transfer
+reuses count information when the partition changes. The supplementary comparisons evaluate
+geometric routing and reset as alternatives.
+Across the fixed-reward and reward-relocation experiments at β = 5, multiscale collects more reward
+than all five fixed grids in the paired comparisons. It has lower pooled median path-inefficiency
+ratios than the best performing fixed grid by median reward (Scale 3) and uses fewer active states
+than the finest grid. Refinement shifts toward the new goal after relocation. These findings apply
+to the tested conditions and 20 runs; further independent runs and other tasks are needed to assess
+their generality. The inverse-temperature sweep shows that higher values increase reward in this
+deterministic benchmark, while 5 permits broader action selection and fewer rapid split–merge changes.
+Robustness under stronger nonstationarity remains to be evaluated.
+We developed the geometric transfer method to test whether using cell positions improves the reuse of
+transition counts. It did not achieve higher median cumulative reward than simple uniform transfer
+in our comparisons: uniform led in all six reward-location conditions at β = 5 and at all three tested
+inverse temperatures in the main layout. Geometric transfer performed better than reset in the
+vertical and mixed layouts, but this advantage did not hold across layouts. These results support
+uniform transfer for the tested task; they do not establish that spatial routing is unhelpful in other
+tasks. The geometric method and its results are detailed in Supplementary Sections A.4 and B.1.
+Uniform transfer does not enforce spatial reachability when assigning counts after a split. It can
+therefore introduce model connections that cannot be traversed in one action under the movement
+rule. Its higher collected reward in these experiments does not establish that it gives a more accurate
+transition model. Measuring this model error and evaluating transfer rules that enforce reachability
+remain future work.
+These results are consistent with the trade-off between broad spatial coverage and local precision
+described in multiscale navigation models. Place-cell and grid-cell theories suggest that spatial
+behavior can draw on representations at several scales [15, 16]. Computational models show that
+broad fields help value information spread through space, while smaller fields provide precision near
+goals and obstacles [9–11]. The adaptive quadtree addresses this trade-off by changing resolution
+locally within a single partition.
+We used fixed-scale agents as baselines to compare spatial representations within the same model-based
+RL framework [1]. Comparisons with model-free deep RL [17, 18] and model-based deep RL [19]
+would provide additional benchmarks against other learning methods. These comparisons remain
+future work and should use the same observations, actions, and interaction budget, while reporting
+computational cost and model size.
+The current decision rules depend on the reward-buffer length B = 3 and the minimum number of
+agreeing children nmin = 2. Each buffer stores recent reward outcomes for one state–action pair.
+Short buffers allow recent outcomes to affect the reward estimate quickly. With noisy rewards or
+stochastic transitions, longer buffers may stabilize estimates and reduce decisions driven by random
+fluctuations. Larger buffers average over more outcomes, but require more visits and retain older
+outcomes longer after a reward change. For agreement-based merging, two children, including the
+current leaf, must agree on the action with the highest recent reward rate and have full buffers for that
+action. Increasing nmin requires more children to agree, making this merge condition more conservative.
+Further experiments should measure how these choices affect reward collection, adaptation speed,
+and the number of active cells.
+Extending the method beyond two-dimensional navigation would require a suitable hierarchical
+14
+
+
+partition and transfer rules.
+Joint-angle control, for example, would require handling angular
+coordinates. An octree in three dimensions would create eight children per split, increasing the
+number of reward buffers to sample.
+Such extensions need an evaluation of both performance
+and observation requirements. Possible ways to gather or reduce the required evidence include
+curiosity-driven exploration [20] and splitting along one coordinate at a time.
+The approach may also be useful where precise control is needed only in particular regions, such as
+navigating through a narrow passage, moving a gripper around an object, or approaching a person
+[7, 8]. These applications would require criteria that respond to obstacles and movement constraints,
+beyond the reward-rate evidence used here. Performance under stochastic transitions, noisy rewards,
+and partial observability also remains to be evaluated. Within the navigation tasks studied here, the
+results show that local reward evidence can guide changes in spatial resolution, allowing the agent to
+maintain detail near its goal without maintaining a fine grid across the whole arena.
+4. MATERIALS AND METHODS
+4.1 Adaptive state representation
+The experiments use a quadtree: a square region is recursively divided into four equal quadrants,
+and the current leaves define the discrete states used for planning. Local refinement replaces one leaf
+with its children; coarsening restores their parent. Other state spaces would require an appropriate
+hierarchy and corresponding transfer rules.
+Scale levels run from 1 to 5, corresponding to tree depths 0 to 4. At each finer scale, the number of
+cells in a complete partition increases by a factor of 4. A split replaces one active leaf with four child
+leaves, while a merge replaces four sibling leaves with their parent. The scale hierarchy, child-index
+convention, and definitions of the quadtree hierarchy terms used in the algorithms are provided in
+Supplementary Section A.1.
+4.2 Model and planning variables
+Each current quadtree leaf is treated as a discrete state s. Actions a select one of eight compass
+directions, ordered clockwise from north. For each pair (s, a), the model stores:
+1. the state–action value Q(s, a);
+2. transition counts N(s, a, s′) over next states s′ for actions that do not reach the goal;
+3. conditional next-state probabilities ˆP(s′ | s, a) derived from those nonterminal counts;
+4. the total nonterminal model count Nnt(s, a) = ∑︁
+s′ N(s, a, s′), including transferred counts, and a
+separate visit count that records all executed actions;
+5. a reward buffer of maximum length B that stores recent binary reward outcomes and is used to
+compute the reward rate RR(s, a).
+4.2.1 Transition model update
+After observing an action s a−→s′ that does not reach the goal:
+N(s, a, s′) ←N(s, a, s′) + 1,
+Nnt(s, a) ←Nnt(s, a) + 1,
+ˆP(s′ | s, a) = N(s, a, s′)
+Nnt(s, a) .
+These probabilities describe the next state conditional on the episode continuing. A rewarded action
+updates the visit count and reward buffer but adds no transition to this continuation model. Its
+15
+
+
+terminal endpoint can still be marked as a known leaf. Moving the agent to the next random starting
+position is not a learned transition. A row with no observed or transferred counts has zero next-state
+probabilities.
+4.2.2 Reward buffer and reward rate
+For each state–action pair (s, a), the agent maintains a reward buffer RewardBuf(s, a). After action
+a is executed in state s, the observed reward rt is converted to a binary reward outcome
+zt = 1[rt > 0],
+where zt = 1 is a reward hit and zt = 0 is a reward miss. This outcome is appended to RewardBuf(s, a).
+The reward buffer keeps the B most recent outcomes, removing the oldest when a new outcome is
+added to a full reward buffer.
+The reward rate RR(s, a) is the fraction of reward hits in the reward buffer and is defined as zero
+when the buffer is empty:
+RR(s, a) =
+⎧
+⎪
+⎨
+⎪
+⎩
+1
+| RewardBuf(s, a)|
+∑︂
+z∈RewardBuf(s,a)
+z,
+| RewardBuf(s, a)| > 0,
+0,
+| RewardBuf(s, a)| = 0.
+(1)
+Both the reward buffer and the reward rate in Equation (1) are specific to (s, a); neither depends on
+the next state s′ reached. Because rewards are binary in these experiments (rt ∈{0, 1}), zt = rt, so
+the reward rate is also the immediate reward estimate used for planning:
+ˆr(s, a) = RR(s, a).
+Value iteration uses ˆr(s, a) as its immediate reward term. The split decision uses the same reward
+buffer to check whether recent executions include both reward hits and reward misses. With non-
+binary rewards, the hit fraction would differ from the mean reward value, so the immediate reward
+estimate would need to be computed separately.
+4.2.3 Value iteration on leaf states
+Planning uses value iteration on the known leaf states [1]. It stops when maxs,a |Qk+1(s, a)−Qk(s, a)| <
+εVI, where εVI is the convergence tolerance. Each sweep applies the Bellman update:
+Qk+1(s, a) = ˆr(s, a) + γ(s)
+[︁1 −RR(s, a)
+]︁∑︂
+s′
+ˆP(s′ | s, a) max
+a′
+Qk(s′, a′).
+(2)
+The recent reward rate in Equation (2) estimates the probability of reaching the goal. Such an
+outcome ends the episode and has no future-value term, so continuation is weighted by 1 −RR(s, a).
+With initial values of zero, binary unit rewards, and the discount factors used here, the update keeps
+action values between 0 and 1.
+Actions are sampled using the softmax policy
+π(a | s) =
+exp(βQ(s, a))
+∑︁
+b∈A exp(βQ(s, b)),
+β = 5,
+(3)
+except in the supplementary inverse-temperature sweep. For the same unequal action values, increasing
+β in Equation (3) concentrates probability on higher-valued actions.
+4.3 Online learning and representation update
+Table 1 summarizes the notation and parameter values used in the learning and representation-update
+algorithms.
+16
+
+
+Table 1: Notation and parameter values used in the algorithms.
+Planning and learned model
+Symbol
+Meaning
+Status or value
+st, st+1
+current and next leaf state
+dynamic
+at, a, A
+selected action, generic action, and ordered action set
+A = {a0, . . . , a7};
+arg max ties use the
+lowest index
+N(s, a, s′)
+nonterminal model count from s to s′ under a,
+including transferred counts
+learned and transferred
+ˆP(s′ | s, a)
+next-state probability conditional on continuation,
+computed from N
+learned online
+Q(s, a)
+state–action value
+updated by value
+iteration
+ˆr(s, a) = RR(s, a)
+immediate reward estimate
+dynamic
+εVI
+value-iteration tolerance
+10−3
+β
+softmax inverse temperature
+5; varied in the
+supplementary sweep
+γ(ℓ)
+discount at scale ℓ
+0.500, 0.707, 0.841
+0.917, 0.958
+Topology
+Symbol
+Meaning
+Status or value
+p
+parent considered for merge, or leaf replaced during
+split
+dynamic
+L
+active leaf states
+dynamic set
+Lknown
+active leaves represented in the learned model
+subset of L
+C(p) = {c0, c1, c2, c3}
+children of p
+nchildren = 4
+wi
+integer share assigned to child ci by UniformShares four shares summing to
+the original count
+Continued on next page
+Reward buffer and topology decisions
+Symbol
+Meaning
+Status or value
+B
+capacity of each reward buffer
+3
+RewardBuf(s, a)
+B most recent binary reward outcomes for (s, a)
+at most B entries
+RR(s, a)
+reward rate; fraction of reward hits in
+RewardBuf(s, a), or zero when empty
+[0, 1]
+Atried(x)
+actions executed in x since initialization at its current
+scale
+subset of A
+a⋆, a⋆
+i
+highest-reward-rate sampled actions in the current
+state and child ci
+∅if no action has been
+tried
+17
+
+
+Table 1 (continued) — Reward buffer and topology decisions
+Symbol
+Meaning
+Status or value
+nhit
+reward hits in the selected reward buffer
+0, . . . , B
+Lmax
+finest allowed scale
+5
+nfull
+children with at least one full reward buffer
+0, . . . , nchildren
+nagree
+children selecting a⋆with a full reward buffer for it
+0, . . . , nchildren
+nmin
+agreeing children required
+2
+RRmax
+highest child reward rate
+[0, 1]
+RRparent(p)
+highest reward rate in p, saved immediately before
+splitting
+unset or [0, 1]
+4.3.1 Algorithm overview
+Algorithm 1 defines one control step for the adaptive agent. Fixed-scale agents omit the split and
+merge tests. Algorithms 2 and 4 give these tests, while Algorithms 3 and 5 transfer counts after an
+accepted change. The following five steps explain the procedure.
+Topology decisions use immediate reward rates; action selection uses Q, which also includes future
+rewards. Let Atried(x) contain the actions executed in x since its initialization at the current scale.
+For a nonempty set, Equation (4) selects the action with the highest reward rate:
+a⋆(x) = arg
+max
+a∈Atried(x) RR(x, a),
+(4)
+Ties follow the fixed action order. If no action has been tried, set a⋆(x) = ∅. This can occur for an
+unvisited sibling after a split, even though transferred transition counts may already exist. In the
+main loop, st has just supplied an action outcome before either decision test, so its selected action is
+always defined. A sampled action with zero reward rate is still defined.
+Step 1. Act, update topology, and replan.
+At each control step, the agent selects an action from the softmax policy based on Q(st, ·),
+executes it, and records the transition and binary reward outcome. It then updates the transition
+probabilities and reward rate, tests a merge, and tests a split only if the merge is rejected. A
+reactivated parent and newly created children start with zero action values, zero reward rates, and
+empty reward buffers. Whether or not the topology changes, value iteration runs to convergence
+on the known active leaves.
+18
+
+
+Algorithm 1
+Main learning loop
+Require: current leaf st, learned model, reward buffers, and current partition
+1: sample at ∼π(· | st) with inverse temperature β
+2: execute at, observe st+1 and rt
+3: if rt = 0 then
+4:
+N(st, at, st+1) ←N(st, at, st+1) + 1
+5:
+update ˆP(· | st, at) from N(st, at, ·)
+6: end if
+7: increment the visit count for (st, at); mark st, st+1 as known
+8: append 1[rt > 0] to RewardBuf(st, at)
+9: update RR(st, at)
+10: p ←parent(st)
+11: if MergeDecision(p, st) then
+12:
+MergeTransitionUpdate(p)
+13: else if SplitDecision(st) then
+14:
+SplitTransitionUpdate(st)
+15: end if
+16: Q ←ValueIteration(Lknown, ˆP, RR, Q)
+17: if rt = 1 then
+18:
+start a new episode from a random position, retaining the learned model
+19: end if
+20: st+1 ←active leaf containing the agent’s current position
+Step 2. Decide whether to merge.
+A merge is tested only if p exists and all four children are active leaves. The current leaf’s
+highest-reward-rate sampled action, a⋆, is the reference. A child agrees when it selects the same
+action and its buffer for that action is full; an unvisited child does not agree. A merge requires
+either agreement from at least nmin children with a full reference buffer in the current leaf, or a
+full buffer and zero reward rate in every child. In both cases, the saved parent reward rate must
+be at least the highest current child reward rate.
+Algorithm 2
+Merge decision
+Require: parent p, current leaf st after its reward-buffer update, and saved parent reward rate
+Ensure: True if the merge is accepted; False otherwise
+1: if p does not exist or C(p) ⊈L then return False
+2: a⋆←arg maxa∈Atried(st) RR(st, a)
+3: for each child ci, set a⋆
+i ←arg maxa∈Atried(ci) RR(ci, a), or ∅if unvisited
+4: nfull ←number of children with at least one full reward buffer
+5: nagree ←number selecting a⋆with a full buffer for it
+6: RRmax ←maxci∈C(p), a∈A RR(ci, a)
+7: if RRparent(p) < RRmax then
+8:
+return False
+9: end if
+10: if | RewardBuf(st, a⋆)| = B and nagree ≥nmin then
+11:
+return True
+12: end if
+13: if nfull = nchildren and RRmax = 0 then
+14:
+return True
+15: end if
+16: return False
+19
+
+
+Step 3. Transfer counts after merge.
+After a merge is accepted, the four child leaves are replaced by their parent p. For each action,
+outgoing counts to the same external state are summed, and external incoming counts are
+redirected to p. An external state lies outside the parent block. Counts within the block, including
+child self-transitions, are discarded (Figure 10). The parent starts with zero action values, reward
+rates, and visit counts, and empty reward buffers. The changed probabilities are recomputed,
+and the main loop replans on the known active leaves.
+This rule reuses only part of the learned model. Action stopping depends on the current partition
+(Supplementary Section A.2), so a movement that stopped in another child before the merge may
+continue farther afterward. The rule also discards wall-blocked self-transitions that may remain
+relevant at the parent scale; parent self-transitions must be learned again.
+Algorithm 3
+Merge transition update; see Fig. 10
+Require: parent p, its four child leaves C(p), and current model
+1: initialize p with zero values, reward rates, and visit counts, and empty reward buffers
+2: clear the outgoing transition counts of p
+3: for each action a do
+4:
+for each external destination y, set N(p, a, y) ←∑︁
+ci∈C(p) N(ci, a, y)
+5:
+for each external source x, set N(x, a, p) ←∑︁
+ci∈C(p) N(x, a, ci)
+6:
+N(p, a, p) ←0
+7: end for
+8: clear all child data, including their transition rows and columns
+9: replace C(p) by the known parent p in L
+10: recompute changed ˆP(· | s, a) from N(s, a, ·)
+11: clear RRparent(p)
+20
+
+
+Before
+y
+c0
+c1
+c2
+c3
+4
+8
+0
+0
+merge
+After
+y
+p
+12
+Before
+c0
+c1
+c2
+c3
+x
+9
+0
+0
+0
+merge
+After
+p
+x
+9
+Before
+c0
+c1
+c2
+c3
+wall
+4
+2
+merge
+After
+p
+wall
+N(p, a, p) = 0
+A  Outgoing counts (west action)
+B  Incoming counts (southwest action)
+C  Internal counts (west action)
+Figure 10: Uniform transition transfer during a merge. Each panel shows an independent quadtree configu-
+ration and one fixed action. Arrows illustrate feasible one-action transitions; numbers are illustrative stored
+counts. Gray cells provide arena context. (A) Westward counts of 4 and 8 to the same coarser neighbor y sum
+to 12. (B) A southwest corner-entry count of 9 into c3 is redirected to p. (C) The between-child count of 4 and
+the wall self-count of 2 are both discarded by the merge rule, so the inherited count is N(p, a, p) = 0. Parent
+self-transitions are learned anew.
+21
+
+
+Step 4. Decide whether to split.
+The split test uses the sampled action a⋆with the highest reward rate in the current leaf. A leaf
+below the finest allowed scale is split only when the full reward buffer for a⋆contains both a
+reward hit and a reward miss, so 0 < nhit < B.
+Algorithm 4
+Split decision
+Require: current leaf st after its reward-buffer update, and finest allowed scale Lmax
+Ensure: True if the split is accepted; False otherwise
+1: a⋆←arg maxa∈Atried(st) RR(st, a)
+2: nhit ←∑︁
+z∈RewardBuf(st,a⋆) z
+3: if scale(st) < Lmax ∧|RewardBuf(st, a⋆)| = B ∧0 < nhit < B then
+4:
+return True
+5: end if
+6: return False
+Step 5. Transfer counts after split.
+After a split is accepted, the highest reward rate in p is saved as RRparent(p). Each incoming
+count is divided among the four child destinations, retaining its external source. Each outgoing
+count is divided among the four child source rows, retaining its external destination. A parent
+self-transition becomes child self-transitions.
+Figure 11 shows these three cases.
+We write
+(w0, w1, w2, w3) = UniformShares(n), where wi = ⌊n/4⌋+ 1{i < n mod 4}. Thus, the four
+integer shares sum to n, with remainder counts assigned in child-index order. New children start
+with zero values, reward rates, and visit counts, and empty reward buffers. The main loop replans
+after the transfer.
+Algorithm 5
+Uniform split transition update
+Require: current leaf p, transition counts, and current partition
+1: RRparent(p) ←maxa∈A RR(p, a)
+2: (c0, c1, c2, c3) ←ordered children of p
+3: initialize the four children as known states with zero values, reward rates, and visit counts, and empty
+reward buffers
+4: clear child transition rows
+5: for each (x, a) with x outside p and N(x, a, p) > 0 do
+6:
+(w0, w1, w2, w3) ←UniformShares(N(x, a, p))
+7:
+for each ci, add wi to N(x, a, ci)
+8: end for
+9: for each (a, y) with N(p, a, y) > 0 do
+10:
+(w0, w1, w2, w3) ←UniformShares(N(p, a, y))
+11:
+for each ci, add wi to N(ci, a, ci) if y = p, otherwise to N(ci, a, y)
+12: end for
+13: clear the old parent transition row and column
+14: replace p by {c0, c1, c2, c3} in L
+15: recompute changed ˆP(· | s, a) from N(s, a, ·)
+22
+
+
+Before
+x
+p
+5
+split
+After: assigned counts
+x
+c0
+c1
+c2
+c3
+2
+1
+1
+1
+Before
+y
+p
+5
+split
+After: assigned counts
+y
+c0
+c1
+c2
+c3
+2
+1
+1
+1
+Before
+p
+wall
+2
+split
+After
+c0
+c1
+c2
+c3
+wall
+1
+1
+0
+0
+A  Incoming counts (east action)
+B  Outgoing counts (west action)
+C  Self-transition counts (west action)
+Figure 11: Uniform transition transfer during a split. Each panel shows an independent quadtree configuration
+and one fixed action. (A) Five incoming counts from x to p are allocated among the four child destinations as
+(2, 1, 1, 1). (B) Five outgoing counts from p to y are allocated among the four child source rows in the same
+way. In (A) and (B), numbers inside the children are assigned model counts, without movement arrows. (C) A
+westward parent self-count of 2 becomes two child self-counts of 1 at the left arena wall. Integer remainders
+follow child-index order (c0, c1, c2, c3).
+23
+
+
+4.4 Information transfer across topology changes
+The main experiments use uniform transition transfer. An accepted split distributes counts over all
+four children (Algorithm 5); an accepted merge combines external incoming and outgoing counts and
+removes transitions internal to the merged block (Algorithm 3). Action labels are retained throughout.
+Uniform transfer uses the same rule for side and diagonal actions, regardless of an external state’s
+position. Newly active states start with zero action values, reward rates, and visit counts, and empty
+reward buffers. Value iteration then uses the transferred model. We also developed a geometric
+transfer rule to test whether using state positions improves count transfer. Its construction and
+comparison with uniform and reset transfer are given in Supplementary Sections A.4–B.1. The split
+and merge decisions and planning schedule are shared across methods.
+Colored arrows in Figures 10 and 11 illustrate feasible one-action links; their numbers are illustrative
+stored counts. Different arrows are separate entries. In Figure 11A and B, the numbers inside the
+children show the assigned counts N(x, a, ci) and N(ci, a, y), respectively. A parent count of 5 gives
+one count to each child, then the remaining count goes to c0, yielding (2, 1, 1, 1).
+The transferred counts are an initialization assumption, not observations resolved at the child level.
+Uniform transfer does not check which children can be reached in one action. The five-count allocations
+include connections involving the two far-side children that cannot be executed in one action under
+the center-lock rule. The after-split panels therefore show these allocations as numbers in the cells.
+Such assignments affect the planning model; they do not change the agent’s physical movement or
+generate rewards.
+4.5 Discounting across scales
+Planning uses a scale-dependent discount because one transition does not correspond to the same
+physical distance at every scale. Finer transitions are discounted less per step than coarser transitions.
+In the present implementation, ℓ∈{1, . . . , 5} denotes the scale level, with larger ℓcorresponding to
+finer cells. The schedule satisfies
+γ(ℓ+ 1)2 = γ(ℓ).
+Discounting can account for action duration [21]. Here, cell width serves as a proxy for transition
+distance: finer cells generally require more steps to cover the same distance and are discounted less
+per step. Actual distances vary between actions, so this is an approximation. The formula and
+numerical values are given in Supplementary Section A.3.
+4.6 Across-run reward comparisons
+Reward comparisons use the final logged observation at or before 6000 m, with one observation per
+run. Each adaptive run is paired with a fixed-grid run using the same random initialization. Different
+policies can lead to different trajectories and later starting positions. Plots show medians and IQRs
+across runs. Paired differences are multiscale reward minus fixed-grid reward. We report mean paired
+differences for the main comparisons and the number of multiscale wins across the sweep; ties are not
+counted as wins.
+Nominal 95% intervals for the mean paired difference use a percentile bootstrap with 50,000 resamples
+of the 20 run pairs. These intervals are not adjusted for multiple comparisons or selection. Exact
+two-sided sign tests compare positive and negative differences, excluding ties. Holm adjustment
+covers all 50 comparisons: two reward conditions, five inverse temperatures, and five fixed scales.
+These tests concern the balance of positive and negative differences rather than their mean. The best
+fixed grid is selected by its sample median for descriptive summaries. Runs, rather than individual
+episodes, are the independent observations.
+24
+
+
+4.7 Partition changes and computational cost
+The 100 uniform-transfer multiscale reward-relocation runs were replayed while recording every split
+and merge. A change is counted as undone when a split is followed by a merge of the same four
+children, or a merge is followed by a split of the same region. Changes separated by a reward move
+or replacement of an ancestor are not paired. To compare later stability, we exclude initial learning
+and the first 200 m after each relocation. We report the percentage of changes undone within 10 m.
+A change enters this comparison when its opposite change is observed or the run provides the full
+10 m of follow-up; changes with shorter follow-up are recorded separately. This measure describes
+back-and-forth changes without assuming that each is unnecessary.
+For the fixed-reward and reward-relocation time courses at β = 5, each increment of the logged
+split or merge counter counts as one topology operation. We assign it to the distance reached at
+the end of that action. Cumulative counts use the last observed value, and local activity is counted
+in consecutive 100 m intervals. All reward moves fall on interval edges. Rows beyond 6000 m are
+excluded. Medians and IQRs are calculated across the 20 runs.
+The main compute time comparisons include value iteration, action selection, split–merge checks and
+the work needed to apply accepted changes. These comparisons use 20 additional runs per agent and
+reward condition, run one at a time on the same processor core with a single thread. Episode cost is
+compute time divided by actual traveled distance. Learning from ordinary observations, simulating
+movement, rendering and logging are excluded. The setup and additional comparisons are described
+in Supplementary Section B.4.1.
+The supplementary inverse-temperature comparison reports planning and action-selection elapsed
+time only. Each of the 100 multiscale runs was replayed twice under a common computing setup. The
+two measurements were averaged within each run before calculating medians and IQRs across runs.
+4.8 Episode-plot filtering
+Episode comparisons are descriptive; the run-level reward tests are defined in Section 4.6. Only
+completed episodes ending within 6000 m are included. The distance baseline is the straight-line
+distance from the episode’s starting position to the reward disk collected at its end, computed as the
+distance to its center minus its radius, bounded below by zero. It is a geometric lower bound, rather
+than a path optimized under the action-stopping rule. For a zero baseline, the ratio uses a numerical
+denominator of 10−9 m. This occurs in nine relocation episodes when the new reward covers the
+starting position. Path ratios above 105 are omitted from display: none of 87,088 episodes with a
+fixed reward and those nine of 84,605 with relocation. All compute time measurements are retained.
+DATA AVAILABILITY
+All data analyzed in this study were generated by the simulations described in the article. No external
+experimental dataset was used. The simulation outputs underlying the reported figures are available
+from the authors upon reasonable request.
+CODE AVAILABILITY
+Code repository for the simulation platform and analyses: https://github.com/riri-demandolx/
+QuadKart-simulations.
+25
+
+
+ACKNOWLEDGEMENTS
+This work received funding from the European Union’s Horizon Europe research and innovation
+programme through the PILLAR-Robots project (grant agreement No. 101070381) and from the
+European Innovation Council (EIC) through the CAVAA project (grant agreement No. 101071178).
+Additional support was provided by the French Agence Nationale de la Recherche (ANR) through
+the ELSA project, Effective Learning of Social Affordances for Human-Robot Interaction (ANR-21-
+CE33-0019).
+AUTHOR CONTRIBUTIONS
+O.D. designed and implemented the simulation platform, carried out the simulations, analyzed the
+results, prepared the figures, and drafted the manuscript. A.C. and B.G. contributed to the split and
+merge criteria, methodology, algorithm development, and interpretation of the results. All authors
+edited and revised the manuscript.
+COMPETING INTERESTS
+The authors declare no competing interests.
+26
+
+
+A. SUPPLEMENTARY METHODS
+These supplementary methods describe the quadtree hierarchy, movement rule, discount schedule,
+and transition-transfer methods. Sections A.1–A.3 cover the shared setup. Section A.4 introduces the
+three transfer methods. Sections A.5–A.7 explain the geometric method and give worked examples.
+A.1 Quadtree hierarchy and notation
+The adaptive representation used in the simulations is a quadtree with scales 1 (coarsest) to 5 (finest).
+Figure S1 summarizes the scale hierarchy, permanent state-index ranges, and the spatial order of
+the four children within a parent. Table S1 defines the hierarchy terms used by the split and merge
+algorithms.
+A complete partition at scale ℓcontains 4ℓ−1 states. Across all five scales, the implementation reserves
+341 permanent state indices, numbered 0–340. The index of state s selects the corresponding row of
+Q(s, a) and RewardBuf(s, a), and the source and next-state entries of N(s, a, s′) and ˆP(s′ | s, a).
+The active leaves define the current partition; known active leaves are those represented in the learned
+model. Value iteration updates every action value in each known active leaf during a sweep. A split
+replaces one active leaf with four children and increases the active-state count by three; a merge
+decreases it by three. The number of known active leaves determines the number of Bellman updates
+per sweep, while refinement creates new state–action pairs that require observations.
+Scale hierarchy
+Scale
+Possible
+states
+Permanent
+indices
+1
+1
+0
+2
+4
+1–4
+3
+16
+5–20
+4
+64
+21–84
+5
+256
+85–340
+341 permanent indices in total
+A
+c0
+c1
+c2
+c3
+x
+y
+B
+Local child order
+Root c0: permanent index 1
+Figure S1: Quadtree scales and indices. (A) Possible states and permanent index ranges at each scale, from
+coarsest (1) to finest (5). The 341 indices span the hierarchy; only current leaves are active. (B) Local child
+labels, with x increasing rightward and y upward. These labels are distinct from permanent state indices; the
+root’s c0 has permanent index 1.
+Permanent indices allow a split or merge to activate different model entries and redistribute transition
+counts without renumbering unaffected states.
+27
+
+
+Term
+Meaning
+Leaf
+Active quadtree cell used as a discrete state.
+Known active
+leaf
+Active leaf represented in the learned model and updated by value iteration.
+Parent
+Coarser cell that can replace four children.
+Children
+Four finer cells created by splitting a parent.
+Siblings
+Children that share the same parent.
+Parent block
+Region occupied by a parent or, after a split, by its four children together.
+Child indices
+c0 lower left, c1 upper left, c2 lower right, and c3 upper right.
+Table S1: Quadtree hierarchy terms used in the supplementary methods.
+A.2 Center-lock displacement rule
+An action advances in equal micro-steps along a fixed direction. When the agent first enters a different
+leaf, that leaf’s center becomes the stopping target. After this first entry, the implementation advances
+a micro-step and then checks whether one further step would bring the agent closer to that center.
+Let pk be the current position, c the target center, u the unit action direction, and δ the micro-step
+length. Execution continues only while
+∥pk + δu −c∥2 < ∥pk −c∥2.
+If a further step would leave the distance unchanged or increase it, the action stops at pk. A collision,
+a goal hit, or the displacement budget can end the action earlier. Figure S2 illustrates this distance
+check.
+A
+B
+Starting cell
+Entered cell
+Macro-action
+Center c
+Start
+Accepted micro-steps
+Stop pk
+Center c
+dk
+dk + 1
+dk + 1 > dk
+pk −1
+pk
+pk + 1
+stop
+proposed
+Action decomposition
+Stopping detail
+Figure S2: Center-lock stopping within one action. (A) The blue macro-action arrow is vertically offset;
+its length equals the sum of the accepted micro-step lengths. (B) Close-up of the last accepted step and the
+equally long proposed step. The proposed position is farther from the entered cell’s center c, so the agent stops
+at pk.
+28
+
+
+A.3 Scale-dependent discount schedule
+Finer cells require more transitions to cover a similar distance. A single fixed discount factor would
+therefore penalize fine-scale paths more strongly. Since each quadtree refinement halves the cell width,
+we set
+γ(ℓ+ 1)2 = γ(ℓ),
+so that two transitions at scale ℓ+ 1 receive the same cumulative discount as one transition at scale ℓ.
+We set the coarsest-scale value to γ(1) = 0.5, giving
+γ(ℓ) = 0.5 1/2ℓ−1.
+Figure S3 shows the discount values used across scales.
+The starting value 0.5 is a fixed design choice and was not varied in these experiments.
+Fixed-scale agents use the value associated with their scale. For the adaptive agent, a transition from
+state s uses γ(ℓ(s)), where ℓ(s) is the scale of the current leaf. Cell width is a proxy for transition
+distance, so this schedule approximates distance-based discounting. Actual distances can vary between
+actions.
+(A) Values (rounded)
+Scale
+γ
+1
+0.500
+2
+0.707
+3
+0.841
+4
+0.917
+5
+0.958
+(B) Schedule across scales
+1
+2
+3
+4
+5
+0.5
+0.7
+0.9
+1
+Scale ℓ
+γ(ℓ)
+Figure S3: Scale-dependent discount factors used in the experiments.
+A.4 Information-transfer methods
+We compare three ways of handling learned information when a parent is split or four children are
+merged. The split and merge decisions, reward-rate rules, and planning schedule are the same in all
+three conditions. Newly active children and reactivated parents begin with zero Q-values, zero reward
+rates, zero visit counts, and empty reward buffers. After the topology decision, the affected transition
+probabilities are recomputed and value iteration runs to convergence on the known active leaves. The
+conditions differ only in how transition counts are handled.
+Geometric transfer. We developed a geometric transfer method that uses the relative positions of
+cells to redistribute transition counts. It retains learned counts and routes them according to the
+source, changed region, and destination. Section A.5 explains its source-side rule and split and merge
+procedures.
+We tested whether this spatial information improves performance over simple uniform transfer. It did
+not produce higher median cumulative reward than uniform transfer in the comparisons reported in
+Figures S8 and S9. The detailed results below include individual runs in which geometric transfer
+performed better.
+29
+
+
+Uniform transfer. This is the method used in the main experiments. A split divides each incoming
+count to the parent as evenly as possible among all four children, without using their positions. For
+each action and destination, the parent outgoing count is also divided as evenly as possible among
+the four child rows, with every child retaining the same external destination. Parent self-transition
+counts are divided among child self-transitions. Integer remainders are assigned one count at a time in
+child-index order. A merge uses the same aggregation as geometric rewiring because all four children
+map to the same parent and no directional choice is required.
+Reset transfer. This method clears transition counts and probabilities involving the replaced parent
+or children, together with their Q-values, reward rates, visit counts, and reward buffers. Information
+linking unaffected states is retained. The changed states must acquire new transition or reward
+observations before planning can assign them informative values.
+Geometric and uniform transfer reuse transition counts, whereas reset transfer clears counts involving
+the changed region. The two reuse methods differ in how split counts are distributed. Both use the
+same merge rule, which retains external counts and removes transitions internal to the child block.
+Here, reset transfer refers to clearing learned data after a topology change; it is separate from the
+random repositioning after a goal is reached.
+A.5 Geometric routing and the source-side rule
+The hierarchy terms and child index convention are defined in Table S1. An incoming transition enters
+the parent block from outside, an outgoing transition leaves the block, and an internal transition
+connects children within the block after a split.
+During a split, geometric rewiring compares each external source state with the parent block. A
+direction is assigned separately along each coordinate. A box entirely below or to the left gives
+direction −1, and a box entirely above or to the right gives +1. If the intervals overlap, the direction
+is determined by comparing their centers; equal centers give zero. Incoming counts are divided among
+the children matching all nonzero directions. This selects two children for a side direction, one child
+for a corner direction, or all four if both directions are zero. Counts are divided as evenly as possible,
+with remainder counts assigned in child-index order. Figure S4 illustrates the side and corner cases.
+Split routing. A split replaces one parent transition row with four child rows. Incoming counts are
+assigned using the source-side rule. Each parent outgoing count is divided as evenly as possible among
+the four child source rows. For an external destination, the same coordinate-direction test is applied
+to the destination and parent bounds. Each source child is projected toward the indicated side or
+corner: its left–right or lower–upper coordinate is replaced only when that coordinate’s direction is
+nonzero. If the projected child is the source child itself, the count share keeps the external destination.
+Otherwise, the share becomes a transition to the projected child. For example, for a destination
+directly to the right, right-hand children keep that destination, while left-hand children connect to the
+corresponding right-hand child. A parent self-transition becomes a self-transition in the corresponding
+child. The old parent row and column are then cleared and the affected transition probabilities are
+recomputed.
+Merge routing. A merge redirects external incoming counts from the children to the parent and
+sums external outgoing counts in the parent row. The shared transfer rule discards child-to-child
+transitions and child self-transitions, leaving zero inherited parent self-count. This heuristic does not
+preserve all observed counts. Action stopping depends on the current partition, so a movement that
+stopped in another child before the merge may continue farther afterward. The rule also removes
+genuine wall-blocked outcomes; these must be learned again for the restored parent. No directional
+30
+
+
+c0
+c1
+c2
+c3
+x
+Parent p
+Left source
+(−1, 0)
+A
+c0
+c1
+c2
+c3
+x
+Parent p
+Upper source
+(0, + 1)
+B
+c0
+c1
+c2
+c3
+x
+Parent p
+Upper-left source
+(−1, + 1)
+C
+Figure S4: Schematic source-side routing during a geometric split. The external source x lies to the left (A),
+above (B), or upper left (C) of parent p. Ordered pairs give its direction relative to p. Shaded children receive
+the incoming count: {c0, c1}, {c1, c3}, or {c1}, respectively. Arrows show count allocation. Counts are divided
+as evenly as possible among the selected children.
+choice is required during a merge, so geometric and uniform rewiring use the same aggregation rule.
+A.6 Worked merge example
+In Figure S5A, the eastward outgoing counts N(c3, a, y) = 4 and N(c2, a, y) = 6 become N(p, a, y) =
+10. Panel B shows the westward incoming case: counts of 4 and 6 from x into c3 and c2 become
+N(x, a, p) = 10. The southward outgoing and northward incoming examples (C,D) both sum 3+4 = 7.
+Transitions between children, including child self-transitions, are cleared; these are not shown in the
+figure. The restored parent begins with zero Q-values and reward-rate data; value iteration updates
+it after the transition probabilities have been recomputed.
+Uniform and geometric transfer use the same merge aggregation; their spatial routing differs during a
+split.
+31
+
+
+Outgoing: eastward action
+Before merge
+After merge
+c0
+c1
+c2
+c3
+y
+p
+y
+Sum
+4 + 6 = 10
+4
+6
+10
+A
+Incoming: westward action
+Before merge
+After merge
+c0
+c1
+c2
+c3
+x
+p
+x
+Sum
+4 + 6 = 10
+4
+6
+10
+B
+Outgoing: southward action
+Before merge
+After merge
+c0
+c1
+c2
+c3
+y
+p
+y
+Sum
+3 + 4 = 7
+3
+4
+7
+C
+Incoming: northward action
+Before merge
+After merge
+c0
+c1
+c2
+c3
+x
+p
+x
+Sum
+3 + 4 = 7
+3
+4
+7
+D
+Figure S5: Stored transition counts during a merge, shared by uniform and geometric transfer. Panels show
+eastward outgoing (A), westward incoming (B), southward outgoing (C), and northward incoming (D) examples.
+External outgoing counts are summed in parent p; incoming counts are redirected to p and summed. Shading
+marks the changed block, and gray cells provide context. Numbers are illustrative. Internal child transitions,
+not shown, are discarded.
+A.7 Worked split example for the geometric variant
+Figure S6A shows a westward action from an external state x to the right of parent p. The incoming
+count of 10 becomes 5 for each right-hand child, c2 and c3. In panel C, the source is below p: the
+northward incoming count of 7 becomes 4 for c0 and 3 for c2.
+For the eastward outgoing example (B), the parent count of 10 is shared among c0, c1, c2, c3 as 3, 3, 2, 2.
+The left-hand children connect to the corresponding right-hand children, which retain the external
+destination y. In the southward outgoing example (D), the count of 7 is shared as 2, 2, 2, 1; the upper
+children connect to the corresponding lower children, which retain y. The children begin with zero
+Q-values and reward-rate data; value iteration updates them after the transition probabilities have
+been recomputed.
+Geometric routing uses the source or destination position to choose recipient or intermediate children.
+Uniform transfer distributes incoming counts among all four children and retains the external
+destination for each outgoing share (Figure 11).
+32
+
+
+Incoming: westward action
+Before split
+After split
+p
+x
+c0
+c1
+c2
+c3
+x
+Share
+10 →5 + 5
+10
+5
+5
+A
+Outgoing: eastward action
+Before split
+After split
+p
+y
+c0
+c1
+c2
+c3
+y
+Share
+10 →3 + 3 + 2 + 2
+10
+3
+3
+2
+2
+B
+Incoming: northward action
+Before split
+After split
+p
+x
+c0
+c1
+c2
+c3
+x
+Share
+7 →4 + 3
+7
+4
+3
+C
+Outgoing: southward action
+Before split
+After split
+p
+y
+c0
+c1
+c2
+c3
+y
+Share
+7 →2 + 2 + 2 + 1
+7
+2
+2
+2
+1
+D
+Figure S6: Geometric transfer of stored transition counts during a split. Incoming counts are shared between
+the children facing the source in westward (A) and northward (C) examples. Outgoing counts are shared among
+all four child rows in eastward (B) and southward (D) examples; geometry determines whether a share keeps
+the external destination or connects to another child. Integer remainders follow child-index order. Arrows
+show stored count assignments, not physical trajectories. Numbers are illustrative. Figures S8 and S9 compare
+the transfer methods.
+B. SUPPLEMENTARY RESULTS
+The supplementary results compare transfer methods (Section B.1), show fixed-scale value maps
+(Section B.2) and split–merge activity (Section B.3), then report compute times (Section B.4) and
+the inverse-temperature sweep (Section B.5).
+B.1 Transfer-method comparison
+Figure S7A shows the reward positions near the corners used in the main text. The goal starts in
+the lower-right region and moves to the upper right, upper left, and lower left at 1500, 3000, and
+4500 m; the run ends at 6000 m. Panels B–D add rewards at cell intersections, a vertical zigzag, and
+a sequence mixing central and peripheral positions.
+Panels E and F test random reward locations. Every reward center is sampled independently and
+uniformly from [r, L −r]2, where L = 1.5 m and r = 0.09375 m, keeping the reward disk inside the
+arena. Locations have no grid alignment or minimum separation. In panel E, each of the 20 runs
+uses a different sequence, shared across the three transfer methods within that run. In panel F, one
+33
+
+
+sequence is fixed before the comparison and used for every run and method. The same sequence is
+illustrated in panels E and F, while agent behavior varies across runs in both conditions. Reward
+locations are generated independently of action choices and episode restarts.
+The transfer conditions use the same split and merge rules, planning schedule, and zero Q-value
+initialization; they differ only in how transition counts are handled.
+R1
+R2
+R3
+R4
+(A) Corner-proximal
+R1
+R2
+R3
+R4
+(B) State-intersection
+R1
+R2
+R3
+R4
+(C) Vertical zigzag
+R1
+R2
+R3
+R4
+(D) Mixed central–peripheral
+R1
+R2
+R3
+R4
+(E) Random: example sequence
+R1
+R2
+R3
+R4
+(F) Random: shared sequence
+R1
+R2
+R3
+R4
+Figure S7: Reward-location conditions. Panels (A)–(D) show the four designed layouts. Panel (E) illustrates
+one example from the condition with 20 different random sequences. Panel (F) uses this same sequence for
+every run and method. Labels R1–R4 show the initial location and the locations after 1500, 3000, and 4500 m.
+All disks have radius 0.09375 m and lie within the 1.5 m arena.
+B.1.1 Transfer across inverse temperatures
+We first compare the three transfer methods at β = 1, 5, 10 using the reward cycle near the corners
+from the main experiments. Figure S8 shows their learning curves. Each setting uses 20 matched
+runs, the same reward radius and 6000 m budget, and relocations at 1500, 3000, and 4500 m. Split
+and merge decisions, zero initialization of newly active states, and episodic value iteration are shared.
+Reset transfer clears learned data involving the changed region after a split or merge. All three
+methods use the same random restart procedure after a goal is reached.
+34
+
+
+0
+150
+300
+Cumulative reward
+β = 1
+0
+400
+800
+1200
+β = 5
+0
+800
+1600
+2400
+β = 10
+0
+1500
+3000
+4500
+6000
+Cumulative distance (m)
+100
+101
+102
+Episode distance
+(m, log scale)
+0
+1500
+3000
+4500
+6000
+Cumulative distance (m)
+100
+101
+102
+0
+1500
+3000
+4500
+6000
+Cumulative distance (m)
+100
+101
+102
+Uniform transfer
+Geometric transfer
+Reset transfer
+Figure S8: Uniform, geometric, and reset transfer under episodic reward relocation. Columns show β = 1, 5, 10.
+The top row shows cumulative reward; the bottom row shows distance between successive goal rewards (episode
+distance) on a logarithmic axis. Lines show medians and shaded bands show the IQR across 20 matched runs.
+Vertical dashed lines mark reward relocations.
+Uniform transfer has the highest median reward at all three tested inverse temperatures in this layout
+(Figure S8). The ranking of geometric transfer against reset changes with β. Together with the
+comparisons across reward layouts at β = 5 in Figure S9, these results support using the simpler
+uniform method in the main experiments. Matching β does not ensure identical action probabilities,
+because the transfer methods can produce different action values.
+35
+
+
+B.1.2 Comparison across reward layouts
+We next hold β = 5 fixed and compare transfer methods across the four designed layouts and the
+two random-location conditions. Figure S9 shows the learning curves in the same layout order as
+Figure S7.
+0
+400
+800
+1200
+Cumulative reward
+(A) Corner-proximal rewards
+(B) State-intersection rewards
+0
+400
+800
+1200
+Cumulative reward
+(C) Vertical-zigzag rewards
+(D) Mixed central–peripheral rewards
+0
+1500
+3000
+4500
+6000
+Cumulative distance (m)
+0
+400
+800
+1200
+Cumulative reward
+(E) Random: different sequences
+0
+1500
+3000
+4500
+6000
+Cumulative distance (m)
+(F) Random: shared sequence
+Uniform transfer
+Geometric transfer
+Reset transfer
+Figure S9: Cumulative-reward learning curves for uniform, geometric, and reset transfer under the six
+reward-location conditions in Figure S7 (N = 20, β = 5). Curves and shaded bands show the median and
+IQR across runs. In panel (E), the IQR includes variation in both reward sequences and agent trajectories.
+Panel (F) holds one reward sequence fixed, so its IQR reflects variation between agent runs conditional on that
+sequence. Vertical dashed lines mark reward relocations.
+36
+
+
+All six comparisons use β = 5, episodic planning, and 20 matched runs per transfer method: 360
+runs in total. Uniform transfer has the highest median cumulative reward in every tested layout
+(Figure S9). Geometric transfer performs better than reset in some layouts and worse in others.
+Geometric transfer earns more reward than uniform in 2 of 20 matched runs for the mixed layout,
+and in none for the other three designed layouts. With different random sequences, uniform earns
+more than geometric in 19 of 20 matched runs; with the shared sequence, it does so in all 20 runs.
+Thus, geometric routing did not show a median reward advantage over uniform transfer in these
+comparisons, despite occasional individual wins.
+The shared-sequence condition measures variation between agent runs for one fixed reward sequence.
+It does not establish performance across all possible random sequences. These are comparisons of
+collected reward; transition-model accuracy was not measured. Section B.1.1 reports the comparison
+across three inverse temperatures in the main layout.
+B.2 Fixed-scale value-map sequences
+These maps show the fixed-scale agents in the episodic reward-relocation task at β = 5, complementing
+the multiscale example in Figure 9. They use the same reward schedule and a shared 0–1 color scale.
+The four rows show the four reward locations, with six snapshots per row at 200 m intervals from
+the start of each phase to 1000 m later. Reward relocation changes the learned values and preferred
+actions, while each fixed grid retains its cell boundaries.
+37
+
+
+Scale 1. The single state covers the whole arena, so this representation cannot distinguish positions
+within it (Figure S10).
+0 m
+200 m
+400 m
+600 m
+800 m
+1000 m
+1500 m
+1700 m
+1900 m
+2100 m
+2300 m
+2500 m
+3000 m
+3200 m
+3400 m
+3600 m
+3800 m
+4000 m
+4500 m
+4700 m
+4900 m
+5100 m
+5300 m
+5500 m
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Best Q value
+R1
+0 m
+R2
+1500 m
+R3
+3000 m
+R4
+4500 m
+Figure S10: Episodic reward-relocation run, fixed Scale 1 (β = 5). Arrows show the greedy action, cell color
+shows the best Q-value on the shared 0–1 scale, opacity shows visit count, and the star and disk mark the goal.
+38
+
+
+Scale 2. Four states divide the arena into quadrants, allowing different values and preferred actions
+in each quadrant (Figure S11).
+0 m
+200 m
+400 m
+600 m
+800 m
+1000 m
+1500 m
+1700 m
+1900 m
+2100 m
+2300 m
+2500 m
+3000 m
+3200 m
+3400 m
+3600 m
+3800 m
+4000 m
+4500 m
+4700 m
+4900 m
+5100 m
+5300 m
+5500 m
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Best Q value
+R1
+0 m
+R2
+1500 m
+R3
+3000 m
+R4
+4500 m
+Figure S11: Episodic reward-relocation run, fixed Scale 2 (β = 5). Arrows show the greedy action, cell color
+shows the best Q-value on the shared 0–1 scale, opacity shows visit count, and the star and disk mark the goal.
+39
+
+
+Scale 3. The 16-state grid provides more local detail, with values and preferred actions estimated
+separately for each cell (Figure S12).
+0 m
+200 m
+400 m
+600 m
+800 m
+1000 m
+1500 m
+1700 m
+1900 m
+2100 m
+2300 m
+2500 m
+3000 m
+3200 m
+3400 m
+3600 m
+3800 m
+4000 m
+4500 m
+4700 m
+4900 m
+5100 m
+5300 m
+5500 m
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Best Q value
+R1
+0 m
+R2
+1500 m
+R3
+3000 m
+R4
+4500 m
+Figure S12: Episodic reward-relocation run, fixed Scale 3 (β = 5). Arrows show the greedy action, cell color
+shows the best Q-value on the shared 0–1 scale, opacity shows visit count, and the star and disk mark the goal.
+40
+
+
+Scale 4. The 64-state grid distinguishes smaller regions within each quadrant and shows how their
+values change across reward locations (Figure S13).
+0 m
+200 m
+400 m
+600 m
+800 m
+1000 m
+1500 m
+1700 m
+1900 m
+2100 m
+2300 m
+2500 m
+3000 m
+3200 m
+3400 m
+3600 m
+3800 m
+4000 m
+4500 m
+4700 m
+4900 m
+5100 m
+5300 m
+5500 m
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Best Q value
+R1
+0 m
+R2
+1500 m
+R3
+3000 m
+R4
+4500 m
+Figure S13: Episodic reward-relocation run, fixed Scale 4 (β = 5). Arrows show the greedy action, cell color
+shows the best Q-value on the shared 0–1 scale, opacity shows visit count, and the star and disk mark the goal.
+41
+
+
+Scale 5. The 256-state grid provides the finest spatial detail, with values and preferred actions
+estimated separately for each small cell (Figure S14).
+0 m
+200 m
+400 m
+600 m
+800 m
+1000 m
+1500 m
+1700 m
+1900 m
+2100 m
+2300 m
+2500 m
+3000 m
+3200 m
+3400 m
+3600 m
+3800 m
+4000 m
+4500 m
+4700 m
+4900 m
+5100 m
+5300 m
+5500 m
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Best Q value
+R1
+0 m
+R2
+1500 m
+R3
+3000 m
+R4
+4500 m
+Figure S14: Episodic reward-relocation run, fixed Scale 5 (β = 5). Arrows show the greedy action, cell color
+shows the best Q-value on the shared 0–1 scale, opacity shows visit count, and the star and disk mark the goal.
+42
+
+
+B.3 Split and merge activity
+Figures S15 and S16 compare split and merge activity with fixed and relocated rewards (uniform
+multiscale, β = 5). Both use 100 m intervals and show medians and IQRs across 20 runs.
+0
+1000
+2000
+3000
+4000
+5000
+6000
+Cumulative distance (m)
+0
+20
+40
+60
+80
+100
+Split or merge operations
+A
+Cumulative count
+0
+1000
+2000
+3000
+4000
+5000
+6000
+Cumulative distance (m)
+0
+1
+2
+3
+4
+5
+Operations per 100 m
+B
+Count per 100 m
+Splits
+Merges
+Figure S15: Split and merge activity with a fixed reward (uniform-transfer multiscale, β = 5). (A) Cumulative
+counts. (B) Counts per 100 m. Lines and shaded bands show the median and IQR across 20 runs.
+0
+1000
+2000
+3000
+4000
+5000
+6000
+Cumulative distance (m)
+0
+25
+50
+75
+100
+125
+Split or merge operations
+A
+Cumulative count
+0
+1000
+2000
+3000
+4000
+5000
+6000
+Cumulative distance (m)
+0
+2
+4
+6
+8
+Operations per 100 m
+B
+Count per 100 m
+Splits
+Merges
+Figure S16: Split and merge activity during reward relocation (uniform-transfer multiscale, β = 5), using the
+same 20 runs as Figure 5. (A) Cumulative counts. (B) Counts per 100 m. Lines and bands show the median
+and IQR. Vertical dashed lines mark reward moves at 1500, 3000, and 4500 m.
+With a fixed reward, median activity is lower in the final 1000 m than in the first 1000 m, although
+every run still changes the partition in the final 200 m. After relocation, median counts of both
+operations rise in the next 100 m, especially merges. The counts describe when changes occur, while
+Figure 9 shows their locations in one run. They do not establish whether each change is useful.
+43
+
+
+B.4 Compute time across agents
+The main article shows the episode comparisons and multiscale compute time breakdown (Figures 4,
+6 and 7). Here we give the measurement setup, comparisons over distance and breakdowns for the
+fixed-scale agents. All use 20 runs per agent and reward condition at β = 5, a 6000 m budget and
+reward relocation every 1500 m.
+B.4.1 Measurement setup
+For these controlled comparisons, compute time is measured as process CPU time. All agents were
+measured one at a time on the same processor core (Intel Core Ultra 7 265H), with one computational
+thread. Each run began with a discarded 100 m warm-up, followed by a fresh run with its assigned
+random seed. Agent and condition order varied across seeds. The measurements cover value iteration,
+action selection, split–merge checks and applying accepted changes. Checks include rejected proposals.
+Accepted updates include transferring transition information, clearing reward buffers and changing
+the partition. Learning from ordinary observations, simulating movement, rendering and logging are
+excluded. Estimated timing overhead was below 0.84% in every run; measured durations are reported
+without correction.
+Episode costs include all measured work between successive rewards, including stationary actions,
+divided by the distance traveled. Only completed episodes ending within 6000 m are included. Their
+medians and IQRs describe pooled episodes. Cumulative curves instead show medians and IQRs
+across runs. In the stacked breakdowns, component medians and the total median are calculated
+separately, so they need not add to the same value. Percentage labels use the median component
+costs at 6000 m.
+B.4.2 Cumulative compute time over distance
+Figure S17 compares cumulative compute time on a logarithmic axis. Each curve uses the last
+observation at or before each 20 m distance point. Actions ending beyond 6000 m are excluded.
+44
+
+
+0
+1,500
+3,000
+4,500
+6,000
+Distance travelled (m)
+10−2
+10−1
+100
+101
+Cumulative compute time (s)
+Fixed reward
+A
+0
+1,500
+3,000
+4,500
+6,000
+Distance travelled (m)
+Cumulative compute time (s)
+Reward relocation
+B
+Median ± IQR
+Scale 1
+Scale 2
+Scale 3
+Scale 4
+Scale 5
+Multiscale
+Figure S17: Cumulative compute time for fixed Scales 1–5 and multiscale, with a fixed reward (A) and
+reward relocation every 1500 m (B). Lines and bands show medians and IQRs across 20 runs. All measured
+operations are included. Panels share a logarithmic y-axis; dashed lines mark reward moves.
+B.4.3 Breakdown for each fixed-scale agent
+Figures S18–S22 complement the multiscale breakdown in main Figure 7. Fixed grids require value
+iteration and action selection but incur no split–merge cost. Colored areas show median component
+costs; the black line and gray band show the median and IQR of total cost. Percentage labels give
+component shares at 6000 m, and insets enlarge the final 1000 m.
+45
+
+
+0
+1,500
+3,000
+4,500
+6,000
+Distance travelled (m)
+0.0
+0.2
+0.4
+0.6
+Cumulative compute time (s)
+Fixed reward
+58.3%
+41.7%
+5,000
+6,000
+0.44
+0.48
+0.52
+Total time: last 1,000 m
+A
+0
+1,500
+3,000
+4,500
+6,000
+Distance travelled (m)
+Cumulative compute time (s)
+Reward relocation
+58.1%
+41.9%
+5,000
+6,000
+0.44
+0.48
+0.52
+Total time: last 1,000 m
+B
+Median ± IQR
+Total
+Value iteration
+Action selection
+Figure S18: Cumulative compute time breakdown for fixed Scale 1, with a fixed reward (A) and reward
+relocation (B). Areas show median value-iteration and action-selection costs; the black line and gray band show
+median cumulative compute time and its IQR across 20 runs. Labels give component percentages at 6000 m.
+46
+
+
+0
+1,500
+3,000
+4,500
+6,000
+Distance travelled (m)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Cumulative compute time (s)
+Fixed reward
+62.1%
+37.9%
+5,000
+6,000
+0.66
+0.72
+Total time: last 1,000 m
+A
+0
+1,500
+3,000
+4,500
+6,000
+Distance travelled (m)
+Cumulative compute time (s)
+Reward relocation
+62.1%
+37.9%
+5,000
+6,000
+0.66
+0.72
+0.78
+Total time: last 1,000 m
+B
+Median ± IQR
+Total
+Value iteration
+Action selection
+Figure S19: Cumulative compute time breakdown for fixed Scale 2, with a fixed reward (A) and reward
+relocation (B). Areas show median value-iteration and action-selection costs; the black line and gray band show
+median cumulative compute time and its IQR across 20 runs. Labels give component percentages at 6000 m.
+47
+
+
+0
+1,500
+3,000
+4,500
+6,000
+Distance travelled (m)
+0.0
+0.5
+1.0
+1.5
+2.0
+Cumulative compute time (s)
+Fixed reward
+70.0%
+30.0%
+5,000
+6,000
+1.35
+1.50
+Total time: last 1,000 m
+A
+0
+1,500
+3,000
+4,500
+6,000
+Distance travelled (m)
+Cumulative compute time (s)
+Reward relocation
+69.9%
+30.1%
+5,000
+6,000
+1.35
+1.50
+Total time: last 1,000 m
+B
+Median ± IQR
+Total
+Value iteration
+Action selection
+Figure S20: Cumulative compute time breakdown for fixed Scale 3, with a fixed reward (A) and reward
+relocation (B). Areas show median value-iteration and action-selection costs; the black line and gray band show
+median cumulative compute time and its IQR across 20 runs. Labels give component percentages at 6000 m.
+48
+
+
+0
+1,500
+3,000
+4,500
+6,000
+Distance travelled (m)
+0
+2
+4
+6
+8
+Cumulative compute time (s)
+Fixed reward
+82.4%
+17.6%
+5,000
+6,000
+4.5
+5.0
+5.5
+Total time: last 1,000 m
+A
+0
+1,500
+3,000
+4,500
+6,000
+Distance travelled (m)
+Cumulative compute time (s)
+Reward relocation
+82.5%
+17.5%
+5,000
+6,000
+4.8
+5.2
+5.6
+Total time: last 1,000 m
+B
+Median ± IQR
+Total
+Value iteration
+Action selection
+Figure S21: Cumulative compute time breakdown for fixed Scale 4, with a fixed reward (A) and reward
+relocation (B). Areas show median value-iteration and action-selection costs; the black line and gray band show
+median cumulative compute time and its IQR across 20 runs. Labels give component percentages at 6000 m.
+49
+
+
+0
+1,500
+3,000
+4,500
+6,000
+Distance travelled (m)
+0
+10
+20
+30
+40
+50
+Cumulative compute time (s)
+Fixed reward
+94.0%
+6.0%
+5,000
+6,000
+30
+33
+36
+Total time: last 1,000 m
+A
+0
+1,500
+3,000
+4,500
+6,000
+Distance travelled (m)
+Cumulative compute time (s)
+Reward relocation
+94.1%
+5.9%
+5,000
+6,000
+30
+33
+36
+Total time: last 1,000 m
+B
+Median ± IQR
+Total
+Value iteration
+Action selection
+Figure S22: Cumulative compute time breakdown for fixed Scale 5, with a fixed reward (A) and reward
+relocation (B). Areas show median value-iteration and action-selection costs; the black line and gray band show
+median cumulative compute time and its IQR across 20 runs. Labels give component percentages at 6000 m.
+B.5 Sensitivity to inverse temperature
+We tested β ∈{1, 3, 5, 10, 20} for fixed scales 1–5 and the uniform-transfer multiscale agent. Each
+setting used 20 runs and a 6000 m budget in both reward conditions: 1200 runs in total. All runs
+reached the budget. The arena, reward geometry, episodic planning rule, and transfer rule match the
+main experiments. The 20 runs were matched across settings; trajectories and later random starting
+positions could still differ with behavior.
+The fixed reward was centered at (1.21875, 0.28125) m. Reward relocation started there and moved
+through (1.21875, 1.21875), (0.28125, 1.21875), and (0.28125, 0.28125) m at 1500, 3000, and 4500 m.
+Adaptive runs used reward buffers of length three, uniform transition transfer, zero initialization of
+new states, and one planning pass after each action and any resulting partition change. Reaching the
+goal gives a reward of 1 and ends the episode. The agent then starts from a random position while
+retaining its learned model; that repositioning is not a learned transition.
+B.5.1 Reward across inverse temperatures
+Figure S23 compares final reward for all six agents. Multiscale reward increases with β in both
+conditions. At β = 5, multiscale earns more reward than every fixed grid in all 20 matched runs.
+Figure S24 shows the matched-run comparisons with every fixed scale.
+At β = 1, fixed Scale 3 has a higher median reward than multiscale in the fixed-reward condition.
+From β = 3 onward, multiscale has the highest median reward in both conditions. The sweep therefore
+shows how the comparison depends on action selection, rather than establishing an advantage at
+every setting.
+50
+
+
+1
+3
+5
+10
+20
+Inverse temperature 
+0
+1000
+2000
+3000
+4000
+5000
+Cumulative reward at 6000 m
+A
+Fixed reward
+1
+3
+5
+10
+20
+Inverse temperature 
+B
+Reward relocation
+Scale 1
+Scale 2
+Scale 3
+Scale 4
+Scale 5
+Multiscale
+Figure S23: Cumulative reward at 6000 m across inverse temperatures. Panels show fixed reward (A) and
+reward relocation (B). Points and bands show the median and IQR across 20 runs. The gray band marks
+β = 5, used in the main figures.
+1
+3
+5
+10
+20
+Inverse temperature 
+Scale 1
+Scale 2
+Scale 3
+Scale 4
+Scale 5
+Fixed agent
+20/20
+20/20
+20/20
+20/20
+20/20
+20/20
+20/20
+20/20
+20/20
+20/20
+5/20
+20/20
+20/20
+19/20
+19/20
+20/20
+20/20
+20/20
+20/20
+20/20
+20/20
+20/20
+20/20
+20/20
+20/20
+A
+Fixed reward
+1
+3
+5
+10
+20
+Inverse temperature 
+20/20
+20/20
+20/20
+20/20
+20/20
+20/20
+20/20
+20/20
+20/20
+20/20
+13/20
+20/20
+20/20
+20/20
+20/20
+20/20
+20/20
+20/20
+20/20
+20/20
+20/20
+20/20
+20/20
+20/20
+20/20
+B
+Reward relocation
+0
+5
+10
+15
+20
+Multiscale wins / 20 runs
+Figure S24: Matched runs in which multiscale earns more reward than each fixed grid at the same β. Each
+cell gives the count out of 20 runs; ties are not counted as wins. Panels show fixed reward (A) and reward
+relocation (B). The outline marks β = 5.
+B.5.2 Reward, computation, and partition changes
+At β = 10 and 20, multiscale collects more reward than at 5, but also undoes a greater fraction of
+partition changes within 10 m. An undone change is a split followed by a merge of the same region,
+or a merge followed by a split. Measured elapsed time for planning and action selection per meter
+also increases across the sweep. Figure S25 shows these three measures during reward relocation.
+These results describe the trade-off behind the selected value of 5; they do not identify a universally
+best inverse temperature.
+51
+
+
+1
+3
+5
+10
+20
+Inverse temperature 
+0
+1000
+2000
+3000
+4000
+5000
+Cumulative reward at 6000 m
+A
+1
+3
+5
+10
+20
+Inverse temperature 
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+Planning and action selection
+time (ms/m)
+B
+1
+3
+5
+10
+20
+Inverse temperature 
+0.0
+2.5
+5.0
+7.5
+10.0
+12.5
+15.0
+17.5
+Changes undone
+within 10 m (%)
+C
+Figure S25: Multiscale reward-relocation results across inverse temperatures: final reward (A), elapsed time
+for planning and action selection per meter (B), and changes undone within 10 m (C). Timing uses serial
+replays under the same execution setup. Points and bars show medians and IQRs across 20 runs. Panel C uses
+periods more than 200 m after relocation. Timing and counting rules are defined in Section 4.7. The gray
+band marks β = 5.
+52
+
+
+B.5.3 Learning curves for each representation
+Figures S26–S31 place the two reward conditions side by side for each agent. Rows show cumulative
+reward, episode distance, known leaf states, and visited state–action pairs. Curves show the pointwise
+median and bands the IQR across 20 runs. Colors identify the same inverse temperature throughout.
+Episode distance is interpolated between completed episodes and shown on a logarithmic axis. Values
+recorded after 6000 m are excluded; the last in-budget reward and count values are carried forward
+to the budget.
+Visited state–action counts describe the current leaf representation, so they can decrease after a
+split or merge. Counts are not reset when the reward moves. Fixed-grid counts can saturate, which
+explains why further increases need not occur at each relocation. Dashed lines mark relocations in
+the right-hand column.
+Higher β does not consistently increase final reward for the two coarsest grids (Figures S26 and S27).
+For fixed Scales 3–5, final reward increases across the tested inverse temperatures in both conditions
+(Figures S28, S29, and S30). Multiscale shows the same reward trend while continuing to change its
+partition (Figure S31).
+53
+
+
+0
+150
+300
+Cumulative reward
+A
+Fixed reward
+B
+Reward relocation
+101
+Episode distance
+(m, log scale)
+0
+1
+Known leaf states
+0
+2000
+4000
+6000
+Cumulative distance (m)
+0
+3
+6
+Visited state–action
+pairs
+0
+2000
+4000
+6000
+Cumulative distance (m)
+β = 1
+β = 3
+β = 5
+β = 10
+β = 20
+Figure S26: Inverse-temperature sweep for fixed Scale 1. Fixed reward is shown on the left and reward
+relocation on the right. Rows show cumulative reward, episode distance on a logarithmic axis, known leaf
+states, and visited state–action pairs. Curves and bands show the median and IQR across 20 runs per setting.
+54
+
+
+0
+150
+300
+Cumulative reward
+A
+Fixed reward
+B
+Reward relocation
+101
+102
+Episode distance
+(m, log scale)
+0
+2
+4
+Known leaf states
+0
+2000
+4000
+6000
+Cumulative distance (m)
+0
+15
+30
+Visited state–action
+pairs
+0
+2000
+4000
+6000
+Cumulative distance (m)
+β = 1
+β = 3
+β = 5
+β = 10
+β = 20
+Figure S27: Inverse-temperature sweep for fixed Scale 2. Fixed reward is shown on the left and reward
+relocation on the right. Rows show cumulative reward, episode distance on a logarithmic axis, known leaf
+states, and visited state–action pairs. Curves and bands show the median and IQR across 20 runs per setting.
+55
+
+
+0
+1000
+2000
+Cumulative reward
+A
+Fixed reward
+B
+Reward relocation
+100
+101
+Episode distance
+(m, log scale)
+0
+6
+12
+Known leaf states
+0
+2000
+4000
+6000
+Cumulative distance (m)
+0
+50
+100
+Visited state–action
+pairs
+0
+2000
+4000
+6000
+Cumulative distance (m)
+β = 1
+β = 3
+β = 5
+β = 10
+β = 20
+Figure S28: Inverse-temperature sweep for fixed Scale 3. Fixed reward is shown on the left and reward
+relocation on the right. Rows show cumulative reward, episode distance on a logarithmic axis, known leaf
+states, and visited state–action pairs. Curves and bands show the median and IQR across 20 runs per setting.
+56
+
+
+0
+1500
+3000
+Cumulative reward
+A
+Fixed reward
+B
+Reward relocation
+100
+101
+102
+Episode distance
+(m, log scale)
+0
+25
+50
+Known leaf states
+0
+2000
+4000
+6000
+Cumulative distance (m)
+0
+200
+400
+Visited state–action
+pairs
+0
+2000
+4000
+6000
+Cumulative distance (m)
+β = 1
+β = 3
+β = 5
+β = 10
+β = 20
+Figure S29: Inverse-temperature sweep for fixed Scale 4. Fixed reward is shown on the left and reward
+relocation on the right. Rows show cumulative reward, episode distance on a logarithmic axis, known leaf
+states, and visited state–action pairs. Curves and bands show the median and IQR across 20 runs per setting.
+57
+
+
+0
+800
+1600
+Cumulative reward
+A
+Fixed reward
+B
+Reward relocation
+100
+101
+102
+Episode distance
+(m, log scale)
+0
+100
+200
+Known leaf states
+0
+2000
+4000
+6000
+Cumulative distance (m)
+0
+800
+1600
+Visited state–action
+pairs
+0
+2000
+4000
+6000
+Cumulative distance (m)
+β = 1
+β = 3
+β = 5
+β = 10
+β = 20
+Figure S30: Inverse-temperature sweep for fixed Scale 5. Fixed reward is shown on the left and reward
+relocation on the right. Rows show cumulative reward, episode distance on a logarithmic axis, known leaf
+states, and visited state–action pairs. Curves and bands show the median and IQR across 20 runs per setting.
+58
+
+
+0
+2000
+4000
+Cumulative reward
+A
+Fixed reward
+B
+Reward relocation
+100
+101
+102
+Episode distance
+(m, log scale)
+0
+20
+40
+Known leaf states
+0
+2000
+4000
+6000
+Cumulative distance (m)
+0
+100
+200
+Visited state–action
+pairs
+0
+2000
+4000
+6000
+Cumulative distance (m)
+β = 1
+β = 3
+β = 5
+β = 10
+β = 20
+Figure S31: Inverse-temperature sweep for uniform-transfer multiscale. Fixed reward is shown on the left
+and reward relocation on the right. Rows show cumulative reward, episode distance on a logarithmic axis,
+known leaf states, and visited state–action pairs. Curves and bands show the median and IQR across 20 runs
+per setting.
+59
+
+
+REFERENCES
+[1] Richard S. Sutton and Andrew G. Barto. Reinforcement Learning: An Introduction. The MIT
+Press, Cambridge, MA, 2 edition, 2018. ISBN 9780262039246.
+[2] Richard S. Sutton. Learning to predict by the methods of temporal differences. Machine Learning,
+3(1):9–44, 1988. doi: 10.1007/BF00115009.
+[3] Christopher J. C. H. Watkins and Peter Dayan. Q-learning. Machine Learning, 8:279–292, 1992.
+doi: 10.1007/BF00992698.
+[4] Hado van Hasselt. Reinforcement learning in continuous state and action spaces. In Marco
+Wiering and Martijn van Otterlo, editors, Reinforcement Learning: State-of-the-Art, volume 12
+of Adaptation, Learning, and Optimization, pages 207–251. Springer, Berlin, Heidelberg, 2012.
+doi: 10.1007/978-3-642-27645-3_7.
+[5] Timothée Lesort, Natalia Díaz-Rodríguez, Jean-François Goudou, and David Filliat. State
+representation learning for control: An overview. Neural Networks, 108:379–392, 2018. doi:
+10.1016/j.neunet.2018.07.006.
+[6] Yael Niv. Learning task-state representations. Nature Neuroscience, 22(10):1544–1553, 2019.
+doi: 10.1038/s41593-019-0470-8.
+[7] Jens Kober, J Andrew Bagnell, and Jan Peters.
+Reinforcement learning in robotics:
+A
+survey.
+The International Journal of Robotics Research, 32(11):1238–1274, 2013.
+doi:
+10.1177/0278364913495721.
+[8] Stéphane Doncieux, David Filliat, Natalia Díaz-Rodríguez, Timothy Hospedales, Richard Duro,
+Alexandre Coninx, Diederik M. Roijers, Benoît Girard, Nicolas Perrin, and Olivier Sigaud.
+Open-ended learning: A conceptual framework based on representational redescription. Frontiers
+in Neurorobotics, 12:59, 2018. doi: 10.3389/fnbot.2018.00059.
+[9] M. Llofriu, G. Tejera, M. Contreras, T. Pelc, J. M. Fellous, and A. Weitzenfeld. Goal-oriented
+robot navigation learning using a multi-scale space representation. Neural Networks, 72:62–74,
+2015. doi: 10.1016/j.neunet.2015.09.006.
+[10] Pablo Scleidorovich, Jean-Marc Fellous, and Alfredo Weitzenfeld. Adapting hippocampus multi-
+scale place field distributions in cluttered environments optimizes spatial navigation and learning.
+Frontiers in Computational Neuroscience, 16:1039822, 2022. doi: 10.3389/fncom.2022.1039822.
+[11] Bekarys Dukenbaev, Andrew Gerstenslager, Alexander Johnson, and Ali A. Minai. A reinforce-
+ment learning-based model for mapping and goal-directed navigation using multiscale place fields.
+arXiv preprint arXiv:2601.03520, 2026. URL https://arxiv.org/abs/2601.03520.
+[12] Andrew W. Moore and Christopher G. Atkeson. The parti-game algorithm for variable resolution
+reinforcement learning in multidimensional state-spaces. Machine Learning, 21:199–233, 1995.
+doi: 10.1007/BF00993591.
+[13] I. S. K. Lee and H. Y. K. Lau. Adaptive state space partitioning for reinforcement learning. En-
+gineering Applications of Artificial Intelligence, 17(6):577–588, 2004. doi: 10.1016/j.engappai.
+2004.08.005.
+60
+
+
+[14] Sean R. Sinclair, Siddhartha Banerjee, and Christina Lee Yu. Adaptive discretization in online
+reinforcement learning. Operations Research, 71(5):1636–1652, 2023. doi: 10.1287/opre.2022.
+2396.
+[15] John O’Keefe and Lynn Nadel. The Hippocampus as a Cognitive Map. Clarendon Press, Oxford,
+1978. ISBN 9780198572060.
+[16] Edvard I. Moser, Emilio Kropff, and May-Britt Moser. Place cells, grid cells, and the brain’s
+spatial representation system. Annual Review of Neuroscience, 31:69–89, 2008. doi: 10.1146/
+annurev.neuro.31.061307.090723.
+[17] Volodymyr Mnih, Koray Kavukcuoglu, David Silver, Andrei A. Rusu, Joel Veness, Marc G.
+Bellemare, Alex Graves, Martin Riedmiller, Andreas K. Fidjeland, Georg Ostrovski, Stig Petersen,
+Charles Beattie, Amir Sadik, Ioannis Antonoglou, Helen King, Dharshan Kumaran, Daan
+Wierstra, Shane Legg, and Demis Hassabis. Human-level control through deep reinforcement
+learning. Nature, 518(7540):529–533, 2015. doi: 10.1038/nature14236.
+[18] Timothy P. Lillicrap, Jonathan J. Hunt, Alexander Pritzel, Nicolas Heess, Tom Erez, Yuval
+Tassa, David Silver, and Daan Wierstra. Continuous control with deep reinforcement learning.
+In International Conference on Learning Representations, 2016. URL https://arxiv.org/abs/
+1509.02971.
+[19] Danijar Hafner, Timothy Lillicrap, Jimmy Ba, and Mohammad Norouzi. Dream to control: Learn-
+ing behaviors by latent imagination. In International Conference on Learning Representations,
+2020. URL https://arxiv.org/abs/1912.01603.
+[20] Augustin Chartouny, Benoît Girard, and Mehdi Khamassi. A model-centered introduction to
+curiosity. bioRxiv, 2025. doi: 10.1101/2025.11.19.689250.
+[21] Richard S. Sutton, Doina Precup, and Satinder Singh. Between MDPs and semi-MDPs: A
+framework for temporal abstraction in reinforcement learning. Artificial Intelligence, 112(1–2):
+181–211, 1999. doi: 10.1016/S0004-3702(99)00052-1.
+61

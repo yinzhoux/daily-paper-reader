@@ -1,0 +1,510 @@
+Title: Asynchronous Sim-Real Co-training for On-Policy Robot Learning with Limited Real Hardware
+
+URL Source: https://arxiv.org/pdf/2612.16584v1
+
+Published Time: Fri, 11 Dec 2026 02:51:22 GMT
+
+Number of Pages: 16
+
+Markdown Content:
+# Asynchronous Sim-Real Co-training for On-Policy Robot Learning with Limited Real Hardware 
+
+Liangzhi Shi 1,∗, Yinghan Wang 1,∗, Yitao Wang 1, Bingwen Wei 1, Hongzhi Zang 1, Jiakai Zhou 1
+
+Yajun Gao 2, Xinlei Chen 1, Tongtong Cao 2, Chao Yu 1,†, Yu Wang 1,†
+
+> 1
+
+Tsinghua University 2Huawei Technologies Co., Ltd. 
+
+yuchao@sz.tsinghua.edu.cn yu-wang@mail.tsinghua.edu.cn 
+
+Abstract —Improving an already capable robot policy through online interaction is challenging when only a single physical robot is available. While simulation can supply parallel roll-outs, physical collection is slow and intermittently interrupted by resets and operator feedback, complicating PPO-style fine-tuning that requires both real-world grounding and fresh on-policy data. We present Asynchronous Sim-Real Co-training (ASRC), a framework that enables continuous, on-policy sim-real learning under limited real hardware. ASRC operates as a three-stage pipeline: asynchronous collection decouples simulated and physical rollouts from optimization so neither domain stalls on the other, availability-aware sampling adapts the real-data fraction within prescribed bounds and uses latest-first eviction to prioritize fresh rollouts, and decoupled PPO optimization accounts for policy lag across asynchronous updates for both direct policy learning and residual adaptation of a frozen π0.5
+
+model. Across three physical manipulation tasks, ASRC achieves high final success in every task and policy setting, substantially outperforming real-only, static, and off-policy baselines while executing tasks faster and more consistently and accelerating wall-clock policy improvement. 
+
+I. I NTRODUCTION 
+
+Even a capable robotic manipulation policy can fail when slight execution perturbations or contact variations push the robot into unfamiliar states poorly covered by its demonstra-tions [8, 52, 4, 18, 36, 3, 22, 32, 21]. While an expert can intervene or teleoperate corrective recoveries [32], doing so demands skilled operators and sustained demonstration effort, whereas simply judging whether a rollout succeeded requires far less supervision. This motivates a practical question: how can a demonstration-initialized policy continue improving from sparse, task-level feedback when physical hardware and operator time are limited? Online reinforcement learning (RL) offers a natural path forward, yet choosing the right update paradigm is critical when fine-tuning an already capable policy. Off-policy actor– critic methods improve sample efficiency via experience re-play [13, 12, 16, 2, 25], but under sparse rewards and limited physical data, an imperfectly trained action-value function can misguide policy gradients and degrade existing skills [39, 48]. In contrast, on-policy RL , exemplified by Proximal Policy Optimization (PPO) [33, 31, 49, 51, 5], avoids critic-induced instability by evaluating actions directly from recent rollouts and constraining updates around current behavior. However, because on-policy methods cannot freely reuse experience  
+
+> *Equal contribution. †Corresponding authors.
+
+from older policies, they demand a continual supply of fresh interaction data, creating a severe bottleneck when only a single physical robot is available [50]. Simulation provides a scalable source of interaction for on-policy RL, yet policies trained purely in simulation of-ten degrade under zero-shot deployment due to the sim-to-real gap. Sim-real co-training incorporates physical data to mitigate this gap, but existing methods either rely solely on static supervised fine-tuning [27, 41] or apply on-policy RL only in simulation while restricting physical signals to static demonstration supervision [34]. Because the physical dataset remains fixed, these methods cannot obtain online feedback on new failure states encountered as the policy evolves. Addressing this limitation calls for online sim-real co-training ,where both environments continually inform a shared on-policy learner. Unfortunately, naive joint training breaks down under hardware asymmetry. Real-world collection is orders of magnitude slower than parallel simulation and is frequently paused for resets and human labeling. Pooling all rollouts lets the fast simulator drown out physical feedback, whereas enforcing a rigid synchronous mixture stalls the simulator during physical pauses and leaves buffered rollouts stale as the policy evolves. We propose Asynchronous Sim-Real Co-training (ASRC) , a framework built specifically to handle the intermittent, unequal data streams of real-world on-policy co-training. ASRC follows a three-stage pipeline (Figure 1): domain-separated asynchronous collection overlaps simulation and physical rollouts with optimization, availability-aware and latest-first sampling adapts the batch mixture to real-time buffer availability while discarding stale rollouts, and decoupled PPO optimization stabilizes updates across mixed policy versions for both direct policies and residual adaptation of π0.5. Our hypothesis is that this decoupled design allows parallel simulation to amplify learning per physical interaction without stalling on real-world interruptions or sacrificing real-world grounding. We evaluate ASRC on a single physical robot across three paired tasks, Peg Insertion , Pick and Place , and Pour Marbles ,using lightweight, approximately aligned simulators that re-quire neither costly system identification nor extensive domain randomization. Across both direct CNN policies and π0.5
+
+residual adaptation, ASRC consistently reaches high final real-world success, substantially outperforming real-only, static, arXiv:2612.16584v1 [cs.RO] 10 Dec 2026 Fig. 1: Overview of ASRC. The framework operates as a three-stage pipeline: (1) asynchronous collection gathers simulated and real-world rollouts into separate buffers; (2) availability-aware sampling selects a feasible domain mixture and draws the newest segments; and (3) policy optimization performs decoupled PPO updates and synchronizes parameters back to both rollout branches. and off-policy baselines, while discovering faster and smoother trajectories under the same sparse reward and accelerating wall-clock policy improvement. II. R ELATED WORK 
+
+Real-world reinforcement learning. Real-world RL opti-mizes policies directly through physical interaction [24, 25], with human-in-the-loop methods such as HIL-SERL [25] in-corporating corrective interventions when the robot struggles. Recent work extends RL to pretrained generative and vision-language-action (VLA) policies by steering latent noise [40], training lightweight off-policy actors on frozen VLA repre-sentations with human corrections [44, 10], or combining im-itation, offline RL, and PPO-style fine-tuning [19]. However, off-policy value estimation can destabilize capable initializa-tions under sparse rewards, while corrective interventions and extended physical collection impose substantial operator effort. ASRC instead enables on-policy PPO-style improvement un-der limited physical interaction using only task-level outcome labels, supplementing real rollouts with online simulation. 
+
+Sim-real robot learning. Simulation platforms provide scalable environments for parallel interaction [35, 28, 53]. To bridge visual and dynamics gaps, domain randomization [37, 30, 1] and real-to-sim-to-real reconstruction [38, 14] aim to match or cover the target environment, though often requiring substantial manual tuning. Supervised co-training on mixed simulated and real demonstrations improves performance de-spite domain differences [27, 41], motivating studies on mix-ing ratios and cross-domain representation alignment [6, 20]. Other methods combine online simulation RL with static real-world data [34, 26, 29] or use simulation-trained priors to guide subsequent real-world RL [46, 42, 45], yet their physical signals remain static or separated from simulation. Closest to our setting, online sim-real methods learn concurrently in both environments through separate replay buffers [9] or per-domain off-policy learners coordinated via critic consen-sus [23]. In contrast, ASRC trains a single shared on-policy actor atop a decoupled PPO objective [15, 11], focusing on how intermittent, asymmetric sim-real streams are scheduled and sampled into fresh training batches. III. M ETHOD 
+
+We study manipulation tasks with paired simulated and physical environments [27, 34]. The two domains share a task definition, action coordinates, and an observation interface, while each domain d ∈ { r, s } (real or simulated) has its own initial-state distribution μd and transition dynamics Pd. Even with aligned camera layouts and robot commands, differences in appearance and contact dynamics can lead to different outcomes from corresponding starting poses. For a given task, an episode starts at s0 ∼ μd. At step t, a shared policy πθ receives observation ot (augmented with the task instruction for language-conditioned policies), samples an action at, and transitions to st+1 ∼ Pd(· | st, a t) with a unit reward on success and zero otherwise. An episode ends on success, at horizon H, or upon an early safety termination. Let 
+
+Td be the first step at which the task succeeds, with Td = ∞
+
+for a failed episode. Starting from a demonstration-initialized policy, our objective is to maximize 
+
+Jreal (θ) = Pr   
+
+> s0∼μr, P r, π θ
+
+[Tr ≤ H] (1) under a limited budget of online physical interactions. Sim-ulated rollouts provide training signals, while (1) evaluates performance strictly on the physical robot. Fig. 2: A ten-minute co-training trace logged after each PPO update. Real collection pauses for roughly five minutes while awaiting operator readiness, while simulation and policy updates continue. The two domains use separate vertical scales. Under this setting, ASRC coordinates on-policy learn-ing across both environments through a three-stage pipeline aligned with Figure 1: asynchronous collection (Section III-A), 
+
+availability-aware sampling (Section III-B), and policy opti-mization (Section III-C). 
+
+A. Asynchronous collection 
+
+Simulation supports massively parallel rollouts, whereas physical interaction is constrained by a single robot and frequently interrupted by environment resets, object rearrange-ment, and human labeling. Requiring both domains to collect in lockstep would repeatedly leave either the faster simulation branch or an already-reset robot idle. ASRC therefore decouples rollout collection from policy optimization (Figure 1, left). It maintains an independent environment-interaction loop and a rollout replica of the shared actor πθ for each domain. The simulated branch collects from parallel task instances and the physical branch collects from one robot, each pushing fixed-length segments that retain behavior-policy action log probabilities to its own buffer. Whenever the buffers satisfy the sampling constraints in Sec-tion III-B, the learner assembles an update batch and broad-casts updated actor parameters back to both rollout branches without imposing an update barrier. Increasing simulation parallelism scales rollout throughput while keeping a single learner and one shared set of trainable parameters. Figure 2 illustrates why this decoupling is essential on physical hardware. Two distinct timing mismatches arise in practice. When physical collection pauses for several minutes awaiting operator readiness, simulation and policy optimiza-tion proceed uninterrupted using buffered physical segments. Conversely, the inset illustrates the opposite mismatch: once a reset is confirmed, the robot immediately starts its next rollout using its local actor replica without waiting for an ongoing optimization round to finish. How long learning can continue through a pause depends on the buffered physical segments and the minimum real-data fraction. 
+
+B. Availability-aware sampling 
+
+Given independently populated domain buffers, the sampler must decide both how much experience to draw from each domain and which segments to select, without stalling updates or feeding stale data. ASRC addresses these two decisions jointly. 
+
+1) Availability-aware domain mixing: Balancing simulated and real data is critical for effective transfer [27, 9]. We prescribe a target real-data fraction α⋆ with allowed bounds 
+
+[αmin , α max ]. For each update, the learner assembles B equal-length segments. Given nr real and ns simulated segments currently available, choosing br real segments requires br ≤ nr
+
+and B − br ≤ ns. Combining availability with the fraction bounds yields the feasible integer interval [L, U ]:
+
+L = max {0, B − ns, ⌈Bα min ⌉} , (2) 
+
+U = min {B, n r , ⌊Bα max ⌋} . (3) If L > U , the learner waits for additional data; otherwise, it selects the feasible count closest to the target: 
+
+br ∈ arg min   
+
+> b∈{ L,...,U }
+
+|b/B − α⋆|, bs = B − br . (4) Because all segments have equal length, br /B equals the fraction of real transitions. Bounding br /B prevents the fast simulator from overwhelming physical feedback, while al-lowing br to flex within [L, U ] avoids unnecessary waiting whenever real-world collection temporarily slows down (e.g., proceeding with fewer real segments than the target when necessary, while still waiting if the minimum real-data fraction cannot be satisfied). 
+
+2) Latest-first selection and bounded eviction: Once 
+
+(br , b s) is chosen, the learner draws and removes the bd most recently received segments from each buffer Bd, ensuring each rollout contributes to at most one update batch as required by on-policy optimization (while allowing multiple optimizer epochs over that batch). Independently, each buffer enforces a capacity Cd that evicts the oldest unused segments on overflow. These two rules address different aspects of the backlog. While a capacity limit bounds the number of unused segments, a first-in, first-out (FIFO) sampler still consumes the oldest retained data first. Latest-first selection instead prioritizes new arrivals even when the buffer is below capacity. Together, they prevent the learner from working through stale trajectories accumulated by parallel simulation during physical pauses. At the same time, arrival order is only a proxy for policy freshness, because a rollout that takes longer to finish may come from an earlier policy version by the time it arrives. 
+
+C. Policy optimization 
+
+Given a mixed sim-real batch assembled by the sampler, the final stage updates the shared policy while accounting for asynchronous policy lag and supporting both direct policy optimization and residual VLA adaptation. Fig. 3: Paired physical and simulated environments. Peg Insertion requires aligning and seating a peg, Pick and Place 
+
+requires moving a cube between trays, and Pour Marbles requires transferring a marble into a target cup. All physical training and evaluation use a single Franka Research 3. 
+
+1) Decoupled PPO update: Even with latest-first sampling, asynchronous rollouts inevitably span multiple historical pol-icy versions, which would introduce off-policy drift under standard on-policy updates. We therefore adopt a decoupled PPO objective [15, 11] that separates the behavior policy πb,i 
+
+that generated sample i from a fixed proximal reference πp
+
+representing the learner policy at the start of the update. Be-havior likelihoods are stored during collection, while proximal likelihoods are computed once under πp and held fixed across optimization epochs. Defining 
+
+ρi(θ) = πθ (ai | oi)
+
+πp(ai | oi) , wi = πp(ai | oi)
+
+πb,i (ai | oi) , (5) the learner maximizes ˆ︁ 
+
+Ei[︂ wi min (︂ ρi ˆAi, clip( ρi, 1 − ϵ, 1 + ϵ) ˆAi)︂]︂ , (6) where ˆAi is the estimated advantage and ϵ is the clipping threshold. The importance weight wi corrects for action-probability shifts between collection and optimization, while clipping constrains updates relative to the same recent refer-ence πp across both domains, reducing to standard PPO when 
+
+πb,i = πp.
+
+2) Direct policy optimization and residual VLA adaptation: 
+
+For direct policy optimization, we initialize the actor via behavior cloning (BC) and optimize it jointly with a value network on mixed batches using the likelihood of the sampled robot command. For a pretrained VLA such as π0.5 [17], we freeze the task-adapted base model—which predicts open-loop action chunks—and train a lightweight step-level residual actor [43]. This design preserves the base VLA’s pretrained capabilities while enabling immediate, closed-loop reaction to contact transitions between base-model calls. At each control step, the residual actor conditions on the current observation ot as well as the remaining cached base actions and their validity mask, denoted jointly by ct, to sample a correction and form the motion command 
+
+δa t ∼ πres  
+
+> θ
+
+(· | ot, c t), (7) 
+
+˜at = abase  
+
+> t
+
++ λ ⊙ δa t, (8) where λ scales each motion dimension and gripper control is handled separately when present. The combined command is clipped to the action bounds before execution, and the learner optimizes the residual actor using the likelihood of δa t under the exact same ASRC pipeline. IV. E XPERIMENTS 
+
+Our experiments investigate three questions: (1) whether ASRC improves real-world policy performance and execution behavior under limited physical interaction (Section IV-B); (2) how asynchronous execution and simulation parallelism affect system throughput and wall-clock learning efficiency (Section IV-C); and (3) how domain composition and sample freshness affect learning (Section IV-D). 
+
+A. Experimental setup 
+
+Tasks and evaluation protocol. We evaluate three paired manipulation tasks in ManiSkill [35] and on a single Franka Research 3 robot equipped with a UMI gripper [7] and RGB-only cameras (Figure 3). Our simulators are approximately aligned at the layout and camera levels without system iden-tification or domain randomization, testing whether ASRC succeeds without high-fidelity digital twins. The three tasks span distinct contact conditions and feedback modes: Peg Insertion aligns and seats a peg using automated pose-based success detection, whereas Pick and Place (transferring a cube between trays) and Pour Marbles (pouring a marble into a target cup) rely on an independent operator—blinded to method identity during both training and evaluation—to label completion and terminate unsafe episodes without pro-viding corrective interventions. All tasks use sparse completion rewards ( 1 on success, 0 otherwise) with episodes capped at 120 steps. On Peg Insertion , our primary benchmark, we report results from three training seeds for each method except CSAR, which we ran once. On Pick and Place and Pour Marbles , we report one training run per method. For all learning methods, checkpoints are selected strictly at predeter-mined real-data budgets rather than by evaluation performance, and all policies are evaluated frozen under matched initial-condition distributions. Appendix A details the setup and evaluation protocol. 
+
+Policy architectures and initialization. We collect physical demonstrations via SpaceMouse teleoperation and generate simulated demonstrations via motion planning. For each task, online CNN methods start from a shared behavior-cloned actor Fig. 4: Real-world success versus physical interaction budget. The left column reports three-seed means on Peg Insertion 
+
+(except CSAR, one run), with shading indicating one sample standard deviation across training seeds. Dashed lines show fixed-policy baselines (averaged over seeds on insertion). Pick and Place and Pour Marbles report one training run per method. using a ResNet-10 visual encoder concatenated with robot-state embeddings (only the wrist view for Peg Insertion and both external and wrist views for the other tasks). Residual adaptation freezes a task-adapted π0.5 base model [17] and trains a lightweight step-level residual actor that additionally encodes the remaining cached action chunk and its validity mask. Both Peg Insertion and Pour Marbles initialize from simulated demonstrations only to test adaptation without real-world demonstrations in pretraining, whereas Pick and Place 
+
+initializes from mixed sim-real demonstrations. 
+
+Baselines. Following the grouping in Figure 4, we com-pare ASRC against four categories of baselines: (i) static demonstrations , comprising Real-only BC/SFT and Sim-real BC/SFT [27] trained on fixed demonstration sets; (ii) simulation-based RL , comprising zero-shot Sim-only RL and RL-Co [34], which pairs online simulation RL with static real-demonstration supervision; (iii) real-only RL , com-prising Real-only PPO (using the same actor and physical budget without simulation) and off-policy RLPD [2] with demonstration replay; and (iv) online sim-real RL , comprising RLPD co-training, which extends RLPD to continually collect online rollouts from both domains, and our continuous-action adaptation of CSAR [23], which coordinates separate domain off-policy learners via periodic critic consensus. Unlike the RLPD variants, ASRC and CSAR use demonstrations only for initialization and fine-tune without demonstration replay. 
+
+Implementation details. Our training pipeline is built in RLinf [47, 50] using two GPUs (24 GB each) for optimization, simulation, and inference alongside a separate robot control computer. Across all tasks and policy families, ASRC uses 
+
+36 segments of 120 transitions per update, a target real-data fraction of α⋆ = 0 .1 with bounds [0 .05 , 0.15] , and bounded domain buffers ( 37 real segments; 68 or 52 simulated segments for 32 or 16 parallel environments, respectively). All policies output incremental end-effector commands with finer per-step limits on Peg Insertion . See Appendix B for implementation details. 
+
+B. Main results 
+
+Real-world gains across policy families. Figure 4 com-pares real-world task success across matched physical interac-tion budgets. On CNN Peg Insertion , starting from a shared initialization with zero initial success, ASRC climbs rapidly across all three seeds to near-perfect performance, clearly surpassing both real-only PPO and every static or simulation-RL baseline. Under the same physical budget, real-only PPO makes minimal progress because it lacks sufficient fresh on-policy rollouts. Among fixed baselines, zero-shot Sim-only RL performs worst across all task–policy settings due to the uncalibrated sim-to-real gap; adding simulated demonstrations                                          
+
+> TABLE I EXECUTION TIME OVER 15 SUCCESSFUL CNN TRIALS PER METHOD AND TASK (SECONDS ,MEAN ±SD). Method Pick and Place Pour Marbles Sim-real BC 17 .44 ±2.99 14 .11 ±4.57
+> RL-Co 14 .07 ±1.98 12 .96 ±3.09
+> ASRC 11 .23 ±1.29 5.75 ±0.22 40 45 50 55
+> X (cm) 510 15
+> Y (cm)
+> 812 16 20
+> Z (cm)
+> 40 45 50 55
+> X (cm) 510 15
+> Y (cm)
+> 812 16 20
+> Z (cm)
+> 40 45 50 55
+> X (cm) 510 15
+> Y (cm)
+> 812 16 20
+> Z (cm)
+> Sim-real BC
+> Local slowing
+> RL-Co
+> Local slowing
+> ASRC (ours)
+> Smooth, fast motion
+> Start Success endpoint
+
+Fig. 5: Execution behavior on Pour Marbles . Each panel shows measured end-effector paths from 15 successful CNN trials. Circles mark initial positions and triangles mark positions at success feedback. The insets overlay frames from representative executions at equal time intervals.     
+
+> TABLE II CNN TRAINING THROUGHPUT ON PEG INSERTION . P ARENTHESES SHOW SPEEDUPS OVER SYNC AT THE SAME TARGET REAL -DATA FRACTION .
+
+α⋆ Mode Sim. Actual real Training data (transitions/s) Updates envs fraction (%) Real world Simulation (rounds/min) 
+
+0.05 Sync 32 5.56 1.72 (1 .00 ×) 29 .32 (1 .00 ×) 0.431 (1 .00 ×)
+
+Async 8 5.56 1.97 (1 .14 ×) 33 .52 (1 .14 ×) 0.493 (1 .14 ×)
+
+Async 16 5.56 3.22 (1 .87 ×) 54 .73 (1 .87 ×) 0.805 (1 .87 ×)
+
+Async 32 4.76 4.37 (2.54 ×) 87 .45 (2.98 ×) 1.275 (2.96 ×)
+
+0.1 Sync 32 8.73 3.23 (1 .00 ×) 33 .82 (1 .00 ×) 0.515 (1 .00 ×)
+
+Async 8 11.11 4.18 (1 .29 ×) 33 .45 (0 .99 ×) 0.523 (1 .02 ×)
+
+Async 16 7.41 4.55 (1.41 ×) 56 .84 (1 .68 ×) 0.853 (1 .66 ×)
+
+Async 32 5.56 4.38 (1 .35 ×) 74 .45 (2.20 ×) 1.095 (2.13 ×)
+
+0.2 Sync 32 16.67 3.69 (1 .00 ×) 18 .45 (1 .00 ×) 0.308 (1 .00 ×)
+
+Async 8 16.67 4.36 (1 .18 ×) 21 .81 (1 .18 ×) 0.363 (1 .18 ×)
+
+Async 16 16.67 4.45 (1.21 ×) 22 .26 (1.21 ×) 0.371 (1.21 ×)
+
+Async 32 16.67 4.26 (1 .16 ×) 21 .32 (1 .16 ×) 0.355 (1 .16 ×)
+
+improves BC/SFT over real-only training, and RL-Co achieves further gains via simulation RL, yet all methods without continued real-world interaction remain well below ASRC. This advantage extends seamlessly to pretrained VLA mod-els. When starting from an already capable frozen π0.5 base on 
+
+Peg Insertion , ASRC rapidly closes the remaining failure gap to near-perfect success within a small physical budget, whereas real-only PPO barely improves over initialization. The same pattern holds on Pick and Place and Pour Marbles , where ASRC consistently lifts both CNN and residual π0.5 policies to near-saturation while real-only PPO stagnates or degrades. 
+
+Stability across online co-training methods. On Peg Insertion , giving off-policy RLPD access to online simulation improves its average over real-only RLPD, which itself suffers sharp initial drops on two tasks when an imperfectly trained critic misguides updates. However, RLPD co-training still yields a substantially lower mean success rate with large cross-seed variance as off-policy critics destabilize under non-stationary sim-real mixtures and sparse rewards. Similarly, consensus-based CSAR fails to achieve successful evaluations within the physical interaction budget, suggesting that periodic critic consensus across separate off-policy learners struggles to bootstrap under sparse rewards without demonstration replay. In contrast, ASRC also fine-tunes without demonstration re-play, yet its shared asynchronous learner and decoupled PPO update eliminate both failure modes and deliver consistently high success across every seed. 
+
+Faster and smoother execution beyond task completion. 
+
+Task success rates alone do not capture how smoothly or efficiently a policy completes a manipulation skill. Although our sparse reward penalizes neither path length nor duration, ASRC discovers noticeably more direct and fluid trajectories than static or simulation-RL baselines. As illustrated on Pour Marbles (Figure 5), Sim-real BC exhibits pronounced path bends and locally slow motion near the target cup, and although RL-Co improves success via simulation RL, these Fig. 6: CNN ablations on Pick and Place at matched physical interaction budgets. From left to right, we vary the target real-data fraction α⋆, compare adaptive scheduling against the nearest feasible fixed fraction ( 4/36 ), and compare latest-first selection against FIFO. 0 20 40 60 80 
+
+Wall-clock time (min) 
+
+> 0.0 0.2 0.4 0.6 0.8 1.0
+> Success rate
+> Async Sync
+
+Fig. 7: Wall-clock learning on Peg Insertion . Async uses ASRC’s standard sampling rule. Sync admits only data from the current policy version. Lines and shading show the mean and one sample standard deviation across three CNN training seeds after linear interpolation within each run. patterns remain visible. By contrast, ASRC follows more direct approaches with continuous motion. Consistently, across 
+
+15 successful CNN trials per method and task (Table I), ASRC achieves substantially shorter mean execution times and markedly lower timing variance on both Pick and Place and 
+
+Pour Marbles .
+
+C. System efficiency 
+
+We next examine how simulation parallelism, domain com-position, and staleness constraints affect training throughput and wall-clock learning efficiency on CNN Peg Insertion ,keeping hardware resources and batch size fixed. We compare ASRC ( Async ) against a zero-staleness variant ( Sync ) that retains the same collection pipeline but admits only samples from the current learner policy version, varying the target real-data fraction α⋆ ∈ { 0.05 , 0.1, 0.2} with tolerance ±0.05 
+
+across 8, 16 , and 32 simulation environments (Table II). 
+
+Simulation parallelism and domain composition. In-creasing simulation parallelism substantially boosts training throughput when simulation supply is the limiting factor, such as at the lowest real-data target ( α⋆ = 0 .05 ). However, these gains remain bounded by physical data availability and the allowed mixture range: at higher real-data targets (such as 
+
+α⋆ = 0 .2), scaling beyond 8 simulation environments yields little further benefit once simulation supply is already suffi-cient. Moreover, raising α⋆ leaves real-data throughput nearly unchanged while substantially lowering update throughput, indicating that an overly high target fraction primarily throttles simulated experience per unit time rather than accelerating real-world data consumption. 
+
+Benefits of asynchronous execution. Enforcing zero stal-eness forces Sync to discard segments from older policy versions and wait for fresh rollouts. Across all three tar-get fractions with 32 simulation environments—including at matched realized real-data ratios—Async achieves consistently higher update throughput than Sync. Crucially, Figure 7 shows that this system-level speedup translates into faster wall-clock policy improvement across three seeds on Peg Insertion ,enabling ASRC to reach high success substantially earlier in elapsed training time by tolerating bounded sample staleness. Appendix C compares fully synchronous execution and fixed data mixtures. 
+
+D. Ablation studies 
+
+Finally, we vary one sampling choice at a time on CNN 
+
+Pick and Place under matched physical interaction budgets (Figure 6). 
+
+Real-data mixture and adaptive scheduling. Fig-ure 6 (left) sweeps the target real-data fraction α⋆ ∈{0.05 , 0.1, 0.25 , 0.5} with tolerance ±0.05 . Under a fixed physical budget, an overly large real fraction ( α⋆ = 0 .5) per-mits fewer updates and less simulated experience per physical transition, stalling near the initial policy. Conversely, reducing the target too far ( α⋆ = 0 .05 ) starves updates of real-world grounding and leads to unstable late-stage performance. An intermediate target ( α⋆ = 0 .1) achieves the best final success. Furthermore, comparing against a fixed real count of four segments per batch (the closest feasible fraction to 0.1 for 
+
+B = 36 ; Figure 6, center) confirms that adaptive scheduling outperforms a fixed mixture at every checkpoint, demonstrat-ing the benefit of adapting to real-time data availability beyond choosing a good target ratio. 
+
+Sample freshness. When updates are paced by physical availability, parallel simulation accumulates rollouts across multiple policy versions. Replacing latest-first selection with FIFO under identical buffer capacities and mixture bounds causes a sharp early performance drop and lower final suc-cess (Figure 6, right), whereas latest-first selection maintains performance above initialization throughout training. Together, these ablations confirm that balancing domain composition and prioritizing fresh experience are both essential for stable asynchronous co-training. V. C ONCLUSION 
+
+We presented ASRC, an asynchronous sim-real co-training framework that makes on-policy RL practical on a single phys-ical robot. By pairing decoupled collection with availability-aware, latest-first sampling and decoupled PPO updates, ASRC accommodates real-world resets and operator pauses while preserving real-world grounding and sample freshness. Across three manipulation tasks, ASRC consistently improves both direct CNN policies and residual adaptation of a frozen 
+
+π0.5 model, achieving higher success and smoother, faster executions than real-only, static, and off-policy baselines, while translating simulation parallelism into faster wall-clock learning. 
+
+Limitations. Our experiments start from task-specific ini-tializations and rely on paired simulators with approximately aligned layouts and camera views, leaving the costs of demon-stration collection and simulator construction unaddressed. Real-world training also still depends on human resets and outcome labels; asynchronous execution accommodates these interruptions but does not eliminate operator effort. Char-acterizing ASRC’s tolerance to larger visual and dynamical discrepancies, extending evaluation to longer-horizon tasks, and automating physical resets remain important directions for future work. REFERENCES 
+
+[1] O. M. Andrychowicz, B. Baker, M. Chociej, R. Joze-fowicz, B. McGrew, J. Pachocki, A. Petron, M. Plappert, G. Powell, A. Ray, et al. Learning dexterous in-hand manipulation. The International Journal of Robotics Research , 39(1):3–20, 2020. [2] P. J. Ball, L. Smith, I. Kostrikov, and S. Levine. Efficient online reinforcement learning with offline data. In 
+
+International Conference on Machine Learning , pages 1577–1594. PMLR, 2023. [3] J. Bjorck, F. Casta˜ neda, N. Cherniadev, X. Da, R. Ding, L. Fan, Y. Fang, D. Fox, F. Hu, S. Huang, et al. Gr00t n1: An open foundation model for generalist humanoid robots. arXiv preprint arXiv:2503.14734 , 2025. [4] K. Black, N. Brown, D. Driess, A. Esmail, M. Equi, C. Finn, N. Fusai, L. Groom, K. Hausman, B. Ichter, et al. pi0: A vision-language-action flow model for general robot control. arXiv preprint arXiv:2410.24164 , 2024. [5] K. Chen, Z. Liu, T. Zhang, Z. Guo, S. Xu, H. Lin, H. Zang, X. Li, Q. Zhang, Z. Yu, et al. πRL : Online RL fine-tuning for flow-based vision-language-action mod-els. arXiv preprint arXiv:2510.25889 , 2025. [6] S. Cheng, L. Ma, Z. Chen, A. Mandlekar, C. Garrett, and D. Xu. Generalizable domain adaptation for sim-and-real policy co-training. Advances in Neural Information Processing Systems , 38:11905–11933, 2026. [7] C. Chi, Z. Xu, C. Pan, E. Cousineau, B. Burchfiel, S. Feng, R. Tedrake, and S. Song. Universal Manip-ulation Interface: In-the-wild robot teaching without in-the-wild robots. In Proceedings of Robotics: Science and Systems , 2024. doi: 10.15607/RSS.2024.XX.045. [8] C. Chi, Z. Xu, S. Feng, E. Cousineau, Y. Du, B. Burch-fiel, R. Tedrake, and S. Song. Diffusion policy: Vi-suomotor policy learning via action diffusion. The International Journal of Robotics Research , 44(10-11): 1684–1704, 2025. [9] S. Di-Castro, D. Di Castro, and S. Mannor. Sim and real: Better together. Advances in Neural Information Processing Systems , 34:6868–6880, 2021. [10] P. Dong, K.-H. Hung, T. Gao, D. Sadigh, and C. Finn. Expo-ft: Sample-efficient reinforcement learning fine-tuning for vision-language-action models, 2026. URL https://arxiv.org/abs/2605.25477. [11] W. Fu, J. Gao, X. Shen, C. Zhu, Z. Mei, C. He, S. Xu, G. Wei, J. Mei, J. Wang, et al. Areal: A large-scale asynchronous reinforcement learning system for language reasoning. Advances in Neural Information Processing Systems , 38:36256–36282, 2026. [12] S. Fujimoto, H. Hoof, and D. Meger. Addressing function approximation error in actor-critic methods. In Inter-national conference on machine learning , pages 1587– 1596. Pmlr, 2018. [13] T. Haarnoja, A. Zhou, P. Abbeel, and S. Levine. Soft actor-critic: Off-policy maximum entropy deep reinforce-ment learning with a stochastic actor. In International conference on machine learning , pages 1861–1870. Pmlr, 2018. [14] X. Han, J. Yu, M. Liu, Y. Chen, X. Lyu, Y. Tian, B. Wang, W. Zhang, and J. Pang. Re 3 sim: Gener-ating high-fidelity simulation data via 3d-photorealistic real-to-sim for robotic manipulation. arXiv preprint arXiv:2502.08645 , 2025. [15] J. Hilton, K. Cobbe, and J. Schulman. Batch size-invariance for policy optimization. Advances in Neural Information Processing Systems , 35:17086–17098, 2022. [16] H. Hu, S. Mirchandani, and D. Sadigh. Imitation bootstrapped reinforcement learning. arXiv preprint arXiv:2311.02198 , 2023. [17] P. Intelligence, K. Black, N. Brown, J. Darpinian, K. Dhabalia, D. Driess, A. Esmail, M. Equi, C. Finn, N. Fusai, et al. pi05: a vision-language-action model with open-world generalization. arXiv preprint arXiv:2504.16054 , 2025. [18] M. J. Kim, K. Pertsch, S. Karamcheti, T. Xiao, A. Balakr-ishna, S. Nair, R. Rafailov, E. Foster, G. Lam, P. Sanketi, et al. Openvla: An open-source vision-language-action model. arXiv preprint arXiv:2406.09246 , 2024. [19] K. Lei, H. Li, D. Yu, Z. Wei, L. Guo, Z. Jiang, Z. Wang, S. Liang, and H. Xu. Performant robotic manipulation with real-world reinforcement learning. 
+
+Science Robotics , 11(116):eaed6267, 2026. doi: 10.1126/ scirobotics.aed6267. URL https://www.science.org/doi/ abs/10.1126/scirobotics.aed6267. [20] Y. Lei, M. Liu, A. Maddukuri, Z. Jiang, and Y. Zhu. A mechanistic analysis of sim-and-real co-training in gen-erative robot policies. arXiv preprint arXiv:2604.13645 ,2026. [21] J. Liu, F. Gao, B. Wei, X. Chen, Q. Liao, Y. Wu, C. Yu, and Y. Wang. What can rl bring to vla generalization? an empirical study. Advances in Neural Information Processing Systems , 38:97121–97151, 2026. [22] S. Liu, L. Wu, B. Li, H. Tan, H. Chen, Z. Wang, K. Xu, H. Su, and J. Zhu. Rdt-1b: a diffusion foundation model for bimanual manipulation. In International Confer-ence on Learning Representations , volume 2025, pages 29982–30009, 2025. [23] W. Liu, H. Niu, W. Pan, G. Herrmann, and J. Carrasco. Sim-and-real reinforcement learning for manipulation: A consensus-based approach. In 2023 IEEE International Conference on Robotics and Automation (ICRA) , pages 3911–3917. IEEE, 2023. [24] J. Luo, Z. Hu, C. Xu, Y. L. Tan, J. Berg, A. Sharma, S. Schaal, C. Finn, A. Gupta, and S. Levine. Serl: A software suite for sample-efficient robotic reinforcement learning. In 2024 IEEE International Conference on Robotics and Automation (ICRA) , pages 16961–16969, 2024. doi: 10.1109/ICRA57147.2024.10610040. [25] J. Luo, C. Xu, J. Wu, and S. Levine. Precise and dex-terous robotic manipulation via human-in-the-loop rein-forcement learning. Science Robotics , 10(105):eads5033, 2025. [26] S. Ma, Y. Liang, C. Yu, Y. Chen, H. Su, Y. Zhu, Y. Yang, and C. Jiang. Taccorl: Integrating tactile feedback into vla via simulation. arXiv preprint arXiv:2606.11743 ,2026. [27] A. Maddukuri, Z. Jiang, L. Y. Chen, S. Nasiriany, Y. Xie, Y. Fang, W. Huang, Z. Wang, Z. Xu, N. Chernyadev, et al. Sim-and-real co-training: A simple recipe for vision-based robotic manipulation. arXiv preprint arXiv:2503.24361 , 2025. [28] M. Mittal, P. Roth, J. Tigue, A. Richard, O. Zhang, P. Du, A. Serrano-Munoz, X. Yao, R. Zurbr¨ ugg, N. Rudin, et al. Isaac lab: A gpu-accelerated simulation frame-work for multi-modal robot learning. arXiv preprint arXiv:2511.04831 , 2025. [29] H. Niu, Y. Qiu, M. Li, G. Zhou, J. Hu, X. Zhan, et al. When to trust your simulator: Dynamics-aware hybrid offline-and-online reinforcement learning. Ad-vances in Neural Information Processing Systems , 35: 36599–36612, 2022. [30] X. B. Peng, M. Andrychowicz, W. Zaremba, and P. Abbeel. Sim-to-real transfer of robotic control with dynamics randomization. In 2018 IEEE international conference on robotics and automation (ICRA) , pages 3803–3810. IEEE, 2018. [31] A. Ren, J. Lidard, L. Ankile, A. Simeonov, P. Agrawal, A. Majumdar, B. Burchfiel, H. Dai, and M. Simchowitz. Diffusion policy policy optimization. In International Conference on Learning Representations , volume 2025, pages 77288–77329, 2025. [32] S. Ross, G. Gordon, and D. Bagnell. A reduction of imitation learning and structured prediction to no-regret online learning. In Proceedings of the fourteenth international conference on artificial intelligence and statistics , pages 627–635. JMLR Workshop and Confer-ence Proceedings, 2011. [33] J. Schulman, F. Wolski, P. Dhariwal, A. Radford, and O. Klimov. Proximal policy optimization algorithms. 
+
+arXiv preprint arXiv:1707.06347 , 2017. [34] L. Shi, S. Chen, F. Gao, Y. Chen, K. Chen, T. Zhang, H. Zang, J. Zhou, W. Zhang, C. Yu, et al. Beyond imita-tion: Reinforcement learning-based sim-real co-training for vla models. arXiv preprint arXiv:2602.12628 , 2026. [35] S. Tao, F. Xiang, A. Shukla, Y. Qin, X. Hinrichsen, X. Yuan, C. Bao, X. Lin, Y. Liu, T.-k. Chan, et al. Maniskill3: Gpu parallelized robotics simulation and rendering for generalizable embodied ai. arXiv preprint arXiv:2410.00425 , 2024. [36] O. M. Team, D. Ghosh, H. Walke, K. Pertsch, K. Black, O. Mees, S. Dasari, J. Hejna, T. Kreiman, C. Xu, et al. Octo: An open-source generalist robot policy. arXiv preprint arXiv:2405.12213 , 2024. [37] J. Tobin, R. Fong, A. Ray, J. Schneider, W. Zaremba, and P. Abbeel. Domain randomization for transferring deep neural networks from simulation to the real world. In 2017 IEEE/RSJ international conference on intelligent robots and systems (IROS) , pages 23–30. IEEE, 2017. [38] M. Torne, A. Simeonov, Z. Li, A. Chan, T. Chen, A. Gupta, and P. Agrawal. Reconciling reality through simulation: A real-to-sim-to-real approach for robust manipulation. arXiv preprint arXiv:2403.03949 , 2024. [39] I. Uchendu, T. Xiao, Y. Lu, B. Zhu, M. Yan, J. Simon, M. Bennice, C. Fu, C. Ma, J. Jiao, et al. Jump-start reinforcement learning. In International Conference on Machine Learning , pages 34556–34583. PMLR, 2023. [40] A. Wagenmaker, M. Nakamoto, Y. Zhang, S. Park, W. Yagoub, A. Nagabandi, A. Gupta, and S. Levine. Steering your diffusion policy with latent space reinforce-ment learning. arXiv preprint arXiv:2506.15799 , 2025. [41] A. Wei, A. Agarwal, B. Chen, R. Bosworth, N. Pfaff, and R. Tedrake. Empirical analysis of sim-and-real cotraining of diffusion policies for planar pushing from pixels. In 2025 IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS) , pages 5625–5632. IEEE, 2025. [42] M. Wu, L. Wu, Y. Wu, W. Huang, H. Fan, Z. Hu, H. Geng, J. Li, J. Ying, L. Yang, et al. Simlauncher: Launching sample-efficient real-world robotic reinforce-ment learning via simulation pre-training. In 2025 IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS) , pages 7933–7940. IEEE, 2025. [43] W. Xiao, H. Lin, A. Peng, H. Xue, T. He, Z. Luo, Y. Xie, F. Hu, J. Fan, G. Shi, et al. Self-improving vision-language-action models with data generation via residual rl. In International Conference on Learning Representa-tions , volume 2026, pages 13209–13236, 2026. [44] C. Xu, J. T. Springenberg, M. Equi, A. Amin, A. Esmail, S. Levine, and L. Ke. Rl token: Bootstrapping online rl with vision-language-action models. arXiv preprint arXiv:2604.23073 , 2026. [45] Q. Xu, J. Liu, R. Zhou, S. Shi, N. Han, Z. Liu, C. Gu, S. Gu, Y. Yue, G. Huang, et al. Twinrl: Digital twin-driven reinforcement learning for real-world robotic ma-nipulation. arXiv preprint arXiv:2602.09023 , 2026. [46] P. Yin, T. Westenbroek, C.-A. Cheng, A. Kolobov, and A. Gupta. Rapidly adapting policies to the real-world via simulation-guided fine-tuning. In International Confer-ence on Learning Representations , volume 2025, pages 92257–92278, 2025. [47] C. Yu, Y. Wang, Z. Guo, H. Lin, S. Xu, H. Zang, Q. Zhang, Y. Wu, C. Zhu, J. Hu, et al. Rlinf: Flexible and efficient large-scale reinforcement learning via macro-to-micro flow transformation. In 20th USENIX Symposium on Operating Systems Design and Implementation (OSDI 26) , pages 829–846, 2026. [48] X. Yuan, T. Mu, S. Tao, Y. Fang, Z. Zhang, and H. Su. Policy decorator: Model-agnostic online refinement for large policy model. In International Conference on Learning Representations , volume 2025, pages 28129– 28164, 2025. [49] H. Zang, M. Wei, S. Xu, Y. Wu, Z. Guo, Y. Wang, H. Lin, P. Wang, H. Yuan, Y. Zhang, L. Shi, Y. Xie, Z. Xu, Z. Liu, K. Chen, W. Tang, Q. Zhang, W. Zhang, C. Yu, and Y. Wang. RLux-VLA: A Unified and Effi-cient Framework for Reinforcement Learning of Vision-Language-Action Models. In Proceedings of Robotics: Science and Systems , Sydney, Australia, July 2026. doi: 10.15607/RSS.2026.XXII.089. [50] H. Zang, S. Yu, H. Lin, T. Zhou, Z. Huang, Z. Guo, X. Xu, Y. Sheng, J. Zhou, S. Zhang, F. Gao, W. Tang, Y. Yue, Q. Zhang, X. Chen, C. Yu, and Y. Wang. USER: A Unified and Extensible System for Online Real-World Policy Learning in Embodied AI. In Proceedings of Robotics: Science and Systems , Sydney, Australia, July 2026. doi: 10.15607/RSS.2026.XXII.037. [51] T. Zhang, C. Yu, S. Su, and Y. Wang. Reinflow: Fine-tuning flow matching policy with online reinforcement learning. Advances in Neural Information Processing Systems , 38:106282–106319, 2026. [52] T. Z. Zhao, V. Kumar, S. Levine, and C. Finn. Learning fine-grained bimanual manipulation with low-cost hard-ware. arXiv preprint arXiv:2304.13705 , 2023. [53] Y. Zhu, J. Wong, A. Mandlekar, R. Mart´ ın-Mart´ ın, A. Joshi, K. Lin, A. Maddukuri, S. Nasiriany, and Y. Zhu. robosuite: A modular simulation framework and benchmark for robot learning. arXiv preprint arXiv:2009.12293 , 2020. VI. A PPENDIX 
+
+A. Environment settings A.1 Real-world setup: Figure 8 shows our real-world setup, consisting of a tabletop workspace, a Franka Research 3 robot equipped with a UMI gripper [7], and two RGB cameras, one fixed externally and one mounted on the wrist. We use only the cameras’ RGB channels as visual input, without depth. The control interface is seven-dimensional, comprising three end-effector translation increments, three rotation increments, and one gripper command. The environment accumulates the pose increments onto the previous target end-effector pose and sends the resulting absolute pose to the robot controller. Gripper actuation is handled separately. External RGB camera Franka Research 3 Wrist RGB camera UMI gripper 
+
+Fig. 8: Real-world setup. The robot, UMI gripper, and external and wrist-mounted RGB cameras above the tabletop workspace. 
+
+A.2 Simulation setup: We build our environments in Man-iSkill [35], using SAPIEN-based rigid-body simulation. We first measure the real table’s length, width, and height, together with the robot base position and orientation relative to the table. We then model a table with matching dimensions and mount the simulated robot at the corresponding pose. The robot is based on a Franka Panda URDF with its gripper re-placed by a UMI model. This construction aligns the simulated and real-world setups at the task-layout level. 
+
+Visual alignment. We use a simple visual alignment pro-cedure rather than a complex reconstruction pipeline. We first measure the approximate camera locations in the real workspace for coarse calibration. We then record real camera images at five distinct robot joint configurations and reproduce the same configurations in simulation. We refine calibration by manually adjusting the simulated camera poses to approxi-mately align the rendered robot with the real images across all five configurations. For the external-camera background, we capture a photograph of the real workspace and composite the segmented simulated robot and task objects onto this image. This provides coarse background alignment without reproduc-ing subtle state-dependent changes in background appearance. The wrist-camera view uses the simulated rendering directly. Objects are represented by meshes that approximately match their shapes and colors, without reconstruction to reproduce their exact appearance. 
+
+Physical setup. Precisely matching simulated and real-world control dynamics would require extensive system identi-fication. We do not perform such identification, instead retain-ing ManiSkill’s default Panda joint stiffness and damping, set to 1000 and 100 , respectively. Physics and control frequencies are 500 Hz and 10 Hz, respectively. As shown in Section IV-B, ASRC benefits from simulated interaction even with this simplified physical setup and uncalibrated controller gains. 
+
+A.3 Task definitions: Figure 9 illustrates the three tasks from their initial states to completion. 
+
+Pick and Place. The source and target trays occupy fixed positions on the table. The cube center is sampled uniformly within ±85 mm and ±52 .5 mm along the two horizontal axes relative to the source tray center, with yaw sampled from 
+
+[−π, π ]. The robot starts with an open gripper, and its initial end-effector pose is perturbed from a reference pose by up to 15 mm along each horizontal axis, 10 mm vertically, and 0.35 rad in yaw. 
+
+Peg Insertion. The goal of this task is to insert a U-shaped peg attached to the robot’s end effector into a matching hole in a board, without a preceding grasping stage. The initial robot pose is defined relative to a calibrated fully inserted target pose. The peg starts 100 mm above this target along the insertion axis, with independent uniform offsets of up to 50 mm along each axis of the insertion plane and a rotation of up to 10 ◦ around the insertion axis. 
+
+Pour Marbles. The receiving cup is initially upright, with its center sampled uniformly within ±80 mm and ±47 .5 mm along the tray’s horizontal axes. The pouring cup initially contains one marble. The robot’s initial end-effector pose is perturbed from a reference pose by up to 15 mm along each horizontal axis, 10 mm vertically, and 0.1 rad in yaw. 
+
+A.4 Observations: Both real-world and simulated cameras produce RGB images at 640 × 480 pixels. We add equal black padding above and below each image to obtain a
+
+640 × 640 square, then resize it to 224 × 224 . Pick and Place 
+
+and Pour Marbles use both external and wrist-camera views, whereas Peg Insertion uses only the wrist-camera view. To reduce training cost, CNN models further resize the images to 
+
+128 × 128 before feeding them into the network. 
+
+State input. In addition to images, each task provides a state input. For Pick and Place and Pour Marbles , this is a 14-dimensional vector comprising seven joint angles, the tool center point (TCP) position and three Euler angles, and a gripper-state scalar. For Peg Insertion , we first measure the TCP pose at full insertion in the real-world setup and use it as the target pose Ttarget . We compute the relative pose 
+
+Trel = T −1target TTCP and use its translation and rotation-vector components as the six-dimensional state. These state inputs are available during interaction in both real-world and simulated environments. 
+
+A.5 Actions: As described in Appendix A.1, we use delta end-effector control. For safety, we impose task-specific workspace and orientation bounds. If the accumulated target end-effector pose exceeds these bounds, it is clipped to the allowed range. The same bounds apply in simulation and the Pick and Place 
+
+> Real
+> 1 Start
+> 2 Grasp
+> 3 Transfer
+> 4 Finish
+> Sim
+> Peg Insertion
+> Real
+> 1 Start
+> 2 Align
+> 3 Insert
+> 4 Finish
+> Sim
+> Pour Marbles
+> Real
+> 1 Start
+> 2 Approach
+> 3 Tilt
+> 4 Finish
+> Sim
+
+Fig. 9: Real-world and simulated task environments at four successive demonstration stages (top to bottom). Within each domain, Pick and Place and Pour Marbles show external and wrist views (left to right), while Peg Insertion shows the wrist view. real world. We also scale model actions to task-specific ranges. Per-step translation increments are limited to 10 mm per axis for Pick and Place and Pour Marbles , and 2 mm for Peg Insertion , which requires finer motion. Rotation increments are limited to 0.05 rad per component for Pick and Place and 
+
+Pour Marbles , and 0.02 rad for Peg Insertion .Inference schedules differ across models. CNN policies predict one action at a time and perform the next inference after receiving a new observation from the environment. In contrast, π0.5 predicts action chunks of length 10 for Pick and Place and Pour Marbles , and length 8 for Peg Insertion .During residual adaptation, π0.5 generates a complete action chunk at once, and the CNN residual policy corrects each action sequentially using the latest observation at every control step. 
+
+A.6 Success criteria and termination: Success is defined as completing the task described in Appendix A.3 within 120 environment steps. In simulation, we evaluate success using the full environment state, enabling automated checks across many parallel environments. Real-world Peg Insertion also uses an automated check. We first record the TCP pose at successful insertion and mark an episode as successful when the current TCP pose falls within a specified tolerance of this target. For Pick and Place and Pour Marbles , an operator observes whether the task has been completed as specified and provides success feedback through the keyboard. The environment marks the episode as successful upon receiving this feedback. Despite the safety bounds, real-world execution can still involve unsafe behavior, such as collisions or damage to task objects. We therefore allow the operator to signal such behavior through the keyboard, which marks the episode as failed and terminates it early. Simulated episodes instead continue until success or the step limit. 
+
+A.7 Checkpoint selection: We save checkpoints at predeter-mined training-step intervals and evaluate the initial policy and four approximately evenly spaced points up to the final real-world interaction budget. For Peg Insertion with π0.5 residual policies, the minimum checkpoint-saving interval of five up-dates limits budget alignment, so we evaluate all checkpoints saved at these intervals within the selected training budget. 
+
+B. Implementation details B.1 Data collection: We collect real-world demonstrations through SpaceMouse teleoperation, with initial object place-ments approximately matching the randomization ranges de-fined for each environment. In simulation, we generate demon-strations through motion planning by manually decomposing each task into key actions and interpolating between them to form a complete trajectory. Table III reports the total number of demonstrations collected for the three tasks.           
+
+> TABLE III
+> DEMONSTRATION DATASET SIZES .NUMBER OF DEMONSTRATION TRAJECTORIES COLLECTED FOR EACH TASK AND DOMAIN .
+> Domain Pick and Place Peg Insertion Pour Marbles
+> Simulation 500 500 500 Real-world 250 150 100
+
+B.2 Policy architecture: We use ResNet-10 to encode each 
+
+128 × 128 image into a 256-dimensional feature and project the state input into a 64-dimensional feature. For residual policies, we encode the remaining cached actions and their validity mask into a 64-dimensional feature. These features are concatenated and passed through the actor network to predict an action or residual correction. A value network takes the same combined features and outputs a scalar state value. For RLPD, the critic instead concatenates the observation features with the action and processes them through a network to estimate the Q-value. 
+
+B.3 Real-world RL initialization: Before real-world RL training, we prepare a capable policy to provide a shared initialization for ASRC, real-only PPO, and RLPD. For CNN TABLE IV     
+
+> RLPD TRAINING CONFIGURATIONS .THE LEARNING RATE APPLIES TO THE ACTOR ,CRITICS ,AND ENTROPY TEMPERATURE . P RIOR -DATA COUNTS REFER TO TRAJECTORIES LOADED BEFORE ONLINE TRAINING .
+
+Parameter Pick and Place Peg Insertion Pour Marbles 
+
+Discount factor γ 0.98 0.98 0.98 Target update rate τ 0.005 0.005 0.005 Learning rate 3 × 10 −4 3 × 10 −4 3 × 10 −4
+
+Batch size 256 256 256 Initial temperature α 0.01 0.002 0.002 Initial log standard deviation −0.5 0 0Target entropy −3 −3 −3
+
+Real-world prior trajectories 20 23 20 Simulation prior trajectories 50 50 50 
+
+policies on Pick and Place , we perform BC using 450 simulated and 225 real-world demonstration trajectories. The remaining 50 simulated and 25 real-world trajectories form a held-out validation set used to select the best checkpoint. For Peg Insertion and Pour Marbles , we use only simulated demonstrations for BC to examine learning with less reliance on real-world data. Each task uses 450 simulated trajectories for training and the remaining 50 for validation-based check-point selection. We follow the same domain-selection and validation strat-egy when fine-tuning π0.5. For Pick and Place , we use demon-strations from both domains with held-out validation data. For 
+
+Peg Insertion and Pour Marbles , both training and validation use only simulated demonstrations. Unlike the standalone 
+
+π0.5 baselines, the base policies used to initialize real-world RL receive no state input. They predict action chunks from external and wrist-camera images for Pick and Place and 
+
+Pour Marbles , and from wrist-camera images alone for Peg Insertion .
+
+B.4 Training procedures: We train CNN policies with BC and π0.5 with SFT on the collected demonstrations. Real-only baselines use only real-world data, whereas sim-real baselines use both domains. CNN baselines retain the same inputs and network architecture as ASRC. For π0.5 baselines, we add state inputs to match the information available to ASRC’s residual policy. 
+
+Simulation-only RL. For CNN policies, we initialize with simulation-only BC and then train with PPO in simulation. For 
+
+π0.5, we initialize with simulation-only SFT and use the same residual architecture as ASRC, optimizing the residual policy with PPO while keeping the base model frozen. Both policy families receive extended simulation training before real-world evaluation. 
+
+RL-Co. Following the two-stage procedure of RL-Co [34], we use the same initial model as ASRC from the first stage and optimize simulation PPO with an auxiliary supervised loss on real training episodes. The auxiliary-loss weight is 0.2. The second stage uses the real-world demonstrations collected as described in Appendix B.1 for supervision. 
+
+RLPD. Following the RLinf-USER implementation [50], we use an off-policy actor–critic with an ensemble of ten Q heads and two randomly sampled heads for target estimation. Across all three tasks, the actor starts from the same BC policy as ASRC. We additionally preload a prior-data buffer with real-world and simulated trajectories, and sample each training batch equally from this buffer and the online replay buffer. Table IV lists the training settings and prior-data counts. 
+
+RLPD co-training. 
+
+We extend the RLPD baseline to collect online experience from both simulated and real-world environments. The policy uses the same BC initialization as ASRC and is optimized with the RLPD off-policy actor–critic objective. In addition to the fixed demonstration buffer, we maintain separate replay buffers for online real-world and simulated experience and sample from these sources to construct training batches. This extends RLPD from real-only online interaction to online sim-real co-training. 
+
+CSAR. We adapt CSAR [23] to the continuous action space of Peg Insertion . The 32 simulation environments share one off-policy learner, and the physical robot has a second learner. Each learner updates its actor and twin Q-functions from its own online replay buffer. At each update, the two learners mix their critic parameters through the CSAR consensus rule. Both actors start from the same behavior-cloned policy used by ASRC and RLPD. Table V lists the training settings.                     
+
+> TABLE V
+> CSAR TRAINING CONFIGURATION .THE REAL -WORLD LEARNER CONTROLS ONE ROBOT ,AND THE SIMULATION LEARNER IS SHARED ACROSS 32 ENVIRONMENTS .
+> Parameter Peg Insertion
+> Discount factor γ0.98 Target update rate τ0.005 Actor learning rate 3×10 −4
+> Critic learning rate 10 −4
+> Batch size per learner 64 Fixed entropy temperature α0.005 Critic consensus strength η0.1 Replay warm-up per learner (transitions) 120
+
+Real-only PPO. We use the same task-specific initialization and a configuration similar to ASRC, but remove simulation collection. To allow more frequent updates, we keep the TABLE VI 
+
+ASRC TRAINING CONFIGURATIONS . TASK -SPECIFIC SETTINGS FOR CNN POLICIES AND π0.5 RESIDUAL ADAPTATION .
+
+Model Parameter Pick and Place Peg Insertion Pour Marbles 
+
+CNN Actor learning rate 10 −5 10 −5 10 −5
+
+Value learning rate 10 −4 10 −4 10 −4
+
+Optimization epochs 2 2 2Entropy coefficient 0.002 0.002 0Simulation environments 32 32 32 Optimizer batch size 240 240 240 
+
+π0.5
+
+residual Actor learning rate 2 × 10 −5 2 × 10 −5 10 −4
+
+Value learning rate 2 × 10 −4 2 × 10 −4 2 × 10 −4
+
+Optimization epochs 4 4 4Entropy coefficient 0 0 0Simulation environments 16 32 16 Optimizer batch size 240 240 240 0 20 40 60 80 
+
+> Training iteration
+> 0.0 0.2 0.4 0.6 0.8 1.0
+> Simulation success rate
+
+CNN - Pick and Place     
+
+> 020 40 60 80
+> Training iteration
+> 0.0 0.2 0.4 0.6 0.8 1.0
+
+CNN - Peg Insertion     
+
+> 020 40 60 80
+> Training iteration
+> 0.0 0.2 0.4 0.6 0.8 1.0
+
+CNN - Pour Marbles    
+
+> 050 100 150
+> Training iteration
+> 0.0 0.2 0.4 0.6 0.8 1.0
+> Simulation success rate
+
+π0.5 - Pick and Place     
+
+> 0510 15 20
+> Training iteration
+> 0.0 0.2 0.4 0.6 0.8 1.0
+
+π0.5 - Peg Insertion     
+
+> 015 30 45 60
+> Training iteration
+> 0.0 0.2 0.4 0.6 0.8 1.0
+
+π0.5 - Pour Marbles 
+
+Fig. 10: Simulation success during ASRC co-training. Raw simulation success rates for CNN policies (top) and π0.5 residual adaptation (bottom), recorded during online sim-real training. optimizer batch size unchanged and reduce the collection interval from 4,320 to 240 transitions. 
+
+ASRC. Table VI summarizes the task-specific training con-figurations. 
+
+B.5 Hardware and component placement: Across execution modes, one GPU hosts policy optimization and real-world pol-icy inference, while the other hosts simulation and simulated-policy inference. The robot environment runs on a separate control computer without using GPU resources. 
+
+B.6 Simulation learning curves: Figure 10 reports simu-lation success rates during individual ASRC co-training runs from the experiments in Figure 4. We plot the raw per-iteration values without smoothing. Across all three tasks and both policy families, simulation success improves alongside real-world performance during co-training. TABLE VII       
+
+> TRAINING THROUGHPUT ON PEG INSERTION WITH CNN POLICIES AT FIXED REAL -DATA RATIOS .THROUGHPUT COUNTS TRAINING TRANSITIONS AND COMPLETE LEARNER ROUNDS . P ARENTHESES REPORT SPEEDUP OVER SYNC AT THE SAME TARGET RATIO AND NUMBER OF SIMULATION ENVIRONMENTS .
+
+Real fraction (%) Mode Sim. Training data (transitions/s) Updates envs Real world Simulation (rounds/min) 
+
+5.56 Sync 8 1.36 23 .16 0.341 
+
+Async 8 1.89 (1 .38 ×) 32 .06 (1 .38 ×) 0.472 (1 .38 ×)
+
+Sync 16 1.56 26 .57 0.391 
+
+Async 16 3.21 (2 .05 ×) 54 .54 (2 .05 ×) 0.802 (2 .05 ×)
+
+Sync 32 1.62 27 .59 0.406 
+
+Async 32 4.93 (3 .04 ×) 83 .75 (3 .04 ×) 1.232 (3 .04 ×)
+
+11.11 Sync 8 3.21 25 .72 0.402 
+
+Async 8 4.03 (1 .25 ×) 32 .26 (1 .25 ×) 0.504 (1 .25 ×)
+
+Sync 16 4.26 34 .10 0.533 
+
+Async 16 5.41 (1 .27 ×) 43 .29 (1 .27 ×) 0.676 (1 .27 ×)
+
+Sync 32 4.30 34 .39 0.537 
+
+Async 32 5.05 (1 .17 ×) 40 .38 (1 .17 ×) 0.631 (1 .17 ×)
+
+C. Additional analysis of asynchronous execution C.1 Fully synchronous execution: Alongside the zero-staleness variant in Section IV-C, we implement a fully synchronous baseline with a fixed real-data fraction of 4/36 ≈
+
+11 .11% , the closest feasible fraction to the target of 10% for a batch of 36 segments. Each update uses four real-world and 32 simulated segments. Rollout processes that complete their required collection wait for the remaining data, and collection and policy optimization proceed in synchronized rounds. 0 20 40 60 80 
+
+Wall-clock time (min) 
+
+> 0.0 0.2 0.4 0.6 0.8 1.0
+> Success rate
+> ASRC Fully sync Zero-staleness
+
+Fig. 11: Comparison of execution strategies on Peg Inser-tion . Real-world success rate versus elapsed training time, with mean ± standard deviation over three seeds. As shown in Figure 11, fully synchronous execution im-proves somewhat faster than the zero-staleness variant, but remains slower than ASRC on average. ASRC retains its wall-clock learning advantage over both alternatives, supporting the benefit of allowing bounded sample staleness during asyn-chronous collection and updates. 
+
+C.2 Throughput at fixed real-data ratios: Section IV-C examines how training configurations affect throughput while allowing the real-data fraction to vary within ±0.05 of its target. To separate the throughput benefit of asynchronous ex-ecution from differences in domain composition, we compare Async and Sync (zero-staleness) at fixed real-data fractions of 
+
+2/36 and 4/36 , using 8, 16, and 32 simulation environments. Each update contains 36 segments, with the same domain composition in each matched pair. Speedups are computed relative to Sync with the same real-data fraction and number of simulation environments. As shown in Table VII, with a fixed domain composition, each update consumes fixed numbers of real-world and simu-lated transitions. Consequently, the speedups in real-world data throughput, simulation data throughput, and update throughput are identical within each matched pair. Consistent with the findings in Section IV-C, Async achieves higher throughput than Sync across all evaluated configurations, even when the real-data fraction is exactly matched. TABLE VIII SINGLE -SEED FINAL REAL -WORLD SUCCESS RATES (%) FOR CNN POLICIES , WITH 95% W ILSON CONFIDENCE INTERVALS IN SUBSCRIPTS AND SUCCESSFUL /TOTAL TRIAL COUNTS IN PARENTHESES .
+
+Method Pick and Place Peg Insertion Pour Marbles 
+
+Real-only BC 33 .3[20 .2, 49 .7] (12/36) 37 .5[24 .2, 53 .0] (15/40) 69 .4[53 .1, 82 .0] (25/36) Sim-real BC 75 .0[58 .9, 86 .2] (27/36) 77 .5[62 .5, 87 .7] (31/40) 72 .2[56 .0, 84 .2] (26/36) Sim-only RL 30 .6[18 .0, 46 .9] (11/36) 7.5[2 .6, 19 .9] (3/40) 58 .3[42 .2, 72 .9] (21/36) RL-Co 86 .1[71 .3, 93 .9] (31/36) 92 .5[80 .1, 97 .4] (37/40) 75 .0[58 .9, 86 .2] (27/36) RLPD 0.0[0 .0, 9.6] (0/36) 32 .5[20 .1, 48 .0] (13/40) 19 .4[9 .8, 35 .0] (7/36) Real-only PPO 66 .7[50 .3, 79 .8] (24/36) 0.0[0 .0, 8.8] (0/40) 27 .8[15 .8, 44 .0] (10/36) ASRC (ours) 94 .4[81 .9, 98 .5] (34/36) 100 .0[91 .2, 100 .0] (40/40) 100 .0[90 .4, 100 .0] (36/36) 
+
+TABLE IX SINGLE -SEED FINAL REAL -WORLD SUCCESS RATES (%) FOR π0.5 POLICIES , WITH 95% W ILSON CONFIDENCE INTERVALS IN SUBSCRIPTS AND SUCCESSFUL /TOTAL TRIAL COUNTS IN PARENTHESES .
+
+Method Pick and Place Peg Insertion Pour Marbles 
+
+Real-only SFT 50 .0[34 .5, 65 .5] (18/36) 50 .0[35 .2, 64 .8] (20/40) 50 .0[34 .5, 65 .5] (18/36) Sim-real SFT 66 .7[50 .3, 79 .8] (24/36) 57 .5[42 .2, 71 .5] (23/40) 86 .1[71 .3, 93 .9] (31/36) Sim-only RL 0.0[0 .0, 9.6] (0/36) 30 .0[18 .1, 45 .4] (12/40) 36 .1[22 .5, 52 .4] (13/36) Real-only PPO 69 .4[53 .1, 82 .0] (25/36) 82 .5[68 .1, 91 .3] (33/40) 69 .4[53 .1, 82 .0] (25/36) ASRC (ours) 94 .4[81 .9, 98 .5] (34/36) 97 .5[87 .1, 99 .6] (39/40) 91 .7[78 .2, 97 .1] (33/36) 
+
+D. Additional evaluation results D.1 Final success rates: Tables VIII and IX report success rates, trial counts, and 95% Wilson confidence intervals for a single training seed shared across the listed methods. For Peg Insertion , these tables give one of the three runs averaged in Figure 4. The intervals describe uncertainty across evaluation trials for each frozen policy, not variability across training seeds. 
+
+D.2 Wall-clock learning and collection throughput: Fig-ure 12 compares the online CNN methods from Figure 4 against elapsed training time on Peg Insertion . We linearly interpolate between evaluations within each run and average only over the time interval covered by all three seeds of each method. CSAR has one run. Table X reports real-world collection throughput for the three CNN co-training methods on Peg Insertion with 32 simulation environments. It counts newly collected real-world transitions per second, whereas Table II counts transitions used for training. 
+
+TABLE X REAL -WORLD COLLECTION THROUGHPUT ON PEG INSERTION 
+
+Algorithm ASRC RLPD co-training CSAR 
+
+Transitions/s 5.19 5.18 2.32 0 20 40 60 80 100 120 140 
+
+Wall-clock time (min) 
+
+> 0.0 0.2 0.4 0.6 0.8 1.0
+> Success rate
+> ASRC (ours)
+> Real-only PPO RLPD RLPD co-training CSAR
+
+Fig. 12: Online learning on Peg Insertion . Real-world suc-cess versus elapsed training time for CNN policies. CSAR shows one training run. The other curves show the mean and one sample standard deviation across three seeds. ASRC and RLPD co-training, which each use a single learner, achieved nearly identical rates of 5.19 and 5.18 transitions per second. Both collected real-world data more than twice as fast as CSAR, at 2.32 transitions per second. In our CSAR implementation, the two learners synchronize their critic parameters at every update before collection resumes. This repeated coordination likely contributes to the lower throughput.
