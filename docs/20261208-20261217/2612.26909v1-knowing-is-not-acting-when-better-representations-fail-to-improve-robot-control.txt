@@ -1,0 +1,679 @@
+Title: Knowing Is Not Acting: When Better Representations Fail to Improve Robot Control
+
+URL Source: https://arxiv.org/pdf/2612.26909v1
+
+Published Time: Thu, 17 Dec 2026 03:56:21 GMT
+
+Number of Pages: 15
+
+Markdown Content:
+# Knowing Is Not Acting: When Better Representations Fail to Improve Robot Control 
+
+Qihang Chen, Tengjie Li, Hongwei Lu, Shikui Tu ∗
+
+Shanghai Jiao Tong University 
+
+Abstract —A robot policy can encode its arm pose more accurately yet fail more often when deployed from an unfa-miliar starting configuration. We investigate this discrepancy in π0.5 through paired closed-loop manipulation rollouts span-ning auxiliary objectives, supervision interfaces, and adaptation regimes. Under low-rank adaptation, dense geometric supervision increases held-out arm-state probe R2 from 0.698 to 0.727 and reduces position error from 8.21 to 7.58 cm, yet success across 372 perturbed initial states drops from 72.04% to 62.37%. A broader fixed-recipe screen of 14 learned feature sources and two controls shows that the largest closed-loop regressions concentrate under initial-state perturbations. Holding teacher identity fixed, replacing direct dense patch matching with area-pooled targets on training-only query tokens recovers 3.77–5.11 percentage points on perturbed starts across VGGT, DINOv3, and Track4World; for Track4World, however, losses across the remaining six perturbation categories outweigh that recovery. Furthermore, lower held-out flow-matching loss and smaller best-of-eight action error can favor weaker closed-loop controllers. Conversely, a three-seed comparison on CALVIN illustrates a boundary regime in which explicit auxiliary modules improve control, with gains already emerging on the first instructed subtask. Together, these findings show how the choice of readout, baseline comparator, and target deployment distribution can reverse the conclusions drawn from a representation-alignment study. 
+
+I. I NTRODUCTION 
+
+Consider two manipulation policies trained to pick up a bowl. From the intermediate visual features of the second policy, a linear probe recovers the robot arm’s pose more accurately than from the first. When the simulator displaces the arm away from its nominal starting configuration, which policy should control the robot? A linear probe measures only what information can be decoded by a separately trained external predictor. A deployed controller, by contrast, must convert its internal representation through its own action expert into a sequence of closed-loop corrections, each of which alters the observations the policy will face next [1]. This gap between decodable information and closed-loop execution has direct practical consequences for vision-language-action (VLA) models [2–5]. Demonstrations spec-ify an action at each time step while leaving much of the surrounding three-dimensional scene underconstrained. Aux-iliary teachers therefore offer an appealing source of dense supervision, guiding hundreds of visual tokens with geometry, semantics, or motion. Because closed-loop rollouts are costly 
+
+∗Corresponding author. 
+
+to run at scale, training pipelines often rely on convenient proxy diagnostics, ranging from feature cosine similarity and pose probes to validation flow loss and sampled action errors. Which proxy a practitioner trusts can ultimately decide which checkpoint reaches deployment. We examine these model-selection decisions using π0.5
+
+across two manipulation benchmarks. Our motivating coun-terexample arises from a matched pair of low-rank adaptations trained with and without dense VGGT [6] supervision. Across the 90 perturbed initial states on which the two policies disagree, choosing the checkpoint with the stronger arm-pose probe succeeds only 27 times. Crucially, the aligned policy simultaneously decodes gripper state less accurately, demonstrating that interpreting a representation score requires specifying which task-relevant state component improves. A second practical decision concerns teacher choice. When a policy aligned to a given teacher underperforms, should one replace the teacher or alter how its supervision enters training? Recent work links a teacher’s downstream utility to its behav-ioral structure [7]. Taking a complementary perspective, we hold teacher identity fixed and vary the supervision interface. Across three distinct teachers, replacing dense patch matching with pooled query supervision consistently recovers success from perturbed starting poses; yet the same interface change can degrade performance under other perturbations, reversing the overall ranking for one teacher. We organize our empirical study around three recurring design choices: 1) Selecting a representation. We contrast arm-pose and gripper readouts against paired closed-loop rollouts, then test whether more accurate world-frame displacement es-timation on shifted starting scenes predicts closed-loop recovery. 2) Choosing a supervision interface. We present a fixed-recipe screen of 14 learned feature sources and two controls, controlled within-teacher interface contrasts, and targeted interventions on supervised channels and loss schedules. 3) Selecting a controller. We compare held-out flow loss and multi-sample action errors against closed-loop success, use a frozen-expert series to separate runtime dependence on an auxiliary branch from its training benefit, and evaluate transfer on a second benchmark. Throughout the paper, we separate an intervention’s effect relative to a densely aligned model from its effect relative arXiv:2612.26909v1 [cs.RO] 16 Dec 2026 (a) Regime 1: Frozen-Backbone PEFT (Explicit Injection) (b) Regime 2: Full Fine-Tuning (Implicit Layer-12 Alignment)                    
+
+> Obs. oPaliGemma (3B)
+> Action Expert (300M)
+> Flow Matching
+> Action a
+> Aux. Module
+> Adapter / Lookahead / Object
+> Frozen Teacher
+> Inject
+> aux
+> Obs. oBackbone L1–12 Backbone L13–18 Action Expert Action a
+> Dense-Token
+> 1-to-1 Token
+> Relational-Align
+> Pairwise Sim.
+> Query-Align
+> Read-Only Queries
+> Frozen Teacher ( T)
+> align
+> Frozen Trainable
+> H(12)
+> λ(t): Early-Stop / Low-Wt
+> +
+> FM FM Fig. 1. Two routes for auxiliary supervision in π0.5.Left: a trainable explicit module injects auxiliary features into a frozen action path (shown in the frozen-expert configuration). Right: an intermediate alignment loss updates shared visual features during fine-tuning. Dense and Relational supervise visual tokens directly, whereas Query supervises additional training-only tokens that attend to the prefix and are discarded at inference. We also evaluate low-rank decoder updates paired with a trainable action expert.
+
+to an action-only control, as gains over the former routinely coexist with deficits relative to the latter. We likewise distin-guish uncertainty across tasks and starting configurations from variability across training seeds. II. R ELATED WORK 
+
+A. Where Auxiliary Supervision Enters the Policy 
+
+Generalist robotic policies connect pretrained visual and vision-language backbones to continuous control through di-verse action interfaces, including autoregressive action tokens in RT-2 [5] and OpenVLA [4], action chunking in ACT [8], diffusion policies in Diffusion Policy [9] and Octo [10], and conditional flow matching in the π family [2, 3]. In the flow-matching VLA setting studied here, an action expert predicts a velocity field over an action chunk conditioned on multimodal prefix tokens. Any perturbation to intermediate im-age features therefore propagates to executed actions through cross-token attention, iterative velocity integration, and closed-loop replanning—each creating a potential point of divergence between linear visual readouts and control quality. Motivated by representation alignment in generative diffu-sion transformers (REPA) [11], recent VLA methods align in-termediate visual tokens to external spatial or geometric teach-ers, as in Spatial Forcing [12], or incorporate explicit 3D en-codings as in SpatialVLA [13]. In this work, we screen a broad suite of pretrained teachers spanning multiview geometry (VGGT [6]), self-supervised image features (DINOv3 [14]), self-supervised video representations (V-JEPA 2 [15]), and dense 3D motion tracking (Track4World [16]), alongside an explicit object-region branch derived from Grounding DINO [17] whose features remain active during inference. 
+
+B. Teacher Quality, Probing, and Student Behavior 
+
+Pretrained visual encoders for manipulation, such as R3M [18], VC-1 [19], and Voltron [20], have shown that stronger representation benchmarks do not uniformly translate into superior visuomotor control across embodiments and tasks. Closer to our setting, Zhang et al. [7] evaluate 14 teach-ers and four alignment objectives, introducing a behavioral structure metric (BSM) to guide teacher selection and align-ment duration in BAVA. Their findings establish the limitations of off-the-shelf visual teachers as an important backdrop for our study. Here, we focus on the adapted student itself: we ask whether its own probe scores faithfully rank its closed-loop controllers and whether the sign of a within-teacher interface change depends on the deployment perturbation. The 16-run teacher screen supplies empirical context for these contrasts; we do not evaluate BAVA or compute BSM scores for our teachers. This student-centric distinction remains critical even when a teacher scores highly under a behavioral criterion. Direct patch matching and pooled query supervision expose different spatial granularity and optimization paths to the backbone, and offline teachers may access additional views or future frames un-available at test time. Moreover, the interpretability literature cautions that linear probe accuracy reflects decodability rather than causal usage by downstream layers [21, 22]. Predictions about a teacher therefore yield testable claims about robot control only when tied to a concrete training interface and target evaluation distribution. 
+
+C. Evaluating Trained Policies 
+
+LIBERO [23] provides a standardized benchmark for mul-titask tabletop manipulation, while LIBERO-Plus [24] sys-tematically perturbs scenes, instructions, sensors, and initial robot states, letting us pinpoint exactly where checkpoints trained from the same initialization diverge. CALVIN [25] evaluates chained execution across five sequential language instructions, allowing us to separate first-subtask gains from multi-step survival effects. More broadly, prior work has docu-mented sharp disconnects between offline open-loop prediction error and closed-loop control [26], demonstrated that richer observations can induce causal confusion in imitation learn-ing [27], and underscored the need for faithful, distribution-shift-aware simulation benchmarks [28] and statistically sound reporting [29]. Following these principles, we report paired discordant counts alongside confidence intervals and explicitly identify the resampling unit behind every interval. III. P OLICY AND TRAINING INTERVENTIONS 
+
+A. Action Objective 
+
+All LIBERO experiments initialize from the official π0.5
+
+LIBERO checkpoint, which couples a PaliGemma [30] vision-language backbone with a flow-matching action expert. In the default configuration, the policy receives a front-camera image, a wrist-camera image, and a natural-language in-struction; a separate factorial experiment appends discretized proprioceptive state tokens. Let o denote the observation, a ademonstrated action chunk, ϵ ∼ N (0 , I ) Gaussian noise, and 
+
+τ ∈ [0 , 1] the flow time step. Defining the linear interpolant 
+
+xτ = (1 − τ )a + τ ϵ , the conditional flow-matching objec-tive [31] is 
+
+LFM = E[︂ ∥vθ (xτ , o, τ ) − (ϵ − a)∥22]︂ . (1) At inference, the expert integrates the learned velocity field from random noise to an action chunk. During auxiliary-supervised fine-tuning, we optimize the combined objective 
+
+Ls = LFM + λsLaux , (2) where λs is a step-dependent loss coefficient. Within every adaptation regime, the action-only comparator preserves the exact same trainable parameters and action objective with 
+
+λs = 0 .
+
+B. Full Fine-Tuning and Target Construction 
+
+Unless noted otherwise, full fine-tuning runs for 10,000 steps with batch size 32 using AdamW [32], warming up over 1,000 steps to a peak learning rate of 5×10 −5 before following a cosine decay to one-tenth of the peak. Auxiliary projection heads receive a 4× learning-rate multiplier, and the primary teacher screen uses training seed 42. Throughout, layer indices refer to the hidden-state array in our implementation, where index 0 corresponds to the input embeddings. Frozen teacher features are extracted offline, area-resampled onto a 16 ×16 spatial grid, and compressed via PCA whitening into cached 128-dimensional targets. By default, auxiliary su-pervision targets the front-camera visual tokens at hidden state 12 while keeping the target grid unwarped under student image augmentation (a warped-target variant is evaluated separately in Appendix A). Fixing this recipe controls many confounding hyperparameters across teachers, though it correspondingly restricts conclusions to the information preserved by 128-dimensional PCA whitening at the chosen layer and loss weight. 
+
+C. Three Supervision Interfaces 
+
+Let H = {hi} denote the 256 front-view patch tokens at layer 12, T = {ti} the corresponding cached teacher vectors, 
+
+I the set of valid spatial indices, and gϕ a projection head comprising layer normalization, a hidden linear layer, GELU activation, and an output linear projection. 
+
+Dense. Each front-view patch token predicts its aligned teacher feature vector via a cosine distance loss (default 
+
+λs = 0 .5): 
+
+Ldense = 1
+
+|I|∑︂ i∈I[︁ 
+
+1 − cos (︁ gϕ(hi), t i)︁]︁ . (3) Because supervision acts directly on H, it directly reshapes the visual tokens that subsequent transformer layers use to condition the action expert. 
+
+Relational. Inspired by relational knowledge distilla-tion [33], we remove the projector gϕ and match pairwise cosine similarities across valid spatial locations. Using ℓ2-normalized features ˆhi and ˆti, the objective is 
+
+Lrel = 1
+
+|I|2∑︂ i,j ∈I(︂ 
+
+ˆh⊤ 
+
+> i
+
+ˆhj − ˆt⊤ 
+
+> i
+
+ˆtj)︂ 
+
+> 2
+
+. (4) This formulation allows an arbitrary orthogonal change of feature basis while still constraining pairwise geometry across all valid token pairs, though its numerical scale differs from that of Ldense .
+
+Query. During training, we append 16 learnable query tokens to the prefix. These queries attend to the preceding prefix tokens, whereas both earlier prefix tokens and action-expert rows are masked from attending to the queries. At layer 12, the projected query outputs predict 4 × 4 area-pooled teacher targets under the cosine loss, and the query tokens are discarded at inference. Gradients from the query loss still propagate into the shared backbone, while supervision location, target resolution, and supervised token count all vary jointly relative to Dense. 
+
+D. Capacity and Schedule Controls 
+
+To probe how dense supervision interferes with control, we test two targeted modifications under full fine-tuning: (i) an annealed schedule that cosine-decays λs from 0.5 to 0.05 over training, and (ii) a channel-restricted projector that reads only the first 256 of each patch token’s 2,048 channels (while shared earlier weights remain free to update all channels). An independent codebase implementation further evaluates a constant coefficient of λs = 0 .05 and an early-stop schedule that sets λs = 0 after step 5,000. For low-rank adaptation (LoRA) [34], we freeze the pre-trained PaliGemma weights, inject rank-32 adapters (scaling numerator 16) into decoder attention and MLP projections, and keep the action expert fully trainable. Aligned LoRA is paired against its own action-only LoRA control, distinct from the frozen-expert architecture described next. 
+
+E. Explicit Modules with a Frozen Expert 
+
+In a companion series, we freeze both the vision-language backbone and the action expert and train lightweight explicit adapter modules (Fig. 1, left). The geometric adapter super-vises 512 tokens across both camera views with VGGT targets at loss weight 0.06 and is compared against an architecturally identical adapter trained without teacher loss. Both variants hold out the same 2% of demonstration episodes for offline diagnostics and train by default for 10,000 steps with batch size 16 (5,000-step warmup to 5×10 −5, followed by a constant learning rate). Within this frozen-expert framework, we also evaluate: (i) a latent-lookahead module predicting features 0.5 s ahead with independent noise for its intent input, alongside a loss-only variant contrasting future-feature prediction against copying the current feature; (ii) an object branch supplying keys and values extracted from Grounding DINO [17] detections to the action expert, controlled against whole-image pooling and spatially displaced boxes; and (iii) matched pairs with the action expert unfrozen to assess how additional trainable capacity alters sampled action distributions. IV. E VALUATION AND STATISTICAL PROTOCOL 
+
+A. Episode Sets and Perturbations 
+
+Our primary benchmark combines 2,402 Spatial episodes and 2,519 LIBERO-10 episodes from LIBERO-Plus (4,921 episodes in total), where each episode pairs a base task with a specific perturbation instance. All LIBERO-Plus rollouts execute trial 0 under environment seed 7, with deterministic per-request action noise seeded at 0. We partition episodes into two slices: Robot Initial States (RIS, 743 episodes) and the remaining six perturbation categories combined (Other-6, 4,178 episodes), covering camera viewpoint, lighting, back-ground, sensor noise, object layout, and language instructions. Because language variation resides in Other-6, this aggregate reflects multimodal as well as visual robustness. The 16-source teacher screen and paired interface compar-isons evaluate all 4,921 episodes. Additional training interven-tions use a stratified 2,464-episode subset (including 372 RIS episodes) that overlaps the full set. To test whether robustness penalties reflect a trade-off against nominal precision, we also evaluate 1,000 standard LIBERO rollouts spanning all 50 official initial states across the same 20 underlying tasks. 
+
+B. Prompt Sanitation and Host Controls 
+
+An earlier evaluation pipeline derived task prompts directly from episode filenames, inadvertently leaking perturbation identifiers into roughly 85% of instructions. On a fixed adapter checkpoint, removing this metadata shifted Spatial success by +1 .58 percentage points (pp) and LIBERO-10 success by 
+
+−0.40 pp. All results reported here use sanitized prompts that strip filename metadata while preserving intended language perturbations. We also observed hardware sensitivity across evaluation hosts: running an identical checkpoint on two different hosts altered suite averages by less than 0.7 pp, yet individual episode outcomes disagreed on 3.6% of Spatial and 8.5% of LIBERO-10 episodes. Because our analysis inspects discor-dant episodes directly, every reported contrast pairs policies evaluated on the exact same host (re-evaluating the reference checkpoint when necessary). Consequently, absolute baseline rates can vary slightly across tables, and training hosts may also differ. 
+
+C. Paired Contrasts and Uncertainty Quantification 
+
+For two policies A and B evaluated on n matched episodes with binary outcomes yAi , y Bi ∈ { 0, 1}, let W denote episodes won only by A and L those won only by B. We report the paired percentage-point difference ˆ︁ 
+
+∆A−B = 100 
+
+n
+
+> n
+
+∑︂ 
+
+> i=1
+
+(yAi − yBi ) = 100( W − L)
+
+n . (5) Unless specified otherwise, 95% percentile confidence inter-vals are computed by paired episode bootstrapping with 2,000 replicates, quantifying uncertainty over evaluated instances conditional on fixed trained weights. Because the same 20 base tasks recur across perturbations, we complement episode intervals with a whole-task bootstrap for the primary interface contrast. For the three confirmatory within-teacher RIS com-parisons, we compute two-sided exact McNemar tests [35] with Holm family-wise adjustment [36]; all other intervals are pointwise and exploratory, and any interval spanning zero leaves both improvement and degradation plausible. We explicitly separate instance variability from training-seed variability. For the two key frozen-expert contrasts with three matched seeds, we report hierarchical bootstrap intervals alongside random-effects summaries of paired log odds with the Hartung–Knapp adjustment [37, 38] (Appendix B). The primary full fine-tuning screen uses a single training seed (with a second seed checked for key anchors), and we never pool overlapping episode sets as independent replications. V. W HEN A BETTER PROBE SELECTS A WORSE 
+
+CONTROLLER 
+
+A. Decoding Arm State from Held-Out Demonstrations 
+
+Holding the VGGT teacher fixed, we first evaluate six fine-tuned policies on a common host. For each checkpoint, we spatially pool layer-12 front-view features onto a 4 × 4 grid and fit ridge regressors on 600 demonstration episodes, tuning the regularization penalty via five-fold cross-validation before scoring on 200 held-out episodes. Targets represent relative state change from each trajectory’s initial pose. The arm score averages coordinate-wise R2 across 3D end-effector position and a continuous six-dimensional rotation representation [39], while gripper state is decoded separately. None of these external regressors enters policy execution. 
+
+B. A Concrete Model-Selection Reversal 
+
+Figure 2 and Table I expose sharply different patterns across adaptation regimes. Under full fine-tuning, Dense degrades both arm-pose decoding and RIS success. Under LoRA, however, Dense raises arm R2 by 0.0282 (from 0.6983 to 0.7265) and lowers position RMSE by 0.63 cm (from 8.21 to 7.58 cm), yet closed-loop RIS success falls by −9.68 pp 
+
+[−14 .78 , −4.84] . The two checkpoints agree on 282 starts (205 shared successes, 77 shared failures) and disagree on 90, with 27 favoring the aligned model and 63 favoring the action-only control. Selecting by the improved arm probe therefore forfeits 36 net successes on this benchmark slice. A Arm-state probe R²      
+
+> 0.68 0.70 0.72 0.74 0.76 0.78
+
+Full FT 
+
+0.7688 
+
+0.7049 
+
+LoRA 
+
+0.6983 
+
+0.7265 
+
+B Initial-state success (%)    
+
+> 60 65 70 75
+
+Full FT 
+
+69.89 
+
+64.25 
+
+LoRA 
+
+72.04 
+
+62.37 Fig. 2. Arm-state probe accuracy versus closed-loop control. Each segment links an action-only control (open circle) to its dense-VGGT counterpart (filled circle) within one adaptation regime. Readouts are evaluated on held-out demonstration trajectories, whereas control success is measured over 372 perturbed initial states (RIS). Under LoRA, the linear probe and closed-loop rollouts rank the same two checkpoints in opposite order. TABLE I VGGT REPRESENTATION PROBES VERSUS CLOSED -LOOP ROLLOUTS ON A COMMON EVALUATION HOST . P ROBE METRICS REPORT RELATIVE -STATE 
+
+R2 AND POSITION RMSE ( CM ) ON HELD -OUT DEMONSTRATIONS ; 
+
+> SUCCESS RATES
+
+(%) COVER 372 RIS AND 2,464 TOTAL EPISODES . B OLD HIGHLIGHTS THE BEST SCORE WITHIN EACH ADAPTATION REGIME , 
+
+> ILLUSTRATING THE
+
+LORA RANKING INVERSION .Relative-state probe Success (%) Training condition Arm R2↑ Grip R2↑ RMSE ↓ RIS ↑ All ↑
+
+Full fine-tuning 
+
+Action only 0.7688 0.8329 6.17 69.89 88.51 
+
++ Dense 0.7049 0.5120 7.98 64.25 87.01 + Dense (256 ch.) 0.7031 0.4688 8.30 64.78 87.34 + Dense (annealed) 0.7112 0.5155 7.52 70.43 87.26 
+
+Low-rank adaptation (LoRA) 
+
+Action only 0.6983 0.8185 8.21 72.04 85.39 
+
++ Dense 0.7265 0.7124 7.58 62.37 81.25 
+
+Two substantive qualifications merit attention. First, gripper decoding R2 simultaneously drops by 0.1061 under LoRA (from 0.8185 to 0.7124), so ranking checkpoints by arm pose alone overlooks a control variable indispensable to grasping. Second, demonstration probes evaluate in-distribution trajec-tories rather than the shifted initial poses and policy-induced states encountered during closed-loop execution [1]. To rule out the possibility that distribution shift alone accounts for the discrepancy, we next probe the shifted starting observations directly. Overall across all 2,464 episodes, Dense incurs a −2.64 pp larger penalty under LoRA than under full fine-tuning 
+
+[−4.50 , −0.61] , whereas the RIS-only regime interaction is 
+
+−4.03 pp [−10 .75 , +2 .69] . Thus, while the within-LoRA con-trast precisely establishes the model-selection reversal, consid-erable uncertainty remains regarding how strongly low-rank adaptation amplifies the RIS penalty. 
+
+C. Probing the Shifted Starting Scene 
+
+We examine an independent probe protocol built on 1,000 five-frame trajectories (an 800/200 trajectory split) with rotation-matrix targets, keeping its scores distinct from the 600/200 protocol above. Relative pose probes are fitted on demonstrations, whereas absolute pose probes are transferred directly to 372 rendered RIS initial frames. Comparing each 
+
+TABLE II INDEPENDENT LAYER -12 READOUTS UNDER NOMINAL AND SHIFTED STARTS . R ELATIVE ARM R2 USES HELD -OUT DEMONSTRATIONS (800/200 
+
+> SPLIT
+
+); ABSOLUTE POSITION ERROR , DISPLACEMENT ERROR (CM ), AND PROJECTED GAIN G USE 372 RENDERED RIS STARTS ; CLOSED -LOOP RIS  
+
+> SUCCESS
+
+(%) USES ALL 743 MATCHED -HOST ROLLOUTS . B OLD MARKS THE BEST VALUE PER COLUMN .Demo Rendered RIS starts ( n = 372 ) Rollout VGGT interface Rel. R2↑ Abs. ↓ Displ. ↓ Gain ↑ RIS (%) ↑
+
+Action only 0.906 7.54 8.08 0.190 70.93 
+
+Dense 0.859 5.78 5.19 0.520 65.28 Query 0.894 7.35 6.33 0.518 70.39 
+
+shifted start against its nominal default pose yields a ground-truth displacement di and a probe-predicted displacement ˆdi.We report mean displacement error 1
+
+> n
+
+∑︁ i ∥ ˆdi − di∥2 and pro-jected gain G =∑︁ i ˆd⊤ 
+
+> i
+
+di/∑︁ i ∥di∥2, measuring the fraction of true displacement captured along the correct direction. Table II decouples two distinct geometric quantities. On rendered shifted starts, Dense cuts world-frame displacement error by 2.89 cm (paired 95% CI [−3.28 , −2.49] cm) and more than doubles projected gain (0.520 vs. 0.190), yet loses 5.65 pp in closed-loop RIS execution across all 743 starts. Conversely, Dense and Query achieve nearly identical displacement gains (0.520 vs. 0.518) while differing by 5.11 pp in closed-loop RIS success. The discrepancy therefore persists even when visual readouts are evaluated directly on perturbed starting images, and a scalar displacement-tracking score fails to distinguish between supervision interfaces. The opposing shifts in absolute versus relative pose de-coding indicate that linear readouts depend strongly on the chosen coordinate frame. Consistent with general critiques of probing classifiers [21], linear recoverability under ridge regression establishes neither that relative pose information has been erased nor that the action expert actually consumes the decoded world-frame coordinates; resolving causal reliance requires targeted intervention on those internal features while holding downstream weights fixed. VI. T EACHER IDENTITY AND SUPERVISION INTERFACE 
+
+A. A Fixed-Recipe Teacher Screen 
+
+To situate VGGT within the broader landscape of pretrained vision backbones, Table III reports a fixed-recipe screen cov-TABLE III DENSE SUPERVISION VERSUS ACTION -ONLY FULL FINE -TUNING ACROSS 4,921 LIBERO-P LUS EPISODES . E VERY PAIRED DIFFERENCE (∆, IN PERCENTAGE POINTS WITH POINTWISE 95% EPISODE -BOOTSTRAP CI S) USES THE ACTION -ONLY BASELINE EVALUATED ON THE SAME HOST . T HE FIRST TWO ROWS ARE CONTROLS ; THE TWO π4 BRANCHES SHARE ONE BACKBONE AND ARE LISTED AS SEPARATE FEATURE SOURCES .Success (%) Paired change vs. same-host baseline (pp) [95% CI] Family Feature source Host All RIS ∆ All ∆ RIS ∆ Other-6                                                                                                                                                       
+
+> Controls Random VGGT B86.57 63.53 −2.42 [ −3.39 ,−1.42] −7.40 [ −10 .91 ,−3.90] −1.53 [ −2.54 ,−0.57]
+> SigLIP self B86.22 63.12 −2.76 [ −3.68 ,−1.77] −7.81 [ −11 .31 ,−4.31] −1.87 [ −2.80 ,−1.01]
+> Geometry VGGT B87.40 65.28 −1.59 [ −2.52 ,−0.61] −5.65 [ −9.29 ,−2.15] −0.86 [ −1.82 ,+0 .07]
+> VGGT-ΩB86.89 64.20 −2.09 [ −2.99 ,−1.18] −6.73 [ −9.96 ,−3.36] −1.27 [ −2.23 ,−0.34]
+> DA3-Giant B88.70 67.03 −0.28 [ −1.20 ,+0 .65] −3.90 [ −7.40 ,−0.54] +0 .36 [ −0.57 ,+1 .27]
+> π4-Geometry C86.77 62.45 −2.38 [ −3.29 ,−1.42] −9.15 [ −12 .38 ,−5.79] −1.17 [ −2.15 ,−0.22]
+> Image C-RADIOv3 C87.81 63.80 −1.34 [ −2.24 ,−0.41] −7.81 [ −11 .31 ,−4.44] −0.19 [ −1.10 ,+0 .74]
+> DINOv3 A87.67 67.03 −1.32 [ −2.26 ,−0.43] −3.90 [ −7.40 ,−0.40] −0.86 [ −1.77 ,+0 .07]
+> Vision–language Cosmos3-Reasoner B87.08 63.93 −1.91 [ −2.83 ,−0.98] −7.00 [ −10 .63 ,−3.77] −1.01 [ −1.99 ,−0.05]
+> Qwen3-VL-8B A86.45 66.76 −2.54 [ −3.52 ,−1.52] −4.17 [ −7.54 ,−0.94] −2.25 [ −3.30 ,−1.27]
+> Video V-JEPA 2 B85.31 63.80 −3.68 [ −4.69 ,−2.62] −7.13 [ −10 .50 ,−3.90] −3.06 [ −4.12 ,−1.99]
+> Wan2.2-TI2V-5B B85.55 61.91 −3.43 [ −4.45 ,−2.46] −9.02 [ −12 .52 ,−5.65] −2.44 [ −3.42 ,−1.48]
+> Fast-WAM A86.22 62.85 −2.76 [ −3.74 ,−1.71] −8.08 [ −11 .44 ,−4.71] −1.82 [ −2.78 ,−0.84]
+> Motion / history StreamVGGT A87.54 69.85 −1.44 [ −2.34 ,−0.51] −1.08 [ −4.58 ,+2 .29] −1.51 [ −2.42 ,−0.57]
+> π4-Motion B87.60 69.04 −1.38 [ −2.30 ,−0.45] −1.88 [ −4.98 ,+1 .21] −1.29 [ −2.27 ,−0.38]
+> Track4World B88.95 68.78 −0.04 [ −0.96 ,+0 .87] −2.15 [ −5.52 ,+1 .08] +0 .34 [ −0.60 ,+1 .22]
+> Hosts A and B are H20 evaluation servers (action-only baseline: 88.99% All, 70.93% RIS); Host C is an RTX PRO 6000D server (baseline: 89.15% All, 71.60% RIS).
+
+ering 14 learned feature sources and two controls: Random VGGT (an untrained network) and SigLIP self-distillation (the image encoder and projection frozen at policy initial-ization [40]). Because both controls still supply structured, image-dependent targets, they test whether importing external pretrained knowledge is even necessary to trigger the observed closed-loop regression. All 16 dense configurations produce lower overall point es-timates than their same-host action-only references, spanning a wide range from −0.04 pp [−0.96 , +0 .87] for Track4World to 
+
+−3.68 pp [−4.69 , −2.62] for V-JEPA 2. Notably, both controls themselves suffer large RIS drops of 7.40 and 7.81 pp. This consistent downward shift points toward an optimization or representational cost intrinsic to the shared dense-matching recipe, though the controls do not isolate the loss constraint alone since they retain visual structure, projector overhead, and distinct optimization dynamics. 
+
+B. Motion, Temporal Context, and Starting Pose 
+
+Only three learned sources (StreamVGGT [41], π4-Motion [42], and Track4World [16]) yield pointwise RIS intervals that include zero; for all other eleven learned sources, the RIS intervals lie strictly below zero. The paired π4 [42] contrast is particularly revealing because both branches pro-cess the exact same six-frame input clip: on the common RTX PRO 6000D host, π4-Geometry attains 62.45% RIS success compared with 68.78% for π4-Motion (which similarly scores 69.04% on the H20 host in Table III). Even within a single teacher architecture, distinct feature heads yield markedly different student control, though their pretraining objectives and retained information differ along multiple axes. Temporal context alone does not explain these differ-ences. StreamVGGT [41] processes causal history, whereas Track4World and both π4 branches access future frames dur-ing offline feature extraction; meanwhile, V-JEPA 2 consumes a short causal clip yet records the lowest overall score in the sweep. Disentangling temporal privilege cleanly will require holding teacher architecture fixed while varying access to future observations. 
+
+C. Sensitivity to Initial-State Displacement 
+
+The 743 RIS episodes span 436 distinct robot starting configurations. Stratifying performance by the magnitude of initial end-effector displacement across the 12 dense runs lacking explicit motion or streaming features (the eleven static/video sources above plus the warped-target VGGT run), we difference each policy against its same-host baseline before averaging and bootstrap at the episode level while keeping all 12 runs coupled per episode. For the 107 starts displaced by less than 5 cm, the mean dense-alignment effect is modest at −1.01 pp [−4.91 , +3 .43] .Comparing the largest displacement quartile (16.2–34.0 cm) against the smallest (0.9–7.0 cm), however, the penalty deep-ens by 8.72 pp [−15 .39 , −2.53] . By contrast, the analo-gous quartile contrast across six Query-aligned runs is only 
+
+−1.72 pp [−8.53 , +5 .18] . While these grouped aggregates combine heterogeneous teachers and initial translation cor-relates strongly with rotation shift ( r = 0 .709 ), the dose-response trend indicates that dense supervision disproportion-ately harms recovery from large initial-pose deviations. 
+
+D. Switching the Interface for a Fixed Teacher 
+
+We next isolate supervision interface by restricting attention to the three teachers—VGGT, DINOv3, and Track4World— for which both Dense and Query checkpoints (all trained with seed 42) were evaluated on the same host across all 4,921 episodes. This design holds the teacher and its cached target grid constant while changing how supervision reaches the student. Across all three teachers, switching from Dense to Query yields statistically reliable RIS recoveries (Table IV): +5 .11 pp (38 net wins) for VGGT, +4 .71 pp (35 net wins) for DINOv3, and +3 .77 pp (28 net wins) for Track4World, with every Holm-adjusted pH < 0.025 . Changing the comparator to the action-only baseline, however, shifts the estimated RIS differ-ences to −0.54 through +1 .62 pp, with all three confidence intervals spanning zero. These two contrasts address distinct practical questions: practitioners already applying dense align-ment can recover lost RIS robustness by switching interfaces, whereas practitioners starting from action-only fine-tuning have far weaker evidence for adding Query alignment. 
+
+E. Variation Across Tasks and Deployment Distributions 
+
+To assess task-level generality, we group RIS episodes by suite and canonical task instruction and draw 10,000 whole-task bootstrap resamples of the 20 tasks (reusing identical task draws across all three teachers). Giving every task and teacher equal weight yields a mean RIS gain of +4 .98 pp 
+
+[+2 .33 , +7 .55] (Fig. 3), and leave-one-task-out estimates re-main tightly bounded between +4 .54 and +5 .61 pp. Sixteen of the 20 tasks favor Query—led by placing cream cheese and butter into a basket ( +13 .33 pp)—whereas moving a bowl from the stove to a plate moves in the opposite direction (−6.98 pp). At the same time, Track4World exposes the hazard of se-lecting an interface from RIS alone. Across the 4,178 Other-6 episodes, Track4World Query incurs 104 net losses—including 25 across the 773 language perturbations—leaving an overall deficit of 76 episodes despite its 28 net RIS gains. Denoting by 
+
+q ∈ [0 , 1] the fraction of RIS episodes in a target deployment (holding within-group distributions fixed), the expected overall success change is ˆ︁ 
+
+∆( q) = qˆ︁ ∆RIS + (1 − q)ˆ︁ ∆Other -6. (6) For Track4World, this mixture crosses zero near q = 0 .40 , well above the evaluation share of 743 /4921 ≃ 0.15 . Thus, the pre-ferred interface depends directly on deployment workload, and the crossover threshold itself would shift if task proportions or perturbation mixes changed within either slice. VII. W HICH INTERVENTIONS RECOVER CONTROL ?
+
+A. Channel Restriction and Loss Annealing 
+
+Restricting the dense VGGT projector to the first 256 of 2,048 channels (Table I) preserves virtually identical alignment fit (mean cosine 0.8969 vs. 0.8971 for unrestricted Dense) but fails to shield the remaining 1,792 channels: relative arm 
+
+R2 decoded from those untouched channels drops to 0.704, nearly indistinguishable from unrestricted Dense (0.701) and well below the action-only baseline (0.766). Closed-loop RIS success barely moves, gaining 45 starts and losing 43 relative to Dense (+0 .54 pp [−4.03 , +5 .38] ). Constraining projec-tor inputs offers little protection when upstream transformer blocks remain shared. By contrast, cosine-annealing λs from 0.5 to 0.05 recovers 23 net RIS successes over constant Dense, a gain of +6 .18 pp 
+
+[+1 .88 , +10 .22] , rising to +12 .90 pp [+2 .15 , +23 .66] across the 93 starts in the largest displacement quartile. Overall success moves by only +0 .24 pp [−1.01 , +1 .58] , however, because annealing loses 1.58 pp on Other-6 relative to action-only fine-tuning (including a 4.74 pp drop under sensor noise). Because annealing lowers both late-stage pressure and cumu-lative auxiliary weight, these two factors remain coupled. 
+
+B. Diagnostic Limits of Attention Mass and Gradient Align-ment 
+
+We quantify the share of action-expert attention directed to front-camera tokens across layers 12–17 on the 372 paired starting scenes. Relative to the action-only baseline (6.43%), this fraction drops sharply to 1.84% under constant Dense and falls further to 1.25% under annealing (Fig. 4)—meaning closed-loop RIS recovery occurs without restoring late front-view attention. Conversely, under LoRA, dense supervision alters late front-view attention only slightly (5.19% to 4.71%) while causing a 9.68 pp RIS drop. Consistent with prior cautions regarding attention-based explanations [43, 44], scalar attention mass omits value representations, earlier layers, and residual pathways, and cannot reliably diagnose control recovery. To inspect multi-task optimization dynamics [45], we evalu-ate action and auxiliary gradients on matched batches without updating weights. For shared backbone parameters θb, we compute 
+
+u = ∇θb LFM , v = ∇θb Laux , (7) 
+
+rs = λs∥v∥2/∥u∥2, c = cos( u, v ). (8) Because the diagnostic computes v at unit reference weight, we scale its norm by the active endpoint coefficient λs
+
+to form rs. Averaged over 50 batches of 32 examples at step 10,000, the language-backbone gradient-norm ratio rs is approximately 2.29 for channel-restricted Dense versus 0.225 for annealed Dense, while their mean gradient cosines are near zero ( −0.0014 and −0.0012 ). Although small averages can conceal opposing signs across individual layers or batches, they offer little support for an account driven by uniformly conflicting gradients, and leave open how gradient clipping and adaptive AdamW moments transform raw gradients into parameter updates. 
+
+C. Training Duration and Demonstration Count 
+
+Table V shows that the RIS penalty already emerges halfway through full-data training: between steps 5,000 and 10,000, the estimated RIS gap narrows by +4 .57 pp [−2.96 , +12 .37] ,complicating any hypothesis that attributes the failure solely to late learning-rate decay. Under a 5% demonstration subset, negative point estimates likewise persist even after many passes over the reduced data. TABLE IV WITHIN -TEACHER INTERFACE COMPARISONS ACROSS ALL 4,921 LIBERO-P LUS EPISODES . RIS SUCCESS RATES AND DISCORDANT COUNTS (W/L ) 
+
+> COVER THE
+
+743 RIS STARTS ; pH GIVES HOLM -ADJUSTED TWO -SIDED EXACT MCNEMAR p-VALUES ACROSS THE THREE TEACHERS . T HE RIGHTMOST COLUMN SHIFTS THE COMPARATOR FROM DENSE TO THE SAME -HOST ACTION -ONLY BASELINE ON THE SAME 743 RIS STARTS .RIS success (%) Query minus Dense (pp, paired counts, adjusted p) Query minus Base (pp) Teacher Dense Query ∆ RIS W/L pH ∆ Other-6 ∆ All ∆ RIS [95% CI] VGGT 65.28 70.39 +5.11 106/68 0.0147 +0 .34 +1 .06 −0.54 [ −4.04 , +2 .83] 
+
+DINOv3 67.03 71.74 +4.71 98/63 0.0147 +0 .07 +0 .77 +0 .81 [ −2.29 , +3 .90] 
+
+Track4World 68.78 72.54 +3.77 86/58 0.0241 −2.49 −1.54 +1 .62 [ −1.75 , +4 .98] A Equal-weight task means B All 20 tasks, averaged over teachers 
+
+0 2 4 6 8 10 
+
+VGGT +5.28 
+
+DINOv3 +5.19 
+
+Track4World +4.47 
+
+Mean +4.98 
+
+Query minus Dense (pp) 
+
+-5 0510 15 
+
+4 negative / 16 positive 
+
+Task differences, sorted (pp) 
+
+Fig. 3. Task-level heterogeneity in the Query-versus-Dense RIS contrast. Left: equal-task RIS effects of Query minus Dense with 95% whole-task bootstrap intervals across the 20 underlying tasks. Right: per-task RIS differences averaged equally over VGGT, DINOv3, and Track4World. Episode-weighted aggregates in Table IV answer a distinct question because tasks carry unequal perturbation counts. Front attention (%) 
+
+0 2 4 6
+
+Base 6.43 
+
+Dense 1.84 
+
+256 ch. 0.69 
+
+Anneal 1.25 
+
+RIS success (%) 
+
+62 65 68 71 
+
+> 69.89 64.25 64.78 70.43
+
+Fig. 4. Late front-view attention versus RIS success across full fine-tuning variants. Attention fractions are averaged across action-expert layers 12–17 on paired starting observations. Annealing recovers RIS success even as late front-view attention remains suppressed. Panels use separate horizontal scales. 
+
+Training flow loss offers a further cautionary signal. On full data, the excess training flow loss of Dense over action-only grows from roughly 0.81% around step 5,000 to 6.51% by step 10,000. In the 5%-data regime, however, Dense achieves ap-proximately 2.46% lower training flow loss over steps 4,501– 5,000 while still trailing by 9.14 pp on RIS. Consequently, even the sign of a training-loss difference fails to serve as a reliable test of closed-loop recovery. 
+
+D. Explicit Proprioceptive State Conditioning 
+
+To test whether explicitly supplying robot state eliminates the RIS penalty, we evaluate an independent codebase im-plementation (supervising hidden state 13) that discretizes 
+
+TABLE V DENSE VGGT MINUS MATCHED ACTION -ONLY CONTROL ACROSS TRAINING BUDGETS , DATA SIZES , AND SEEDS (2,464 EPISODES ). E ACH ROW COMPARES CHECKPOINTS AT THE SAME STEP ON A COMMON HOST ;
+
+> ROWS SHARING SEED AND DATASET MAY REUSE CHECKPOINTS EVALUATED ON DIFFERENT HOSTS
+
+. B OTTOM TWO ROWS ARE ARCHIVED TO ONE DECIMAL PLACE .Training and evaluation setting Dense − Base (pp) Data Eval. host Steps Seed ∆ All ∆ RIS Full H20-3 5,000 42 −3.69 −10 .22 
+
+Full H20-3 10,000 42 −1.50 −5.65 
+
+5% H20-1 500 42 −5.56 −12 .63 
+
+5% H20-1 5,000 42 −3.57 −9.14 
+
+Full H20-2 10,000 42 −1.4 −7.0
+
+Full PRO 6000D 10,000 43 −0.8 −4.0
+
+eight proprioceptive quantities—end-effector pose and both gripper finger positions—into the instruction prefix. Table VI summarizes the resulting 2 × 2 factorial experiment over state conditioning and dense supervision across the same 2,464-episode subset (372 RIS starts), alongside two weight-schedule controls. Dense supervision incurs an estimated RIS penalty of 7.8 pp without state tokens and 6.5 pp with them, giving an interac-tion of +1 .3 pp [−5.1, +7 .5] . Diagnostic perturbations reveal why state tokens offer so little rescue: substituting default-pose tokens for the true RIS state while holding images fixed alters predicted actions by only 2–5% as much as resampling action noise, and holding state tokens constant throughout TABLE VI STATE -CONDITIONING FACTORIAL AND WEIGHT -SCHEDULE CONTROLS IN AN INDEPENDENT IMPLEMENTATION (2,464 EPISODES , SEED 42). V ALUES ARE CLOSED -LOOP SUCCESS RATES (%); ALL CONTRASTS REFERENCE THIS IMPLEMENTATION ’S OWN ACTION -ONLY BASELINE . B OLD HIGHLIGHTS THE COLUMN MAXIMA .Closed-loop success (%) Supervision State All RIS Other-6 Action only Off 88.96 74.19 91.59 Dense VGGT Off 87.09 66.40 90.77 Action only On 89.25 73.66 92.02 Dense VGGT On 87.70 67.20 91.35 Stop after 5k Off 89.33 74.19 92.02 Weight 0.05 Off 89.45 73.92 92.21                                             
+
+> TABLE VII FROZEN -EXPERT ADAPTER COMPARISONS ACROSS THREE MATCHED TRAINING SEEDS (4,921 EPISODES /SEED ). ∆DENOTES THE EQUAL -SEED MEAN PAIRED CHANGE (PP )WITH 95% HIERARCHICAL BOOTSTRAP INTERVALS ;ODDS RATIOS (OR) AND p-VALUES SUMMARIZE PAIRED LOG ODDS VIA RANDOM -EFFECTS META -ANALYSIS WITH THE
+> HARTUNG –K NAPP ADJUSTMENT [37, 38]. Bootstrap Meta-analysis Contrast Slice ∆(pp) [95% CI] OR p
+> VGGT vs. no teacher All −0.09 [ −0.84 ,+0 .66] 0.982 0.832 Spatial +0 .75 [+0 .03 ,+1 .51] 1.261 0.097 LIBERO-10 −0.89 [ −2.04 ,+0 .15] 0.863 0.194 RIS +0 .27 [ −1.48 ,+1 .93] 1.048 0.700 Object vs. VGGT All −1.10 [ −1.98 ,−0.27] 0.808 0.113 RIS −2.56 [ −4.22 ,−0.90] 0.721 <0.001
+
+closed-loop rollouts shifts RIS success by only −1.9 and 
+
+−0.8 pp for the two state-conditioned models. By contrast, simply stopping dense supervision at step 5,000 or reducing its weight to 0.05 restores full RIS performance (74.19% and 73.92%). Whether alternative proprioceptive encodings or broader initial-state diversity during training would strengthen state reliance remains an open question. VIII. O FFLINE FIT , S AMPLED ACTIONS , AND FROZEN 
+
+EXPERTS 
+
+A. Geometric and Predictive Adapters 
+
+Turning to the frozen-expert architecture (Fig. 1, left), adding VGGT supervision across three matched training seeds yields a near-zero mean overall change of −0.088 pp, com-bining a positive mean on Spatial with a negative mean on LIBERO-10 (Table VII). Individual seeds differ in sign (0.00 , −0.75 , and +0 .49 pp overall), underscoring that the small aggregate mean reflects cross-seed as well as cross-suite variability. At seed 42, adding the 0.5 s latent-lookahead adapter with independent intent noise shifts overall success by +0 .20 pp 
+
+[−0.63 , +1 .08] relative to the VGGT adapter. In a stricter target-only comparison holding the prediction head fixed, predicting future latents shifts overall success by +0 .12 pp 
+
+[−0.55 , +0 .83] relative to copying current features. Both in-tervals accommodate small gains as well as small losses under the tested horizon and fusion design. 
+
+B. Runtime Dependence Versus Training Benefit of an Object Branch 
+
+Across three matched seeds, conditioning the frozen expert on a Grounding DINO object branch trails the geometric adapter by −1.10 pp overall and loses consistently on RIS (−2.29 , −2.83 , and −2.56 pp per seed; Table VII). Moreover, at seed 42, the detected-box branch (87.30% overall) performs no better than whole-image pooling (87.04%) or spatially displaced boxes (87.36%), yielding little evidence that accurate region localization improves control over simpler controls. Yet the trained policy unmistakably relies on this branch at test time. Zeroing the object key and value projections at inference—leaving all other weights untouched—drops overall success from 87.30% to 81.24%, a paired loss of −6.06 pp 
+
+[−7.19 , −4.92] (losing 10.96 pp on LIBERO-10 and 0.92 pp on Spatial). Paradoxically, the exact same ablation improves 
+
+offline single-sample action error from 0.3068 to 0.2923, echoing known pitfalls of causal confusion and open-loop evaluation in imitation learning [26, 27]. Runtime dependence under a post-hoc ablation (which also exposes the expert to an out-of-distribution zero input) and the net benefit of training with a module are fundamentally distinct experimental questions. 
+
+C. What Does Best-of-Eight Action Error Measure? 
+
+To examine offline action diagnostics systematically, we draw K = 8 action chunks per frame across 1,152 held-out frames using fixed initial noise seeds and 10 Euler integration steps. Letting a(k) 
+
+> j
+
+and a∗ 
+
+> j
+
+denote the sampled and demon-strated seven-dimensional actions at step j in normalized coordinates, we compute over the first five steps of each chunk: 
+
+ek = 15
+
+> 5
+
+∑︂ 
+
+> j=1
+
+⃦⃦⃦ 
+
+a(k) 
+
+> j
+
+− a∗
+
+> j
+
+⃦⃦⃦ 2
+
+, ¯aj = 1
+
+K
+
+> K
+
+∑︂ 
+
+> k=1
+
+a(k) 
+
+> j
+
+, (9) 
+
+S = 15K
+
+> K
+
+∑︂ 
+
+> k=1 5
+
+∑︂ 
+
+> j=1
+
+⃦⃦⃦ 
+
+a(k) 
+
+> j
+
+− ¯aj⃦⃦⃦ 2
+
+. (10) We track single-sample error e1, oracle best-of-eight error 
+
+min k ek, and sample dispersion S. Unlike a deployed con-troller, the oracle minimum can cherry-pick a different noise draw at every observation using ground-truth demonstrations. Table VIII reveals why oracle metrics can mislead. Under the constant learning rate (seed 42), unfreezing the action expert lowers validation flow loss (0.01532 to 0.01231) and improves best-of-eight error (0.1860 to 0.1729), yet widens sample dispersion S (0.1371 to 0.1878): a typical draw moves farther from the demonstration (e1 rises from 0.2909 to 0.3091), and closed-loop success drops by 3.62 pp. Under a cosine schedule (seed 43), the closed-loop gap narrows to 
+
+−0.41 pp [−1.38 , +0 .51] while the same qualitative diver-gence between offline loss and dispersion persists. Because seed and schedule vary across blocks, each capacity contrast compares strictly within its own block. Increasing Euler integration from 10 to 50 steps under iden-tical initial noise does not eliminate this gap: single-sample A Flow loss at t = 0.3 
+
+84 85 86 87 88 89 .012 .013 .014 .015 .016 
+
+B Best-of-eight error 
+
+.165 .175 .185 .195 
+
+C Sample dispersion 
+
+.13 .15 .17 .19 Overall success (%) 
+
+Frozen expert Trainable expert Fig. 5. Offline action diagnostics versus closed-loop success across 20 related checkpoints. Each marker evaluates one policy on identical held-out frames (1,152 frames) and 4,921 closed-loop rollouts. Lower validation flow loss and smaller oracle best-of-eight error tend to coincide with weaker closed-loop control, whereas lower sample dispersion exhibits the opposite trend. Several checkpoints share training recipes across seeds. TABLE VIII OFFLINE DIAGNOSTICS VERSUS CLOSED -LOOP SUCCESS ON MATCHED FRAMES AND NOISES . F LOW LOSS IS MEASURED AT τ = 0 .3; e1 , B EST 
+
+(min k ek ), AND DISPERSION S FOLLOW EQ. (10); A LL REPORTS CLOSED -LOOP SUCCESS (%) ACROSS 4,921 EPISODES . B OLD INDICATES THE BEST VALUE PER COLUMN WITHIN EACH SEED BLOCK .Offline diagnostics (1,152 frames) Rollout Model Loss ↓ e1↓ Best ↓ S All (%) ↑
+
+Seed 42 (constant learning rate) 
+
+VGGT adapter 0.01532 0.2909 0.1860 0.1371 87.75 
+
+No teacher 0.01440 0.2970 0.1820 0.1557 87.75 
+
+Object branch 0.01281 0.3068 0.1764 0.1818 87.30 Trainable expert 0.01231 0.3091 0.1729 0.1878 84.13 
+
+Seed 43 (cosine learning rate) 
+
+VGGT, cosine 0.01557 0.2905 0.1877 0.1334 87.69 
+
+Trainable, cosine 0.01205 0.2952 0.1704 0.1727 87.28 
+
+error rises across all three tested policies (from 0.2909 to 0.3131 for the frozen VGGT adapter, 0.3091 to 0.3353 for the trainable expert, and 0.3068 to 0.3370 for the object branch). While this offline check assesses demonstration agreement rather than 50-step closed-loop rollouts, it rules out coarse 10-step discretization as the source of the observed ranking reversal. 
+
+D. Cross-Checkpoint Associations Across Suites 
+
+Across all 20 evaluated checkpoints (Fig. 5), Spearman rank correlations with overall closed-loop success are +0 .684 for validation flow loss at τ = 0 .3, +0 .708 for best-of-eight error, 
+
+−0.594 for single-sample error, and −0.661 for dispersion 
+
+S. Because lower values are conventionally treated as better for error metrics, positive correlations signify an inverted 
+
+ranking in which lower validation flow loss and smaller oracle error track worse control, mirroring earlier open-loop versus closed-loop discrepancies in visuomotor driving [26]. Suite breakdowns reveal sharp task dependence: dispersion correlates strongly with success on Spatial ( ρ = −0.762 ) but weakly on LIBERO-10 ( ρ = −0.153 ), and flow loss behaves similarly ( +0 .797 vs. +0 .166 ). 
+
+TABLE IX NOMINAL PERFORMANCE ON STANDARD LIBERO ACROSS EIGHT CHECKPOINTS ON A SINGLE HOST . E ACH SUITE CONTAINS 500 TRIALS 
+
+(50 OFFICIAL INITIAL STATES ACROSS 10 TASKS ). ∆ ALL REPORTS PAIRED OVERALL CHANGE (PP ) RELATIVE TO ACTION -ONLY FINE -TUNING WITH 95% CI S. B OLD MARKS COLUMN MAXIMA .Success rate (%) Paired change (pp) Model Spatial Long All ∆ All [95% CI] Action only 98.2 89.6 93.9 —Random VGGT 97.4 87.4 92.4 −1.5 [ −3.3, +0 .2] 
+
+VGGT 96.6 88.8 92.7 −1.2 [ −3.0, +0 .5] 
+
+DA3-Giant 97.6 89.6 93.6 −0.3 [ −2.1, +1 .4] 
+
+Track4World 94.6 87.0 90.8 −3.1 [ −4.9, −1.4] 
+
+π4-Motion 95.4 89.6 92.5 −1.4 [ −3.2, +0 .5] 
+
+StreamVGGT 97.6 87.4 92.5 −1.4 [ −3.2, +0 .3] 
+
+VGGT (Query) 97.4 88.2 92.8 −1.1 [ −2.9, +0 .5] 
+
+These correlations reflect an observational cohort containing multiple seeds for some recipes and single runs for others. Because sample dispersion can capture epistemic uncertainty, distractor sensitivity, or genuinely multimodal valid trajecto-ries, cross-checkpoint correlations do not predict the outcome of intervening directly on sampling temperature. Indeed, the object-branch zeroing experiment above demonstrates that even single-sample error can improve precisely as closed-loop control deteriorates. IX. T RANSFER ACROSS EVALUATION SETTINGS 
+
+A. Unperturbed Standard LIBERO 
+
+One might hypothesize that dense supervision trades initial-state robustness for higher nominal precision. Evaluating eight checkpoints on unperturbed standard LIBERO under matched instructions and noise seeds (Table IX) provides little support for such a trade-off. The action-only baseline succeeds on 939 of 1,000 trials and equals or exceeds every aligned variant across both suites. Notably, VGGT Query and VGGT Dense differ by only a single trial on nominal starts (928 vs. 927) despite diverging by 38 net successes under RIS perturbations, TABLE X CALVIN ABC →D ACROSS THREE MATCHED SEEDS (1,000 PAIRED CHAINS PER SEED ). M EAN LENGTH COUNTS CONSECUTIVE COMPLETED SUBTASKS OUT OF FIVE ; SR@5 DENOTES THE PERCENTAGE OF FIVE -STEP CHAINS COMPLETED . S EED -ROW INTERVALS RESAMPLE PAIRED CHAINS WITHIN EACH SEED ; THE THREE -SEED MEAN INTERVAL IS A t-INTERVAL                                  
+
+> (df = 2 ). Mean chain length (of 5) SR@5 (%) Seed Base HiF ∆length [95% CI] Base HiF 42 4.226 4.413 +0 .187 [+0 .100 ,+0 .278] 74.5 79.6 43 4.046 4.277 +0 .231 [+0 .122 ,+0 .333] 68.4 73.4 44 4.229 4.361 +0 .132 [+0 .046 ,+0 .225] 74.8 77.8
+> Mean 4.167 4.350 +0.183 [+0 .060 ,+0 .307] 72.57 76.93
+
+while Track4World—the strongest dense policy on LIBERO-Plus overall—loses 31 net trials relative to the baseline on standard LIBERO. Near-ceiling accuracy on nominal Spatial tasks also limits sensitivity to small positive gains. 
+
+B. CALVIN as a Boundary Case 
+
+To examine a contrasting regime in which explicit auxiliary structure helps, we evaluate CALVIN ABC →D [25], where policies train in environments A, B, and C and execute five-instruction chains in held-out environment D. Initializing from the base π0.5 checkpoint, we train with two camera views, discretized proprioceptive state, relative actions, and a binary gripper command for 20,000 cosine-scheduled steps (batch size 32) over 215,822 frames sampled every fifth step, eval-uating each seed on the same 1,000 official chains. Because dataset, initialization, action representation, and state input all change together, CALVIN serves as a boundary case rather than a single-factor ablation. We compare action-only fine-tuning (Base) against a mod-ular variant, HiF-NoSF, that augments π0.5 with regional visual tokens, explicit memory, and latent lookahead while keeping dense feature matching disabled. Specifically, its geometry module operates over 4 × 4 regions (four layers, width 1,024), its memory stores six FIFO entries plus two event entries, and 16 predictive tokens train under an action-conditioned lookahead objective at horizons of 5 and 10 steps for a 10-step action chunk, gated via an additive attention gate ramped over 2,000 steps (loss weights 0.1 each for geometry and memory; 0.05 each for forward and lookahead terms). In the independent LIBERO-Plus implementation of Table VI, this same modular configuration without dense supervision matches action-only performance (89.04% vs. 88.96%, +0 .08 pp [−1.26 , +1 .42] ), raising the question of whether its benefits emerge in CALVIN’s environment-transfer setting. Crucially, the CALVIN evaluator supplies each subtask instruction sequentially and resets policy memory between subtasks. Longer completed chains can therefore stem purely from more reliable single-subtask execution without requiring cross-subtask planning or memory retention. Table X confirms consistent gains across all three train-ing seeds: HiF-NoSF extends mean chain length by +0 .183 
+
+subtasks (95% t-interval [0 .060 , 0.307] , df = 2) and lifts five-step completion (SR@5) from 72.57% to 76.93%. By contrast, an additional Dense VGGT run trained at seed 42 attains a mean length of 4.209 versus 4.226 for Base ( −0.017 [−0.111 , +0 .073] ), even though its training flow loss over the final 500 steps is 8.1% lower—reinforcing that dense VGGT alignment alone does not reproduce the modular gain at that seed and that lower training flow loss again fails to predict closed-loop control. 
+
+C. Decomposing Chain-Length Gains 
+
+Letting C ∈ { 0, . . . , 5} denote the number of consecutive completed subtasks in a chain, the tail-sum identity 
+
+E[C] = 
+
+> 5
+
+∑︂ 
+
+> j=1
+
+Pr( C ≥ j) (11) shows that preventing an early failure simultaneously elevates survival probabilities at every downstream step. Isolating the first instruction removes selective-survival effects altogether: first-subtask success rises from 94.43% to 96.77%. In an exploratory breakdown by skill, the 182 chains starting with a block push climb from 73.26% to 83.33%, and the 157 starting with rotation rise from 95.54% to 99.58%, while the remaining 661 initial instructions sit near saturation for both policies. Across all 3,000 paired seed–chain evaluations, HiF-NoSF finishes more subtasks than Base on 458 chains, fewer on 314, and ties on 2,228. Stratifying by the earliest subtask at which outcomes diverge attributes 486 of the 550 net additional completed subtasks to chains that first separate on push instructions. Because this total includes all subsequent completions unlocked by surviving an early push, it does not represent 486 distinct push improvements; nevertheless, the strong first-subtask gains caution against crediting the improvement solely to long-horizon memory or sequence length. X. D ISCUSSION 
+
+A. Three Distinct Model-Selection Questions 
+
+Our results disentangle three questions that representation-alignment studies often conflate: 
+
+What can be decoded? Reduced probe error provides valid evidence strictly for a specified readout class, target variable, and observation distribution [21]. Drawing conclusions about overall representation quality requires broader accounting: under LoRA, improved arm-pose decoding coexists with de-graded gripper decoding, and under full fine-tuning, improved world-frame displacement decoding on shifted images still coincides with weaker closed-loop recovery. 
+
+What does the controller actually use? Ablating a branch at inference tests runtime reliance under an out-of-distribution perturbation, whereas training a matched policy without that branch tests whether including it was beneficial. Our Ground-ing DINO object-branch experiment yields opposite answers to these two questions (a −6.06 pp ablation drop despite a 
+
+−1.10 pp training deficit). Similarly, shifts in scalar attention mass cannot quantify the causal influence of a visual stream on generated actions [43]. Where does a gain matter? An auxiliary intervention can improve its motivating slice while losing in the aggregate. Equation (6) makes this workload dependence explicit, and reporting discordant wins and losses exposes churn hidden behind nominal averages. For VGGT on RIS, the 38 net gains of Query over Dense consist of 106 recoveries offset by 68 regressions—a composition that matters directly whenever a deployment disproportionately encounters the regressed con-figurations. 
+
+B. Design Implications and Open Controlled Tests 
+
+A direct follow-up to isolate the supervision interface should hold teacher spatial grid, projector width, number of supervised locations, and loss schedule strictly constant while predicting identical pooled targets from three sources: pooled visual tokens, training-only query tokens, and query slots exposed to the action expert. The first contrast would cleanly isolate token decoupling from spatial pooling; the second would determine whether inference-time access to supervised slots helps or harms control. Our results motivate these controlled ablations without prejudging their outcome. The regressions observed for Track4World Query on lan-guage perturbations raise a distinct question. LIBERO-Plus language perturbations test task completion under rephrased instructions rather than language grounding, generation, or action explanation. Controlled instruction-swap experiments on identical visual scenes, testing whether actions shift ap-propriately toward the newly specified target object, would separate visual shortcuts from genuine instruction following. A companion factorial design could further test whether explicit language-output supervision mitigates regression when visual alignment losses are applied; none of our experiments includes such an objective. 
+
+C. Limitations 
+
+This study investigates a single pretrained policy fam-ily ( π0.5) in simulated manipulation benchmarks. Our 16-source screen fixes feature compression (128-dimensional PCA whitening), alignment depth, loss weight, and opti-mization budget, while teachers differ in camera views and temporal privilege. The three within-teacher interface pairs satisfy a strict same-host evaluation criterion rather than forming a random sample of foundation models. Most full fine-tuning runs use a single training seed, and even three-seed frozen-expert and CALVIN comparisons offer limited statistical power for estimating between-seed variance. Several diagnostics also reuse checkpoints or overlapping episode sets, offering complementary views of the same runs rather than independent replications. Finally, our representation probes examine front-camera features at fixed intermediate layers, leaving open the roles of wrist-camera representations, nonlinear readouts, and multi-step closed-loop feedback after the initial observation. The CALVIN comparison evaluates a bundle of auxiliary modules jointly and cannot assign credit to individual components. Extending these conclusions to alternative action heads, phys-ical robots, and autonomous multi-step planning remains an important direction for future work. XI. C ONCLUSION 
+
+A more accurate visual representation readout can system-atically select a weaker robot controller. We demonstrated this ranking reversal both for in-distribution arm-state de-coding under LoRA and for world-frame displacement es-timation directly on shifted starting observations under full fine-tuning. Holding teacher identity fixed, replacing dense patch supervision with training-only query supervision reliably recovers initial-state robustness across VGGT, DINOv3, and Track4World, yet introduces offsetting regressions on other perturbations for Track4World. Companion frozen-expert and CALVIN studies further establish that offline fit, post-hoc branch dependence, and net training benefit require separate empirical tests. When selecting a manipulation policy for deployment under a target shift, the decisive evidence remains paired closed-loop rollouts against an action-only baseline on that shift, reported alongside regressions across the rest of the workload. APPENDIX AFEATURE EXTRACTION AND INTERFACE CONTROLS 
+
+All teacher features are extracted offline prior to policy fine-tuning, whereas deployed policies never observe future frames. Whenever a teacher consumes a temporal window extending beyond the current step, its training supervision is temporally privileged—a distinction that must be separated from model architecture when comparing feature sources. 
+
+Single-timestep teachers. VGGT [6], VGGT-Ω [46], and DA3-Giant [47] jointly process current multi-camera views. The Random VGGT control uses the identical VGGT ex-traction pipeline with weights initialized at seed 0, while the SigLIP self-distillation control extracts projected front-image tokens from the initial policy [40]. DINOv3 [14] and C-RADIOv3 [48] encode individual frames independently. Both vision-language teachers—Qwen3-VL-8B [49] and Cosmos3-Reasoner [50]—supply visual tokens extracted at hidden state 24 of the Qwen3-VL backbone. For Wan2.2-TI2V-5B [51] and Fast-WAM [52], we extract an intermediate video-transformer block on a clean current frame with empty text conditioning, thereby evaluating video architectures on single-frame inputs. 
+
+Multi-frame teachers. StreamVGGT [41] outputs features from the final frame of a causal nine-frame history spanning 1.6 s. V-JEPA 2 [15] extracts the final tubelet of a four-frame causal clip covering [t − 0.3, t ] s. Track4World [16] and both 
+
+π4 branches [42] ingest six frames spanning [t, t + 0 .5] s, from which we retain current-frame tokens; comparisons across these teachers thus incorporate varying degrees of future privilege. Table XI compiles additional same-host comparisons against action-only fine-tuning. All six Relational runs yield negative overall point estimates; for Track4World, the RIS penalty is negligible ( −0.13 pp), yet Other-6 drops by 2.18 pp. Under TABLE XI ADDITIONAL INTERFACE COMPARISONS AGAINST THE SAME -HOST ACTION -ONLY BASELINE (4,921 EPISODES ). E NTRIES REPORT PAIRED CHANGES IN PERCENTAGE POINTS . D IFFERENT INTERFACES FOR A GIVEN SOURCE NEED NOT SHARE AN EVALUATION HOST ; ONLY THE SAME -HOST PAIRS IN TABLE IV ENTER THE CONFIRMATORY QUERY -VERSUS -D ENSE TEST .Paired change vs. base (pp) Interface Feature source ∆ All ∆ RIS ∆ Other-6                                  
+
+> Relational VGGT −2.64 −6.73 −1.91
+> DINOv3 −1.91 −3.63 −1.60
+> Track4World −1.87 −0.13 −2.18
+> SigLIP self −1.91 −4.44 −1.46
+> V-JEPA 2 −1.75 −6.33 −0.93
+> Qwen3-VL-8B −2.01 −2.42 −1.94
+> Query SigLIP self +0 .20 +1 .88 −0.10
+> V-JEPA 2 +0 .51 −1.21 +0 .81
+> Cosmos3-Reasoner +0 .22 +1 .35 +0 .02
+> Dense (warped) VGGT −1.36 −7.54 −0.26
+
+Query, the SigLIP self-distillation control itself achieves a pos-itive RIS point estimate ( +1 .88 pp, 95% CI [−1.48 , +5 .11] ), limiting how much of the Query advantage can be attributed specifically to external pretrained knowledge. Finally, warping VGGT target grids to match student image augmentations still produces a substantial RIS loss ( −7.54 pp). APPENDIX BUNCERTAINTY ACROSS TRAINING SEEDS 
+
+For each replicated frozen-expert contrast, we pair poli-cies trained under seeds 42, 43, and 44. Within seed s,the conditional log odds ratio over discordant episodes is 
+
+zs = log( Ws/L s) with approximate variance vs = 1 /W s +1/L s (every reported contrast has positive counts in both directions). Computing the DerSimonian–Laird between-seed variance estimate ˆτ 2 [37] yields inverse-variance weights 
+
+ws = ( vs + ˆ τ 2)−1. Across m = 3 seeds, the pooled log odds and Hartung–Knapp variance estimator [38] are 
+
+¯z =∑︁ s wszs∑︁  
+
+> s
+
+ws
+
+,ˆ︁ V =∑︁ s ws(zs − ¯z)2
+
+(m − 1) ∑︁ s ws
+
+. (12) We report OR = exp(¯ z) and evaluate two-sided p-values against a t-distribution with m − 1 = 2 degrees of freedom. In parallel, 10,000 hierarchical bootstrap replicates draw three seeds with replacement and resample paired episodes within each drawn seed to estimate the equal-seed mean difference in success probability. Because the two procedures target distinct estimands (probability difference vs. conditional log odds), their significance verdicts can diverge—as seen on Spatial in Table VII—and both remain sensitive to the small seed count. APPENDIX CREPRODUCIBILITY OF PAIRED COMPARISONS 
+
+To reproduce any paired contrast, join the two evaluation logs on suite and episode identifier, verify key uniqueness, binary outcomes, and matching evaluation host labels, and retain each episode’s perturbation category. All differences must be computed from unrounded discordant counts via Eq. (5), as subtracting rounded percentages can alter the final decimal place. The 2,464-episode subset comprises 1,202 Spatial and 1,262 LIBERO-10 episodes (372 RIS and 2,092 Other-6), whereas the full 4,921-episode set contains 350 Spatial and 393 LIBERO-10 RIS episodes; denominators from these overlapping sets must never be summed. For the whole-task bootstrap, form one three-element vec-tor of mean paired differences across VGGT, DINOv3, and Track4World for each task in Table XII, resample all 20 vectors jointly with replacement, and average their entries. This equal-task interval preserves cross-teacher dependence on shared tasks while conditioning on the observed teachers and training seed. On CALVIN, retain entire five-step chains as indivisible resampling units when comparing consecutive completed subtasks; any subtask following an earlier failure is unexecuted and contributes no further completion. Presenting task-level alongside episode-level aggregates highlights informative heterogeneity across small denomina-tors. For the bowl starting on the stove, the three-teacher average is negative ( −6.98 pp) even though VGGT gains one net success; conversely, for the bowl on the cookie box, Track4World gains six net successes across just 24 starts (+25 .00 pp). All 20 tasks are retained with their exact de-nominators regardless of sample size or effect sign. REFERENCES 
+
+[1] S. Ross, G. J. Gordon, and J. A. Bagnell, “A reduction of imitation learning and structured prediction to no-regret online learning,” in Proc. Int. Conf. Artif. Intell. Stat. (AISTATS) , 2011. [2] K. Black et al., “ π0: A vision-language-action flow model for general robot control,” in Proc. Robot.: Sci. Syst. (RSS) , 2025. [3] K. Black et al., “ π0.5: A vision-language-action model with open-world generalization,” in Proc. Conf. Robot Learn. (CoRL) , 2025. [4] M. J. Kim et al., “OpenVLA: An open-source vision-language-action model,” in Proc. Conf. Robot Learn. (CoRL) , 2024. [5] A. Brohan et al., “RT-2: Vision-language-action models transfer web knowledge to robotic control,” in Proc. Conf. Robot Learn. (CoRL) , 2023. [6] J. Wang et al., “VGGT: Visual geometry grounded transformer,” in Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit. (CVPR) , 2025. [7] Z. Zhang et al., “Representation alignment is only as good as the teacher’s behavioral structure,” arXiv preprint arXiv:2611.29483, 2026. [8] T. Z. Zhao, V. Kumar, S. Levine, and C. Finn, “Learning fine-grained bimanual manipulation with low-cost hardware,” in Proc. Robot.: Sci. Syst. (RSS) ,2023. [9] C. Chi et al., “Diffusion policy: Visuomotor policy learning via action diffusion,” in Proc. Robot.: Sci. Syst. (RSS) , 2023. TABLE XII PER -TASK BREAKDOWN OF ALL 20 TASKS IN THE WITHIN -TEACHER RIS COMPARISON . E NTRIES REPORT QUERY MINUS DENSE IN PERCENTAGE POINTS OVER THE EXACT SAME n INITIAL -STATE STARTS ; M EAN WEIGHTS VGGT, DINO V3, AND TRACK 4W ORLD EQUALLY . I N SPATIAL , EVERY TASK INSTRUCTS THE ROBOT TO PLACE A BLACK BOWL ON THE PLATE , SO LABELS DENOTE THE BOWL ’S INITIAL LOCATION .Query minus Dense on RIS (pp) Suite Task or initial bowl location n VGGT DINOv3 Track4World Mean                                                                                                       
+
+> LIBERO-10 Soup and tomato sauce into basket 41 +7 .32 −9.76 −2.44 −1.63
+> Cream cheese and butter into basket 35 +11 .43 +17 .14 +11 .43 +13 .33
+> Turn on stove and put moka pot on it 44 +13 .64 −2.27 −4.55 +2 .27
+> Bowl into bottom drawer, then close 44 −13 .64 −2.27 0.00 −5.30
+> Mugs onto left and right plates 38 +2 .63 +18 .42 +7 .89 +9 .65
+> Book into back of caddy 34 −11 .76 −2.94 0.00 −4.90
+> Mug on plate and pudding beside it 42 0.00 +7 .14 −4.76 +0 .79
+> Soup and cream cheese into basket 39 +17 .95 −2.56 0.00 +5 .13
+> Both moka pots onto stove 34 +8 .82 +8 .82 +14 .71 +10 .78
+> Mug into microwave, then close 42 0.00 +4 .76 +14 .29 +6 .35
+> Spatial Between plate and ramekin 32 +3 .12 +15 .62 +6 .25 +8 .33
+> Next to ramekin 38 −2.63 +13 .16 +2 .63 +4 .39
+> Table center 35 0.00 +2 .86 0.00 +0 .95
+> On cookie box 24 +4 .17 +4 .17 +25 .00 +11 .11
+> Top drawer of cabinet 40 +12 .50 +15 .00 0.00 +9 .17
+> On ramekin 32 +12 .50 +3 .12 +15 .62 +10 .42
+> Next to cookie box 27 +11 .11 +14 .81 0.00 +8 .64
+> On stove 43 +2 .33 −9.30 −13 .95 −6.98
+> Next to plate 37 +18 .92 +5 .41 +5 .41 +9 .91
+> On wooden cabinet 42 +7 .14 +2 .38 +11 .90 +7 .14
+
+[10] Octo Model Team, “Octo: An open-source generalist robot policy,” in Proc. Robot.: Sci. Syst. (RSS) , 2024. [11] S. Yu et al., “Representation alignment for generation: Training diffusion transformers is easier than you think,” in Proc. Int. Conf. Learn. Represent. (ICLR) ,2025. [12] F. Li et al., “Spatial Forcing: Implicit spatial representation alignment for vision-language-action model,” in Proc. Int. Conf. Learn. Represent. (ICLR) ,2026. [13] D. Qu et al., “SpatialVLA: Exploring spatial representations for visual-language-action models,” in 
+
+Proc. Robot.: Sci. Syst. (RSS) , 2025. [14] O. Siméoni et al., “DINOv3,” arXiv preprint arXiv:2508.10104, 2025. [15] M. Assran et al., “V-JEPA 2: Self-supervised video models enable understanding, prediction and planning,” arXiv preprint arXiv:2506.09985, 2025. [16] J. Lu et al., “Track4World: Feedforward world-centric dense 3D tracking of all pixels,” in Proc. Eur. Conf. Comput. Vis. (ECCV) , 2026. [17] S. Liu et al., “Grounding DINO: Marrying DINO with grounded pre-training for open-set object detection,” in 
+
+Proc. Eur. Conf. Comput. Vis. (ECCV) , 2024. [18] S. Nair, A. Rajeswaran, V. Kumar, C. Finn, and A. Gupta, “R3M: A universal visual representation for robot manipulation,” in Proc. Conf. Robot Learn. (CoRL) , 2022. [19] A. Majumdar et al., “Where are we in the search for an artificial visual cortex for embodied intelligence?,” in 
+
+Adv. Neural Inf. Process. Syst. (NeurIPS) , 2023. [20] S. Karamcheti et al., “Language-driven representation learning for robotics,” in Proc. Robot.: Sci. Syst. (RSS) ,2023. [21] Y. Belinkov, “Probing classifiers: Promises, shortcomings, and advances,” Comput. Linguist. ,vol. 48, no. 1, pp. 207–219, 2022. [22] J. Hewitt and P. Liang, “Designing and interpreting probes with control tasks,” in Proc. Conf. Empir. Methods Nat. Lang. Process. (EMNLP) , 2019. [23] B. Liu et al., “LIBERO: Benchmarking knowledge transfer for lifelong robot learning,” in Adv. Neural Inf. Process. Syst. (NeurIPS) , 2023. [24] S. Fei et al., “LIBERO-Plus: A progressive robustness benchmark for visual-language-action models,” in Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit. (CVPR) , 2026. [25] O. Mees, L. Hermann, E. Rosete-Beas, and W. Burgard, “CALVIN: A benchmark for language-conditioned policy learning for long-horizon robot manipulation tasks,” IEEE Robot. Autom. Lett. , vol. 7, no. 3, pp. 7327–7334, 2022. [26] F. Codevilla, A. M. López, V. Koltun, and A. Dosovitskiy, “On offline evaluation of vision-based driving models,” in Proc. Eur. Conf. Comput. Vis. (ECCV) , 2018. [27] P. de Haan, D. Jayaraman, and S. Levine, “Causal confusion in imitation learning,” in Adv. Neural Inf. Process. Syst. (NeurIPS) , 2019. [28] X. Li et al., “Evaluating real-world robot manipulation policies in simulation,” in Proc. Conf. Robot Learn. (CoRL) , 2024. [29] R. Agarwal, M. Schwarzer, P. S. Castro, A. Courville, and M. G. Bellemare, “Deep reinforcement learning at the edge of the statistical precipice,” in Adv. Neural Inf. Process. Syst. (NeurIPS) , 2021. [30] L. Beyer et al., “PaliGemma: A versatile 3B VLM for transfer,” arXiv preprint arXiv:2407.07726, 2024. [31] Y. Lipman, R. T. Q. Chen, H. Ben-Hamu, M. Nickel, and M. Le, “Flow matching for generative modeling,” in Proc. Int. Conf. Learn. Represent. (ICLR) , 2023. [32] I. Loshchilov and F. Hutter, “Decoupled weight decay regularization,” in Proc. Int. Conf. Learn. Represent. (ICLR) , 2019. [33] W. Park, D. Kim, Y. Lu, and M. Cho, “Relational knowledge distillation,” in Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit. (CVPR) , 2019. [34] E. J. Hu et al., “LoRA: Low-rank adaptation of large language models,” in Proc. Int. Conf. Learn. Represent. (ICLR) , 2022. [35] Q. McNemar, “Note on the sampling error of the difference between correlated proportions or percentages,” Psychometrika , vol. 12, no. 2, pp. 153–157, 1947. [36] S. Holm, “A simple sequentially rejective multiple test procedure,” Scand. J. Stat. , vol. 6, no. 2, pp. 65–70, 1979. [37] R. DerSimonian and N. Laird, “Meta-analysis in clinical trials,” Control. Clin. Trials , vol. 7, no. 3, pp. 177–188, 1986. [38] J. Hartung and G. Knapp, “On tests of the overall treatment effect in meta-analysis with normally distributed responses,” Stat. Med. , vol. 20, no. 12, pp. 1771–1782, 2001. [39] Y. Zhou, C. Barnes, J. Lu, J. Yang, and H. Li, “On the continuity of rotation representations in neural networks,” in Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit. (CVPR) , 2019. [40] X. Zhai, B. Mustafa, A. Kolesnikov, and L. Beyer, “Sigmoid loss for language image pre-training,” in 
+
+Proc. IEEE/CVF Int. Conf. Comput. Vis. (ICCV) , 2023. [41] D. Zhuo et al., “Streaming visual geometry transformer,” in Proc. Int. Conf. Learn. Represent. (ICLR) , 2026. [42] Y. Wang et al., “ π4: A foundation model for 4D scene geometry and motion,” arXiv preprint arXiv:2611.23144, 2026. [43] S. Jain and B. C. Wallace, “Attention is not explanation,” in Proc. Conf. N. Am. Chapter Assoc. Comput. Linguist. (NAACL) , 2019. [44] S. Wiegreffe and Y. Pinter, “Attention is not not explanation,” in Proc. Conf. Empir. Methods Nat. Lang. Process. (EMNLP) , 2019. [45] T. Yu, S. Kumar, A. Gupta, S. Levine, K. Hausman, and C. Finn, “Gradient surgery for multi-task learning,” in Adv. Neural Inf. Process. Syst. (NeurIPS) , 2020. [46] J. Wang et al., “VGGT-Ω,” in Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit. (CVPR) , 2026. [47] H. Lin et al., “Depth Anything 3: Recovering the visual space from any views,” in Proc. Int. Conf. Learn. Represent. (ICLR) , 2026. [48] G. Heinrich et al., “RADIOv2.5: Improved baselines for agglomerative vision foundation models,” in Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit. (CVPR) , 2025. [49] S. Bai et al., “Qwen3-VL technical report,” arXiv preprint arXiv:2511.21631, 2025. [50] NVIDIA, “Cosmos 3: Omnimodal world models for physical AI,” arXiv preprint arXiv:2606.02800, 2026. [51] Team Wan, “Wan: Open and advanced large-scale video generative models,” arXiv preprint arXiv:2503.20314, 2025. [52] T. Yuan, Z. Dong, Y. Liu, and H. Zhao, “Fast-WAM: Do world action models need test-time future imagination?,” in Adv. Neural Inf. Process. Syst. (NeurIPS) , 2026.

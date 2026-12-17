@@ -1,0 +1,790 @@
+Title: KeyTree: Efficient RL Post-Training for Interactive Robot World Models with Adaptive Prefix Trees
+
+URL Source: https://arxiv.org/pdf/2612.19717v1
+
+Published Time: Tue, 15 Dec 2026 01:58:06 GMT
+
+Number of Pages: 12
+
+Markdown Content:
+# KeyTree: Efficient RL Post-Training for Interactive Robot World Models with Adaptive Prefix Trees 
+
+## Wenqi Jia 
+
+UT Arlington Arlington, TX, USA 
+
+## Sian Jin 
+
+Temple University Philadelphia, PA, USA 
+
+## Sheng Di 
+
+Argonne National Laboratory Lemont, IL, USA 
+
+## Miao Yin ∗
+
+UT Arlington Arlington, TX, USA 
+
+## Abstract 
+
+Interactive robot world models let policies be trained and evaluated without real-world interaction, but a policy is only as good as the physics of its model. Reinforcement learning (RL) post-training can optimize physical consistency, yet it is prohibitively expensive for these autoregressive models, and mostly wasted: physically critical moments are sparse, so most frames carry little signal yet cost as much as the rest. We present KeyTree, which organizes each clip’s rollouts as a physics-aware prefix tree: rooted at a key moment, it generates its shared prefix once and branches only where the physical outcomes of its leaves can diverge. Rollouts share one copy of the key-value cache, and training computes and back-propagates each shared prefix once. Since sharing favors a late branch, which narrows reward spread, KeyTree decides per clip when to branch, with a speculative fork that keeps a branch only if its probes differ, and where to inject noise, with a noise head that predicts the reward-sensitive region. On a 1B-parameter DROID world model, with the same frames and scored steps as vanilla GRPO, KeyTree runs each update up to 9 .0× faster, and a policy trained in the world model post-trained by KeyTree succeeds in 65.0% of real-robot trials, against 40.0% for the same policy trained in the pretrained world model on the same tasks. 
+
+## Keywords 
+
+robot world models, reinforcement learning, post-training, autore-gressive video diffusion, prefix trees, key-value cache sharing 
+
+## 1 Introduction 
+
+Interactive robot world models are video models that respond to actions and simulate manipulation [10, 17, 31, 47]. Given the camera history and a sequence of robot actions, an autoregressive video diffusion model predicts the next frames block by block over a cache of the frames generated so far [4, 16, 49]. Such a model lets a manipulation policy be evaluated and even trained without a robot [17, 22] (Fig. 1): the policy then learns physics only from what the model renders, right or wrong. Robot world models must be physically correct, not only visually plausible. A world model for games or driving is judged mostly by whether the video stays plausible and follows the controls [2, 14, 39], since the agent rarely touches the objects it sees. A robot, in contrast, acts by changing its scene: it grasps, moves and releases objects, and a task is decided in the few frames where the gripper closes or opens on one. Current models fail at these key moments: fingers pass through the object, a grasped object deforms, or it stays behind when the gripper lifts. The failures are sparse. Contact covers few frames and pixels, so a pretraining loss that weights all of them equally receives little learning signal. RL post-training can aim a       
+
+> ∗Corresponding author. Email: miao.yin@uta.edu. (a) RL post-training (b) Policy training (c) Robot evaluation
+> World model
+> Generated video
+> Rewarder Physical reward Physics-aware world model
+> Policy model
+> Action Generated video
+> Real world
+> Policy model
+> Action Real video
+> KeyTree: faster RL Correct physics Higher success
+
+Figure 1: Robot world model pipeline: (a) RL post-training, which KeyTree accelerates; (b) policy training in the world model; (c) real-robot evaluation. Fire: trained; ice: frozen. 
+
+reward at these events: the model is treated as a stochastic policy over its denoising trajectory, rollouts are scored, and high-reward rollouts are made more likely [1, 29, 46]. The policy gradient uses only the value of the reward, never its derivative, so any physical check can be the reward, however it is computed. For a robot world model, this post-training is limited by com-pute. Group-relative policy optimization (GRPO) [29, 37] compares a group of 𝐺 rollouts of the same clip, each taking hundreds of network evaluations over a long history of frames. The update costs more still: every sampled transition is re-evaluated under the current weights, with gradients flowing to the history it attends to, so it scales with rollouts, scored steps and history. Most of this work, however, buys no learning signal: the signal is sparse in time while the cost is dense. Rollouts from one start mostly agree until a key moment; the frames they all render alike give no gradient, as their zero-sum advantages cancel, yet GRPO pays for them 𝐺 times. Generated, cached and back-propagated once, they form the shared prefix of a tree. The later the tree forks, the more it shares, but the less GRPO learns: a rollout’s advantage is its reward relative to its siblings, and leaves that share most frames receive almost the same reward. The tree must therefore decide when and where to branch. Existing tree-structured rollouts [6, 27] branch on a fixed schedule and target generators without a history, so the update, which dominates cost here, stays redundant; prefix-sharing systems serve inference [20, 48] or need a whole group in one computation graph [40], too big for video. We present KeyTree , which runs RL post-training of interactive robot world models on a physics-aware prefix tree (Fig. 2): the tree starts just before a key moment of the episode, e.g., the gripper closing on an object, and branches where the physical outcomes of its rollouts start to diverge, e.g., the object is lifted in one rollout and left behind in another, so that sibling rewards differ. The rollout generates the shared prefix once and lets all branches read a single copy of its history cache (Fig. 2(a)). Training executes on the same tree (Fig. 2(b)): every shared history is computed once, the gradients 
+
+> 1arXiv:2612.19717v1 [cs.RO] 12 Dec 2026
+
+Wenqi Jia, Sian Jin, Sheng Di, and Miao Yin Shared prefix, generated once Shared prefix, generated once Shared prefix, generated once                      
+
+> Forked twice: 2 branches, 4 leaves
+> Shared prefix
+> 12233
+> Predicted noise map
+> to spread the reward
+> Group mean
+> above mean: Ai>0
+> below mean: Ai<0
+> Large reward spread
+> 1Probe : the shared prefix forks two probe children at the step where a new chunk starts.
+> 2Squash if they are alike: one child goes on as the prefix, the other is freed with its KV.
+> 3Commit if they differ: the probe becomes the branch point, and its two children the branches.
+> Rollout runtime Fewer KV cache
+> Block pool
+> Shared by 4 leaves
+> Fork Commit Squash Runtime RoPE rebase
+> Stored pos. Read pos.
+> 12
+> 1
+> 3
+> 2
+> 4
+> 3
+> 5
+> 4
+> 6
+> 5
+> Positions shift, blocks stay Record
+> Latent replay Memory : latents ≪KV cache
+> Training runtime Rebuild KV KV cache pool Shared forward
+> each node is computed once and reused by all its leaves
+> ΣΣΣ
+> Shared backward
+> gradients of its leaves add up in Σ, then it goes backward once
+> Fewer history passes
+
+(a) Rollout tree (b) Physics-aware tree runtime (c) Branching policies 
+
+Figure 2: Overview of KeyTree. (a) Rollout tree: the world model forks a shared prefix twice, into two branches and four leaves; red outlines mark where siblings differ. (b) Physics-aware tree runtime: rollout keeps each committed chunk as one block that the leaves refer to and rebases positions on read; latent replay hands the scored steps to training, which runs one forward and backward pass per node. (c) Branching policies: a speculative fork keeps a branch only if its two probes differ, and a noise head predicts from the clean frame cells where noise spreads the leaf rewards most and adds noise only there. 
+
+of all transitions that read it are accumulated on it, and it is back-propagated once, which gives the same gradient as scoring every transition separately. The branch point is not fixed in advance but measured per clip (Fig. 2(c)): a speculative fork lets the prefix fork two probes at a candidate step and branches there only if they differ, and a noise head predicts where in the frame to inject noise so that siblings differ in the region the reward is about. This paper makes the following contributions: 
+
+• A physics-aware prefix tree. The shared prefix of a group is generated once from a key moment, and all its branches read one history cache, even as the window slides. 
+
+• Shared training with an exact gradient. We compute and back-propagate each shared history once for all siblings and steps, in bounded memory and across GPUs. 
+
+• Speculative fork and noise head. They decide per clip when to branch and where to inject noise, so a late branch still spreads sibling rewards for GRPO to learn from. Our evaluation on a 1B-parameter robot world model trained on DROID [18], with a reference-free physical reward, shows that with the same generated frames and scored steps as vanilla GRPO, KeyTree runs one update up to 9 .0× faster (6 .0× at eight rollouts), speeds up our full post-training configuration 3 .8×, and scales to 8 GPUs at 94% efficiency. The noise head widens the reward spread among siblings by 2 .25 ×, and at equal GPU-hours KeyTree reaches a 45% higher held-out reward than independent rollouts. A 𝜋 0.5 vision-language-action policy [33] trained inside the post-trained world model [17] raises real-robot success on three manipulation tasks by 25.0 points over the same policy trained inside the pretrained world model with the same recipe. Chunk-wise generation                     
+
+> step sc1 c2 c3 c4 c5 c6 c7
+> step s+1 c1 c2 c3 c4 c5
+> evicted
+> c6 c7 c8 committed KV (history) Qchunks in flight
+> clean: commit attend to the history
+> one network evaluation advances all Q
+> noisier →
+
+Figure 3: Chunk-wise generation. One network evaluation, a step, advances the 𝑄 chunks in flight, each at its own noise level; a chunk that turns clean commits its KV to the history, which each later chunk attends to at each of its steps. 
+
+## 2 Background and Motivation 2.1 Interactive Robot World Models 
+
+Training or evaluating a robot policy on a real robot is slow and costly, so a world model takes the place of the robot and its envi-ronment: given a few real camera frames and a sequence of actions, it generates the frames the camera would record next. In RL post-training (Fig. 1a), a rewarder scores the generated video and its physical reward updates the world model; this is the stage this paper accelerates. The policy is then trained by interacting with the world model (Fig. 1b) and finally evaluated on the real robot (Fig. 1c). We target pixel-based world models, with video frames in and out and no simulator state behind them. MiniWorld [52] democratizes training them from scratch, in days on one 8-GPU server; we build on its 1B DROID model [18]. 
+
+Chunk-wise generation. The world model is a block-causal video diffusion transformer that generates a video chunk by chunk, a chunk being a few frames (Fig. 3). A chunk starts as noise and is denoised in 𝐻 steps. Each step attends to the keys and values (KV) 
+
+2KeyTree: Efficient RL Post-Training for Interactive Robot World Models with Adaptive Prefix Trees (a) Rollouts 1 second after two branch points             
+
+> Rollout 1 Rollout 2 Rollout 1 Rollout 2
+> Intact Dissolved
+> Low spread: rollouts agree High spread: rollouts diverge (b) Reward spread along an episode
+> 0510 15 0.05 grasp release grasp release
+> Branch point in the episode (seconds) Spread
+> 81% 19%
+> Variance share
+> High spread (top 20%) Low spread (other 80%)
+
+Figure 4: Rollouts branched from the real history. (a) Two rollouts 1 second after a low- and a high-spread branch point: the held marker stays intact in both, or dissolves in one. (b) Reward spread per branch point over the next second; its peaks precede the dashed onsets of grasps and releases. 
+
+of the chunks before it; once a chunk is clean, its KV are committed 
+
+to a history cache and never recomputed. Up to 𝑄 consecutive chunks are denoised concurrently, each a few steps behind the one before it, so one evaluation of the network, a step , advances all of them against the clean history. When the cache is full, the oldest chunk is evicted. A clip takes 𝑆 steps. 
+
+## 2.2 RL Post-Training of a World Model 
+
+RL post-training improves the world model with a reward instead of a loss: it generates several videos of one clip, a reward scores them, and the update favors the high-reward ones. We use GRPO [29, 37], which, unlike PPO [36], needs no value network. 
+
+From a deterministic to a stochastic sampler. RL needs roll-outs that differ and a likelihood for each step, so every denoising step draws fresh Gaussian noise: 
+
+𝑧 ′ ∼ N (︁ 𝜇 𝜃 , 𝜎 2𝐼 )︁ , 𝜎 = 𝑡 ′ sin (︁ 𝜋  
+
+> 2
+
+𝑎 )︁ . (1) Here 𝑧 ′ is the chunk after the step, 𝑡 ′ the noise the schedule leaves in it, and the noise level 𝑎 ∈ [ 0, 1] decides how much of it is drawn fresh: the mean 𝜇 𝜃 is the deterministic step with part of its noise removed, and fresh noise of scale 𝜎 fills the rest. The step is Gaussian, so its log-likelihood has a closed form. 
+
+One update. A group of 𝐺 rollouts of one clip receives re-wards 𝑅 1, . . . , 𝑅 𝐺 , and rollout 𝑖 is assigned the advantage 𝐴 𝑖 =
+
+(𝑅 𝑖 − mean (𝑅 ))/ std (𝑅 ), its reward relative to the group. A group whose rewards barely differ thus carries almost no signal. Every step 𝑘 of rollout 𝑖 is then rescored under the current weights, which gives the ratio 𝜌 𝑖,𝑘 = 𝑝 𝜃 /𝑝 𝜃 old of its likelihoods; the loss is 
+
+LRL = −∑︁ 
+
+> 𝑖,𝑘
+
+min (︁ 𝜌 𝑖,𝑘 𝐴 𝑖 , clip (𝜌 𝑖,𝑘 , 1 − 𝑐, 1 + 𝑐 ) 𝐴 𝑖 )︁ 
+
++ 𝛽 ∑︁ 
+
+> 𝑖,𝑘
+
+∥𝜇 𝜃 − 𝜇 ref ∥2
+
+2𝜎 2 .
+
+(2) (a) Time per update (b) Low-spread compute          
+
+> 24816 32 05k 10k
+> Group size G
+> Seconds
+> Rollout Training 150 100 0% 50% 100%
+> low-spread median 57%
+> Episodes, sorted Rollout compute
+> Low spread High spread
+
+Figure 5: Vanilla GRPO. (a) Time per update by phase against the group size 𝐺 . (b) Rollout compute of 100 episodes, sorted by the share spent on low-spread branch points, which to-gether hold only a fifth of the reward variance; dashed: the median share, 57%, so most compute buys little signal. 
+
+The first term raises the likelihood of above-average rollouts within a clip range; the second keeps the model close to the frozen pre-trained one, with mean 𝜇 ref . An update has two phases: a rollout 
+
+that generates the group and records its steps, and a training pass 
+
+that rescores them with a computation graph. Each phase costs 
+
+𝐺 × 𝑆 network evaluations, 𝑆 per rollout. 
+
+## 2.3 Motivation 
+
+We profile GRPO on our DROID world model (Sec. 5.1) to find where an update gets its signal and spends compute. 
+
+Observation 1: the learning signal is concentrated in a few moments. A pretrained world model renders free motion well but fails at key moments , where the gripper closes or opens on an object: fingers pass through it, it deforms, or it stays behind (Fig. 4a). Branching rollouts from the real history along an episode, a fifth of the branch points carry 81% of the variance of the reward over the next second (Fig. 4b), a median of 61% over 100 episodes; the peaks cluster at grasps and releases but not always. Sparse decisive positions are known elsewhere: in RL for LLM reasoning, updating only the 20% highest-entropy “forking” tokens matches or beats updating all tokens [42], and imitation improves when the loss up-weights keyframes where actions change [43]. GRPO weights every step of rollout 𝑖 by its advantage 𝐴 𝑖 , and the advantages of a group sum to zero. A frame that every rollout renders alike enters each of their losses with the same likelihood ratio, so its contributions cancel and its gradient vanishes; the gradient comes only from where the rollouts differ, the peaks of Fig. 4b. Reward spread is thus what GRPO learns from: training on only the maximum-variance subset of a group suffices [45], and pruning reward-clustered rollouts helps GRPO [8]. 
+
+Observation 2: the cost is uniform over every frame. GRPO pays for every frame of every rollout regardless of its signal: each rollout generates it, and every scored step back-propagates into it. Time therefore grows linearly with 𝐺 in both phases (Fig. 5a): the rollout takes 32% of an update and the training pass, which regenerates every rollout, 68%. Over 100 episodes, a median of 57% of rollout compute goes to branch points with a fifth of the reward variance (Fig. 5b) and buys little signal. 
+
+Motivation: the signal is sparse in time, but the cost is dense. Frames before the point where the rollouts start to differ                                     
+
+> 3Wenqi Jia, Sian Jin, Sheng Di, and Miao Yin (a) A rollout tree, step by step
+> ODE SDE ODE
+> sb
+> shared prefix
+> r1R(r1)
+> r2R(r2)
+> r3R(r3)
+> r4R(r4)
+> Rewarder
+> (b) Lindependent rollouts
+> step passes: L×S
+> scored steps: L×W
+> (c) One rollout tree
+> step passes: sb+L×(S−sb)scored steps: L×W
+> SL
+> ODE SDE ODE
+> r1
+> r2
+> r3
+> r4
+> shared prefix
+> sbWL
+> ODE SDE ODE
+> r1
+> r2
+> r3
+> r4
+> SDE step: has a likelihood, scored ODE step: deterministic, not scored
+
+Figure 6: (a) A rollout tree; circles are steps; reward 𝑅 (𝑟 𝑘 )
+
+scores the whole rollout 𝑟 𝑘 (yellow: 𝑟 1), not its last frame. (b, c) Independent vs. tree; only SDE windows 𝑊 are scored. 
+
+need not be paid 𝐺 times: generated, cached and back-propagated once, they can serve every rollout as the prefix of a tree that branches only where the outcomes diverge. A runtime must share this prefix in both phases, as one KV cache in the rollout and one history in training (Sec. 3); a policy must decide when the tree branches, late enough to share most frames yet early enough to keep the spread, and where to add noise (Sec. 4). 
+
+## 3 Runtimes on the Prefix Tree 
+
+To pay once for the frames its rollouts share (Sec. 2.3), KeyTree runs both phases of an update on one tree: we define the tree and its cost (Sec. 3.1), then the rollout (Sec. 3.2) and training (Sec. 3.3) runtimes that remove redundant work (Fig. 2(b)). 
+
+## 3.1 Rollout Tree and Its Cost 
+
+GRPO draws a group of independent rollouts of 𝑆 steps each (Fig. 6b). A deterministic (ODE) step has no likelihood, so a rollout takes the stochastic (SDE) step of Eq. (1) inside a window of 𝑊 steps and the ODE step elsewhere [11]; only SDE steps can be scored , i.e., have their likelihood recomputed under current weights. 𝐿 rollouts generate 𝐿 𝑆 steps to score 𝐿 𝑊 , sharing no work. 
+
+Rollout tree. A rollout tree [6] shares the steps before the win-dow (Fig. 6a, c). It follows one deterministic shared prefix up to a 
+
+branch step 𝑠 𝑏 , where it expands into 𝑏 children that draw inde-pendent noise through Eq. (1), stay stochastic for the window, and then continue deterministically. Each of the resulting 𝐿 leaves is a complete rollout 𝑟 𝑘 with its own reward 𝑅 (𝑟 𝑘 ), and the leaves of one tree form the group over which the advantage is normalized. A tree may branch repeatedly; 𝐿 is the product of the widths. A clip need not start an episode: like keyframe-initialized roll-outs [17], a key-moment clip starts a few frames before an observed gripper motion, so every clip has a contact event. 
+
+Cost of one update. We count work in chunk passes : one eval-uation of the network on one chunk’s tokens, for both branches of classifier-free guidance [12]. It attends the keys and values (KV) of earlier chunks, its history . At each step a window of 𝑄 noisy chunks attends the clean chunks before it, the real context and the committed chunks; this step pass costs 𝑄 chunk passes. 
+
+Rollout. 𝐿 independent rollouts take 𝐿 𝑆 step passes, and a batched sampler holds 𝐿 copies of the history KV. 
+
+Training. Over the 𝑊 scored steps of a leaf, let ¯ℎ be the mean number of history chunks and ℎmax its maximum. Scoring a tran-sition needs its velocity and the KV of its history chunks with a computation graph, since the history also depends on the weights; the rollout computed them without one. A direct implementation rebuilds the history of every leaf at every scored step, 
+
+𝐶 train = 𝐿 𝑊 𝑄 
+
+⏞⏟⏟⏞ 
+
+> scored steps
+
++ 𝐿 𝑊 ¯ℎ
+
+⏞⏟⏟⏞ 
+
+> history
+
+(3) chunk passes forward and as many backward, and keeps the graph of ℎmax +𝑄 chunk passes alive at once. The first term is the learning signal; the second is redundant, as clean chunks are recomputed per step and sibling, growing with the clip. KeyTree cuts it to one pass per chunk of the tree, with a constant live graph. 
+
+## 3.2 Rollout Runtime: A Physics-Aware Prefix Tree of KV Blocks 
+
+A world-model sampler holds the history as a dense tensor per rollout: a rollout tree copies it 𝐿 times at the branch, and each window shift rewrites every copy’s keys (Fig. 7a). The leaves of a tree share an exact prefix, so KeyTree organizes their cache as a physics-aware prefix tree whose nodes are runs of committed chunks: it is rooted at a key moment, the physically critical start of the clip, and branched where the physical outcomes of the leaves diverge. In effect it is a PATRICIA tree [30]; three workload properties shape its design. 
+
+Opportunity: committed history is immutable, shared and position-relative. A chunk’s KV are computed once, when clean, and every leaf below reads them; only a leaf’s 𝑄 noisy chunks are private, as a branch happens mid-denoising. When the window is full, the oldest frames are evicted and the temporal rotary posi-tions [38] of the remaining keys shift (Fig. 7c); as RoPE encodes relative position, the shift is one rotation for all keys of a block, so it can wait until the key is read. A tentative branch is then a subtree of the same tree: its children share the prefix with whatever is kept after them and need lists, not a cache. 
+
+Design: shared references. KeyTree stores the cache as im-mutable blocks, one per committed chunk and layer, and gives every leaf an ordered list with one reference per block (Fig. 7b). Branching copies the lists, not the tensors, and a chunk that a leaf commits later becomes a block appended to that leaf’s list only; a block is freed when no list refers to it. The cache holds every chunk once instead of 𝐿 times: with one branch after ℎ𝑏 shared chunks, it holds 𝑁 = ℎ𝑏 + 𝐿 (ℎmax − ℎ𝑏 ) blocks instead of 𝐿 ℎ max , and since no leaf owns the shared prefix, leaves run in microbatches over the same blocks, which bounds rollout memory independently of 𝐿 .The shared prefix itself is generated once: a tree with one branch 
+
+> 4
+
+KeyTree: Efficient RL Post-Training for Interactive Robot World Models with Adaptive Prefix Trees (a) Baseline: dense cache (b) Shared-reference prefix tree (c) Copy-free RoPE rebasing (d) Fork, then commit or squash                                                                                                                  
+
+> branch: each leaf copies the history
+> r1c1 c2 c3 c4 c5 c6 a7 a8
+> r2c1 c2 c3 c4 c5 c6 a7 a8
+> r3c1 c2 c3 c4 c5 c6 b7 b8
+> r4c1 c2 c3 c4 c5 c6 b7 b8
+> ×4
+> evict c1: every copy rewrites its keys
+> r1c2 c3 c4 c5 c6 a7 a8
+> wasted: copied or rewritten block pool
+> leaf r1
+> = C + A + d9 list of each leaf
+> c1 c2 c3 c4 c5 c6 prefix C: 4 refs a7 a8 b7 b8 branch A
+> 2 refs branch B
+> 2 refs d9 r1:c1–c6 a7–a8
+> e9 r2:c1–c6 a7–a8
+> f9 r3:c1–c6 b7–b8
+> g9 r4:c1–c6 b7–b8
+> a list holds one reference per block; dashed: still denoising, joins the list when committed
+> before c5 sc1 c2 c3 c4
+> sliding window
+> stored pos. 01234
+> after c5 sc1 c2 c3 c4 c5 shift δ
+> read pos. 0004
+> 111213
+> at read: K′=Φ(−δ)K,V′=V
+> 1fork at s: two children copy the prefix’s list
+> prefix c1–c6 child 1 c1–c6 xchild 2 c1–c6 y
+> keep or drop?
+> keep drop
+> 2commit 3squash
+> child 1 c1–c6 xleaf
+> child 2 c1–c6 yleaf prefix’s list dropped
+> prefix c1–c6 x(child 1)
+> child 2 c1–c6 ydropped child 2’s block freed; old prefix’s list dropped
+
+Figure 7: Rollout runtime. (a) Baseline: a dense cache copies history to each leaf (hatched: waste) and rewrites each as the window slides. (b) KeyTree stores each committed chunk once as a block; a leaf lists references; its noisy chunk joins on commit. (c) A reference’s shift 𝛿 applies at read. (d) Two children copy the prefix’s list; a commit keeps both, a squash drops one. (b) Tree and scored steps (c) Baseline: per leaf and step (d) KeyTree: shared forward and backward (a) Latent replay 
+
+Baseline rollout training KeyTree rollout training old weights: S steps; none kept new weights: all S again ( S−W wasted) old weights: scored latents saved new weights: same latents, W steps                                                                                           
+
+> s1s2chunks over time →
+> prefix C
+> c1 c2 c3 c4 c5 c6
+> branch A
+> branch B
+> a7 a8 b7 b8 d9 e9
+> r1
+> r2
+> f9 g9
+> r3
+> r4
+> leaf r1= C + A + d9; s: scored step
+> step leaf history scored
+> s1
+> s2
+> r1c1 c2 c3 c4 c5 c6 a7
+> r2c1 c2 c3 c4 c5 c6 a7
+> r3c1 c2 c3 c4 c5 c6 b7
+> r4c1 c2 c3 c4 c5 c6 b7
+> r1c1 c2 c3 c4 c5 c6 a7 a8 d9
+> r2c1 c2 c3 c4 c5 c6 a7 a8 e9
+> r3c1 c2 c3 c4 c5 c6 b7 b8 f9
+> r4c1 c2 c3 c4 c5 c6 b7 b8 g9
+> wasted: 46 of 56 chunks recomputed
+> c1 c2 c3 c4 c5 c6
+
+Σ     
+
+> prefix C
+> scored, still noisy clean, read as history scored at s1
+> a7 b7 a7 a8
+
+Σ    
+
+> branch A
+> scored at s2
+> b7 b8
+
+Σ    
+
+> branch B
+> scored at s2
+> d9 e9 f9 g9
+> r1
+> r2
+> r3
+> r4
+> 10 chunks, once each; red: gradients summed in
+
+Σ
+
+Figure 8: Training runtime on the tree of Fig. 7 (dashed: scored, noisy; hatched: waste). (a) Latent replay skips unscored steps. (b) Tree and scored steps. (c) Baseline: per leaf and step. (d) One forward and backward pass per node, on summed gradients Σ.
+
+at step 𝑠 𝑏 shares the first 𝑠 𝑏 steps among its 𝐿 leaves and takes 
+
+𝐶 roll (𝑠 𝑏 ) = 𝑠 𝑏 + 𝐿 (𝑆 − 𝑠 𝑏 ) (4) step passes instead of 𝐿 𝑆 ; the branch step runs once. 
+
+Design: copy-free RoPE rebasing. Rewriting the keys, as the dense cache does, would force a private copy of the shared prefix per leaf. KeyTree leaves the blocks untouched: an eviction slices the reference of a leaf and records the shift on it. With Φ(·) the rotary transformation, a block read through a reference with accumulated shift 𝛿 yields, with the stored block untouched, keys and values 
+
+𝐾 ′ = Φ(− 𝛿 ) 𝐾, 𝑉 ′ = 𝑉 , (5) applied inside attention when the history is read. Shifts are applied in dense-cache order, so attention sees the same keys, and two leaves can read one block at different shifts. 
+
+Design: fork, commit and squash. Three operations on refer-ence lists let the tree branch tentatively (Fig. 7d). A fork pauses a node and copies its list and noisy latents to 𝑏 0 children, which run as one microbatch for 𝐻 step passes and append the blocks they commit to their own lists. A commit keeps the branch: the children resume, the other 𝑏 − 𝑏 0 children fork from the paused node, and its list is dropped, so the tree equals one that branched 𝑏 ways at 𝑠 𝑏 .A squash drops the list of one child, freeing exactly its appended blocks; the other child’s list becomes the prefix, already 𝐻 steps ahead, and the paused list is dropped. Each squash thus adds the 𝐻 
+
+step passes of one chunk to Eq. (4), and Sec. 4 uses them to decide when the tree branches. 
+
+## 3.3 Training Runtime: Shared Backpropagation on the Prefix Tree 
+
+Training recomputes the history from the recorded latents, but KeyTree does so once per shared prefix on the tree of Sec. 3.2 and sums the gradients of all its readers (Fig. 8). 
+
+Opportunity: latents outlive the weights, histories nest, and gradients add. The rollout’s KV cannot serve training: it has no graph, is stale after any update, on- or off-policy, and takes 12 GB per window. A latent can: it lives in the space of the frozen VAE and is the same input under every model version, at a fraction of the size, and a scored transition is determined by its clean history, noisy latents, timestep and next latents; no ODE step enters it. The history of a leaf at one scored step is a prefix of its history at later steps, and siblings share theirs up to the branch, so all histories are paths of the tree; the gradient reaching a shared KV is the sum over all of its readers. Back-propagating through a node needs the activations of all its chunk passes, which for a clip of a few seconds exceed one GPU, but recomputing them costs one forward pass. 
+
+Design: latent replay. The rollout moves these latents and the velocity of every scored step to host memory; training rebuilds the KV under the current weights from them alone, without repeating the 𝑆 − 𝑊 deterministic steps (Fig. 8a). The stored latents are far smaller than the KV and stay valid under new weights. 
+
+Design: shared forward and backward. Training walks the tree depth first. On entering a node it computes the node’s KV once, in the order and precision of the rollout, and every scored step whose history ends there reads the blocks of the node and its ancestors directly. All scored steps below a node read its blocks, 
+
+5Wenqi Jia, Sian Jin, Sheng Di, and Miao Yin (a) Relay on the tree                                          
+
+> dashed: back-propagated and freed
+> (b) Memory at step 1
+> 1c1 c2 c3 c4 c5 c6
+> 2c1 c2 c3 c4 c5 c6
+> 3c1 c2 c3 c4 c5 c6
+> step prefix C
+> clean KV: without a graph with a graph
+> Σs1
+> branch A
+> a7 a8 Σ
+> branch B
+> b7 b8 Σ
+> no relay c1 c2 c3 c4 c5 c6
+> relay c1 c2 c3 c4 c5 c6
+> relay + checkpointing c1 c2 c3 c4 c5 c6
+> stack: graph; strip: block input
+> (c) Lifetime of C’s graph in the walk
+> C: fwd s1: fwd + bwd A: fwd + bwd B: fwd + bwd backward C
+> no relay graph of c1–c6
+> c5, c6 step 1
+> graph rebuilt
+> c3, c4 step 2
+> graph rebuilt
+> c1, c2 step 3
+> graph rebuilt
+> relay
+> KV only, no graph
+> time: the depth-first walk memory of C
+
+Figure 9: Relay and checkpointing on Fig. 8, 𝐵 = 2. (a) Steps 1–3 rebuild C newest first from Σ. (b) Relay holds a graph on c5, c6 only. (c) Lifetime of C’s graph in the walk. 
+
+whether they belong to later steps of the same leaf or to other leaves, so the history term of Eq. (3) drops from 𝐿 𝑊 ¯ℎ to the 𝑁 chunks of the tree (Sec. 3.2), one pass each, so neither 𝑊 nor the shared part of 𝐿 multiplies the history (Fig. 8d). Each node is thus computed once per update, whatever reads it. With ℓ𝑗 the loss of scored step 
+
+𝑗 and 𝜅 𝑢 = 𝑓 𝑢 (𝜃, 𝜅 anc (𝑢 ) ) the KV of node 𝑢 , the total gradient of the loss over the whole prefix tree is then obtained in one walk as 
+
+𝑑 L
+
+𝑑𝜃 =∑︁ 
+
+> 𝑗
+
+𝜕ℓ 𝑗 
+
+𝜕𝜃 +∑︁ 
+
+> 𝑢
+
+¯𝜅 𝑢 
+
+𝜕𝑓 𝑢 
+
+𝜕𝜃 , ¯𝜅 𝑢 =∑︁   
+
+> 𝑗 ≻𝑢
+
+𝜕ℓ 𝑗 
+
+𝜕𝜅 𝑢 
+
++∑︁   
+
+> 𝑤 ≻𝑢
+
+¯𝜅 𝑤 
+
+𝜕𝑓 𝑤 
+
+𝜕𝜅 𝑢 
+
+, (6) where ≻ 𝑢 ranges over scored steps and nodes below 𝑢 . In Fig. 8d, C thus gets two terms per branch: from a7, scored at 𝑠 1 while still noisy, and from the clean a7 that the leaves of A read at 𝑠 2. Each adds its gradient to ¯ 𝜅 𝑢 (Σ, Fig. 8d), which the node back-propagates on leaving; by linearity this equals scoring each transition alone, and the backward history term drops to 𝑁 as well. 
+
+Design: recomputation along the history and the depth. 
+
+KeyTree recomputes along both axes of a node, its chunks and the layers (Fig. 9). Relay computes a node without a graph; its subtree runs on these KV and fills Σ (Fig. 9c). On leaving the node, it rebuilds it with a graph 𝐵 chunks at a time, newest first (Fig. 9a); each rebuilt block back-propagates its part of Σ and adds the share of the older chunks it read, Eq. (6) inside the node: the rule of shared forward and backward, applied along time to bound memory. The rebuilt values equal the first pass, so the gradient is unchanged; as in checkpointing [5, 9], the price is one forward pass per node, and the live graph is max (𝐵, 𝑄 ) chunk passes for any history length. 
+
+Activation checkpointing then keeps only the block inputs of a rebuilt chunk (Fig. 9b): relay bounds how many chunks hold a graph, and checkpointing what each of them holds. Tab. 1 sums up the history cost of these designs: sharing cuts both passes from 𝐿 𝑊 ¯ℎ to 𝑁 chunk passes, and recomputation pays 
+
+Table 1: History cost to train a tree, in chunk passes ( 𝐵 : relay block); scored steps add 𝐿 𝑊 𝑄 to each row. 
+
+Configuration Forward Backward Live graph +Shared refs, replay: per leaf and step 𝐿𝑊 ¯ℎ 𝐿𝑊 ¯ℎ ℎmax + 𝑄 
+
++Shared F/B 𝑁 𝑁 ℎmax + 𝑄 
+
++Recompute: full KeyTree 2𝑁 𝑁 max (𝐵, 𝑄 )(a) Speculative fork: when to branch              
+
+> s1s2s3
+> Hsteps shared prefix
+> r1
+> r2
+> r3
+> r4
+> probe, kept more leaves fork from s3
+> reward spread of the probe
+> ˆσ<τ s
+> squash
+> ˆσ<τ s
+> squash
+> ˆσ≥τs
+> commit
+> ODE step SDE step dropped threshold τs
+> (b) Noise head: where to inject noise
+> World model
+> MiniWorld 1B clean ˆx0
+> Noise head
+> +6.9k params
+> cell-probe labels
+> noise map m
+> ×
+> noise ϵ
+> same total energy RL: rollout rewards R(rk) update the world model; the head stays fixed
+
+Figure 10: (a) A speculative fork squashes probes at 𝑠 1 and 
+
+𝑠 2, where they agree, and commits at 𝑠 3. (b) The noise head turns the clean prediction ˆ𝑥 0 of the model into a noise map. 
+
+one more forward pass for a live graph of max (𝐵, 𝑄 ) instead of 
+
+ℎmax + 𝑄 chunk passes; Sec. 5 measures each step. 
+
+## 4 Branching Policies on the Prefix Tree 
+
+Sec. 3 provides the mechanisms; this section provides the policies that decide where the rollouts of a tree diverge (Sec. 2.3). A later branch shares a longer prefix and costs less (Sec. 3) but shrinks the spread of the sibling rewards (Fig. 11); KeyTree recovers it with two decisions per tree: a speculative fork chooses when the tree branches, and a noise head chooses where in the frame a branch injects its own noise (Fig. 2(c), Fig. 10). 
+
+## 4.1 Fork Policy: Speculative Forking 
+
+The branch step 𝑠 𝑏 trades cost against signal (Fig. 11(b)): from the first to the fifth candidate the rollout gets 22% cheaper, while the hard key moment loses 70% of its spread and an easy one 42%; the earliest branch is not always the widest. Whether a later branch pays thus depends on the clip, so no fixed 𝑠 𝑏 fits all. 
+
+Opportunity: one chunk reveals the spread, on a scale shared by all clips. Where the spread is high cannot be read from the shared prefix: it peaks near key moments but not always at gripper events (Sec. 2.3), and it depends on how the model reacts to noise. It shows early, though: over branch steps and moments, the spread of the first chunk after the branch tracks that of the tree (Fig. 11(c), 𝑟 = 0.98), so two children denoising one chunk measure it before the tree is paid for. As the reward has one scale on every clip, it also ranks across clips at that step. 
+
+Design: fork, commit and squash. Like speculative execution, the shared prefix starts a small branch before it knows whether it pays off and keeps it only if it does. At a candidate step 𝑠 , where a chunk starts denoising, the prefix forks 𝑏 0 = 2 probe children that denoise that chunk, and ˆ 𝜎 (𝑠 ) is the spread of their rewards. Commit: 
+
+if ˆ 𝜎 (𝑠 ) ≥ 𝜏 𝑠 , the probe becomes the branch point, 𝑠 𝑏 = 𝑠 , and its children continue as two of the 𝑏 leaves; no pass is repeated. Squash: 
+
+otherwise one child is discarded with the KV blocks it appended, and the other continues the shared prefix, already a chunk ahead, so the next candidate starts where the probe ended: probes never overlap, and a tree tests a few candidates one probe apart. Over the 95 episodes of Sec. 2.3, four such candidates already reach 72% 
+
+6KeyTree: Efficient RL Post-Training for Interactive Robot World Models with Adaptive Prefix Trees (a) Hard key moment: where the 8 leaves differ            
+
+> sb= 12 (early) sb= 37 sb= 112 (late)
+> later branch: longer shared prefix, smaller reward spread
+> (b) Spread vs. cost
+> 0.1 0.3 1312 37 112
+> Branch step sb
+> Reward spread ( ×10 –3  )
+> easy 1 easy 2 hard equal spread per cost
+> (c) A one-chunk probe predicts
+> 0.3 0.3 1133
+> Spread of the first chunk Spread of the tree  easy 1 easy 2 hard
+> r= 0.98
+
+Figure 11: (a) Where the 8 leaves of the hard key moment differ (red). (b) Reward spread of two easy and one hard key moment, mean of 8 trees; gray bands: equal spread per cost. (c) The first chunk after a branch predicts the tree’s spread. 
+
+of each episode’s highest spread, whereas probing at every chunk would keep about eight probes alive at once and spend 11–25% of the step passes on them. The speculative fork is thus a policy over the fork, commit and squash primitive of Sec. 3.2: the probe copies no history, and a squashed probe costs only its own chunk, never a separate probing tree. Nor does it cost parallelism: leaves run in microbatches (Sec. 3.2) that a probe fills alike, and with larger batches a GPU can interleave two trees, one probing while the other fills the rest of the batch with its leaves. 
+
+Design: a calibrated threshold. The threshold 𝜏 𝑠 is the running median of the probe spreads observed at step 𝑠 on earlier clips, so it follows the model as training changes the spread. Sensitive clips branch early and keep their signal, the others late and keep their sharing, and the last candidate always commits, so every clip still yields a complete tree of 𝐿 leaves. 
+
+## 4.2 Noise Policy: A Learned Sensitivity Map 
+
+Once the step is chosen, the branch still chooses where in the frame its noise goes; the sampler of Eq. (1) spends it on every position alike, whatever the reward reacts to. 
+
+Opportunity: the reward reacts to a small region the model already predicts. The reward depends on the gripper and the touched objects, a small part of the frame. Restricting a tree’s noise to one cell of a 3 × 4 grid shows it: the three most sensitive cells spread the reward 1 .9× more than an average cell, so whole-frame noise is mostly spent in grid cells where the reward does not react. This region follows the scene content, which the clean prediction ˆ𝑥 0 shows on any video, so a map learned once transfers unchanged to other videos without a segmentation model. 
+
+Design: a predicted noise map. A small convolutional network reads the clean prediction ˆ 𝑥 0 of a chunk, which every step computes, and predicts a score per latent position, averaged into the cells of the grid. The map is recomputed from each chunk’s own ˆ 𝑥 0, so the noise follows the sensitive region through the clip. At every stochastic step of a branch, the noise of Eq. (1) is scaled per cell: cell 𝑐 draws 𝑚 𝑐 𝜖 instead of 𝜖 , where the weights 𝑚 𝑐 follow the map and are rescaled to 112 ∑︁ 𝑐 𝑚 2 
+
+> 𝑐
+
+= 1, so a branch spends as much noise 
+
+Table 2: Configuration of RL post-training.                                   
+
+> Scope Item Setting Model Initialization MiniWorld 1B, DROID checkpoint Trainable weights full fine-tuning Precision bfloat16 network, float32 step Rollout Tree branch factor 2 at 3 chunks, 8 leaves Speculative fork 𝑏 0=2,𝑏 =8, median threshold Noise map 3×4cells, unit mean energy Groups per update 4Stochastic window 𝑊 5 steps per branch chunk (40-step), 3 (4-step) Noise level 𝑎 0.7 (40-step), 0.3 (4-step) Optimization Optimizer AdamW Learning rate 1×10 −5, 10 warmup updates Clip range 𝑐 10 −4
+> Advantage per-chunk reward-to-go Advantage clip 5Gradient-norm clip 1.0 KL weight 𝛽 0.04
+
+as whole-frame noise but concentrates it where the reward reacts. The probe and the leaves of a fork read the same ˆ 𝑥 0 and map, so a commit can keep the probe; the head runs on the scored steps only and adds no measurable time (97 s vs. 98 s per tree). 
+
+Design: training from cell probes. Before RL, calibration trees of the frozen model noise one cell at a time on other videos. The target of a cell is the variance of the leaf rewards when only that cell is noised, relative to whole-frame noise, log-transformed and standardized within the clip; the head regresses it from ˆ 𝑥 0 with a squared loss on the cell means and left-right flips. Its two convolu-tional layers train in about 4 s on one GPU; the labels take about 2.9 GPU-hours per video, once, offline. The head is reused unchanged on any unseen video, with no labels or cost in RL; there its three highest cells overlap the three most sensitive ones 47%, vs. 23% for random cells and 33% for the gripper box. 
+
+## 5 Experiments 
+
+We first measure efficiency, from one update to a complete run (§5.2– §5.4), and then quality: reward at equal compute, the speculative fork and the noise head, and a real-robot policy trained in the post-trained world model instead of the pretrained one (§5.5–§5.7). 
+
+## 5.1 Setup 
+
+Platform. One server with eight NVIDIA RTX 6000 Ada GPUs (48 GB) and 1 TB of host memory. The robot of §5.7 is a tabletop pair of 6-DoF Piper arms (1.5 kg payload, 626 mm reach) with parallel grippers and three RGB-D cameras, driven at 15 Hz. 
+
+Implementation. KeyTree is built in PyTorch and FlashAtten-tion around the world model and trains data-parallel, one tree per GPU. A world model plugs in via four calls: a chunk forward on history KV, velocity prediction [28], its backward, and a RoPE time shift. 
+
+Model and workloads. The world model is a 1B-parameter action-conditioned autoregressive video diffusion transformer pre-trained on DROID [18] at 240 ×320 pixels, run in bfloat16. It denoises chunks of two latent frames with classifier-free guidance, keeps eight chunks in flight, and attends to up to 24 cached chunks. Each chunk is denoised in 100 steps for the efficiency ablation; post-training uses a 40-step sampler or a distilled 4-step one (Tab. 2). A 
+
+> 7Wenqi Jia, Sian Jin, Sheng Di, and Miao Yin
+
+Table 3: One update of a full clip on one GPU (8 rollouts, LoRA rank 32): seconds and peak GiB. OOM: out of memory. 
+
+10% of the steps scored 25% of the steps scored Configuration Rollout Training Update Memory Rollout Training Update Memory Independent 981 2,129 3,110 36.4 OOM +Shared refs 410 1,544 1,954 32.9 400 3,306 3,707 34.7 +Latent replay 386 1,219 1,604 32.9 415 3,081 3,496 34.7 +Shared F/B 390 131 521 35.1 430 308 738 37.1 +Recompute 392 138 530 33.4 398 296 694 35.7 
+
+full clip has 64 latent frames (253 video frames) generated from the first frame and takes 𝑆 = 195 steps; a short clip has 16 latent frames, the first four real, and takes 𝑆 = 135 steps. Every tree has 𝐿 = 8leaves and a group of independent rollouts has 𝐺 = 8, with 𝑎 = 0.7; the ablation trains LoRA adapters [15] of rank 32, and Tab. 2 lists the rest, shared by all methods. 
+
+Generality. KeyTree needs no change to the model, only the four calls above, which any chunk-wise autoregressive video diffusion model with a KV cache provides, such as Diffusion Forcing, CausVid and Self-Forcing [4, 16, 49]; its savings come from the tree shape (Eqs. (3)–(4)), not from a particular model. It needs no data beyond a gripper signal, which manipulation datasets record, and a reward on generated frames; DROID spans 564 scenes and 86 tasks [18], and Sec. 5.3 repeats them on another dataset and model size. 
+
+Configurations. Each configuration adds one design of §3 to the one before (Tab. 3). Independent is vanilla GRPO: 𝐺 full stochastic rollouts and a training pass that regenerates each rollout to rebuild the history of every scored step. +Shared refs rolls the group out as one tree whose leaves read the shared prefix’s KV by reference; +Latent replay trains from recorded latents, but still builds one history per leaf and scored step. +Shared F/B computes each node of the physics-aware prefix tree once and back-propagates it once on the summed gradients of all its readers; +Recompute recomputes the history in blocks instead of keeping its activations. 
+
+Measurement. Time is the wall-clock time of one update, split into rollout (sampling, VAE decoding, reward) and training (forward and backward passes and the KL reference), and memory is the peak allocated GPU memory. The ablation scores 20 or 49 of the 195 steps of a full clip (10% and 25%) and branches in two at steps 49, 98 and 146; a second run of every configuration reproduced its update time within 5%. 
+
+Rewards and metrics. KeyTree accepts any reward on the generated clip; ours has three parts. The contact fidelity is 𝑅 contact =
+
+−( 0.7 LPIPS contact + 0.3 LPIPS clip ), with LPIPS contact [51] averaged over frames around a gripper movement, inside the gripper box when available. Mask agreement is the IoU of the masks of the objects the arm touches, tracked by SAM 3 [3], in the rollout and the real clip. Physical consistency 𝑅 phys is minus the sum of three costs on the rollout’s masks alone, each zero for a stable scene (Tab. 4, Fig. 12); an object is untouched while its mask stays a few pixels from the arm mask. The training reward is −( 1 − IoU ) + 
+
+5 𝑅 contact + 𝜆 𝑅 phys with a tuned weight 𝜆 .
+
+## 5.2 Efficiency of One Update 
+
+Shared references and latent replay. With independent rollouts (Tab. 3), training takes 68% of an update at 10%, and 72% with the (a) Growth               
+
+> real rollout
+> grasped object spreads out log A(t)
+> A(0)
+> 0.81
+> 0.17
+> (b) Color shift
+> real rollout
+> untouched object changes color
+> |¯c(t)−¯c(0) |0.24
+> 0.06
+> (c) Drift
+> real rollout
+> untouched object moves
+> ∥¯x(t)−¯x(0) ∥3.1 px
+> 0.1 px
+> SAM 3 arm mask object at t=0 object, rollout object, real
+
+Figure 12: Physical-consistency metrics: the real clip and a rollout side by side with SAM 3 masks of the arm and objects; bars: the peaks of the rollout (red) and of the real clip (green). Table 4: Physical-consistency metrics, computed per frame on the object masks of the rollout.         
+
+> Metric Physical event Definition on the object masks Growth contact: grasped object grows largest log area growth Color shift no contact: object changes color mean color change Drift no contact: object moves centroid displacement
+
+distilled sampler and full fine-tuning; at 25% the update does not fit on the card. Rolling the group out as one tree cuts the rollout from about 1,000 to about 400 s, since the shared prefix is generated once: the update becomes 1 .6× faster, and 1 .9× once latent replay removes the regeneration of the unscored steps. One copy of the shared prefix’s KV, not one per leaf, also lowers the rollout peak from 35.4 to 20.4 GiB on the GPU and from 48 to 13–24 GB on the host, with identical rewards and an 8–9% shorter rollout. 
+
+Shared forward and backward. Each scored step still builds its own history: 320 builds per update at 10%, 83% of training (Fig. 13a). Sharing leaves 34 of the 320 builds, and the history drops to 28% of training at 10%, 13% at 25%. Training is 9 .3–10 .0× faster, and the update 6 × faster than vanilla GRPO; scored steps and rollout remain, the rollout now 75% of the update. 
+
+Recomputation. A node keeps its graph until its subtree is scored, so without recomputation the history passes run out of memory (Fig. 13b). Relay keeps one four-chunk block alive and brings them to 31.7 GiB with the fastest training, 122 s; checkpoint-ing then cuts them to 23.1 GiB for 138 s. The peak stays at 29.3– 29.7 GiB while a short-clip tree’s scored node-steps grow 3 .4×, from 70 to 240 across eight tree shapes. 
+
+## 5.3 Exactness and Scaling 
+
+Exactness. In every finished ablation run, the first update reports an importance ratio of exactly one and an approximate KL of ex-actly zero: training reproduces the rollout’s likelihood bit for bit,                 
+
+> 8KeyTree: Efficient RL Post-Training for Interactive Robot World Models with Adaptive Prefix Trees 01000 2000 3000
+> Seconds per update
+> Independent +Shared references +Latent replay +Shared F/B +Recompute 3,144 s 1,954 s 1.6×
+> 1,623 s 1.9×
+> 519 s 6.1×
+> 529 s 5.9× 1.0×
+> 016 32 48
+> Peak GiB of the history passes
+> None +Relay +Checkpointing
+> OOM
+> 122 s training 138 s training
+> 31.7 GiB 23.1 GiB
+> (a) Time per update by pass (b) Recomputation on +Shared F/B
+> Rollout Regeneration of unscored steps History forward History backward and recompute Scored steps KL reference
+
+Figure 13: One update of a full clip on one GPU with 10% of steps scored. (a) Seconds by pass and speedup over Independent. (b) History-pass peak memory of +Shared F/B with relay, then with checkpointing; dotted line: 48 GiB card. 
+
+whichever histories are shared. The four tree configurations com-pute the same gradient along different paths, and by Eq. (6) only the floating-point addition order differs; their first gradient norms differ by 3 × 10 −4 in relative terms at 10% and 2 × 10 −4 at 25%. On 12 to 32 chunks, all scored, recomputation along the history differs from one full computation graph by 0.5–0.9% in relative norm (cosine 1.000), against 0.2% between two runs of the full graph under bfloat16, while truncating the history gradient to four chunks gives 18–25%. Sharing a 3,600-token prefix among 2 to 8 branches matches the loss and gradient of one copy per branch to 2 .5 × 10 −4 in relative norm (float32; 2 .4 × 10 −3 in bfloat16). 
+
+Shape of the tree. A tree’s cost follows its shape: over eight 8-leaf shapes, rollout takes 0.21 s per step pass of Eq. (4) plus 30 s for decoding and reward ( 𝑅 2 = 0.98), and training 0.95 s per scored node-step, a scored step counted once per node of the tree ( 𝑅 2 =
+
+0.996), so the step passes of Secs. 3–4 are real cost. 
+
+Leaves and GPUs. Each GPU rolls out and scores its own tree, so throughput scales almost linearly: with one tree per GPU on short clips an update takes 191, 189, 199 and 203 s on 1, 2, 4 and 8 GPUs, from 18.8 to 141.9 trees per hour, a 94% parallel efficiency on eight GPUs. On a full clip, the speedup grows with 𝐺 from 3 .2 to 9.0× (Tab. 5), as a larger group shares more of each prefix: training gains most, up to 33 .6×, with a peak memory of 33.5–37.7 against 43–46 GiB for vanilla GRPO at the same group size. 
+
+Another dataset and model size. On the MiniWorld models trained on RealEstate10K [54], whose actions are camera poses instead of robot commands, timed on synthetic camera paths as time does not depend on content, the update at 𝐺 = 16 is 7 .4×
+
+faster at 1B and 7 .9× at 0.5B, against 8 .1× on DROID. The policies 
+
+Table 5: One update of a full clip against the group size 𝐺 :seconds per phase, and KeyTree’s speedup over vanilla GRPO.                                                       
+
+> Phase 𝐺 24816 32 Rollout Vanilla GRPO 249 533 991 2,036 4,227 KeyTree 173 305 390 634 1,194
+> Speedup 1.4×1.7×2.5×3.2×3.5×
+> Training Vanilla GRPO 533 1,131 2,121 4,356 9,052 KeyTree 69 112 119 152 269
+> Speedup 7.8×10 .1×17 .8×28 .7×33 .6×
+> Update Vanilla GRPO 783 1,664 3,113 6,392 13,279 KeyTree 247 422 515 791 1,468
+> Speedup 3.2×3.9×6.0×8.1×9.0×
+
+of Sec. 4 need only a reward, such as LPIPS against real frames there, under which the top fifth of branch points again holds 46% of the variance and the three most sensitive cells spread it 1 .6× more than an average cell: the fork measures the sibling spread under it, and the head is relabeled by cell probes under it. 
+
+## 5.4 Complete Post-Training Runs 
+
+The runs of Tab. 6 use full fine-tuning, the contact reward and five scored steps after each of three binary branches; every update completes without running out of memory. Shared forward and backward passes cut training by 39%, but the unshared rollout keeps the run at 24 h; the tree on the same full clips brings it to 13.2 h, 2.2× less than the first row. With 6 s clips, four rollout groups per update and the distilled sampler, KeyTree updates in 267 s against 1,027 s for Independent, 3 .8× faster. A budget of 60 trees spent as 20 updates on three GPUs reaches the same error on the hardest key moment as 60 updates on one GPU (11.8 against 15.3 for the pretrained model) in a third of the time, 2.5 instead of 7.3 h. 
+
+## 5.5 Post-Training Quality at Equal Compute 
+
+Protocol. The runs post-train on one 6 s clip of DROID with four rollout groups per update, the configuration of Tab. 2, and the training reward of §5.1: the SAM 3 mask IoU against the real clip, 5 ×
+
+the contact reward and the three physical costs. Three methods start from the same checkpoint with the same GPU-hours: Independent ,GRPO over 𝐺 = 8 independent rollouts with latent replay; Fixed tree , one eight-way branch at 𝑠 𝑏 = 37 with 𝑊 = 10; and KeyTree ,the speculative fork with the noise head. Rewards on this clip and on one clip of a held-out episode use the deterministic sampler, averaged over three seeds. 
+
+Reward and physical consistency. Fig. 14 plots the held-out reward against GPU-hours. KeyTree leads at every budget: after 24 GPU-hours it gains 0.178 over the pretrained model, against 0.160 for the fixed tree and 0.123 for Independent, 11% and 45% more. It 
+
+Table 6: 100 updates on one episode, one GPU: seconds per phase and per update, peak GiB and total run hours.                         
+
+> Configuration Rollout Train. Update Mem. Hours Independent, latent replay 651 368 1,023 34.2 28.4 +Shared F/B, +Recompute 645 226 875 44.1 24.3 KeyTree 342 129 475 43.8 13.2
+> 9Wenqi Jia, Sian Jin, Sheng Di, and Miao Yin 0612 18 24
+> GPU-hours
+> 0.00 0.05 0.10 0.15 0.20
+> Held-out reward gain
+> +45%
+> KeyTree Fixed tree Independent + latent replay
+> Reward at equal GPU-hours
+
+Figure 14: Held-out reward gain over the pretrained model against GPU-hours, mean of three seeds. KeyTree leads at every budget, ending 45% and 11% above the two baselines. 
+
+passes the final reward of Independent after 5.2 GPU-hours, 4 .6×
+
+sooner, and that of the fixed tree after 9.3 instead of 20, 2 .2× sooner. The gap opens early: after 3 GPU-hours KeyTree has gained 0.087, 3.3× the 0.026 of Independent, and it levels off near 0.18 from hour 13, while Independent is still climbing at hour 24. Both trees fit more updates into a GPU-hour than Independent; KeyTree also keeps the reward spread that a fixed late branch loses (Sec. 5.6), so each of its updates learns more. Fig. 15 shows a failure the reward penalizes: as the arm lifts a garment, the pretrained model fuses the cloth beneath into it, so in the first three frames its mask runs from the bed up the lifted garment and reaches 4 × the real area. In the KeyTree model’s rollout the cloth stays flat on the bed and apart from the garment, as in the real clip, at 0 .99 × the real area and an IoU of 0.78 with the real clip’s mask, compared with 0.39 for the pretrained model. 
+
+## 5.6 Speculative Fork and Noise Head 
+
+Speculative fork. A probe adds 𝑏 0𝐻 step passes to the shared prefix and no history copy; a commit repeats none, and only squashed probes are discarded. With candidates at steps 15, 60, 105 and 150, the fork starts 2.3 probes per tree and commits 43%, so squashed probes take 7.5% of the step passes vs. 29% for a separate probing tree; its trees spread leaf rewards 1 .27 × more than a fixed branch at step 60, 1 .13 × per step pass, and roll out 8% faster. 
+
+Noise head. On unseen videos, the noise head spreads leaf rewards 2 .25 × more than whole-frame noise at equal energy and 2.08 × on a second set of unseen videos (Tab. 7); random cells and the gripper box reach only 0 .65 × and 0 .66 ×. Its cells hit the measured most sensitive ones twice as often as random cells (47% vs. 23%), on 
+
+Table 7: Noise region at fixed energy, pretrained model. Over-lap: selected cells in the top three. Spread: leaf-reward std. vs. whole frame on two sets of unseen videos.                    
+
+> Spread Noise region Overlap Videos A Videos B Whole frame –1.00 1.00 Random cells 23% 0.65 0.53 Gripper box 33% 0.66 0.79 Noise head 47% 2.25 2.08
+> Measured per cell 100% 1.00 –Real Pretrained KeyTree
+> key moment time
+
+Figure 15: A key moment of a DROID clip (putting the clothes into the hamper) with the SAM 3 mask of the cloth lying on the bed, which the pretrained rollout merges into the lifted garment, while the KeyTree model keeps it on the bed. 
+
+the gripper and objects it touches (Fig. 16). On 6 s clips of held-out videos the gain is 1 .78 × on the same tree and 1 .52–1 .55 × on trees branching one or two chunks later. The head has 6,945 parameters, is trained once offline on other videos and reused unchanged at no measurable cost (97 vs. 98 s per tree). In post-training on one clip with the 40-step sampler, KeyTree trees (later branch, with the head) keep a leaf-reward spread of 0.0015 vs. 0.0009 for the fixed tree, 1 .7×, at 292 vs. 299 s per update. 
+
+## 5.7 Policy in the Post-Trained World Model 
+
+Finally, we test whether a better simulator yields a better policy on a real robot. Limited by our hardware, this robot is the pair of Piper arms of §5.1, not the Franka Panda of DROID; but models pretrained on such data transfer to other robots after fine-tuning on little data [19, 32]. We therefore fine-tune the pretrained MiniWorld and the KeyTree model on the same few teleoperated episodes, and post-train a 𝜋 0.5 policy [33] adapted to this robot by RL inside each [17] with the same recipe. All policies run on the real robot on three single-arm tabletop tasks like those in DROID: placing a banana on a plate, stacking one block on another, and pushing a block into a marked region, each judged by the final scene. RL inside the KeyTree model raises the mean success from 33.3% to 65.0%, against 40.0% inside the pretrained model (Tab. 8). 
+
+## 6 Related Work 
+
+Post-training of world models. Video world models such as UniSim [47], Cosmos [31], Ctrl-World [10] and IRASim [55] are pretrained by likelihood; as simulators for robot policies [17, 22], they pass on their physical errors. RLVR-World [44] post-trains a world model with verifiable rewards, VADER [34] back-propagates reward gradients, and NewtonRewards [21] and PhysRVG [50] reward physical consistency from optical flow, motion masks and collisions, all over independent rollouts of short text- or image-to-video clips. KeyTree is orthogonal: it makes RL affordable for block-causal, action-conditioned world models with long histories, and their rewards plug into its prefix tree unchanged, as the SAM 3 [3] mask and LPIPS [51] contact rewards of Sec. 5.1 do. WoVR [17] trains a policy by RL inside a world model; KeyTree improves the model that such a policy trains in (Sec. 5.7).  
+
+> 10 KeyTree: Efficient RL Post-Training for Interactive Robot World Models with Adaptive Prefix Trees Clip 1 Frame Measured
+> 3 of 3 match
+> Noise head
+> Clip 2
+> 3 of 3 match
+> Clip 3
+> 2 of 3 match
+
+Figure 16: Per-cell noise sensitivity, measured and head-predicted on three new clips; boxed: top 3 cells; dashed: a head cell that lies outside the measured top 3 cells. Tree rollouts for diffusion models. DDPO [1] applies policy gradients to denoising, and Flow-GRPO [29] and DanceGRPO [46] add group-relative advantages. TreeGRPO [6], BranchGRPO [27] and Dynamic-TreeRPO [7] share a denoising prefix within a group, like TRPO’s vine sampling [35], and TempFlow-GRPO [11] weights denoising steps by the noise level at which noise is injected. Their trees branch on a fixed schedule over the denoising steps of gener-ators without a history; KeyTree also shares a history of chunks in rollout and training (Sec. 3.2, 3.3) and sets each branch step at run time from probe spreads (Sec. 4.1). 
+
+Choosing informative rollouts. Group-relative advantages vanish when rewards cluster. PODS [45] keeps the most spread-out subset of a larger sample, Pro-GRPO [8] prunes clustered trajecto-ries, ExploreNet [25] learns where to inject noise, and TreeRL [13] and TreePO [26] branch where an LLM is uncertain. A video world model sample costs hundreds of network evaluations and its fea-tures form in a narrow denoising window [23], so selecting among finished rollouts pays for every one it discards. The speculative fork measures spread on two probe children of one chunk (Sec. 4.1), and the noise head places noise per chunk from the clean prediction the sampler already computes, over image space where TempFlow-GRPO allocates over denoising time (Sec. 4.2). 
+
+Sharing computation and memory. Causal video diffusion models cache the clean-history KV of a single sequence [4, 16, 49]. Among serving systems, vLLM [20] maps shared cache blocks, SGLang [53] indexes prefixes in a radix tree, and DeFT [48] reads the shared prefixes of a decoding tree once, all at inference without gradients. The rollout runtime brings this sharing to diffusion world models, whose cached keys are rebased as the window slides, and fork, commit and squash edit only reference lists (Sec. 3.2). Prefix sharing for preference optimization [40] fits two responses behind one prompt into one graph; KeyTree instead replays recorded la-tents and back-propagates once per node (Sec. 3.3), and its relay extends checkpointing [5, 9] from a chain to a tree with an ex-act gradient, unlike LeanGRPO [41], which keeps rollout graphs. KeyTree trains data-parallel [24], one tree per GPU. 
+
+Table 8: Real-robot tasks (top) and success (%) of 𝜋 0.5 (bottom) on the Piper platform (left), 20 trials per task: the base policy and the policy after RL in each world model.                   
+
+> Task Physical goal in the real world Banana pick up the banana, put it on a plate Stack stack one block on top of another block Push push the block across the table to the mark
+> 𝜋 0.5trained in Banana Stack Push Mean None (base) 45 20 35 33.3 Pretrained MiniWorld 55 25 40 40.0 KeyTree MiniWorld 75 50 70 65.0
+
+## 7 Limitations and Future Work 
+
+Richer rewards. KeyTree’s savings come from the tree’s shape, not the reward. We score rollouts with SAM 3 masks in 2D, which capture contact and object changes but not depth; rewards from 3D tracks or physics engines plug into the same tree unchanged and would let post-training fix what masks miss. 
+
+An online noise head. The noise head, trained once offline, already transfers to unseen scenes (Sec. 5.6); refitting it from the probe spreads that the fork measures anyway would let it follow the model as RL changes it, at no extra rollout. 
+
+More trees per GPU. One tree trains per GPU today, and clus-ters scale out data-parallel. A larger GPU can hold several trees at different stages, one probing while others run their leaves; batching them together, as Sec. 4.1 sketches for two trees, keeps it full. 
+
+Closing the loop with the policy. Sec. 5.7 post-trains the world model once, then trains a policy inside it; the two can instead im-prove in turn. Where the policy fails, or succeeds only by exploiting an error such as a gripper passing through an object, is exactly where the world model must be right, so these moments are natu-ral roots for the next trees. Post-training there corrects the errors the policy relies on, and a policy retrained in the corrected model exposes the next ones. Our real-robot study runs one such round on three tasks; more tasks, robots and rounds would show how far the loop carries. KeyTree makes each round cheap enough to run many, which makes this loop a key direction for world models that serve as simulators for robot policies. 
+
+## 8 Conclusion 
+
+We presented KeyTree, which runs RL post-training of interactive robot world models on a physics-aware prefix tree. Rooted at a key moment of an episode, the tree is both the structure of the rollouts and the unit of execution: the rollout generates and caches the shared prefix once, and training computes and back-propagates each shared history once with the same gradient as scoring every transition separately. Sharing favors a late branch, so a speculative fork decides per clip when to branch, and a noise head decides where in the frame to inject noise, which keeps the reward differences that GRPO learns from. On a 1B-parameter world model trained on DROID, generating the same frames and training on the same denoising steps as vanilla GRPO, KeyTree runs each update up to 9.0× faster, and a policy trained inside the world model post-trained by KeyTree succeeds in 65.0% of real-robot trials, against 40.0% for the same policy trained inside the pretrained world model. 
+
+> 11
+
+Wenqi Jia, Sian Jin, Sheng Di, and Miao Yin 
+
+## References 
+
+[1] Kevin Black, Michael Janner, Yilun Du, Ilya Kostrikov, and Sergey Levine. 2024. Training Diffusion Models with Reinforcement Learning. In International Con-ference on Learning Representations .[2] Jake Bruce, Michael Dennis, Ashley Edwards, et al. 2024. Genie: Generative Interactive Environments. In International Conference on Machine Learning .[3] Nicolas Carion et al. 2025. SAM 3: Segment Anything with Concepts. arXiv preprint arXiv:2511.16719 (2025). [4] Boyuan Chen, Diego Martí Monsó, et al. 2024. Diffusion Forcing: Next-Token Prediction Meets Full-Sequence Diffusion. In Advances in Neural Information Processing Systems .[5] Tianqi Chen, Bing Xu, Chiyuan Zhang, and Carlos Guestrin. 2016. Training Deep Nets with Sublinear Memory Cost. arXiv preprint arXiv:1604.06174 (2016). [6] Zheng Ding and Weirui Ye. 2026. TreeGRPO: Tree-Advantage GRPO for Online RL Post-Training of Diffusion Models. In International Conference on Learning Representations .[7] Xiaolong Fu, Lichen Ma, et al. 2025. Dynamic-TreeRPO: Breaking the In-dependent Trajectory Bottleneck with Structured Sampling. arXiv preprint arXiv:2509.23352 (2025). [8] Shiran Ge, Chenyi Huang, Yuang Ai, et al. 2025. Expand and Prune: Maximizing Trajectory Diversity for Effective GRPO in Generative Models. arXiv preprint arXiv:2512.15347 (2025). [9] Andreas Griewank and Andrea Walther. 2000. Algorithm 799: Revolve: An Imple-mentation of Checkpointing for the Reverse or Adjoint Mode of Computational Differentiation. ACM Trans. Math. Software 26, 1 (2000), 19–45. [10] Yanjiang Guo, Lucy Xiaoyang Shi, et al. 2025. Ctrl-World: A Controllable Gen-erative World Model for Robot Manipulation. arXiv preprint arXiv:2510.10125 
+
+(2025). [11] Xiaoxuan He, Siming Fu, et al. 2025. TempFlow-GRPO: When Timing Matters for GRPO in Flow Models. arXiv preprint arXiv:2508.04324 (2025). [12] Jonathan Ho and Tim Salimans. 2022. Classifier-Free Diffusion Guidance. arXiv preprint arXiv:2207.12598 (2022). [13] Zhenyu Hou, Ziniu Hu, et al. 2025. TreeRL: LLM Reinforcement Learning with On-Policy Tree Search. In Annual Meeting of the Association for Computational Linguistics .[14] Anthony Hu, Lloyd Russell, Hudson Yeo, et al. 2023. GAIA-1: A Generative World Model for Autonomous Driving. arXiv preprint arXiv:2309.17080 (2023). [15] Edward J. Hu, Yelong Shen, Phillip Wallis, Zeyuan Allen-Zhu, Yuanzhi Li, Shean Wang, Lu Wang, and Weizhu Chen. 2022. LoRA: Low-Rank Adaptation of Large Language Models. In International Conference on Learning Representations .[16] Xun Huang, Zhengqi Li, Guande He, Mingyuan Zhou, and Eli Shechtman. 2025. Self Forcing: Bridging the Train-Test Gap in Autoregressive Video Diffusion. In 
+
+Advances in Neural Information Processing Systems .[17] Zhennan Jiang et al. 2026. WoVR: World Models as Reliable Simulators for Post-Training VLA Policies with RL. arXiv preprint arXiv:2602.13977 (2026). [18] Alexander Khazatsky, Karl Pertsch, et al. 2024. DROID: A Large-Scale In-The-Wild Robot Manipulation Dataset. In Robotics: Science and Systems .[19] Moo Jin Kim, Karl Pertsch, Siddharth Karamcheti, et al. 2024. OpenVLA: An Open-Source Vision-Language-Action Model. In Conference on Robot Learning .[20] Woosuk Kwon, Zhuohan Li, Siyuan Zhuang, Ying Sheng, Lianmin Zheng, Cody Hao Yu, et al. 2023. Efficient Memory Management for Large Language Model Serving with PagedAttention. In ACM Symposium on Operating Systems Principles .[21] Minh-Quan Le, Yuanzhi Zhu, Vicky Kalogeiton, and Dimitris Samaras. 2025. What about Gravity in Video Generation? Post-Training Newton’s Laws with Verifiable Rewards. arXiv preprint arXiv:2512.00425 (2025). [22] Hengtao Li, Pengxiang Ding, et al. 2025. VLA-RFT: Vision-Language-Action Reinforcement Fine-Tuning with Verified Rewards in World Simulators. arXiv preprint arXiv:2510.00406 (2025). [23] Marvin Li and Sitan Chen. 2024. Critical Windows: Non-Asymptotic Theory for Feature Emergence in Diffusion Models. In International Conference on Machine Learning .[24] Shen Li, Yanli Zhao, Rohan Varma, Omkar Salpekar, Pieter Noordhuis, Teng Li, et al. 2020. PyTorch Distributed: Experiences on Accelerating Data Parallel Training. Proceedings of the VLDB Endowment (2020). [25] Shuyue Stella Li, Xiaochuang Han, Yulia Tsvetkov, and Luke Zettlemoyer. 2026. ExploreNet: Learning Where to Explore in Diffusion GRPO. arXiv preprint arXiv:2609.38329 (2026). [26] Yizhi Li, Qingshui Gu, Zhoufutu Wen, Ziniu Li, Tianshun Xing, Shuyue Guo, et al. 2025. TreePO: Bridging the Gap of Policy Optimization and Efficacy and Inference Efficiency with Heuristic Tree-Based Modeling. arXiv preprint arXiv:2508.17445 
+
+(2025). [27] Yuming Li, Yikai Wang, et al. 2025. BranchGRPO: Stable and Efficient GRPO with Structured Branching in Diffusion Models. arXiv preprint arXiv:2509.06040 
+
+(2025). [28] Yaron Lipman, Ricky T. Q. Chen, Heli Ben-Hamu, Maximilian Nickel, and Matt Le. 2023. Flow Matching for Generative Modeling. In International Conference on Learning Representations .[29] Jie Liu et al. 2025. Flow-GRPO: Training Flow Matching Models via Online RL. 
+
+arXiv preprint arXiv:2505.05470 (2025). [30] Donald R. Morrison. 1968. PATRICIA—Practical Algorithm To Retrieve Informa-tion Coded in Alphanumeric. J. ACM 15, 4 (1968), 514–534. [31] NVIDIA. 2025. Cosmos World Foundation Model Platform for Physical AI. arXiv preprint arXiv:2501.03575 (2025). [32] Open X-Embodiment Collaboration. 2024. Open X-Embodiment: Robotic Learn-ing Datasets and RT-X Models. In IEEE International Conference on Robotics and Automation .[33] Physical Intelligence, Kevin Black, Noah Brown, James Darpinian, et al. 2025. 
+
+𝜋 0.5: a Vision-Language-Action Model with Open-World Generalization. arXiv preprint arXiv:2504.16054 (2025). [34] Mihir Prabhudesai, Russell Mendonca, Zheyang Qin, Katerina Fragkiadaki, and Deepak Pathak. 2024. Video Diffusion Alignment via Reward Gradients. arXiv preprint arXiv:2407.08737 (2024). [35] John Schulman, Sergey Levine, Pieter Abbeel, Michael Jordan, and Philipp Moritz. 2015. Trust Region Policy Optimization. In International Conference on Machine Learning .[36] John Schulman, Filip Wolski, Prafulla Dhariwal, Alec Radford, and Oleg Klimov. 2017. Proximal Policy Optimization Algorithms. arXiv preprint arXiv:1707.06347 
+
+(2017). [37] Zhihong Shao et al. 2024. DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models. arXiv preprint arXiv:2402.03300 (2024). [38] Jianlin Su, Yu Lu, Shengfeng Pan, Ahmed Murtadha, Bo Wen, and Yunfeng Liu. 2021. RoFormer: Enhanced Transformer with Rotary Position Embedding. arXiv preprint arXiv:2104.09864 (2021). [39] Dani Valevski, Yaniv Leviathan, Moab Arar, and Shlomi Fruchter. 2025. Diffusion Models Are Real-Time Game Engines. In International Conference on Learning Representations .[40] Franklin Wang and Sumanth Hegde. 2024. Accelerating Direct Preference Opti-mization with Prefix Sharing. arXiv preprint arXiv:2410.20305 (2024). [41] Sijie Wang, Zhiqiang Tan, Xinrui Yang, and Shaohuai Shi. 2026. LeanGRPO: Elimi-nating Redundant Recomputation in Diffusion RL. arXiv preprint arXiv:2609.03528 
+
+(2026). [42] Shenzhi Wang, Le Yu, Chang Gao, Chujie Zheng, et al. 2025. Beyond the 80/20 Rule: High-Entropy Minority Tokens Drive Effective Reinforcement Learning for LLM Reasoning. In Advances in Neural Information Processing Systems .[43] Chuan Wen, Jierui Lin, Jianing Qian, Yang Gao, and Dinesh Jayaraman. 2021. Keyframe-Focused Visual Imitation Learning. In International Conference on Machine Learning .[44] Jialong Wu, Shaofeng Yin, Ningya Feng, and Mingsheng Long. 2025. RLVR-World: Training World Models with Reinforcement Learning. In Advances in Neural Information Processing Systems .[45] Yixuan Even Xu, Yash Savani, Fei Fang, and J. Zico Kolter. 2026. Not All Rollouts are Useful: Down-Sampling Rollouts in LLM Reinforcement Learning. Transac-tions on Machine Learning Research (2026). [46] Zeyue Xue, Jie Wu, et al. 2025. DanceGRPO: Unleashing GRPO on Visual Gener-ation. arXiv preprint arXiv:2505.07818 (2025). [47] Sherry Yang, Yilun Du, et al. 2024. Learning Interactive Real-World Simulators. In International Conference on Learning Representations .[48] Jinwei Yao, Kaiqi Chen, Kexun Zhang, Jiaxuan You, Binhang Yuan, Zeke Wang, et al. 2025. DeFT: Decoding with Flash Tree-Attention for Efficient Tree-Structured LLM Inference. In International Conference on Learning Represen-tations .[49] Tianwei Yin, Qiang Zhang, Richard Zhang, William T. Freeman, Fredo Durand, Eli Shechtman, et al. 2025. From Slow Bidirectional to Fast Autoregressive Video Diffusion Models. In IEEE/CVF Conference on Computer Vision and Pattern Recognition .[50] Qiyuan Zhang, Biao Gong, Shuai Tan, Zheng Zhang, Yujun Shen, Xing Zhu, Yuyuan Li, Kelu Yao, Chunhua Shen, and Changqing Zou. 2026. PhysRVG: Physics-Aware Unified Reinforcement Learning for Video Generative Models. 
+
+arXiv preprint arXiv:2601.11087 (2026). [51] Richard Zhang, Phillip Isola, Alexei A. Efros, Eli Shechtman, and Oliver Wang. 2018. The Unreasonable Effectiveness of Deep Features as a Perceptual Metric. In IEEE Conference on Computer Vision and Pattern Recognition .[52] Yian Zhao, Ruochong Zheng, Hongcan Guo, Yu Yan, Jian Zhang, and Jie Chen. 2026. MiniWorld: Democratizing the Training of Video World Models from Scratch. arXiv preprint arXiv:2608.01127 (2026). [53] Lianmin Zheng, Liangsheng Yin, Zhiqiang Xie, Chuyue Sun, Jeff Huang, Cody Hao Yu, Shiyi Cao, Christos Kozyrakis, Ion Stoica, Joseph E. Gonzalez, Clark Barrett, and Ying Sheng. 2024. SGLang: Efficient Execution of Structured Language Model Programs. In Advances in Neural Information Processing Systems .[54] Tinghui Zhou, Richard Tucker, John Flynn, Graham Fyffe, and Noah Snavely. 2018. Stereo Magnification: Learning View Synthesis using Multiplane Images. 
+
+ACM Transactions on Graphics 37, 4 (2018), 65:1–65:12. [55] Fangqi Zhu, Hongtao Wu, et al. 2024. IRASim: A Fine-Grained World Model for Robot Manipulation. arXiv preprint arXiv:2406.14540 (2024). 12

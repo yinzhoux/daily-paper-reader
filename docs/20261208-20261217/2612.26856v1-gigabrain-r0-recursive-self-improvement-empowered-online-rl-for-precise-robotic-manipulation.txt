@@ -1,0 +1,1478 @@
+2026-12-16
+GigaBrain-R0: Recursive Self-Improvement-Empowered
+Online RL for Precise Robotic Manipulation
+GigaBrain Team
+Project: https://gigaai.cc/blog/gigabrain-r0
+Code: https://github.com/open-gigaai/giga-brain-r0
+GigaBrain Team (alphabetical order): Angen Ye, Guan Huang, Hengyu Zhong, Kai Liu, Lv Feng, Pengfei Yi, Weijie
+Ke, Xiaofeng Wang, Xinze Chen, Yang Wang, Yifei Nie, Yun Ye, Zheng Zhu
+Abstract
+Precise robotic manipulation requires adapting learned skills to the poses, contacts, and execution errors
+encountered in deployment. We present GigaBrain-R0, a flexible and effective online reinforcement
+learning framework for precise robotic manipulation that supports both Human-in-the-Loop (HIL) and
+Agent-in-the-Loop (AIL), with AIL enabling Recursive Self-Improvement (RSI). For robotic RSI, we use
+a fixed GPT-6 Astra supervisor to assess task outcomes, reset the scene and robot arm, and handle
+unexpected states, enabling continuous experience collection and autonomous evolution. GigaBrain-R0
+consists of two stages: offline preparation and online learning. During offline preparation, joint action
+and task-progress supervision establishes a manipulation prior, reusable task features, and progress
+estimates. Online learning freezes the VLA and progress branch and updates a lightweight actor–
+critic from new interaction. Training-time real-time chunking (RTC) conditions subsequent action
+generation on committed commands after online adjustment, allowing inference and execution to
+overlap. Experiments cover five precise manipulation tasks across multiple robot platforms, including
+the AgileX PiPER, AgileX PiPER-X, and Maker H01. All reported online runs reach a trailing window of
+10 successful attempts, first attained between episodes 27 and 49. As a demonstration of performance,
+we performed at least 10 consecutive trials for each task, achieving a success rate close to 100% across
+all tasks. Recorded RSI sequences further demonstrate repeated practice, scene-dependent resets,
+and exception handling. The results demonstrate that the proposed framework can improve precise
+robotic manipulation through continuous interaction under both human supervision and autonomous
+supervision. Training code will be released.
+Keywords: Online Reinforcement Learning, Agent-in-the-Loop, Recursive Self-Improvement, Vision-
+Language-Action Model, Precise Manipulation, Autonomous Task Supervision
+1. Introduction
+Learning to improve behavior through real-world interaction is an important route to more reliable precise
+manipulation [29, 34]. Vision-language-action (VLA) models have acquired rich manipulation priors from
+large-scale data [5, 10, 23, 27, 31, 51, 56, 71], yet reliable execution in tasks such as insertion and assembly
+still requires fine-grained adaptation to object poses, contact conditions, and execution deviations [13, 15, 37].
+Every deployment trial contains information that can inform further policy improvement: successful trajectories
+demonstrate feasible behaviors, while failures and deviations expose the limits of the current policy [3, 48].
+How robots can autonomously use these experiences to improve their manipulation policies through continued
+interaction is the central question of this work.
+Online reinforcement learning provides a direct path to such self-improvement [42, 43, 55, 68, 69]. Starting
+from an existing manipulation policy, the robot practices in the real environment, obtains feedback from
+© 2026 GigaAI. All rights reserved.
+arXiv:2612.26856v1  [cs.RO]  16 Dec 2026
+
+
+Recursive Self-Improvement-Empowered Online RL for Precise Robotic Manipulation
+execution outcomes, and converts interaction experience into policy improvement through online updates. The
+updated policy then returns to interaction and generates new experience for subsequent learning, forming
+a recursive cycle of interaction, learning, and renewed interaction. Prior manipulation knowledge provides
+the starting point [47], real-world interaction reveals difficulties specific to the deployment environment, and
+continued policy updates allow the robot to adapt its behavior to these difficulties. Deployment thus becomes a
+learning process in which the robot accumulates experience and improves its manipulation capabilities.
+Realizing this self-improvement process for precise manipulation on physical robots requires addressing three
+key challenges. First, the robot must autonomously organize repeated practice by connecting task execution,
+outcome assessment, state restoration, and policy updates, allowing each attempt to lead into the next round of
+learning [60, 74]. Second, real-world interaction is costly [30, 35, 64, 65], and informative feedback in precise
+manipulation often arises before task completion. Using intermediate stages such as approach, alignment,
+and contact to provide useful learning signals directly affects how efficiently interaction experience can be
+used [17, 44, 45, 49, 59, 61]. Finally, VLA inference latency [50] and chunked action execution require online
+action adjustments to remain aligned with the commands actually executed, so that policy learning can be
+integrated into continuous operation [6, 7, 14, 20]. These challenges concern sustained autonomous learning,
+informative interaction feedback, and coordination between learning and execution, respectively.
+We present GigaBrain-R0, a unified framework for precise robotic manipulation that integrates Human-in-
+the-Loop (HIL) and Agent-in-the-Loop (AIL) paradigms, enabling Recursive Self-Improvement (RSI) through
+AIL. For the AIL paradigm designed for RSI, GigaBrain-R0 connects autonomous interaction with online
+reinforcement learning in a sustained learning loop. The robot executes tasks using its current policy; the
+system automatically assesses each outcome, coordinates robot and object resets, and uses the collected
+experience for online policy updates. The updated policy then continues practicing. By integrating trial
+orchestration with policy optimization, GigaBrain-R0 enables robots to iteratively improve their manipulation
+policies from their own interaction experience, reducing reliance on humans to organize individual trials
+throughout learning.
+To obtain informative learning signals from these autonomous interactions, GigaBrain-R0 jointly learns action
+prediction and task-progress estimation during offline preparation, establishing the action prior and task
+representation needed for online adaptation. During online learning, we freeze the base VLA and train a
+lightweight actor–critic to adjust its action proposals, reusing task features from the progress branch, unlike RL
+Token [68]. Progress estimates monitor advancement within an attempt, while outcome assessment, provided
+by either HIL or AIL in the online learning loop, determines when an attempt ends and the subsequent process
+begins. Together, they connect learning during task execution with the organization of the next round of
+interaction.
+To integrate policy improvement with continuous operation, we incorporate training-time real-time chunking
+(RTC) [7] into online interaction. While the robot executes available commands, the model generates the next
+action chunk, using the committed commands after online adjustment as the prefix for subsequent generation.
+This keeps new actions consistent with the current execution context. The same mechanism is used for online
+experience collection and policy execution, reducing pauses caused by inference between action chunks and
+supporting continued experience collection and policy updates during asynchronous execution.
+Our contributions are as follows:
+• We introduce GigaBrain-R0, a flexible and effective online reinforcement learning framework for precise
+robotic manipulation that supports both Human-in-the-Loop (HIL) and Agent-in-the-Loop (AIL), with AIL
+enabling Recursive Self-Improvement (RSI). We demonstrate the respective strengths and limitations of HIL
+and AIL through experiments.
+• For RSI, we leverage the AIL paradigm to enable autonomous task execution, outcome assessment, robot
+and object resets, exception handling, and online policy updates, thereby supporting online reinforcement
+2
+
+
+Recursive Self-Improvement-Empowered Online RL for Precise Robotic Manipulation
+learning for RSI in precise robotic manipulation.
+• We develop task representations through offline progress supervision jointly with action prediction. The
+progress branch’s features support online actor–critic learning, and its predicted progress distribution enables
+monitoring of task advancement during precise manipulation.
+• We enable online reinforcement learning during asynchronous execution with training-time RTC. Action
+generation, online adjustment, and actual execution are coordinated by conditioning subsequent chunks on
+committed commands after online adjustment, supporting experience collection and policy learning during
+continuous operation.
+2. Related Work
+2.1. Generalist Manipulation Policies and VLA Models
+RT-1 demonstrates scalable language-conditioned control from diverse real-robot data [9], while Open X-
+Embodiment provides a shared cross-robot dataset and demonstrates positive transfer through RT-X models [53].
+Octo studies open generalist policies that can be adapted to new observation and action spaces [52]. RT-2
+transfers pretrained vision-language knowledge into robotic actions [10], and OpenVLA makes large-scale
+VLA pretraining and adaptation openly available [31]. The 𝜋0 family combines pretrained vision-language
+knowledge with continuous action generation and heterogeneous-data co-training [5, 56]; GR00T N1 further
+studies a dual-system VLA trained on real, human-video, and synthetic data for humanoid manipulation [51].
+Within the GigaBrain series, GigaBrain-0 uses world-model-generated data to expand VLA training [21, 24],
+while GigaBrain-0.7 integrates understanding, prediction, and action in a three-system architecture [23]. We
+use GigaBrain-0.7 as the pretrained manipulation backbone and study how to improve its task-specific execution
+through online interaction.
+2.2. Policy Adaptation and Reward Learning
+Reinforcement learning can adapt pretrained manipulation policies to the conditions encountered during deploy-
+ment [13, 36, 37, 41]. DAgger addresses deployment-distribution shift through iterative expert labeling [58];
+SERL and HIL-SERL develop practical real-robot RL systems, with HIL-SERL incorporating demonstrations
+and human corrections [42, 43]. DPPO fine-tunes diffusion policies with policy gradients [57], while ConRFT
+connects offline preparation and online VLA fine-tuning through a consistency-based objective [11]. RECAP
+combines demonstrations, autonomous experience, and expert corrections for VLA improvement [55], while
+GigaBrain-0.5M* explores VLA learning with world-model-based RL [22].
+An alternative is to retain the base policy and learn a smaller adaptation module, following the residual-learning
+principle [28]. Policy Decorator learns residual corrections through online interaction [72], and RL Token
+exposes a compact task representation for a lightweight actor–critic that refines VLA actions [68]. DSRL adapts
+a frozen policy through its latent-noise space [63], while Probe-Learn-Distill uses residual specialists to collect
+recovery data for subsequent VLA distillation [66]. Our online adaptation builds upon lightweight actor–critic
+refinement by retaining the VLA prior while jointly training a task-progress head, which enhances awareness
+of task execution progress and reuses its features for online adaptation, while continuously updating the
+actor–critic with newly collected interaction experience.
+The usefulness of these interactions also depends on the feedback available before task completion [46, 62, 67].
+VIP and LIV learn visual or language-conditioned representations that support dense reward construction [44,
+45]. RoboReward studies vision-language reward models for robot outcomes, including unsuccessful and
+partially completed behavior [33]. We use offline task-progress supervision to learn features for online
+adaptation and estimate task advancement, while a separate outcome assessment provides task-level reward
+feedback and determines completion.
+3
+
+
+Recursive Self-Improvement-Empowered Online RL for Precise Robotic Manipulation
+2.3. Continuous Execution of Action-Chunking Policies
+Action chunking is widely used to represent coordinated manipulation behavior [12, 32, 70, 73], but model
+latency can interrupt execution between chunks. RTC addresses this issue by overlapping inference and
+execution and conditioning new chunks on committed actions [6]. Training-time RTC learns prefix conditioning
+directly during training [7]. SmoothRL further aligns online policy optimization with the portion of each
+chunk that is actually executed under asynchronous inference [20]. We adopt training-time RTC and use the
+committed commands after actor adjustment as the next action prefix. This connects online action refinement
+to the execution context used by subsequent VLA predictions.
+2.4. Autonomous Robotic Self-Improvement
+Autonomous robot learning requires mechanisms for producing further experience as well as improving a
+policy [2, 18]. R3L combines visual learning, learned rewards, and a perturbation policy to support continued
+real-world learning without manually resetting each trial [74]. RoboCat uses data generated by trained policies
+in subsequent training iterations, demonstrating a route to improving a generalist manipulation agent with its
+own experience [8]. More recently, Self-Improving Embodied Foundation Models jointly train behavioral cloning
+and steps-to-go prediction, then use the latter for reward shaping and success detection during autonomous
+practice [60]. These studies establish a close connection between feedback, continued data collection, and
+policy improvement.
+Language-model task management provides a complementary mechanism for organizing behavior [4, 16, 26,
+38]: SayCan grounds high-level skill selection in learned affordances [1], and Inner Monologue uses success
+feedback and scene descriptions to revise robot plans [25]. These approaches motivate separating task-level
+decisions from low-level execution; our supervisor applies this separation to outcome assessment, reset selection,
+and recovery during online practice.
+GigaBrain-R0 brings this principle to precise manipulation by combining online actor–critic learning with a
+multimodal task manager. The manager assesses outcomes, selects available reset routines, and responds to
+unexpected scene states so that practice can continue. In this report, RSI denotes the repeated cycle in which
+an updated policy generates new experience for further learning. The base VLA and task-management model
+remain fixed during online adaptation; policy improvement occurs through the actor–critic.
+3. Method
+3.1. Overall Framework
+GigaBrain-R0 couples a VLA-based manipulation policy with online reinforcement learning and autonomous
+trial management. Given an instruction ℓand an observation 𝑜𝑡containing images and robot state, the VLA
+proposes an action chunk 𝐴0
+𝑡of horizon 𝐻. A lightweight actor uses progress-branch features to adjust the
+modifiable continuation of this proposal. A human or fixed GPT-6 Astra [54] supervisor assesses outcomes
+and selects recovery actions, while the runtime executes commands, records experience, and coordinates
+learning. Within an attempt, the deployed actor generates residual corrections using a fixed parameter snapshot.
+Completed attempts supply trajectories for learning, and eligible updated actor snapshots are synchronized at
+outcome-confirmed episode boundaries for subsequent execution.
+As shown in Fig. 1, the system has two learning stages. Offline preparation jointly trains action prediction
+and task-progress estimation from successful demonstrations. Online adaptation keeps the VLA and progress
+branch fixed and updates the additional actor and twin critics using new interaction experience. GPT-6 Astra
+also remains fixed: its role is to interpret task outcomes and scene conditions, not to receive policy-gradient
+updates. The parameters improved by the deployment loop are those of the manipulation actor and its value
+estimators.
+Fig. 2 illustrates the recurring interaction process. The current policy generates trajectories, progress estimates
+4
+
+
+Recursive Self-Improvement-Empowered Online RL for Precise Robotic Manipulation
+Observation
+Image
+State
+Prompt
+VLA
+Trained offline · Frozen online
+VLM
+Backbone
+Action
+Expert
+Task features zt
+Progress pt
+Actor gate ct
+Online Actor–Critic
+Actor
+πθ(a | s)
+Twin critics
+Q1(s, a), Q2(s, a)
+Policy update
+Replay
+buffer
+Demo
+buffer
+Real Robot Execution
+Base
+action
+zt
+zt, ct
+Robot experience (s, a, r, s′)
+Training-time RTC
+Committed action prefix
+New observations from environment
+Human corrections
+Reset executor
+Scene reset and arm homing
+Software resumes rollout when ready
+Outcome assessment
+Task criteria and current scene
+Reset decisions
+Select scene and arm reset routines
+Exception handling
+Detect and handle unexpected states
+Observations and task
+Reset requests
+Offline stage modules
+Online learning
+Execution / auxiliary data
+Progress / Gate Heads
+Human (HIL)
+GPT­6 Astra (AIL)
+Human input / agent assistance
+Dense reward
+Sparse reward
+Human / agent supervision
+Sparse reward
+Figure 1: Architecture of GigaBrain-R0. The VLA and progress branch are prepared offline and frozen during online adapta-
+tion. Progress features support a lightweight actor and twin critics, while progress estimates monitor task advancement. A
+separate frozen gate classifier selects when actor adjustments are enabled. Training-time RTC conditions subsequent action
+chunks on the committed commands after online adjustment. A human or fixed GPT-6 Astra supervisor assesses outcomes,
+requests scene and arm resets, and handles unexpected states through the available control interfaces. Software executes
+the requested routines and manages replay, policy updates, and rollout scheduling.
+monitor task advancement and outcome labels provide feedback, and replay supplies experience for online
+updates. In parallel, the supervisor coordinates restoration of the robot and scene so that the runtime can start
+another attempt. Updated actor parameters are returned to execution as learning proceeds. Here, recursive
+self-improvement refers to this repeated cycle of interaction, policy update, and renewed interaction under the
+improved policy; it does not require modifying the supervisor or generating new learning code.
+01 Real-World Interaction
+02 Experience Collection
+03 Policy Improvement
+Current policy πk
+Bimanual box-packing example
+Open lid
+Place objects
+Close lid
+Observations · Actions · Next states
+Rollouts
+Successes and task failures
+Obs.
+Action Feedback
+Success
+ot
+at
+rt
+Failure
+ot
+at
+rt
+Sample
+Learning from new experience
+Online actor–critic
+πk
+Update
+πk+1
+Task criteria (box packing)
+Current scene
+Objects inside box
+Object positions
+Lid closed
+Lid state
+Outcome
+assessment
+Success / Incomplete
+Reset decision Select reset routine
+Scene observation
+Outcome label
+Restore Practice Conditions
+Arm homing Rule-based routine
+Scene reset
+Existing controls
+Function call → Robot execution
+Continued Interaction
+Collect new experience
+Updated policy πk+1
+Deploy
+Objects
+Box
+Example starting scene
+Environment ready
+Real images illustrate task stages. The workflow is schematic.
+Online learning and real-world interaction run asynchronously.
+04
+Human (HIL)
+GPT­6 Astra (AIL)
+Human input / agent assistance
+Progress assessment
+Dense reward
+Terminal feedback
+Sparse reward
+Refine actions using outcome
+and progress feedback
+Figure 2: The workflow of GigaBrain-R0. Interaction produces successful and unsuccessful experience for online policy
+improvement. Progress features support learning within an attempt, while outcome assessment and reset decisions organize
+subsequent attempts. Robot execution and online updates run asynchronously.
+5
+
+
+Recursive Self-Improvement-Empowered Online RL for Precise Robotic Manipulation
+3.2. Autonomous Trial Management
+The supervisor operates at the level of task outcomes and practice conditions. It receives task criteria and
+visual observations, then determines whether the attempt has achieved its objective, whether the scene needs
+restoration, and whether an unexpected state requires recovery. Low-level motion remains the responsibility of
+the manipulation policy and available robot routines. The runtime translates the supervisor’s decisions into
+function calls and resumes rollout execution once the required restoration has completed.
+Outcome assessment.
+The supervisor evaluates completion against task-specific criteria and supplies an outcome label 𝑦for the attempt.
+For box packing, these criteria include placing the objects inside the box and closing the lid. Outcome feedback
+can also distinguish different levels of completion. For straw insertion, outcome assessment distinguishes failure,
+eventual completion after a failed attempt and retry, and direct completion. The runtime maps these outcome
+categories to task-specific numerical feedback. The categories describe the observed result and complement the
+task-progress features used by the learner.
+Scene restoration and arm homing.
+Starting another attempt requires restoring both the objects and the robot to suitable states. The supervisor
+selects a scene-reset routine according to the observed configuration and requests arm homing when needed.
+For straw insertion, extracting a straw from the lid and retrieving a dropped straw require different recovery
+actions, even though both aim to restore the next attempt’s starting scene. The selected actions are carried out
+through existing robot controls; arm homing itself is a rule-based routine. The decision to restore the scene is
+therefore separated from the mechanism that executes the motion.
+Unexpected-state handling.
+An unsuccessful manipulation does not always leave the environment in a state covered by the nominal reset
+sequence [40]. An object may fall outside its expected placement or remain in an unsuitable configuration for
+another attempt. The supervisor uses the current scene to recognize such deviations and request a reset or an
+alternative available recovery routine. This extends trial management beyond success/failure classification: the
+next rollout depends on whether the practice conditions have been restored, rather than merely on whether
+the preceding rollout has ended.
+3.3. Offline Preparation
+We fine-tune GigaBrain-0.7 [23] on successful task demonstrations, jointly training action prediction and a
+progress head. Action supervision establishes the manipulation prior, while progress supervision prepares task
+features for online adaptation.
+The joint objective is
+ℒoffline = ℒaction + 𝜆𝑝ℒprogress,
+(1)
+where ℒaction is the prefix-conditioned action loss described in Sec. 3.5, ℒprogress is the progress prediction loss,
+and 𝜆𝑝controls its relative weight.
+Progress targets are normalized frame positions within successful demonstrations, with annotated intervention
+time excluded. Only valid frames labeled as successful segments contribute to progress supervision. The
+progress head attention-pools the VLA prefix features and predicts a distribution over 256 uniformly spaced
+progress bins in [0, 1].
+Each continuous target is converted into a soft label by linearly distributing unit probability mass between
+the two adjacent bin positions that bracket it; all other bins receive zero probability. A target exactly at a bin
+position assigns all probability mass to that bin. For a minibatch containing 𝑁valid supervised frames, let 𝑦𝑛,𝑏
+denote the target probability for frame 𝑛at bin 𝑏, and let 𝑞𝑛,𝑏denote the corresponding softmax probability
+6
+
+
+Recursive Self-Improvement-Empowered Online RL for Precise Robotic Manipulation
+predicted by the progress head. The progress loss is the average cross-entropy:
+ℒprogress = −1
+𝑁
+𝑁
+∑︁
+𝑛=1
+256
+∑︁
+𝑏=1
+𝑦𝑛,𝑏log 𝑞𝑛,𝑏.
+(2)
+The progress estimate is the probability-weighted mean of the bin positions.
+After joint training, the VLA and progress head are frozen. The pooled features before the progress prediction
+layers are reused by the online actor and critics, while the predicted progress distribution supports execution
+monitoring.
+We then train a separate binary gate classifier using the frozen progress features and robot state. Its labels
+come from manually annotated actor-activation intervals and annotations propagated to other demonstrations:
+frames inside an interval are positive, and those outside are negative. The gate remains frozen online and
+enables residual adjustment when its predicted probability exceeds the configured threshold and execution
+permits.
+3.4. Online Actor–Critic Adaptation
+Online learning starts from the offline-trained VLA, with a small warm-up collection of successful and un-
+successful trajectories used to initialize replay. We reuse the pooled feature of the progress head as the task
+representation:
+𝑧𝑡= Pool𝜓(𝐻𝑡, 𝑀𝑡),
+(3)
+where 𝐻𝑡denotes the VLA prefix features, 𝑀𝑡masks padding positions, and Pool𝜓is the attention-pooling
+module learned offline through task-progress supervision. The online actor and critics both use this same 𝑧𝑡,
+extracted before the progress prediction layers, as their task representation. The VLA and progress head remain
+frozen online, while new interaction experience updates the additional actor and critics.
+Action adjustment.
+At each inference cycle, the actor takes task features, robot state, and a base action window as input. It adds a
+residual in normalized action space for the selected joints over a fixed-length window immediately after the
+committed prefix. This window is inserted into the base plan. At the execution interface, 𝐴0
+𝑡and̃︀𝐴𝑡denote the
+base and adjusted candidates after the same command postprocessing, and the gate 𝑐𝑡selects between them:
+𝐴exec
+𝑡
+= (1 −𝑐𝑡)𝐴0
+𝑡+ 𝑐𝑡̃︀𝐴𝑡,
+𝑐𝑡∈{0, 1}.
+(4)
+Here, 𝑐𝑡= 0 selects the base proposal and 𝑐𝑡= 1 selects the actor-adjusted proposal. Both candidates preserve
+commands already committed to execution.
+Progress and outcome feedback.
+During execution, the frozen progress branch provides task features for online adaptation and a predicted
+progress distribution for monitoring stages such as approach, alignment, and contact. The supervisor’s outcome
+label supplies task-level reward feedback at the end of an attempt. Task completion follows explicit task criteria
+rather than a progress threshold.
+Replay records transitions between inference decisions, including new command windows, pending committed
+commands, accumulated rewards, and successor observations. The critics take task features and robot state
+together with the normalized, postprocessed command window, conditioned on the pending committed
+commands and their validity mask. Scene restoration supplies the starting conditions for subsequent interaction,
+while the rollout runtime manages the transition between attempts.
+7
+
+
+Recursive Self-Improvement-Empowered Online RL for Precise Robotic Manipulation
+Policy optimization.
+Let 𝜑denote the actor parameters and 𝜋𝜑the complete execution policy, including the frozen VLA and online
+adjustment. In the deployment environment ℰdep, the actor seeks to maximize the expected discounted return:
+𝐽(𝜑) = E𝜉∼(𝜋𝜑,ℰdep)
+[︃𝑇−1
+∑︁
+𝑡=0
+𝛾𝑡𝑟𝑡
+]︃
+,
+(5)
+where 𝜉is an interaction trajectory, 𝑟𝑡is the accumulated transition reward, and 𝛾discounts each inference-
+decision cycle. We use a regularized off-policy actor–critic procedure inspired by TD3 [19], with twin critics and
+delayed actor updates. Critic targets combine multi-step returns from recorded interactions with bootstrapping
+on stored reference command windows. During autonomous rollouts, these references are the postprocessed
+base VLA commands. Bootstrapping uses the target critics without invoking a target actor or applying a
+new gate decision, while retaining committed commands in the critic state. These critic estimates provide a
+surrogate objective for improving the gated residual actor with action regularization. The actor loss applies
+the same fixed gate before critic evaluation. Gate-disabled samples contribute no gradient through the actor
+output while remaining available for critic learning. The runtime performs the updates; GPT-6 Astra supplies
+supervisory decisions.
+3.5. Asynchronous Execution with Training-Time RTC
+VLA inference takes time, and a robot executing action chunks may otherwise pause while waiting for the next
+prediction. We use Training-Time Action Conditioning [7] to prepare the VLA to continue an already committed
+action prefix. During offline training, consider a demonstration chunk 𝐴= (𝐴0, . . . , 𝐴𝐻−1). We sample a prefix
+length 𝑑< 𝐻, a flow time 𝜏∈[0, 1], and noise 𝜖. The input keeps the prefix clean and interpolates the suffix
+between noise and demonstrated actions:
+𝑋𝜏
+𝑗= 𝐴𝑗,
+0 ≤𝑗< 𝑑,
+(6)
+𝑋𝜏
+𝑗= (1 −𝜏)𝐴𝑗+ 𝜏𝜖𝑗,
+𝑑≤𝑗< 𝐻.
+(7)
+We use the data-to-noise flow-matching parameterization [39], integrating from noise to data at inference.
+Along with the observation and instruction, the model receives a per-position time vector 𝜏: its prefix entries
+equal 0 and its suffix entries equal 𝜏. The action loss averages squared error over valid suffix positions and
+action dimensions:
+ℒaction = ℒRTC = E[MSE𝑗≥𝑑, valid (𝑣𝜃,𝑗(𝑋𝜏, 𝑜, ℓ, 𝜏), 𝜖𝑗−𝐴𝑗)] .
+(8)
+Here, 𝑣𝜃,𝑗predicts the flow velocity at position 𝑗, and 𝜖𝑗−𝐴𝑗is its target under this convention. The sampled
+prefix represents actions whose execution is already committed; the nonempty suffix contains the continuation
+to generate. Training thus teaches the model to generate a continuation consistent with a given action segment.
+During online interaction, the robot continues executing available commands while the VLA predicts the next
+chunk. The actor adjusts the modifiable continuation, and the runtime integrates it into execution. At the next
+inference cycle, the prefix is taken from the still-pending committed portion of the final issued commands,
+including any actor adjustments. Conditioning on this prefix keeps generation aligned with the commands
+that will actually be executed. Measured robot motion enters through the observation; it does not replace the
+committed command sequence.
+The same execution mechanism is used for collecting online experience and running the updated policy. It
+coordinates action generation, online adjustment, and execution without changing the role of the trial-level
+supervisor. Training-time RTC handles continuity within an attempt; outcome assessment and restoration
+connect one attempt to the next. Together, these mechanisms support the RSI loop across both action-chunk
+and trial boundaries.
+8
+
+
+Recursive Self-Improvement-Empowered Online RL for Precise Robotic Manipulation
+4. Experiments
+The evaluation consists of four studies. We first compare GigaBrain-R0 with DAgger [58], HIL-SERL [43],
+Probe-Learn-Distill [66], DSRL [63], and RL Token [68] under the HIL paradigm across five tasks on three
+robot platforms to validate the effectiveness of online policy learning. A second study evaluates GPT-based
+reward assignment, reset coordination, and exception handling to validate the feasibility of RSI under the
+AIL paradigm and explore its capability boundaries. We then examine task-progress predictions through
+representative trajectories and evaluate training-time RTC in a controlled ablation.
+4.1. Experimental Setup
+We consider plug insertion on AgileX PiPER; box packing, straw insertion, and zip-tie threading on AgileX
+PiPER-X; and bearing assembly on Maker H01. These tasks cover contact-sensitive insertion, manipulation
+of slender or flexible objects, and multistage bimanual coordination. Success requires a seated plug after
+release, a closed box containing the target objects, a straw inserted through the lid, a zip tie threaded through
+its locking head, or a bearing seated in its housing, respectively. Figs. 4 to 8 show the task settings and
+representative executions, including key stages of the execution process for each task and details of precise
+insertion operations.
+The method comparison uses common task definitions, camera observations, evaluation initial-state distributions,
+and online interaction budgets. Each baseline retains its prescribed learning procedure. Compatible methods
+share the pretrained initialization, while model configuration, expert supervision, and additional data-collection
+or distillation costs are specified for each implementation. Final policies are evaluated with learning disabled
+and the same task-specific time limits. Success is checked against the physical completion criteria independently
+of the reward predictor. We report successes divided by evaluation attempts for each task, together with the
+unweighted mean across the five tasks. The main comparison uses 𝑁= 10 evaluation attempts per method
+and task. Each percentage is computed as 100𝑘/𝑁from an integer success count 𝑘. These evaluation counts
+are distinct from the training windows shown in the learning curves. For RSI, we further evaluate its capability
+boundaries through both quantitative and qualitative analyses.
+4.2. HIL Experiment: Comparison with Policy-Improvement Methods
+We compare against five representative approaches. DAgger aggregates expert labels for states visited by the
+learned policy [58]. HIL-SERL combines demonstrations and human corrections with sample-efficient online
+reinforcement learning [43]. Probe-Learn-Distill learns residual specialist policies and distills their recovery
+trajectories into the base VLA [66]. DSRL improves a frozen diffusion or flow policy by learning its latent-noise
+distribution [63]. RL Token uses compact VLA features to train a lightweight actor–critic for online action
+refinement [68]. Tab. 1 reports final-policy success rates. GigaBrain-R0 achieves a success rate close to 100%
+across all five tasks on all three robot platforms, while baseline performance varies across tasks involving
+contact precision, flexible-object handling, and multistage coordination.
+RL Token achieves the highest mean success rate among the baselines at 90.0%, matching GigaBrain-R0 on
+plug insertion and zip-tie threading. GigaBrain-R0 attains higher success rates on the remaining three tasks
+and improves the mean by 8.0 percentage points.
+In addition to final performance, Fig. 3 shows the learning trajectories of GigaBrain-R0. The dashed segments
+display cumulative success from the first recorded episode, starting at episode 5; the solid segments use the
+trailing 10 recorded episodes. The recorded runs first reach 10/10 at episodes 27, 37, 41, 46, and 49 for plug
+insertion, bearing assembly, straw insertion, box packing, and zip-tie threading, respectively. These curves
+characterize training-time behavior; Tab. 1 reports separate final-policy evaluations. The annotated seconds
+per episode describe approximate execution pace rather than full HIL cycle time.
+9
+
+
+Recursive Self-Improvement-Empowered Online RL for Precise Robotic Manipulation
+Accumulation (<10)
+Trailing 10 episodes
+Success episode
+Failure episode
+(a) Box packing
+~70 s / episode
+Warm-up: 60% (3/5)
+First 10/10: episode 46
+0
+20
+40
+60
+80
+100
+0
+10
+20
+30
+40
+50
+Episode
+Success rate (%)
+(b) Straw insertion
+~20 s / episode
+Warm-up: 40% (2/5)
+First 10/10: episode 41
+0
+20
+40
+60
+80
+100
+0
+10
+20
+30
+40
+50
+Episode
+Success rate (%)
+(c) Plug insertion
+~22 s / episode
+Warm-up: 60% (3/5)
+First 10/10: episode 27
+0
+20
+40
+60
+80
+100
+0
+10
+20
+30
+40
+Episode
+Success rate (%)
+(d) Zip-tie threading
+~35 s / episode
+Warm-up: 40% (2/5)
+First 10/10: episode 49
+0
+20
+40
+60
+80
+100
+0
+10
+20
+30
+40
+50
+60
+Episode
+Success rate (%)
+(e) Bearing assembly
+~20 s / episode
+Warm-up: 40% (2/5)
+First 10/10: episode 37
+0
+20
+40
+60
+80
+100
+0
+10
+20
+30
+40
+Episode
+Success rate (%)
+Figure 3: Training-time success during online improvement. Solid curves use a 10-episode window; dashed curves use
+cumulative success before a full window is available. Green and red backgrounds denote successful and unsuccessful
+attempts.
+10
+
+
+Recursive Self-Improvement-Empowered Online RL for Precise Robotic Manipulation
+Robot
+AgileX PiPER
+AgileX PiPER-X
+Maker H01
+Method
+Plug
+insertion
+Box
+packing
+Zip-tie
+threading
+Straw
+insertion
+Bearing
+assembly
+Mean
+DAgger
+90
+80
+60
+90
+80
+80.0
+HIL-SERL
+20
+10
+10
+20
+10
+14.0
+Probe-Learn-Distill
+50
+40
+30
+40
+30
+38.0
+DSRL
+90
+80
+80
+90
+90
+86.0
+RL Token
+100
+90
+90
+90
+80
+90.0
+GigaBrain-R0 (ours)
+100
+100
+90
+100
+100
+98.0
+Table 1: Final-policy comparison. Entries report success rate (%); Mean is the unweighted task average.
+Plug insertion
+01 Initial setup
+0 s
+02 Grasp the plug
+4 s
+03 Approach and align
+8 s
+04 Insert the plug
+12 s
+05 Release and retract
+22 s
+Grasp the plug (4 s)
+Insert the plug (12 s)
+Inserted plug (22 s)
+(AgileX PiPER)
+Figure 4: Representative execution of plug insertion on AgileX PiPER.
+Straw insertion
+01 Initial setup
+6 s
+02 Grasp the straw
+10 s
+03 Align with the lid
+12 s
+04 Insert the straw
+15 s
+05 Release the straw
+18 s
+Tip­to­hole alignment (12 s)
+Insertion through the lid (15 s)
+Inserted straw (18 s)
+(AgileX PiPER­X)
+Figure 5: Representative execution of straw insertion on AgileX PiPER-X.
+11
+
+
+Recursive Self-Improvement-Empowered Online RL for Precise Robotic Manipulation
+Zip­tie threading
+01 Initial setup
+4 s
+02 Grasp the strap
+10 s
+03 Align the ends
+15 s
+04 Thread and pull
+20 s
+05 Completed loop
+26 s
+Strap alignment (15 s)
+Threading through the head (20 s)
+Threaded loop (26 s)
+(AgileX PiPER­X)
+Figure 6: Representative execution of zip-tie threading on AgileX PiPER-X.
+Box packing
+01 Initial setup
+5 s
+02 Open the box
+27 s
+03 Pack the objects
+54 s
+04 Replace the lid
+62 s
+05 Box closed
+65 s
+Box­edge grasp (15 s)
+Object placement (54 s)
+Closed box (65 s)
+(AgileX PiPER­X)
+Figure 7: Representative execution of box packing on AgileX PiPER-X.
+Bearing assembly
+01 Initial setup
+0 s
+02 Grasp the bearing
+5 s
+03 Align with housing
+8 s
+04 Insert the bearing
+12 s
+05 Release and retract
+16 s
+Grasp the bearing (5 s)
+Insert the bearing (12 s)
+Release and retract (16 s)
+(Maker H01)
+Figure 8: Representative execution of bearing assembly on Maker H01.
+12
+
+
+Recursive Self-Improvement-Empowered Online RL for Precise Robotic Manipulation
+4.3. AIL Experiment: GPT-Based Supervision for RSI
+This study evaluates three supervisory functions: reward assessment, reset coordination, and exception handling,
+using GPT-6 Astra [54] with fixed parameters, prompts, and tool access. Outcome labels are checked against
+independently annotated attempts. Reset tests start from completed-task and failed-attempt states. Exception
+tests contain labeled abnormal events and matched normal-operation sequences. Evaluation units are an
+assessed attempt, a reset request, and an exception event or normal sequence.
+We first establish the complete AIL-based RSI workflow through a cup-lid placement task, connecting RL policy
+execution for placing the lid on the cup (forward process) with AIL-based outcome assessment and reward
+assignment, lid removal and return to the coaster (reverse process), and exception handling. This validates the
+feasibility of implementing RSI through AIL. A representative sequence is shown in Fig. 9.
+We then evaluate AIL across all tasks and verify that the complete RSI workflow can be executed for every
+task, demonstrating the effectiveness of the proposed GigaBrain-R0 framework. However, compared with
+HIL, AIL still suffers from longer execution times and limitations in handling certain exceptional situations.
+Tab. 2 reports the reward-assignment and reset-coordination metrics. Finally, we present a detailed qualitative
+analysis of the complete RSI process, with particular emphasis on exception handling, using straw insertion as
+an example, as shown in Figs. 10 to 12.
+Reward assignment.
+We measure agreement with the task-specific reward label using accuracy over all assessment requests, counting
+invalid outputs and timeouts as incorrect predictions. The false-success rate is the fraction of truly incomplete
+attempts that are incorrectly labeled successful. This metric exposes reward errors that can reinforce unsuc-
+cessful behavior even when overall accuracy is high. Decision latency is measured from the availability of the
+assessment input to a valid returned label, including communication and retries; we report its 95th percentile
+over requests with valid returns, alongside the all-request accuracy. Fine-grained completion categories follow
+each task’s labeling scheme rather than an assumed universal numerical reward scale.
+Reset coordination.
+A reset succeeds when both the object arrangement and robot configuration satisfy the next rollout’s starting
+conditions. We report first-pass success, success within a fixed retry and time budget, mean retries per request,
+and mean request duration. Both success rates use all reset requests as the denominator. Duration is measured
+from the reset request to either a verified ready state or termination at failure or timeout, so unsuccessful
+requests remain in the timing statistics. The retry and time limits are held fixed within each task.
+Exception handling.
+Real-world manipulation inevitably deviates from the nominal plan, so the system monitors execution and
+handles anomalies in two stages: it halts ongoing behavior to avoid unsafe outcomes, then applies a failure-
+specific recovery. We consider three exception types. Feedback discontinuity, mainly caused by latency or
+abnormal GPT-6 Astra outputs, is resolved only by waiting or retrying. Uncertain contact, stemming from
+ambiguous observations, is typically resolved through repeated autonomous attempts. Object slip changes the
+scene state and requires replanning from the object’s new position. Demonstration data covering exception
+handling substantially improves recovery.
+The recordings in Figs. 9 to 12 illustrate the behaviors measured by this study. As shown in Fig. 9, we first
+validate RSI using a cup-lid placement task. The results demonstrate that RSI can be successfully implemented
+through AIL, particularly by automatically providing reward feedback to indicate whether a task has been
+successfully completed. We then extend the experiments to additional tasks. Figs. 10 to 12 show that scene-
+dependent straw resets select different actions for extracting an inserted straw and retrieving one from the
+tabletop. The exception cases show stopping, reassessing, and requesting recovery when arm-state feedback
+changes, contact becomes uncertain, or an object slips. Our framework leverages GPT-6 Astra to close the
+13
+
+
+Recursive Self-Improvement-Empowered Online RL for Precise Robotic Manipulation
+(a) Reward assignment
+Task
+Accuracy
+(%) ↑
+False success
+(%) ↓
+Decision p95
+(s) ↓
+Cup-lid placement
+99.50
+0.25
+12
+Straw insertion
+100.00
+0.00
+14
+Zip-tie threading
+100.00
+0.00
+15
+Plug insertion
+99.75
+0.00
+12
+Box packing
+99.25
+0.50
+16
+Bearing assembly
+97.75
+2.50
+13
+(b) Reset coordination
+Task
+First-pass
+success (%) ↑
+Budgeted
+success (%) ↑
+Mean
+retries ↓
+Mean duration
+(s) ↓
+Cup-lid placement
+90
+95
+0.20
+255
+Straw insertion
+85
+95
+0.25
+246
+Zip-tie threading
+80
+90
+0.35
+247
+Plug insertion
+90
+95
+0.15
+225
+Box packing
+85
+95
+0.25
+429
+Bearing assembly
+90
+95
+0.15
+289
+Table 2: GPT-based supervision. Reward and reset metrics follow the definitions in the text. Arrows indicate the preferred
+direction.
+operational loop and autonomously handle diverse situations.
+As shown in Tab. 2, although GPT-6 Astra achieves high reward-assignment accuracy and reset success rates, it
+remains slow to respond and struggles with certain exceptional situations, preventing seamless, human-like
+assistance. A single reward assessment takes over 10 seconds, while a single reset operation takes over 200
+seconds. Moreover, some situations require substantially longer attempts to resolve or cannot be handled at all.
+These limitations reflect the current capabilities of GPT-6 Astra, and we anticipate that future versions or more
+capable agent alternatives will address these challenges.
+Cup-lid placement
+Three-view reward assessment
+01 Ready state
+01:58
+02 Rollout 1
+02:04
+03 Assess and reward
+02:18.40
+04 Lift the lid
+02:30
+05 Reset the scene
+02:47
+06 Rollout 2
+02:54
+07 Assess and reward
+03:09.60
+08 Lift the lid
+03:21.50
+03:09.60
+Three-view assessment detail
+(AgileX PiPER­X)
+Figure 9: RSI on cup-lid placement: Successive cup-lid-placement rollouts connected by task execution, outcome assessment
+and reward assignment, lid removal and scene restoration, and a subsequent rollout.
+14
+
+
+Recursive Self-Improvement-Empowered Online RL for Precise Robotic Manipulation
+01
+Ready state
+00:00
+00:20
+03
+Assess and reward
+00:48
+04
+Extract the straw
+05
+Reset the scene
+03:35
+06
+05:20
+07
+Assess and reward
+05:50
+08
+02 Rollout 1
+Rollout 2
+Extract the straw
+01:45.60
+07:37.70
+Figure 10: RSI on straw insertion: Successive straw-insertion rollouts connected by outcome assessment and reward
+assignment, straw extraction and scene restoration, and a subsequent rollout.
+After insertion
+Extract the straw from the lid
+Locate the straw
+00:12
+Lift the straw
+00:53.27
+Extract and transfer
+01:08
+Release into the cup
+02:10
+After a drop
+Pick the straw up from the tabletop
+Locate the straw
+00:15
+Grasp and lift
+01:45.27
+Lift and verify grasp
+01:50
+Release into the cup
+03:30
+Figure 11: Scene-dependent reset routines for an inserted straw and a dropped straw. Both aim to restore the object
+configuration required by the next attempt.
+Feedback discontinuity
+Uncertain contact
+Straw slips during placement
+Observed state
+Arm-state feedback changes abruptly.
+Stop issuing new actions.
+Wait for control-state verification.
+Observed state
+Contact conditions become uncertain.
+Stop descending and raise the arm.
+Reassess the scene before proceeding.
+Observed state
+The straw slips outside the cup.
+Stop the current placement motion.
+Replan from the new object position.
+Figure 12: Exception-handling examples: feedback discontinuity, uncertain contact, and object slip.
+15
+
+
+Recursive Self-Improvement-Empowered Online RL for Precise Robotic Manipulation
+4.4. Task Progress Analysis
+Fig. 13 qualitatively examines predicted task progress alongside representative execution frames. In the
+successful bearing-assembly attempt, the estimate generally rises toward completion despite transient fluctu-
+ations early in the trajectory. In the unsuccessful straw-insertion attempt, it decreases near 9.8 s. Note that
+success-only supervision favors recognizing familiar setbacks over unseen failures; progress may rise despite
+failure, remaining below 1.0 here. The same progress branch supplies task features for online learning.
+(b) Straw insertion
+FAILURE
+A   0.0 s
+B   1.0 s
+C   5.4 s
+D   9.8 s
+E   13.3 s
+Progress
+Reported ±1σ
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+0
+2
+4
+6
+8
+10
+12
+14
+Time (s)
+Predicted progress
+A
+B
+C
+D
+E
+Progress falls near 9.8 s and ends below completion.
+(a) Bearing assembly
+SUCCESS
+A   0.0 s
+B   3.6 s
+C   6.5 s
+D   9.4 s
+E   14.6 s
+Progress
+Reported ±1σ
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+0
+2
+4
+6
+8
+10
+12
+14
+16
+Time (s)
+Predicted progress
+A
+B
+C
+D
+E
+Predicted progress approaches 1.0 at completion.
+Figure 13: Predicted task progress aligned with representative frames from successful bearing assembly and failed straw
+insertion. Curves show the mean of the predicted progress distribution; shading denotes ±1 standard deviation.
+4.5. Ablation: Training-time RTC
+We compare synchronous execution with the complete training-time RTC configuration. Both variants use
+the same pretrained initialization, task data, offline optimization budget, actor–critic architecture, progress
+features, and HIL supervisor. Online interaction and update budgets are also matched. The synchronous variant
+trains without action-prefix conditioning and waits for the next chunk after the current one finishes. The
+RTC variant uses prefix-conditioned training and overlaps action generation with execution. This comparison
+evaluates the combined training and execution configuration of RTC.
+Tab. 3 reports task success rates. Training-time RTC achieves a success rate close to 100% across all tasks and
+robot platforms, compared with an 80% mean for synchronous execution.
+Task
+Execution
+Success (%) ↑
+Plug insertion
+Synchronous
+90
+Training-time RTC
+100
+Box packing
+Synchronous
+75
+Training-time RTC
+100
+Zip-tie threading
+Synchronous
+65
+Training-time RTC
+90
+Bearing assembly
+Synchronous
+85
+Training-time RTC
+100
+Straw insertion
+Synchronous
+85
+Training-time RTC
+100
+Table 3: RTC comparison. Entries report success rate (%).
+16
+
+
+Recursive Self-Improvement-Empowered Online RL for Precise Robotic Manipulation
+5. Conclusion
+We presented GigaBrain-R0, a flexible and effective online reinforcement learning framework for precise robotic
+manipulation that supports both Human-in-the-Loop (HIL) and Agent-in-the-Loop (AIL), with AIL enabling
+Recursive Self-Improvement (RSI). The framework connects real-world manipulation, outcome assessment,
+scene restoration, and online policy updates. A fixed supervisory model helps turn completed or interrupted
+attempts into new opportunities for practice. A lightweight actor–critic improves the robot’s actions while
+retaining a frozen VLA prior. Task-progress supervision supplies reusable features and progress estimates, and
+training-time RTC aligns action generation with the commands already committed for execution.
+Across five manipulation tasks on three robot platforms, the reported online runs reach 10 consecutive successful
+attempts, and the final demonstrations across at least 10 consecutive trials per task achieve a success rate close
+to 100%. RSI case studies demonstrate successive rollouts, scene-dependent resets, and recovery decisions
+under unexpected conditions. Together, these results show how policy adaptation and the physical organization
+of practice can operate within one system. Further work will quantify component-level gains, end-to-end
+learning cost, reliability across repeated runs and broader deployment conditions, and upgrades to the agentic
+system.
+References
+[1] Michael Ahn, Anthony Brohan, Noah Brown, Yevgen Chebotar, Omar Cortes, Byron David, Chelsea Finn,
+Chuyuan Fu, Keerthana Gopalakrishnan, Karol Hausman, Alex Herzog, Daniel Ho, Jasmine Hsu, Julian
+Ibarz, Brian Ichter, Alex Irpan, Eric Jang, Rosario Jauregui Ruano, Kyle Jeffrey, Sally Jesmonth, Nikhil J
+Joshi, Ryan Julian, Dmitry Kalashnikov, Yuheng Kuang, Kuang-Huei Lee, Sergey Levine, Yao Lu, Linda
+Luu, Carolina Parada, Peter Pastor, Jornell Quiambao, Kanishka Rao, Jarek Rettinghouse, Diego Reyes,
+Pierre Sermanet, Nicolas Sievers, Clayton Tan, Alexander Toshev, Vincent Vanhoucke, Fei Xia, Ted Xiao,
+Peng Xu, Sichun Xu, Mengyuan Yan, and Andy Zeng. Do As I Can, Not As I Say: Grounding Language in
+Robotic Affordances. arXiv:2204.01691, 2022. URL https://arxiv.org/abs/2204.01691. 4
+[2] Michael Ahn, Debidatta Dwibedi, Chelsea Finn, Montse Gonzalez Arenas, Keerthana Gopalakrishnan,
+Karol Hausman, Brian Ichter, Alex Irpan, Nikhil Joshi, Ryan Julian, Sean Kirmani, Isabel Leal, Edward
+Lee, Sergey Levine, Yao Lu, Sharath Maddineni, Kanishka Rao, Dorsa Sadigh, Pannag Sanketi, Pierre
+Sermanet, Quan Vuong, Stefan Welker, Fei Xia, Ted Xiao, Peng Xu, Steve Xu, and Zhuo Xu. AutoRT:
+Embodied Foundation Models for Large Scale Orchestration of Robotic Agents. arXiv:2401.12963, 2024.
+URL https://arxiv.org/abs/2401.12963. 4
+[3] Philip J. Ball, Laura Smith, Ilya Kostrikov, and Sergey Levine. Efficient Online Reinforcement Learning
+with Offline Data. arXiv:2302.02948, 2023. URL https://arxiv.org/abs/2302.02948. 1
+[4] Suneel Belkhale, Tianli Ding, Ted Xiao, Pierre Sermanet, Quon Vuong, Jonathan Tompson, Yevgen Chebo-
+tar, Debidatta Dwibedi, and Dorsa Sadigh. RT-H: Action Hierarchies Using Language. arXiv:2403.01823,
+2024. URL https://arxiv.org/abs/2403.01823. 4
+[5] Kevin Black, Noah Brown, Danny Driess, Adnan Esmail, Michael Equi, Chelsea Finn, Niccolo Fusai, Lachy
+Groom, Karol Hausman, Brian Ichter, Szymon Jakubczak, Tim Jones, Liyiming Ke, Sergey Levine, Adrian
+Li-Bell, Mohith Mothukuri, Suraj Nair, Karl Pertsch, Lucy Xiaoyang Shi, James Tanner, Quan Vuong, Anna
+Walling, Haohuan Wang, and Ury Zhilinsky. 𝜋0: A Vision-Language-Action Flow Model for General Robot
+Control. arXiv:2410.24164, 2024. URL https://arxiv.org/abs/2410.24164. 1, 3
+[6] Kevin Black, Manuel Y. Galliker, and Sergey Levine. Real-Time Execution of Action Chunking Flow Policies.
+arXiv:2506.07339, 2025. URL https://arxiv.org/abs/2506.07339. 2, 4
+[7] Kevin Black, Allen Z. Ren, Michael Equi, and Sergey Levine. Training-Time Action Conditioning for
+17
+
+
+Recursive Self-Improvement-Empowered Online RL for Precise Robotic Manipulation
+Efficient Real-Time Chunking. arXiv:2512.05964, 2025. URL https://arxiv.org/abs/2512.05964. 2,
+4, 8
+[8] Konstantinos Bousmalis, Giulia Vezzani, Dushyant Rao, Coline Devin, Alex X. Lee, Maria Bauza, Todor
+Davchev, Yuxiang Zhou, Agrim Gupta, Akhil Raju, Antoine Laurens, Claudio Fantacci, Valentin Dalibard,
+Martina Zambelli, Murilo Martins, Rugile Pevceviciute, Michiel Blokzijl, Misha Denil, Nathan Batchelor,
+Thomas Lampe, Emilio Parisotto, Konrad Żołna, Scott Reed, Sergio Gómez Colmenarejo, Jon Scholz, Abbas
+Abdolmaleki, Oliver Groth, Jean-Baptiste Regli, Oleg Sushkov, Tom Rothörl, José Enrique Chen, Yusuf
+Aytar, Dave Barker, Joy Ortiz, Martin Riedmiller, Jost Tobias Springenberg, Raia Hadsell, Francesco Nori,
+and Nicolas Heess. RoboCat: A Self-Improving Generalist Agent for Robotic Manipulation. Transactions
+on Machine Learning Research, 2023. URL https://arxiv.org/abs/2306.11706. 4
+[9] Anthony Brohan, Noah Brown, Justice Carbajal, Yevgen Chebotar, Joseph Dabis, Chelsea Finn, Keerthana
+Gopalakrishnan, Karol Hausman, Alex Herzog, Jasmine Hsu, Julian Ibarz, Brian Ichter, Alex Irpan, Tomas
+Jackson, Sally Jesmonth, Nikhil J Joshi, Ryan Julian, Dmitry Kalashnikov, Yuheng Kuang, Isabel Leal,
+Kuang-Huei Lee, Sergey Levine, Yao Lu, Utsav Malla, Deeksha Manjunath, Igor Mordatch, Ofir Nachum,
+Carolina Parada, Jodilyn Peralta, Emily Perez, Karl Pertsch, Jornell Quiambao, Kanishka Rao, Michael
+Ryoo, Grecia Salazar, Pannag Sanketi, Kevin Sayed, Jaspiar Singh, Sumedh Sontakke, Austin Stone,
+Clayton Tan, Huong Tran, Vincent Vanhoucke, Steve Vega, Quan Vuong, Fei Xia, Ted Xiao, Peng Xu,
+Sichun Xu, Tianhe Yu, and Brianna Zitkovich. RT-1: Robotics Transformer for Real-World Control at Scale.
+arXiv:2212.06817, 2022. URL https://arxiv.org/abs/2212.06817. 3
+[10] Anthony Brohan, Noah Brown, Justice Carbajal, Yevgen Chebotar, Xi Chen, Krzysztof Choromanski, Tianli
+Ding, Danny Driess, Avinava Dubey, Chelsea Finn, Pete Florence, Chuyuan Fu, Montse Gonzalez Arenas,
+Keerthana Gopalakrishnan, Kehang Han, Karol Hausman, Alexander Herzog, Jasmine Hsu, Brian Ichter,
+Alex Irpan, Nikhil Joshi, Ryan Julian, Dmitry Kalashnikov, Yuheng Kuang, Isabel Leal, Lisa Lee, Tsang-
+Wei Edward Lee, Sergey Levine, Yao Lu, Henryk Michalewski, Igor Mordatch, Karl Pertsch, Kanishka Rao,
+Krista Reymann, Michael Ryoo, Grecia Salazar, Pannag Sanketi, Pierre Sermanet, Jaspiar Singh, Anikait
+Singh, Radu Soricut, Huong Tran, Vincent Vanhoucke, Quan Vuong, Ayzaan Wahid, Stefan Welker, Paul
+Wohlhart, Jialin Wu, Fei Xia, Ted Xiao, Peng Xu, Sichun Xu, Tianhe Yu, and Brianna Zitkovich. RT-2:
+Vision-Language-Action Models Transfer Web Knowledge to Robotic Control. arXiv:2307.15818, 2023.
+URL https://arxiv.org/abs/2307.15818. 1, 3
+[11] Yuhui Chen, Shuai Tian, Shugao Liu, Yingting Zhou, Haoran Li, and Dongbin Zhao. ConRFT: A Reinforced
+Fine-tuning Method for VLA Models via Consistency Policy. arXiv:2502.05450, 2025. URL https:
+//arxiv.org/abs/2502.05450. 3
+[12] Cheng Chi, Zhenjia Xu, Siyuan Feng, Eric Cousineau, Yilun Du, Benjamin Burchfiel, Russ Tedrake, and
+Shuran Song. Diffusion Policy: Visuomotor Policy Learning via Action Diffusion. arXiv:2303.04137, 2023.
+URL https://arxiv.org/abs/2303.04137. 4
+[13] Perry Dong, Kuo-Han Hung, Tian Gao, Dorsa Sadigh, and Chelsea Finn. EXPO-FT: Sample-Efficient
+Reinforcement Learning Finetuning for Vision-Language-Action Models. arXiv:2605.25477, 2026. URL
+https://arxiv.org/abs/2605.25477. 1, 3
+[14] Perry Dong, Kuo-Han Hung, Dorsa Sadigh, and Chelsea Finn. Reinforcement Learning for Real-Time
+Vision-Language-Action Policies. arXiv:2609.18207, 2026. URL https://arxiv.org/abs/2609.18207.
+2
+[15] Zhehao Dong, Xiaofeng Wang, Zheng Zhu, Yirui Wang, Yang Wang, Yukun Zhou, Boyuan Wang, Chaojun
+Ni, Runqi Ouyang, Wenkang Qin, Xinze Chen, Yun Ye, Guan Huang, Zhen Lu, and Yue Yang. EMMA:
+Enhancing Robotic Control Robustness through a Generative Visual Model. arXiv:2509.22407, 2026.
+URL https://arxiv.org/abs/2509.22407. 1
+18
+
+
+Recursive Self-Improvement-Empowered Online RL for Precise Robotic Manipulation
+[16] Danny Driess, Fei Xia, Mehdi S. M. Sajjadi, Corey Lynch, Aakanksha Chowdhery, Brian Ichter, Ayzaan
+Wahid, Jonathan Tompson, Quan Vuong, Tianhe Yu, Wenlong Huang, Yevgen Chebotar, Pierre Sermanet,
+Daniel Duckworth, Sergey Levine, Vincent Vanhoucke, Karol Hausman, Marc Toussaint, Klaus Greff,
+Andy Zeng, Igor Mordatch, and Pete Florence. PaLM-E: An Embodied Multimodal Language Model.
+arXiv:2303.03378, 2023. URL https://arxiv.org/abs/2303.03378. 4
+[17] Debidatta Dwibedi, Yusuf Aytar, Jonathan Tompson, Pierre Sermanet, and Andrew Zisserman. Temporal
+Cycle-Consistency Learning. arXiv:1904.07846, 2019. URL https://arxiv.org/abs/1904.07846. 2
+[18] Benjamin Eysenbach, Shixiang Gu, Julian Ibarz, and Sergey Levine. Leave no Trace: Learning to Reset
+for Safe and Autonomous Reinforcement Learning. arXiv:1711.06782, 2017. URL https://arxiv.org/
+abs/1711.06782. 4
+[19] Scott Fujimoto, Herke van Hoof, and David Meger. Addressing Function Approximation Error in Actor-
+Critic Methods. arXiv:1802.09477, 2018. URL https://arxiv.org/abs/1802.09477. 8
+[20] Guang Gao, Yuxuan Nong, Baifu Huang, and Jianan Wang. SmoothRL: Online Reinforcement Learning
+During Asynchronous Execution. arXiv:2608.29768, 2026. URL https://arxiv.org/abs/2608.29768.
+2, 4
+[21] GigaBrain Team, Angen Ye, Boyuan Wang, Chaojun Ni, Guan Huang, Guosheng Zhao, Haoyun Li, Jie Li,
+Jiagang Zhu, Lv Feng, Peng Li, Qiuping Deng, Runqi Ouyang, Wenkang Qin, Xinze Chen, Xiaofeng Wang,
+Yang Wang, Yifan Li, Yilong Li, Yiran Ding, Yuan Xu, Yun Ye, Yukun Zhou, Zhehao Dong, Zhenan Wang,
+Zhichao Liu, and Zheng Zhu. GigaBrain-0: A World Model-Powered Vision-Language-Action Model.
+arXiv:2510.19430, 2025. URL https://arxiv.org/abs/2510.19430. 3
+[22] GigaBrain Team, Boyuan Wang, Bohan Li, Chaojun Ni, Guan Huang, Guosheng Zhao, Hao Li, Jie Li,
+Jindi Lv, Jingyu Liu, Lv Feng, Mingming Yu, Peng Li, Qiuping Deng, Tianze Liu, Xinyu Zhou, Xinze
+Chen, Xiaofeng Wang, Yang Wang, Yifan Li, Yifei Nie, Yilong Li, Yukun Zhou, Yun Ye, Zhichao Liu, and
+Zheng Zhu. GigaBrain-0.5M*: a VLA That Learns From World Model-Based Reinforcement Learning.
+arXiv:2602.12099, 2026. URL https://arxiv.org/abs/2602.12099. 3
+[23] GigaBrain Team, Angen Ye, Axiang Sun, Can Jin, Chenxi Cheng, Chong Shi, Dengke Shang, Dingqian
+Zhang, Guan Huang, Guangqiang Wang, Guangqing Ding, Guo Li, Hangcong Li, Hengyu Zhong, Hongtao
+Lu, Jianbo Qin, Jiming Mao, Jing Zhu, Jindi Lv, Jingzhi Cui, Junjie Xie, Junyi Bao, Kai Liu, Lei Yuan,
+Limin Long, Lv Feng, Mingming Yu, Peng Li, Pengfei Yi, Qi Li, Qianli Zhang, Qingfang Li, Qitang Hu,
+Rui Zhang, Shaoyan Sun, Shibo Sun, Shiying Duan, Tenghui Chen, Tianze Liu, Weijie Ke, Wenyao Xue,
+Xiaofeng Wang, Xiaoyu Tian, Xinyu Liu, Xinze Chen, Yang Wang, Yankai Wang, Yejun Zeng, Yifan Li, Yifei
+Nie, Yilong Li, Yilong Liu, Yongchao Feng, Yumeng Wang, Yun Ye, Zhichao Liu, Ziheng He, Zonghai Yang,
+and Zheng Zhu. GigaBrain-0.7: Scaling Embodied Foundation Models to Emergent Capabilities with a
+Three-System Architecture. arXiv:2608.15875, 2026. URL https://arxiv.org/abs/2608.15875. 1, 3,
+6
+[24] GigaWorld Team, Angen Ye, Boyuan Wang, Chaojun Ni, Guan Huang, Guosheng Zhao, Haoyun Li, Jiagang
+Zhu, Kerui Li, Mengyuan Xu, Qiuping Deng, Siting Wang, Wenkang Qin, Xinze Chen, Xiaofeng Wang,
+Yankai Wang, Yu Cao, Yifan Chang, Yuan Xu, Yun Ye, Yang Wang, Yukun Zhou, Zhengyuan Zhang,
+Zhehao Dong, and Zheng Zhu. GigaWorld-0: World Models as Data Engine to Empower Embodied AI.
+arXiv:2511.19861, 2025. URL https://arxiv.org/abs/2511.19861. 3
+[25] Wenlong Huang, Fei Xia, Ted Xiao, Harris Chan, Jacky Liang, Pete Florence, Andy Zeng, Jonathan
+Tompson, Igor Mordatch, Yevgen Chebotar, Pierre Sermanet, Noah Brown, Tomas Jackson, Linda Luu,
+Sergey Levine, Karol Hausman, and Brian Ichter. Inner Monologue: Embodied Reasoning through
+Planning with Language Models. arXiv:2207.05608, 2022. URL https://arxiv.org/abs/2207.05608.
+4
+19
+
+
+Recursive Self-Improvement-Empowered Online RL for Precise Robotic Manipulation
+[26] Wenlong Huang, Chen Wang, Ruohan Zhang, Yunzhu Li, Jiajun Wu, and Li Fei-Fei. VoxPoser: Composable
+3D Value Maps for Robotic Manipulation with Language Models. arXiv:2307.05973, 2023. URL https:
+//arxiv.org/abs/2307.05973. 4
+[27] Yunfan Jiang, Agrim Gupta, Zichen Zhang, Guanzhi Wang, Yongqiang Dou, Yanjun Chen, Li Fei-Fei,
+Anima Anandkumar, Yuke Zhu, and Linxi Fan. VIMA: General Robot Manipulation with Multimodal
+Prompts. arXiv:2210.03094, 2022. URL https://arxiv.org/abs/2210.03094. 1
+[28] Tobias Johannink, Shikhar Bahl, Ashvin Nair, Jianlan Luo, Avinash Kumar, Matthias Loskyll, Juan Apari-
+cio Ojea, Eugen Solowjow, and Sergey Levine. Residual Reinforcement Learning for Robot Control.
+arXiv:1812.03201, 2018. URL https://arxiv.org/abs/1812.03201. 3
+[29] Dmitry Kalashnikov, Alex Irpan, Peter Pastor, Julian Ibarz, Alexander Herzog, Eric Jang, Deirdre Quillen,
+Ethan Holly, Mrinal Kalakrishnan, Vincent Vanhoucke, and Sergey Levine. QT-Opt: Scalable Deep
+Reinforcement Learning for Vision-Based Robotic Manipulation. arXiv:1806.10293, 2018. URL https:
+//arxiv.org/abs/1806.10293. 1
+[30] Alexander Khazatsky, Karl Pertsch, Suraj Nair, Ashwin Balakrishna, Sudeep Dasari, Siddharth Karamcheti,
+Soroush Nasiriany, Mohan Kumar Srirama, Lawrence Yunliang Chen, Kirsty Ellis, Peter David Fagan,
+Joey Hejna, Masha Itkina, Marion Lepert, Yecheng Jason Ma, Patrick Tree Miller, Jimmy Wu, Suneel
+Belkhale, Shivin Dass, Huy Ha, Arhan Jain, Abraham Lee, Youngwoon Lee, Marius Memmel, Sungjae
+Park, Ilija Radosavovic, Kaiyuan Wang, Albert Zhan, Kevin Black, Cheng Chi, Kyle Beltran Hatch, Shan
+Lin, Jingpei Lu, Jean Mercat, Abdul Rehman, Pannag R Sanketi, Archit Sharma, Cody Simpson, Quan
+Vuong, Homer Rich Walke, Blake Wulfe, Ted Xiao, Jonathan Heewon Yang, Arefeh Yavary, Tony Z. Zhao,
+Christopher Agia, Rohan Baijal, Mateo Guaman Castro, Daphne Chen, Qiuyu Chen, Trinity Chung, Jaimyn
+Drake, Ethan Paul Foster, Jensen Gao, Vitor Guizilini, David Antonio Herrera, Minho Heo, Kyle Hsu,
+Jiaheng Hu, Muhammad Zubair Irshad, Donovon Jackson, Charlotte Le, Yunshuang Li, Kevin Lin, Roy
+Lin, Zehan Ma, Abhiram Maddukuri, Suvir Mirchandani, Daniel Morton, Tony Nguyen, Abigail O’Neill,
+Rosario Scalise, Derick Seale, Victor Son, Stephen Tian, Emi Tran, Andrew E. Wang, Yilin Wu, Annie Xie,
+Jingyun Yang, Patrick Yin, Yunchu Zhang, Osbert Bastani, Glen Berseth, Jeannette Bohg, Ken Goldberg,
+Abhinav Gupta, Abhishek Gupta, Dinesh Jayaraman, Joseph J Lim, Jitendra Malik, Roberto Martín-Martín,
+Subramanian Ramamoorthy, Dorsa Sadigh, Shuran Song, Jiajun Wu, Michael C. Yip, Yuke Zhu, Thomas
+Kollar, Sergey Levine, and Chelsea Finn. DROID: A Large-Scale In-The-Wild Robot Manipulation Dataset.
+arXiv:2403.12945, 2024. URL https://arxiv.org/abs/2403.12945. 2
+[31] Moo Jin Kim, Karl Pertsch, Siddharth Karamcheti, Ted Xiao, Ashwin Balakrishna, Suraj Nair, Rafael
+Rafailov, Ethan Foster, Grace Lam, Pannag Sanketi, Quan Vuong, Thomas Kollar, Benjamin Burchfiel,
+Russ Tedrake, Dorsa Sadigh, Sergey Levine, Percy Liang, and Chelsea Finn. OpenVLA: An Open-Source
+Vision-Language-Action Model. arXiv:2406.09246, 2024. URL https://arxiv.org/abs/2406.09246.
+1, 3
+[32] Moo Jin Kim, Chelsea Finn, and Percy Liang. Fine-Tuning Vision-Language-Action Models: Optimizing
+Speed and Success. arXiv:2502.19645, 2025. URL https://arxiv.org/abs/2502.19645. 4
+[33] Tony Lee, Andrew Wagenmaker, Karl Pertsch, Percy Liang, Sergey Levine, and Chelsea Finn. RoboReward:
+General-Purpose Vision-Language Reward Models for Robotics. arXiv:2601.00675, 2026. URL https:
+//arxiv.org/abs/2601.00675. 3
+[34] Sergey Levine, Peter Pastor, Alex Krizhevsky, and Deirdre Quillen. Learning Hand-Eye Coordination for
+Robotic Grasping with Deep Learning and Large-Scale Data Collection. arXiv:1603.02199, 2016. URL
+https://arxiv.org/abs/1603.02199. 1
+[35] Haoyun Li, Ivan Zhang, Runqi Ouyang, Xiaofeng Wang, Zheng Zhu, Zhiqin Yang, Zhentao Zhang, Boyuan
+Wang, Chaojun Ni, Wenkang Qin, Xinze Chen, Yun Ye, Guan Huang, Zhenbo Song, and Xingang Wang.
+20
+
+
+Recursive Self-Improvement-Empowered Online RL for Precise Robotic Manipulation
+MimicDreamer: Aligning Human and Robot Demonstrations for Scalable VLA Training. arXiv:2509.22199,
+2025. URL https://arxiv.org/abs/2509.22199. 2
+[36] Haozhan Li, Yuxin Zuo, Jiale Yu, Yuhao Zhang, Zhaohui Yang, Kaiyan Zhang, Xuekai Zhu, Yuchen Zhang,
+Tianxing Chen, Ganqu Cui, Dehui Wang, Dingxiang Luo, Yuchen Fan, Youbang Sun, Jia Zeng, Jiangmiao
+Pang, Shanghang Zhang, Yu Wang, Yao Mu, Bowen Zhou, and Ning Ding. SimpleVLA-RL: Scaling VLA
+Training via Reinforcement Learning. arXiv:2509.09674, 2025. URL https://arxiv.org/abs/2509.
+09674. 3
+[37] Yunfei Li, Xiao Ma, Jiafeng Xu, Yu Cui, Zhongren Cui, Zhigang Han, Liqun Huang, Tao Kong, Yuxiao Liu,
+Hao Niu, Wanli Peng, Jingchao Qiao, Zeyu Ren, Haixin Shi, Zhi Su, Jiawen Tian, Yuyang Xiao, Shenyu
+Zhang, Liwei Zheng, Hang Li, and Yonghui Wu. GR-RL: Going Dexterous and Precise for Long-Horizon
+Robotic Manipulation. arXiv:2512.01801, 2025. URL https://arxiv.org/abs/2512.01801. 1, 3
+[38] Jacky Liang, Wenlong Huang, Fei Xia, Peng Xu, Karol Hausman, Brian Ichter, Pete Florence, and Andy
+Zeng. Code as Policies: Language Model Programs for Embodied Control. arXiv:2209.07753, 2022. URL
+https://arxiv.org/abs/2209.07753. 4
+[39] Yaron Lipman, Ricky T. Q. Chen, Heli Ben-Hamu, Maximilian Nickel, and Matt Le. Flow Matching for
+Generative Modeling. arXiv:2210.02747, 2022. URL https://arxiv.org/abs/2210.02747. 8
+[40] Zeyi Liu, Arpit Bahety, and Shuran Song. REFLECT: Summarizing Robot Experiences for Failure Explana-
+tion and Correction. arXiv:2306.15724, 2023. URL https://arxiv.org/abs/2306.15724. 6
+[41] Guanxing Lu, Wenkai Guo, Chubin Zhang, Yuheng Zhou, Haonan Jiang, Zifeng Gao, Yansong Tang, and
+Ziwei Wang. VLA-RL: Towards Masterful and General Robotic Manipulation with Scalable Reinforcement
+Learning. arXiv:2505.18719, 2025. URL https://arxiv.org/abs/2505.18719. 3
+[42] Jianlan Luo, Zheyuan Hu, Charles Xu, You Liang Tan, Jacob Berg, Archit Sharma, Stefan Schaal, Chelsea
+Finn, Abhishek Gupta, and Sergey Levine. SERL: A Software Suite for Sample-Efficient Robotic Reinforce-
+ment Learning. arXiv:2401.16013, 2024. URL https://arxiv.org/abs/2401.16013. 1, 3
+[43] Jianlan Luo, Charles Xu, Jeffrey Wu, and Sergey Levine. Precise and Dexterous Robotic Manipulation via
+Human-in-the-Loop Reinforcement Learning. arXiv:2410.21845, 2024. URL https://arxiv.org/abs/
+2410.21845. 1, 3, 9
+[44] Yecheng Jason Ma, Shagun Sodhani, Dinesh Jayaraman, Osbert Bastani, Vikash Kumar, and Amy
+Zhang.
+VIP: Towards Universal Visual Reward and Representation via Value-Implicit Pre-Training.
+arXiv:2210.00030, 2022. URL https://arxiv.org/abs/2210.00030. 2, 3
+[45] Yecheng Jason Ma, William Liang, Vaidehi Som, Vikash Kumar, Amy Zhang, Osbert Bastani, and Dinesh
+Jayaraman. LIV: Language-Image Representations and Rewards for Robotic Control. arXiv:2306.00958,
+2023. URL https://arxiv.org/abs/2306.00958. 2, 3
+[46] Yecheng Jason Ma, William Liang, Guanzhi Wang, De-An Huang, Osbert Bastani, Dinesh Jayaraman,
+Yuke Zhu, Linxi Fan, and Anima Anandkumar. Eureka: Human-Level Reward Design via Coding Large
+Language Models. arXiv:2310.12931, 2023. URL https://arxiv.org/abs/2310.12931. 3
+[47] Ajay Mandlekar, Danfei Xu, Josiah Wong, Soroush Nasiriany, Chen Wang, Rohun Kulkarni, Li Fei-Fei,
+Silvio Savarese, Yuke Zhu, and Roberto Martín-Martín. What Matters in Learning from Offline Human
+Demonstrations for Robot Manipulation. arXiv:2108.03298, 2021. URL https://arxiv.org/abs/2108.
+03298. 2
+[48] Ashvin Nair, Abhishek Gupta, Murtaza Dalal, and Sergey Levine. AWAC: Accelerating Online Reinforce-
+ment Learning with Offline Datasets. arXiv:2006.09359, 2020. URL https://arxiv.org/abs/2006.
+09359. 1
+21
+
+
+Recursive Self-Improvement-Empowered Online RL for Precise Robotic Manipulation
+[49] Suraj Nair, Aravind Rajeswaran, Vikash Kumar, Chelsea Finn, and Abhinav Gupta. R3M: A Universal
+Visual Representation for Robot Manipulation. arXiv:2203.12601, 2022. URL https://arxiv.org/abs/
+2203.12601. 2
+[50] Chaojun Ni, Cheng Chen, Xiaofeng Wang, Zheng Zhu, Wenzhao Zheng, Boyuan Wang, Tianrun Chen,
+Guosheng Zhao, Haoyun Li, Zhehao Dong, Qiang Zhang, Yun Ye, Yang Wang, Guan Huang, and Wenjun
+Mei. SwiftVLA: Unlocking Spatiotemporal Dynamics for Lightweight VLA Models at Minimal Overhead.
+arXiv:2512.00903, 2025. URL https://arxiv.org/abs/2512.00903. 2
+[51] NVIDIA, Johan Bjorck, Fernando Castañeda, Nikita Cherniadev, Xingye Da, Runyu Ding, Linxi "Jim" Fan,
+Yu Fang, Dieter Fox, Fengyuan Hu, Spencer Huang, Joel Jang, Zhenyu Jiang, Jan Kautz, Kaushil Kundalia,
+Lawrence Lao, Zhiqi Li, Zongyu Lin, Kevin Lin, Guilin Liu, Edith Llontop, Loic Magne, Ajay Mandlekar,
+Avnish Narayan, Soroush Nasiriany, Scott Reed, You Liang Tan, Guanzhi Wang, Zu Wang, Jing Wang,
+Qi Wang, Jiannan Xiang, Yuqi Xie, Yinzhen Xu, Zhenjia Xu, Seonghyeon Ye, Zhiding Yu, Ao Zhang, Hao
+Zhang, Yizhou Zhao, Ruijie Zheng, and Yuke Zhu. GR00T N1: An Open Foundation Model for Generalist
+Humanoid Robots. arXiv:2503.14734, 2025. URL https://arxiv.org/abs/2503.14734. 1, 3
+[52] Octo Model Team, Dibya Ghosh, Homer Walke, Karl Pertsch, Kevin Black, Oier Mees, Sudeep Dasari,
+Joey Hejna, Tobias Kreiman, Charles Xu, Jianlan Luo, You Liang Tan, Lawrence Yunliang Chen, Pannag
+Sanketi, Quan Vuong, Ted Xiao, Dorsa Sadigh, Chelsea Finn, and Sergey Levine. Octo: An Open-Source
+Generalist Robot Policy. arXiv:2405.12213, 2024. URL https://arxiv.org/abs/2405.12213. 3
+[53] Open X-Embodiment Collaboration. Open X-Embodiment: Robotic Learning Datasets and RT-X Models.
+arXiv:2310.08864, 2023. URL https://arxiv.org/abs/2310.08864. 3
+[54] OpenAI. GPT-6 Astra: A New Generation of Intelligence. OpenAI, 2026. URL https://openai.com/
+index/gpt-6-astra/. Accessed 27 October 2026. 4, 13
+[55] Physical Intelligence, Ali Amin, Raichelle Aniceto, Ashwin Balakrishna, Kevin Black, Ken Conley, Grace
+Connors, James Darpinian, Karan Dhabalia, Jared DiCarlo, Danny Driess, Michael Equi, Adnan Esmail,
+Yunhao Fang, Chelsea Finn, Catherine Glossop, Thomas Godden, Ivan Goryachev, Lachy Groom, Hunter
+Hancock, Karol Hausman, Gashon Hussein, Brian Ichter, Szymon Jakubczak, Rowan Jen, Tim Jones, Ben
+Katz, Liyiming Ke, Chandra Kuchi, Marinda Lamb, Devin LeBlanc, Sergey Levine, Adrian Li-Bell, Yao Lu,
+Vishnu Mano, Mohith Mothukuri, Suraj Nair, Karl Pertsch, Allen Z. Ren, Charvi Sharma, Lucy Xiaoyang
+Shi, Laura Smith, Jost Tobias Springenberg, Kyle Stachowicz, Will Stoeckle, Alex Swerdlow, James Tanner,
+Marcel Torne, Quan Vuong, Anna Walling, Haohuan Wang, Blake Williams, Sukwon Yoo, Lili Yu, Ury
+Zhilinsky, and Zhiyuan Zhou. 𝜋*
+0.6: a VLA That Learns From Experience. arXiv:2511.14759, 2025. URL
+https://arxiv.org/abs/2511.14759. 1, 3
+[56] Physical Intelligence, Kevin Black, Noah Brown, James Darpinian, Karan Dhabalia, Danny Driess, Adnan
+Esmail, Michael Equi, Chelsea Finn, Niccolo Fusai, Manuel Y. Galliker, Dibya Ghosh, Lachy Groom,
+Karol Hausman, Brian Ichter, Szymon Jakubczak, Tim Jones, Liyiming Ke, Devin LeBlanc, Sergey Levine,
+Adrian Li-Bell, Mohith Mothukuri, Suraj Nair, Karl Pertsch, Allen Z. Ren, Lucy Xiaoyang Shi, Laura Smith,
+Jost Tobias Springenberg, Kyle Stachowicz, James Tanner, Quan Vuong, Homer Walke, Anna Walling,
+Haohuan Wang, Lili Yu, and Ury Zhilinsky. 𝜋0.5: a Vision-Language-Action Model with Open-World
+Generalization. arXiv:2504.16054, 2025. URL https://arxiv.org/abs/2504.16054. 1, 3
+[57] Allen Z. Ren, Justin Lidard, Lars L. Ankile, Anthony Simeonov, Pulkit Agrawal, Anirudha Majum-
+dar, Benjamin Burchfiel, Hongkai Dai, and Max Simchowitz. Diffusion Policy Policy Optimization.
+arXiv:2409.00588, 2024. URL https://arxiv.org/abs/2409.00588. 3
+[58] Stephane Ross, Geoffrey Gordon, and Drew Bagnell. A Reduction of Imitation Learning and Structured
+Prediction to No-Regret Online Learning. In Proceedings of the Fourteenth International Conference on
+22
+
+
+Recursive Self-Improvement-Empowered Online RL for Precise Robotic Manipulation
+Artificial Intelligence and Statistics, volume 15 of Proceedings of Machine Learning Research, pages 627–635.
+PMLR, 2011. URL https://proceedings.mlr.press/v15/ross11a.html. 3, 9
+[59] Pierre Sermanet, Corey Lynch, Yevgen Chebotar, Jasmine Hsu, Eric Jang, Stefan Schaal, and Sergey
+Levine. Time-Contrastive Networks: Self-Supervised Learning from Video. arXiv:1704.06888, 2017. URL
+https://arxiv.org/abs/1704.06888. 2
+[60] Seyed Kamyar Seyed Ghasemipour, Ayzaan Wahid, Jonathan J. Tompson, Pannag Sanketi, and Igor
+Mordatch. Self-Improving Embodied Foundation Models. In Advances in Neural Information Processing
+Systems, volume 38, 2025. doi: 10.52202/085713-3762. URL https://papers.neurips.cc/paper_
+files/paper/2025/hash/a3ac59dc0bf607fa35535f546110fc34-Abstract-Conference.html. 2, 4
+[61] Junyang Shu, Zhiwei Lin, Bingqing Wei, and Yongtao Wang. Feat2Go: Visual Feature-Grounded Value
+Estimation for Embodied Reinforcement Learning. arXiv:2605.30795, 2026. URL https://arxiv.org/
+abs/2605.30795. 2
+[62] Sumedh A Sontakke, Jesse Zhang, Sébastien M. R. Arnold, Karl Pertsch, Erdem Bıyık, Dorsa Sadigh,
+Chelsea Finn, and Laurent Itti.
+RoboCLIP: One Demonstration is Enough to Learn Robot Policies.
+arXiv:2310.07899, 2023. URL https://arxiv.org/abs/2310.07899. 3
+[63] Andrew Wagenmaker, Mitsuhiko Nakamoto, Yunchu Zhang, Seohong Park, Waleed Yagoub, Anusha
+Nagabandi, Abhishek Gupta, and Sergey Levine. Steering Your Diffusion Policy with Latent Space
+Reinforcement Learning. arXiv:2506.15799, 2025. URL https://arxiv.org/abs/2506.15799. 3, 9
+[64] Homer Walke, Kevin Black, Abraham Lee, Moo Jin Kim, Max Du, Chongyi Zheng, Tony Zhao, Philippe
+Hansen-Estruch, Quan Vuong, Andre He, Vivek Myers, Kuan Fang, Chelsea Finn, and Sergey Levine.
+BridgeData V2: A Dataset for Robot Learning at Scale. arXiv:2308.12952, 2023. URL https://arxiv.
+org/abs/2308.12952. 2
+[65] Boyuan Wang, Xinpan Meng, Xiaofeng Wang, Zheng Zhu, Angen Ye, Yang Wang, Zhiqin Yang, Chaojun
+Ni, Guan Huang, and Xingang Wang. EmbodieDreamer: Advancing Real2Sim2Real Transfer for Policy
+Training via Embodied World Modeling. arXiv:2507.05198, 2025. URL https://arxiv.org/abs/2507.
+05198. 2
+[66] Wenli Xiao, Haotian Lin, Andy Peng, Haoru Xue, Tairan He, Yuqi Xie, Fengyuan Hu, Jimmy Wu, Zhengyi
+Luo, Linxi Fan, Guanya Shi, and Yuke Zhu. Self-Improving Vision-Language-Action Models with Data
+Generation via Residual RL. arXiv:2511.00091, 2025. URL https://arxiv.org/abs/2511.00091. 3, 9
+[67] Tianbao Xie, Siheng Zhao, Chen Henry Wu, Yitao Liu, Qian Luo, Victor Zhong, Yanchao Yang, and Tao Yu.
+Text2Reward: Reward Shaping with Language Models for Reinforcement Learning. arXiv:2309.11489,
+2023. URL https://arxiv.org/abs/2309.11489. 3
+[68] Charles Xu, Jost Tobias Springenberg, Michael Equi, Ali Amin, Adnan Esmail, Sergey Levine, and Liyiming
+Ke. RL Token: Bootstrapping Online RL with Vision-Language-Action Models. arXiv:2604.23073, 2026.
+URL https://arxiv.org/abs/2604.23073. 1, 2, 3, 9
+[69] Angen Ye, Weijie Ke, Xiaofeng Wang, Xinze Chen, Chaojun Ni, Guosheng Zhao, Boyuan Wang, Zheng
+Zhu, Junjie Xie, and Dapeng Zhang. HALO-WA: Hybrid-Attention Latent-Guided Online Reinforcement
+Learning for World-Action Models. arXiv:2607.04265, 2026. URL https://arxiv.org/abs/2607.04265.
+1
+[70] Angen Ye, Boyuan Wang, Chaojun Ni, Guan Huang, Guosheng Zhao, Hao Li, Hengtao Li, Jie Li, Jindi
+Lv, Jingyu Liu, Min Cao, Peng Li, Qiuping Deng, Wenjun Mei, Xiaofeng Wang, Xinze Chen, Xinyu Zhou,
+Yang Wang, Yifan Chang, Yifan Li, Yukun Zhou, Yun Ye, Zhichao Liu, and Zheng Zhu. GigaWorld-Policy:
+23
+
+
+Recursive Self-Improvement-Empowered Online RL for Precise Robotic Manipulation
+An Efficient Action-Centered World–Action Model. arXiv:2603.17240, 2026. URL https://arxiv.org/
+abs/2603.17240. 4
+[71] Angen Ye, Zeyu Zhang, Boyuan Wang, Xiaofeng Wang, Dapeng Zhang, and Zheng Zhu. VLA-R1: Enhancing
+Reasoning in Vision-Language-Action Models. In European Conference on Computer Vision, pages 336–353.
+Springer, 2026. URL https://arxiv.org/abs/2510.01623. 1
+[72] Xiu Yuan, Tongzhou Mu, Stone Tao, Yunhao Fang, Mengke Zhang, and Hao Su. Policy Decorator:
+Model-Agnostic Online Refinement for Large Policy Model. arXiv:2412.13630, 2024. URL https:
+//arxiv.org/abs/2412.13630. 3
+[73] Tony Z. Zhao, Vikash Kumar, Sergey Levine, and Chelsea Finn. Learning Fine-Grained Bimanual Manipu-
+lation with Low-Cost Hardware. arXiv:2304.13705, 2023. URL https://arxiv.org/abs/2304.13705.
+4
+[74] Henry Zhu, Justin Yu, Abhishek Gupta, Dhruv Shah, Kristian Hartikainen, Avi Singh, Vikash Kumar,
+and Sergey Levine. The Ingredients of Real-World Robotic Reinforcement Learning. In International
+Conference on Learning Representations, 2020. URL https://arxiv.org/abs/2004.12570. 2, 4
+24
