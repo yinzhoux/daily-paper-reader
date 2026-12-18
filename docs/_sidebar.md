@@ -1,6 +1,9 @@
 * <a class="dpr-sidebar-root-link" href="#/">首页</a>
 * <a class="dpr-sidebar-root-link dpr-sidebar-noactive-link" href="javascript:void(0)" data-dpr-hash="#/tutorial/README">教程</a>
 * Daily Papers
+  * 2026-12-09 ~ 2026-12-18 <!--dpr-date:20261209-20261218-->
+    * 速读区
+      * <a class="dpr-sidebar-item-link dpr-sidebar-item-structured" href="#/20261209-20261218/2612.22230v1-forge-towards-adaptive-symbolic-learning-for-multimodal-neuro-symbolic-system-with-hierarchical-action" data-sidebar-item="{&quot;title&quot;: &quot;FORGE: Towards Adaptive Symbolic Learning for Multimodal Neuro-Symbolic System with Hierarchical Action&quot;, &quot;link&quot;: &quot;https://arxiv.org/abs/2612.22230v1-forge-towards-adaptive-symbolic-learning-for-multimodal-neuro-symbolic-system-with-hierarchical-action&quot;, &quot;score&quot;: &quot;6.0&quot;, &quot;tags&quot;: [{&quot;kind&quot;: &quot;query&quot;, &quot;label&quot;: &quot;struct-rl&quot;}], &quot;evidence&quot;: &quot;以可扩展产生式规则符号知识库将多模态经验落地为分层动作&quot;}">FORGE: Towards Adaptive Symbolic Learning for Multimodal Neuro-Symbolic System with Hierarchical Action</a>
   * 2026-12-08 ~ 2026-12-17 <!--dpr-date:20261208-20261217-->
     * 精读区
       * <a class="dpr-sidebar-item-link dpr-sidebar-item-structured" href="#/20261208-20261217/2612.26057v1-extending-behavior-foundation-models-for-interaction-aware-humanoid-control" data-sidebar-item="{&quot;title&quot;: &quot;Extending Behavior Foundation Models for Interaction-Aware Humanoid Control&quot;, &quot;link&quot;: &quot;https://arxiv.org/abs/2612.26057v1-extending-behavior-foundation-models-for-interaction-aware-humanoid-control&quot;, &quot;score&quot;: &quot;9.0&quot;, &quot;tags&quot;: [{&quot;kind&quot;: &quot;query&quot;, &quot;label&quot;: &quot;humanoid-rl&quot;}], &quot;evidence&quot;: &quot;扩展行为基础模型以实现交互感知的人形机器人全身控制&quot;}">Extending Behavior Foundation Models for Interaction-Aware Humanoid Control</a>

@@ -48,17 +48,17 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-08 ~ 2026-12-17</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-09 ~ 2026-12-18</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">共 18 篇</strong>
+    <strong class="dpr-home-dashboard-count">共 1 篇</strong>
   </div>
   <dl class="dpr-home-dashboard-stats">
     <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>1 次</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>6</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>12</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>0</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>1</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-17 08:28:31 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-18 06:03:03 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,7 +69,9 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>本期共筛选 18 篇论文（精读 6 篇、速读 12 篇），聚焦具身智能与人形机器人控制方向，精读首推《Extending Behavior Foundation Models for Interaction-Aware Humanoid Control》（9.0/10），速读侧关注跨本体统一潜动作空间 LAXE 与无动作空间监督提升手眼泛化两项工作。最值得看的方向是「交互感知的人形行为基座模型」与「跨本体、少标注的通用操作策略」，前者回答人形机器人如何边交互边控稳，后者解决数据稀缺下的泛化。建议普通读者先读精读榜首一篇的摘要与实验视频，再顺着 LAXE 这类统一潜动作空间思路了解多本体迁移的进展。</p>
+<p>本期仅速读 1 篇，聚焦用自适应符号学习把分层动作接入多模态神经符号系统，为 FORGE 框架提供探索方向。</p>
+<p>值得关注的是“符号学习如何随任务自适应调整”与“分层动作如何分解复杂多模态任务”这两条思路，可作为神经符号系统落地研究的观察线索，但该文仅得 6.0 分且未经精读，结论尚需验证。</p>
+<p>建议普通读者先以速读把握其框架思路与适用场景，等后续精读或对照同类工作后再判断是否值得深入跟进。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -78,12 +80,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">精读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">6 篇</strong>
+    <strong class="dpr-home-dashboard-count">0 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Extending Behavior Foundation Models for Interaction-Aware Humanoid Control">Extending Behavior Foundation Models for Interaction-Aware Humanoid Control</span></li><li><span class="dpr-home-dashboard-paper-title" title="Reasoning, Planning, Action: Physical-structured reasoning and dynamic planning for Articulated Object Manipulation Policy Learning">Reasoning, Planning, Action: Physical-structured reasoning and dynamic planning for Articulated Object Manipulation Policy Learning</span></li><li><span class="dpr-home-dashboard-paper-title" title="ScaleMore: Scaling Object Motion Representations for Robotic Manipulation">ScaleMore: Scaling Object Motion Representations for Robotic Manipulation</span></li></ul>
+<p class="dpr-home-dashboard-empty">今日暂无推荐。</p>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid-rl <strong>6</strong></span></div>
+
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -91,12 +93,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">速读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">12 篇</strong>
+    <strong class="dpr-home-dashboard-count">1 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="LAXE: Learning a Unified Latent Action Space across Embodiments">LAXE: Learning a Unified Latent Action Space across Embodiments</span></li><li><span class="dpr-home-dashboard-paper-title" title="Action-Free Spatial Supervision Boosts Hand-Eye Generalization">Action-Free Spatial Supervision Boosts Hand-Eye Generalization</span></li><li><span class="dpr-home-dashboard-paper-title" title="Ego-MINT: Learning Generalist Manipulation Policies from Ego-Centric Human and Robot Data">Ego-MINT: Learning Generalist Manipulation Policies from Ego-Centric Human and Robot Data</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="FORGE: Towards Adaptive Symbolic Learning for Multimodal Neuro-Symbolic System with Hierarchical Action">FORGE: Towards Adaptive Symbolic Learning for Multimodal Neuro-Symbolic System with Hierarchical Action</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid-rl <strong>12</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">struct-rl <strong>1</strong></span></div>
 </section>
 </div>
 
