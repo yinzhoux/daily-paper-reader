@@ -1,0 +1,3259 @@
+Identifying Embodiment Gaps as Context
+for Cross-Embodiment Robotic Policy Learning
+Zhaolong Shen1,2,3
+Chenyu Su4
+Xiaopeng LIN3,5
+Shijie Lian2,3,6
+Bin Yu2,3,7
+Haipeng Cao1,2,3
+Zishen Zhuang1
+Cong Huang2,8
+Kai Hu3
+Zhirui Zhang3
+Kai Chen2,3,8,†
+Quan Quan1,2
+1Beihang University
+2Beijing Zhongguancun Academy
+3DeepCybo
+4University of Science and Technology of China
+5The Hong Kong University of Science and Technology (Guangzhou)
+6Huazhong University of Science and Technology
+7Harbin Institute of Technology
+8Zhongguancun Institute of Artificial Intelligence
+This work was conducted at DeepCybo.
+†Corresponding author: kaichen@zgci.ac.cn
+Fig. 1. Overview of cross-embodiment policy learning. A policy interacts with the physical world through system dynamics and observation
+mappings (center), both of which vary across embodiments. These differences create dynamics (right) and observation (left) gaps that
+complicate learning and knowledge transfer. INSIDE extracts observation and dynamics contexts from measured interactions to condition the
+cross-embodiment policy.
+Abstract—Demonstrations from diverse robots offer complemen-
+tary task knowledge for learning cross-embodiment manipulation
+policies. However, this knowledge is entangled with embodiment-
+dependent observation and dynamics characteristics, hindering
+transfer across systems even under a unified action representation.
+We propose INSIDE (IN-context learning with System IDentifica-
+tion for Embodiment adaptation), a system-identification-inspired
+method that infers system information from robot interactions.
+Leveraging measured motion as a common reference, INSIDE
+encodes command–response and motion–image relationships into
+complementary dynamics and observation contexts. These contexts
+condition a shared generative policy, enabling action generation
+to account for system-specific observation and dynamics charac-
+teristics. We construct a cross-embodiment simulation benchmark
+spanning five robot embodiments with varied observation and
+dynamics configurations. INSIDE achieves 52.0% mean success
+across three training seeds in the mixed-embodiment evaluation,
+compared with 40.0% for the strongest evaluated baseline.
+Across three real-world bimanual platforms, it increases mean
+success from 42.6% to 60.7% over pooled training using the
+same demonstrations. Further experiments demonstrate transfer
+to unseen configurations and task–embodiment combinations,
+together with cross-task context reuse.
+I. INTRODUCTION
+Learning manipulation policies from demonstrations across
+diverse robots offers a promising approach to sharing task
+knowledge across platforms. Large-scale cross-robot datasets
+demonstrate the benefits of heterogeneous experience [1], while
+Octo and OpenVLA learn transferable manipulation behaviors
+through multi-robot pretraining [2], [3]. More recently, π0.5
+combines multi-robot experience with broader semantic su-
+pervision for task generalization [4]. Yet reliable zero-shot
+transfer to an entirely unseen embodiment remains difficult:
+learned behaviors are intertwined with embodiment-dependent
+observation and dynamics characteristics, which vary across
+robots and are often modeled implicitly during policy learning.
+Existing approaches address heterogeneity through shared
+architectures or embodiment-specific prompts [5]–[7], trans-
+ferable action representations [8], [9], and appearance mask-
+ing [10]. Interaction histories support system adaptation [11],
+motivating us to identify the relevant system differences.
+Polybot [12] observes that even a shared Cartesian interface
+1
+arXiv:2612.24804v1  [cs.RO]  15 Dec 2026
+
+
+and inverse kinematics (IK) solver do not guarantee identical
+realized motions. Robot mechanics and low-level control,
+including gains, impedance, latency, and smoothing, introduce
+a dynamics gap whose effects can accumulate during action-
+chunk execution [13], [14]. Meanwhile, morphology, camera
+geometry, and viewpoint create an observation gap: comparable
+physical states and motions can produce different visual
+observations. The same task objective can require different
+action requests across systems (Appendix A). This raises a
+fundamental question: Can we identify embodiment-related
+system information to facilitate policy learning and task-
+knowledge transfer across robots?
+Our insight is to represent embodiment characteristics as
+interaction-derived context, grounded in measured motion.
+Inspired by system identification [15], [16], we connect action
+requests, measured motion, and images: command–response
+relationships describe how a system executes actions, while
+motion–image relationships describe how its motion appears.
+Direct command–image relationships mix execution and visual
+differences. Learning reusable context requires separating
+system properties from task-specific trajectories and integrating
+this information into action generation.
+We introduce INSIDE (IN-context learning with System
+IDentification for Embodiment adaptation), a method for
+context-conditioned cross-embodiment policy learning (Fig. 1).
+A motion-guided observation encoder extracts observation
+context, while a temporal dynamics encoder captures dy-
+namics context from action requests and measured motion.
+These contexts condition a flow-based generative policy on
+system-specific observation and dynamics characteristics. Cross-
+trajectory response prediction and auxiliary configuration
+objectives encourage reusable system representations across
+independent records. The encoders are jointly trained with the
+shared policy through action learning, and we compare condi-
+tioning interfaces to establish how the identified information
+can guide action generation.
+We extend RoboTwin 2.0 [17] with a unified bimanual
+Cartesian interface and diverse observation and dynamics
+variations across five embodiments. INSIDE achieves 52.0%
+overall success versus 35.8% for direct data pooling and
+40.0% for the strongest baseline, with action-expert cross-
+attention performing best. At matched total data budgets, mixed-
+embodiment learning outperforms target-only training with
+one-fifth as many target demonstrations. Further experiments
+demonstrate configuration transfer and cross-task context reuse.
+On three physical platforms, INSIDE outperforms baseline
+(60.7% versus 42.6% mean success) and transfers to unseen
+task–embodiment combinations. Our contributions are:
+• We propose INSIDE, a motion-grounded context-learning
+method that encodes complementary observation and
+dynamics contexts from robot interactions to facilitate
+cross-embodiment policy learning.
+• We construct a cross-embodiment benchmark featuring
+five robotic embodiments, a unified bimanual action
+interface, and diverse observation and dynamics variations.
+• We conduct a systematic study of how context integration
+and representation supervision affect heterogeneous-data
+utilization, cross-system transfer, and context reuse, with
+validation on three physical platforms.
+II. RELATED WORK
+Cross-Embodiment Policy Learning. Large-scale cross-robot
+datasets have enabled generalist policies to learn manipulation
+behaviors across diverse embodiments [1]–[4]. To accommodate
+heterogeneous robots, prior work has explored shared archi-
+tectures with heterogeneous tokens or embodiment-specific
+prompts [5]–[7]. Other approaches seek transferable action
+representations through behavioral alignment or language [8],
+[9], shared latent actions across dexterous hands [18], embodi-
+ment appearance masking [10], and robot-specific Cartesian
+adapters [19]. Recent studies further examine how data compo-
+sition, action representations, and target-embodiment exposure
+affect transfer [20], [21]. Related research also explores
+preserving semantic capabilities [22], strengthening language
+grounding [23], and incorporating geometric features [24].
+General System Identification in Robotics. System identifi-
+cation characterizes system dynamics from input–output mea-
+surements [25]. For robotic adaptation, state–action histories
+have been used to infer dynamics parameters or latent system
+representations [16], [26]. Learned visuomotor Jacobian fields
+further capture relationships between robot motion and visual
+changes [27]. Building on the role of physical interactions in
+revealing system properties, INSIDE uses measured motion to
+encode complementary command–response and motion–image
+relationships.
+In-Context Learning and Adaptation for Robotics. Context-
+based meta-reinforcement learning uses latent task inference
+to adapt policy behavior [28]. In robotic learning, in-context
+methods condition policies on additional experience without
+updating model parameters at inference. This experience can
+take the form of trajectory prompts or retrieved, temporally
+aligned demonstrations [29]–[31], while recent visual histories
+can also provide short-horizon intent information [32]. Beyond
+task-related context, interaction histories can characterize
+system configurations and support policy adaptation [11].
+INSIDE builds on this direction by grounding system context
+in measured physical motion and jointly learning its extraction
+and use in a shared generative policy from heterogeneous robot
+demonstrations.
+III. PROPOSED METHOD
+A. Problem Setup
+We consider cross-embodiment policy learning across bi-
+manual robotic systems, where each system i specifies a robot
+embodiment together with its sensing and control configurations.
+Its effective dynamics fi govern transitions of the robot–
+environment state st, including controller memory, under action
+2
+
+
+Fig. 2. INSIDE architecture. Top: from independent same-configuration records, measured motion queries frozen VGGT features to produce
+15 observation tokens; a temporal dynamics encoder summarizes response residuals into eight dynamics tokens. Bottom: four alternative
+interfaces inject this context into the policy. VLM: vision–language model; AE: action expert; CA: cross-attention; DiT: diffusion Transformer;
+MLP: multilayer perceptron; Concat.: token concatenation.
+requests at, while the observation mapping hi produces the
+available measurements:
+st+1 ∼fi(· | st, at),
+ot ∼hi(· | st),
+(1)
+where the common observation ot = (It, yt) comprises head-
+and wrist-camera RGB images and a 14-dimensional measured
+proprioceptive state yt containing both end-effector poses and
+gripper widths (mm). All systems use a 14-dimensional action
+request at: a world-frame translation increment, a rotation
+increment, and an absolute gripper-width target for each arm.
+Robot-specific IK and low-level controllers execute these
+requests.
+For each supervised task example, we sample an interaction
+record Si from a different demonstration under the same system
+configuration. A dual-branch encoder E transforms this record
+into observation and dynamics contexts, which condition a
+shared action policy:
+ci = E(Si) = (Cobs
+i
+, Cdyn
+i
+),
+ˆ︁At ∼πθ(· | ot, ℓ, ci).
+(2)
+Here ℓis the task instruction, At and ˆ︁At denote demonstrated
+and policy-generated action chunks, respectively.
+B. Motion-Grounded System Context
+Direct command–image relationships conflate how com-
+mands produce motion with how that motion appears. We
+therefore use measured end-effector motion as a common
+physical reference: command–response histories characterize
+effective control behavior, while motion–image relationships
+characterize system-specific observation. Two encoders extract
+these complementary contexts from an interaction record
+containing K = 128 consecutive action–state transitions. For
+the observation branch, we sample F = 16 head-camera frames
+uniformly, about eight control steps apart, to capture discernible
+visual changes (Fig. 2).
+Motion-guided observation context. Camera geometry and
+robot appearance change how a physical motion appears in
+images. We therefore use measured motion to query visual
+features, grounding context extraction in a known physical
+change. A frozen Visual Geometry Grounded Transformer
+(VGGT) [33] jointly encodes the sampled frames. Its image
+encoder and geometric pretraining provide appearance cues
+with viewpoint information. For the k-th sampled frame at
+control step tk, we spatially pool its patch features into 16
+tokens, retain one camera token, and project all 17 tokens
+into Vk ∈R17×256. For adjacent sampled frames, ∆yk =
+ytk+1 ⊖ytk measures motion between the two endpoints. We
+encode the initial state, this inter-frame motion, and temporal
+sampling information into a query qk ∈R256 that reads the
+paired visual tokens:
+qk = MLP([ytk, ∆yk, ρk, δk]),
+cobs
+k
+= CrossAttn(qk, [Vk; Vk+1]).
+(3)
+Here ⊖computes translational and gripper differences and
+the relative rotation through the SO(3) logarithm; ρk and δk
+describe the normalized frame position and sampling span. The
+motion query attends to geometric evidence from both frames,
+yielding one observation token per interval. Their concatenation
+gives Cobs
+i
+= [cobs
+1
+; . . . ; cobs
+F −1] ∈R15×256.
+Temporal dynamics context. The dynamics branch character-
+izes command–response relationships under the robot’s low-
+level controller. For a measured state yj and recorded request aj
+before configuration-dependent scaling, delay, and smoothing,
+let fnom(yj, aj) denote the next state under ideal command
+realization: the requested translation is applied, the rotation
+increment is left-composed, and the gripper reaches its target.
+The residual between this nominal state and the measured next
+state is
+rj = yj+1 ⊖fnom(yj, aj).
+(4)
+Control gains affect response magnitude, while smoothing and
+delays introduce temporal dependence. We therefore encode
+sequences of response residuals to capture these complementary
+properties. A learned embedding ϕemb combines yj, aj, rj,
+and recorded timing; a two-layer temporal Transformer Tdyn
+models their dependencies. A resampler R summarizes the
+sequence with learned queries:
+zj = ϕemb(yj, aj, rj, ∆tj, Tj),
+Cdyn
+i
+= R(Tdyn(z1:K)) .
+(5)
+3
+
+
+Here ∆tj is the recorded transition interval and Tj is its
+cumulative time coordinate. The resulting Cdyn
+i
+∈R8×256
+captures temporal control-response characteristics.
+C. Context-Conditioning Interfaces
+Our cross-embodiment policy uses a Qwen3-VL-2B back-
+bone [34] and a GR00T-style action expert [35], [36]. The
+VLM encodes the current images It and task instruction ℓ;
+the action expert generates action chunks conditioned on
+these features, measured proprioception yt, and the flow
+state. Both observation and dynamics characteristics affect
+the required action request, suggesting that the action generator
+may benefit from accessing both contexts. We study four
+natural interfaces to compare introducing context before visual–
+language processing, during action generation, or at later feature
+stages (Fig. 2):
+• VLM-Prefix: Both observation and dynamics tokens are
+projected and prepended to the VLM’s multimodal input
+sequence [7], [37].
+• Split Conditioning: Observation tokens enter as a VLM
+prefix, while dynamics tokens are appended to the action
+expert’s conditioning memory [35], [36].
+• Action Cross-Attention: Both contexts are appended to
+the action expert’s conditioning memory, allowing its
+cross-attention blocks to read observation and dynamics
+information during flow-velocity prediction [14], [35].
+• Late-Fusion: Gated residual attention updates head-
+camera features after the VLM with observation context
+and action hidden states after the action Transformer with
+dynamics context [38], [39].
+All interfaces use the same encoder architectures, 15 ob-
+servation tokens and eight dynamics tokens, task data, and
+learning objectives. Each variant is trained jointly with its own
+encoder weights. In Sec. IV, we evaluate and compare the task
+performance of these four interfaces.
+D. Training and Deployment
+System context should remain useful beyond its source
+trajectory. We jointly train the policy and context encoders
+with three objectives: action learning for task execution, cross-
+trajectory response prediction for reusable control information,
+and configuration supervision for consistency across indepen-
+dent records of the same configuration.
+Action learning. Following conditional flow matching [40],
+let A denote the normalized form of At and ϵ ∼N(0, I)
+denote Gaussian noise. For flow time τ ∈[0, 1], define Aτ =
+(1 −τ)ϵ + τA. The action expert predicts the corresponding
+velocity and minimizes
+Laction = E[MSE(vθ(Aτ, τ | ot, ℓ, ci), A −ϵ)] .
+(6)
+The loss averages over valid action coordinates and backprop-
+agates through the shared policy, conditioning interface, and
+context encoders. VGGT remains frozen.
+Cross-trajectory response prediction. To encourage dynamics
+context to capture response properties shared across trajectories,
+a training-only decoder Dψ with learnable parameters ψ
+predicts measured response residuals from a different demon-
+stration under the same system configuration. Its query qqry
+j
+contains the current measured state, eight recent issued actions,
+and timing features. Conditioned on the independently extracted
+dynamics context, its prediction and training loss are
+ˆ︁¯r
+qry
+j
+= Dψ(qqry
+j
+, Cdyn
+i
+),
+Lresponse = E
+[︂
+MSE
+(︂
+ˆ︁¯r
+qry
+j
+, ¯rqry
+j
+)︂]︂
+,
+(7)
+where ¯rqry
+j
+is the standardized query residual and ˆ︁¯r
+qry
+j
+its
+prediction in the same standardized space. This objective
+connects context learned from one interaction to response
+behavior in another.
+Embodiment-aware supervision. Independent records of the
+same system configuration should yield consistent contexts.
+For each branch g ∈{obs, dyn}, we supervise context with
+labels combining embodiment identity and branch-specific
+observation or dynamics settings. Cross-entropy (CE) loss Lg
+CE
+trains a classifier to predict these labels from context tokens.
+Supervised contrastive (SupCon) loss Lg
+SupCon [41] operates
+on L2-normalized contexts. Records with the same label serve
+as positives, while those with different labels serve as negatives.
+Together, these losses encourage contexts to distinguish system
+configurations. We combine these two auxiliary objectives with
+action and response learning:
+Lconfig = 1
+2
+∑︂
+g
+(︂
+Lg
+CE + 0.1Lg
+SupCon
+)︂
+,
+L = Laction + λrLresponse + λcLconfig.
+(8)
+The auxiliary weights λr and λc gradually increase to 0.01.
+Appendix C details encoders, training, and deployment.
+Frozen deployment. At inference, one selected interaction
+window is encoded and its context cached for all policy queries
+within a rollout. All learned parameters remain fixed, while the
+policy receives updated images and measured states throughout
+execution.
+IV. EXPERIMENTS AND ANALYSIS
+In simulation and real-world experiments, we study: (RQ1)
+How should system context enter the policy? (RQ2) Does
+context improve cross-embodiment data utilization and scaling?
+(RQ3) How well do policies transfer to unseen configurations,
+task–embodiment pairs, and embodiments? (RQ4) Does the
+inferred context capture reusable system information?
+A. Experimental Setup
+Simulation benchmark. Our simulation benchmark extends
+RoboTwin 2.0 [17], including five bimanual embodiments:
+UR5–WSG, ARX X5, Franka Panda, Piper, and ALOHA
+AgileX. All robots use a common 14-dimensional Cartesian
+action interface, executed through a shared numerical IK
+framework with robot-specific kinematic models. Observation
+variations change camera pose, viewpoint, field of view,
+robot-base placement, and inter-arm geometry; and dynamics
+4
+
+
+TABLE I
+Conditioning-interface comparison. Success (%) is mean ± sample standard deviation across three training seeds; Avg. is weighted by
+valid scene counts. Std.: standard configuration; Obs.: observation variation; Dyn.: dynamics variation. Cyan highlights Action
+Cross-Attention; bold marks the highest mean in each column.
+Type
+Method
+Can transfer
+Bottle shaking
+Avg.
+Std.
+Obs.
+Dyn.
+Std.
+Obs.
+Dyn.
+Pooled
+38.7 ± 10.7
+28.3 ± 2.3
+27.3 ± 2.9
+68.9 ± 10.2
+55.6 ± 12.7
+56.4 ± 8.3
+35.8 ± 3.8
+Baselines
+Robot-ID
+39.7 ± 5.9
+27.8 ± 4.2
+27.5 ± 1.8
+80.0 ± 6.7
+55.6 ± 8.7
+65.5 ± 7.3
+37.3 ± 1.2
+Generic-History
+45.0 ± 10.5
+27.3 ± 11.8
+32.5 ± 2.4
+84.4 ± 10.2
+58.3 ± 7.2
+64.2 ± 11.8
+40.0 ± 6.9
+VLM-Prefix
+43.3 ± 9.3
+27.6 ± 8.6
+33.8 ± 5.8
+62.2 ± 15.4
+65.3 ± 14.6
+61.8 ± 3.1
+39.5 ± 4.9
+INSIDE
+Split Conditioning
+36.7 ± 4.9
+23.3 ± 5.5
+30.6 ± 3.7
+68.9 ± 7.7
+51.4 ± 8.7
+55.8 ± 6.9
+34.8 ± 1.6
+Late-Fusion
+38.3 ± 9.3
+25.9 ± 4.5
+31.2 ± 5.7
+66.7 ± 6.7
+56.9 ± 2.4
+60.6 ± 9.2
+36.8 ± 3.9
+Action Cross-Attention
+50.3 ± 7.6
+38.8 ± 12.5
+49.1 ± 2.5
+82.2 ± 10.2
+80.6 ± 2.4
+76.4 ± 7.3
+52.0 ± 6.3
+variations change action scaling, servo gain, delay, smoothing,
+and frequency (Appendix B).
+Baselines and implementation. All methods share a Qwen3-
+VL-2B backbone and a GR00T-style flow-based action expert.
+Pooled learns a shared policy from mixed-robot demonstrations
+without system context [1], [2]. Robot-ID adds a learned embed-
+ding to each embodiment–observation–dynamics configuration,
+serving as an identity condition inspired by [7]. Generic-History
+supplies historical interactions directly to the VLM, following
+the formulation of [11]. We compare these baselines with the
+four INSIDE conditioning interfaces in Sec. III-C. Simulation
+policy comparisons use 20k updates on 8 × NVIDIA A100
+GPUs with a global batch size of 64 and three training seeds.
+Policies predict 16 actions, execute 8 before replanning, and
+use 4 flow steps. Group averages are weighted by valid rollout
+counts. Appendix D lists evaluation cells, counts, and statistical
+conventions.
+B. Context-Conditioning Interfaces (RQ1)
+We compare the four conditioning interfaces in Sec. III-C
+on training set M1000. M1000 contains 500 can-transfer
+and 500 bottle-shaking demonstrations, with 100 per task–
+embodiment pair across five embodiments. Each pair includes
+20 standard, 40 observation-varying, and 40 dynamics-varying
+demonstrations. Training context windows come from indepen-
+dent demonstrations under the same system configuration within
+the training subset. Each task–embodiment–configuration cell
+provides multiple windows, with one selected and fixed
+per evaluation rollout. Table I covers 27 task–embodiment–
+configuration cells and 492 valid scenes per seed.
+Action Cross-Attention achieves 52.0% success, surpassing
+Robot-ID (37.3%) and Generic-History (40.0%), indicating
+benefits beyond categorical configuration conditioning and
+generic interaction history. It exceeds VLM-Prefix, the strongest
+alternative interface, by 12.5 percentage points (pp). Late-
+Fusion and Split Conditioning reach 36.8% and 34.8%, respec-
+tively, close to Pooled’s 35.8%. With encoder architectures
+and objectives matched across INSIDE variants, these results
+favor joint context access during action generation: observation
+geometry links visual evidence to physical actions, while
+response dynamics shapes command execution. This helps
+explain the benefit of supplying observation context directly
+TABLE II
+Target-robot data utilization. Values are three-seed mean success
+(%) on the same 60 UR5 can-transfer scenes per seed. (a) S:
+UR5-only; (b) M: five-embodiment mixtures; (c) Z/F: zero-/few-shot,
+using four source embodiments and zero/ten UR5 demonstrations.
+Dataset numbers give total demonstrations.
+Dataset
+Pooled
+Robot-ID
+Generic-History
+Ours
+(a) Single-embodiment (UR5)
+S200
+11.1
+16.7
+25.6
+22.2
+S500
+16.7
+23.3
+26.1
+28.9
+S1000
+21.7
+23.9
+26.7
+41.1
+(b) Mixed-embodiment (all)
+M500
+30.6
+25.6
+36.7
+56.7
+M1000
+43.3
+41.1
+51.7
+63.9
+(c) Zero-/few-shot (UR5)
+Z800
+0.0
+0.0
+0.0
+0.0
+Z1600
+0.0
+0.0
+0.0
+0.0
+F810
+5.6
+4.4
+12.2
+12.8
+F1610
+12.2
+9.4
+20.0
+23.9
+to action generation. We adopt Action Cross-Attention for all
+subsequent INSIDE experiments.
+C. Data Utilization and Scaling (RQ2)
+Learning across embodiments and configurations. Under
+identical M1000 data and training settings, INSIDE outperforms
+Pooled in all six task–configuration groups (Table I), achieving
+the highest overall success rate among all compared methods.
+Relative to Pooled, INSIDE gains 21.8 pp on can transfer
+under dynamics variations and 25.0 pp on bottle shaking under
+observation variations. These improvements demonstrate more
+effective use of heterogeneous demonstrations, particularly
+across observation and dynamics variations.
+Leveraging other embodiments for a target robot. Ta-
+ble II(a,b) compares UR5-only (S) and mixed-embodiment
+(M) training. At matched total demonstration counts, INSIDE
+improves from 28.9% with S500 to 56.7% with M500, and from
+41.1% with S1000 to 63.9% with M1000, using one-fifth as
+many UR5 demonstrations. On M1000, INSIDE also exceeds
+Pooled by 20.6 pp. Moreover, M500 INSIDE outperforms
+every M1000 baseline. System context makes source-robot
+task experience more useful by exposing the observation and
+dynamics characteristics needed to execute shared behaviors
+on the target robot.
+Scaling data and diversity. In Table II(b,c), M500–M1000
+doubles the demonstration count across the same five embodi-
+5
+
+
+TABLE III
+Frozen policy transfer. (a) Unseen observation (Obs.) and dynamics
+(Dyn.) configurations of known embodiments; (b) the held-out UR5
+can-transfer pair under Pair900. Values are three-seed mean success
+(%) on matched scenes. Comb.: unseen combinations of training
+factors; Extrap.: values beyond training ranges.
+Setting
+Pooled
+Robot-ID
+Generic-History
+Ours
+(a) Unseen config. of known embodiments
+Obs. Comb.
+31.1
+29.3
+30.2
+31.1
+Obs. Extrap.
+20.3
+15.8
+23.7
+30.5
+Dyn. Comb.
+16.7
+15.0
+13.3
+18.3
+Dyn. Extrap.
+5.9
+5.1
+5.1
+18.1
+(b) Held-out task–embodiment pair
+UR5–Can transfer
+3.4
+0.0
+0.0
+7.5
+ments and configurations, improving INSIDE from 56.7% to
+63.9% (+7.2 pp). Z800–Z1600 and F810–F1610 scale up both
+the amount and diversity of source-embodiment experience,
+with UR5 budgets fixed at zero and ten demonstrations,
+respectively. With ten target demonstrations, INSIDE gains
+11.1 pp from the additional source experience; Sec. IV-D
+reports the corresponding transfer results. Together, these
+results support scaling system-conditioned learning through
+broader cross-embodiment and cross-configuration experience,
+including gains without additional target demonstrations.
+D. Cross-System Policy Transfer (RQ3)
+We evaluate transfer to unseen configurations, unseen task–
+embodiment pairs, and new embodiments with zero or few
+target demonstrations. Context-only transfer uses frozen models;
+few-shot conditions incorporate a small target demonstration set
+into policy learning. In Table III, INSIDE obtains context from
+independent target-configuration records. Appendix E details
+transfer protocols, evaluation configurations, and unseen-ID
+handling.
+Unseen configurations. Table III(a) tests unseen combinations
+of training factors and values beyond their training ranges.
+For unseen configurations, Robot-ID uses the nearest training-
+configuration embedding, whereas INSIDE infers context from
+interactions without requiring labels at inference. The largest
+gains occur under extrapolation: INSIDE achieves 30.5% for
+observation changes versus 23.7% for the strongest baseline,
+and 18.1% for dynamics changes versus 5.9% for Pooled.
+The larger extrapolation gains suggest that interaction-derived
+context can describe system changes not captured by the closest
+training configuration. This is where identifying observation
+and dynamics characteristics is most useful: the policy must
+adjust execution beyond familiar system settings.
+Unseen task–embodiment combinations. Training set Pair900
+holds out UR5 can transfer, training on 800 demonstrations
+from the four other embodiments and 100 UR5 bottle-shaking
+demonstrations. The task and embodiment are individually ob-
+served. With independent, matched-configuration UR5 context,
+frozen INSIDE achieves 7.5% success versus 3.4% for Pooled
+(Table III(b)), indicating partial transfer of task knowledge to a
+new robot–task pairing. Sec. IV-F evaluates the corresponding
+real-world setting.
+TABLE IV
+Context interventions and retraining ablations. (a) Change
+context at fixed policy, physical system, scenes, and policy noise. (b)
+Retrain with common initialization, data, and budgets. Values are
+three-seed mean success (%) on can transfer; reference rows use the
+can-transfer subset of Table I.
+Std.
+Obs.
+Dyn.
+Avg.
+(a) Context interventions
+Matched history
+50.3
+38.8
+49.1
+45.8
+Different task
+46.7
+37.4
+46.5
+43.4
+Obs. mismatch
+25.3
+22.3
+34.0
+27.7
+Dyn. mismatch
+22.0
+24.5
+20.1
+22.1
+Joint mismatch
+20.3
+23.0
+25.2
+23.2
+(b) Retraining ablations
+Full objective
+50.3
+38.8
+49.1
+45.8
+w/o motion guidance
+42.7
+32.4
+38.4
+37.4
+w/o response prediction
+40.3
+23.0
+37.1
+33.0
+w/o CE/SupCon
+32.0
+23.7
+27.0
+27.1
+Zero- and few-shot embodiment transfer. We jointly train
+policies on source-embodiment demonstrations with either zero
+or ten target-UR5 demonstrations. Z800 and Z1600 use 800 and
+1,600 demonstrations from the four non-UR5 embodiments,
+respectively. All methods obtain 0.0% success on held-out UR5
+in both settings (Table II(c)). INSIDE reaches 12.8% with F810
+and 23.9% with F1610, exceeding all baselines at both source
+budgets. With ten target demonstrations fixed, expanded source
+data and configuration coverage improve INSIDE by 11.1 pp
+versus 7.8 pp for Generic-History, suggesting that limited target
+experience makes additional cross-robot data usable.
+E. Context Reuse and Representation (RQ4)
+Context reuse and mismatch. At fixed policy and scenes,
+context from another task under the same configuration yields
+43.4% success versus 45.8% with matched history (Table IV(a)).
+Observation, dynamics, and joint mismatches using donors from
+the same embodiment reduce success to 27.7%, 22.1%, and
+23.2% (Appendix F). These changes establish context use at
+inference, while the smaller effect of changing tasks supports
+reusable observation and dynamics information beyond the
+donor task.
+Component and objective ablations. Table IV(b) uses
+matched initialization, data, and training settings. Replacing
+motion-conditioned queries with learned queries retains the
+frozen VGGT features and token count, but reduces success
+from 45.8% to 37.4%. This result supports grounding obser-
+vation context in measured motion rather than visual features
+alone. Removing response prediction or CE/SupCon reduces
+success to 33.0% and 27.1%. Response prediction encourages
+context to explain a separate interaction, while configuration
+supervision promotes consistency across independent records.
+Together with the context-reuse results, these ablations support
+learning system information that remains useful beyond its
+source trajectory while contributing to task execution.
+Context visualization. Figure 3 compares Without CE/SupCon,
+Without Action Loss, and Full supervision, with all variants
+trained for 40k updates on the expanded two-task dataset
+spanning five embodiments and all collected configurations. The
+6
+
+
+Fig. 3. t-SNE visualization of system context. All variants retain response prediction; Full combines action, response, and configuration
+supervision. They share 808 observation (Obs.) and 824 dynamics (Dyn.) records. Each projection is recolored by configuration (top) and task
+(bottom); marker shapes denote embodiments.
+Fig. 4. Real-world evaluation. Left: three bimanual platforms and coordinate frames. Center: execution sequences for Snack Packing,
+Drawstring Tightening, and Cup Stacking. Right: (a) per-task cross-embodiment learning with Single, Pooled, and INSIDE; (b) the training
+split and frozen evaluation of three held-out task–embodiment pairs. Success rates use one training seed and 30 trials per method and pair.
+encoder architectures and initialization are identical across vari-
+ants, and all retain response prediction. Full combines action,
+response, and configuration supervision. It produces clearer
+configuration grouping than training without CE/SupCon, while
+recoloring the same projections by task reveals overlap within
+several groups. This organization connects the representation
+study to the behavioral interventions: different task records can
+preserve useful system information, whereas context from the
+wrong configuration changes the resulting control behavior.
+F. Real-World Experiments
+We evaluate our method on Franka Research 3, Flexiv
+Rizon 4s, and AgileX NERO bimanual platforms (details in
+Table V). The tasks are Snack Packing, Drawstring Tightening,
+and Cup Stacking (Fig. 4). Observation and state/action
+representations follow simulation. Cartesian poses and actions
+use a right-handed, z-up world frame centered between the
+arm-base origins. Training follows the simulation hardware
+and settings; inference uses a single RTX 4090. Each task–
+embodiment pair uses 30 evaluation trials (Appendix G).
+TABLE V
+Real-world platform configurations. Each platform provides one
+head/workspace view and two wrist views using Intel RealSense
+cameras.
+Platform
+Gripper
+RGB-D cameras
+Control mode
+Franka Research 3
+Robotiq 2F-85
+3× D435i
+Impedance
+Flexiv Rizon 4s
+GRAV
+3× D435i
+Position
+AgileX NERO
+PIKA
+1× D435i + 2× D405
+Position
+Cross-embodiment data utilization. For each task, Pooled and
+INSIDE train on the same 150 demonstrations, with 50 from
+each platform, while Single uses 50 demonstrations from each
+task–embodiment pair. INSIDE outperforms both baselines
+on all nine pairs (Fig. 4(a)), achieving 60.7% mean success
+versus 42.6% for Pooled and 27.8% for Single. Pooled benefits
+from cross-platform task sharing, while INSIDE’s further 18.1
+pp gain on the same data highlights the value of accounting
+for observation and dynamics differences. Together with the
+controlled simulation ablations, this supports our central insight:
+shared task knowledge becomes more useful when action
+7
+
+
+generation also receives information about how the executing
+system observes and responds.
+Unseen task–embodiment combinations. We hold out the
+three diagonal pairs of the 3 × 3 task–embodiment matrix
+(shown in Fig. 4(b)) and jointly train Pooled and INSIDE
+on the remaining six pairs using 300 demonstrations (50
+per pair). Each task and platform appears in two training
+pairs. INSIDE obtains context from independent records of
+the target platform’s observed tasks. With all parameters fixed,
+INSIDE achieves 22.2% mean success versus 12.2% for Pooled,
+with gains on all three held-out pairs. This suggests that
+system context inferred from one task can be reused with
+task knowledge acquired on other platforms, extending RQ4’s
+controlled context interventions to execution on unseen task–
+embodiment combinations.
+V. CONCLUSION
+INSIDE learns motion-grounded observation and dynamics
+contexts to adapt cross-embodiment generative policies to
+embodiment-specific observation and dynamics characteris-
+tics. Experiments demonstrate improved heterogeneous-data
+utilization and skill transfer across configurations and task–
+embodiment combinations, with validation on three physical
+platforms. Zero-shot transfer to entirely unseen embodiments
+remains challenging, motivating representations that better
+disentangle transferable task knowledge from embodiment-
+specific characteristics. Scaling context learning across more
+robots, observation configurations, and control responses may
+enable frozen policies to adapt to unseen embodiments using
+short interaction records.
+ACKNOWLEDGMENTS
+We used ChatGPT to help organize and edit the manuscript,
+OpenAI Codex to assist with parts of the implementation, and
+both tools to edit the LATEX source.
+REFERENCES
+[1] Open X-Embodiment Collaboration, “Open X-Embodiment: Robotic
+learning datasets and RT-X models,” 2023, arXiv:2310.08864. [Online].
+Available: https://arxiv.org/abs/2310.08864
+[2] Octo
+Model
+Team
+et
+al.,
+“Octo:
+An
+open-source
+generalist
+robot policy,” 2024, arXiv:2405.12213. [Online]. Available: https:
+//arxiv.org/abs/2405.12213
+[3] M. J. Kim, K. Pertsch, S. Karamcheti et al., “OpenVLA: An
+open-source vision-language-action model,” 2024, arXiv:2406.09246.
+[Online]. Available: https://arxiv.org/abs/2406.09246
+[4] Physical
+Intelligence,
+K.
+Black,
+N.
+Brown
+et
+al.,
+“π0.5:
+A
+vision-language-action model with open-world generalization,” 2025,
+arXiv:2504.16054. [Online]. Available: https://arxiv.org/abs/2504.16054
+[5] R. Doshi, H. R. Walke, O. Mees, S. Dasari, and S. Levine, “Scaling cross-
+embodied learning: One policy for manipulation, navigation, locomotion
+and aviation,” in Proceedings of the Conference on Robot Learning, ser.
+Proceedings of Machine Learning Research, vol. 270, 2025, pp. 496–512.
+[Online]. Available: https://proceedings.mlr.press/v270/doshi25a.html
+[6] L. Wang, X. Chen, J. Zhao, and K. He, “Scaling proprioceptive-visual
+learning with heterogeneous pre-trained transformers,” in Advances
+in Neural Information Processing Systems, vol. 37, 2024. [Online].
+Available: https://arxiv.org/abs/2409.20537
+[7] J. Zheng, J. Li, Z. Wang, D. Liu, X. Kang, Y. Feng, Y. Zheng,
+J. Zou, Y. Chen, J. Zeng, Y.-Q. Zhang, J. Pang, J. Liu, T. Wang,
+and X. Zhan, “X-VLA: Soft-prompted transformer as scalable cross-
+embodiment vision-language-action model,” in International Conference
+on Learning Representations, 2026.
+[8] A. Sridhar, J. Gao, J. Yang, J. Mercat, S. Belkhale, and D. Sadigh,
+“Cross-embodiment transfer via behavior-aligned representations,” 2026,
+arXiv:2607.27549. [Online]. Available: https://arxiv.org/abs/2607.27549
+[9] L. Zha, A. J. Hancock, M. Zhang, T. Yin, Y. Huang, D. Shah, A. Z. Ren,
+and A. Majumdar, “LAP: Language-action pre-training enables zero-shot
+cross-embodiment transfer,” in Robotics: Science and Systems, 2026.
+[10] M. Piseno, G. Tevet, and C. K. Liu, “Cloak: Zero-shot cross-embodiment
+manipulation by masking the end-effector from the VLA,” 2026,
+arXiv:2606.22836. [Online]. Available: https://arxiv.org/abs/2606.22836
+[11] S. Wang, J. Shi, S. Fei, Z. Fu, L. Ji, J. Gong, and X. Qiu, “In-context
+world modeling for robotic control,” 2026, arXiv:2606.26025. [Online].
+Available: https://arxiv.org/abs/2606.26025
+[12] J. H. Yang, D. Sadigh, and C. Finn, “Polybot: Training one policy
+across robots while embracing variability,” in Proceedings of The 7th
+Conference on Robot Learning, ser. Proceedings of Machine Learning
+Research, vol. 229.
+PMLR, 2023, pp. 2955–2974. [Online]. Available:
+https://proceedings.mlr.press/v229/yang23c.html
+[13] T. Z. Zhao, V. Kumar, S. Levine, and C. Finn, “Learning fine-grained
+bimanual manipulation with low-cost hardware,” in Proceedings of
+Robotics: Science and Systems, Daegu, Republic of Korea, Jul. 2023.
+[Online]. Available: https://www.roboticsproceedings.org/rss19/p016.html
+[14] C. Chi, S. Feng, Y. Du, Z. Xu, E. Cousineau, B. C. Burchfiel,
+and
+S.
+Song,
+“Diffusion
+Policy:
+Visuomotor
+policy
+learning
+via action diffusion,” in Proceedings of Robotics: Science and
+Systems, Daegu, Republic of Korea, Jul. 2023. [Online]. Available:
+https://www.roboticsproceedings.org/rss19/p026.html
+[15] L. Ljung, “Perspectives on system identification,” Annual Reviews
+in Control, vol. 34, no. 1, pp. 1–12, 2010. [Online]. Available:
+https://doi.org/10.1016/j.arcontrol.2009.12.001
+[16] W.
+Yu,
+J.
+Tan,
+C.
+K.
+Liu,
+and
+G.
+Turk,
+“Preparing
+for
+the unknown: Learning a universal policy with online system
+identification,” in Proceedings of Robotics: Science and Systems,
+Cambridge, Massachusetts, Jul. 2017. [Online]. Available: https:
+//www.roboticsproceedings.org/rss13/p48.html
+[17] T. Chen, Z. Chen, B. Chen et al., “RoboTwin 2.0: A scalable data
+generator and benchmark with strong domain randomization for robust
+bimanual robotic manipulation,” 2025, arXiv:2506.18088. [Online].
+Available: https://arxiv.org/abs/2506.18088
+[18] G. Jiang, Y. Liang, J. Ye, J.-Y. Huang, C. Jing, R. Duan, P. Abbeel,
+X. Wang, and X. Zou, “Cross-hand latent representation for vision-
+language-action models,” in Proceedings of the IEEE/CVF Conference
+on Computer Vision and Pattern Recognition (CVPR), 2026, pp. 13 496–
+13 507.
+[Online].
+Available:
+https://openaccess.thecvf.com/content/
+CVPR2026/html/Jiang_Cross-Hand_Latent_Representation_for_Vision-
+Language-Action_Models_CVPR_2026_paper.html
+[19] H. Lee, B. Jeon, S. Jeong, J. Kim, and K. Lee, “SPACE: Enabling
+learning from cross-robot data toward generalist policies,” 2026,
+arXiv:2606.24049. [Online]. Available: https://arxiv.org/abs/2606.24049
+[20] M. Shi, L. Chen, J. Chen, Y. Lu, C. Liu, G. Ren, P. Luo, D. Huang,
+M. Yao, and H. Li, “Is diversity all you need for scalable robotic
+manipulation?” IEEE Transactions on Robotics, vol. 42, pp. 1872–1883,
+2026. [Online]. Available: https://doi.org/10.1109/TRO.2026.3686184
+[21] M. Yan, W. Zhang, Z. Zhang et al., “ZETA: A controlled study of zero-
+shot cross-embodiment VLA transfer for tabletop manipulation,” 2026,
+arXiv:2609.02546. [Online]. Available: https://arxiv.org/abs/2609.02546
+[22] B. Yu, S. Lian, X. Lin, Z. Shen, C. Wu, Y. Miao, X. Wang, B. Wang,
+C. Huang, and K. Chen, “TwinBrainVLA: Unleashing the potential
+of generalist VLMs for embodied tasks via asymmetric mixture-
+of-transformers,” in Findings of the Association for Computational
+Linguistics: EMNLP 2026.
+Association for Computational Linguistics,
+2026, pp. 4533–4552. [Online]. Available: https://aclanthology.org/2026.
+findings-emnlp.217/
+[23] S. Lian, B. Yu, X. Lin, L. T. Yang, Z. Shen, C. Wu, Y. Miao, C. Huang,
+and K. Chen, “LangForce: Bayesian decomposition of vision language
+action models via latent action queries,” in Proceedings of the 43rd
+International Conference on Machine Learning, ser. Proceedings of
+Machine Learning Research, vol. 306.
+PMLR, 2026, pp. 72 977–72 996.
+[Online]. Available: https://proceedings.mlr.press/v306/lian26d.html
+[24] B. Yu, S. Lian, X. Lin, Z. Shen, Y. Wei, H. Liu, C. Wu,
+H. Yuan, B. Wang, C. Huang, and K. Chen, “3D-Mix for VLA: A
+plug-and-play module for integrating VGGT-based 3D information
+into vision-language-action models,” 2026, arXiv:2603.24393. [Online].
+Available: https://arxiv.org/abs/2603.24393
+8
+
+
+[25] L. Ljung, System Identification: Theory for the User, 2nd ed.
+Upper
+Saddle River, NJ: Prentice Hall PTR, 1999. [Online]. Available:
+https://rt.isy.liu.se/books/sysid/
+[26] A. Kumar, Z. Fu, D. Pathak, and J. Malik, “RMA: Rapid motor
+adaptation for legged robots,” 2021, arXiv:2107.04034. [Online].
+Available: https://arxiv.org/abs/2107.04034
+[27] S. L. Li, A. Zhang, B. Chen, H. Matusik, C. Liu, D. Rus, and
+V. Sitzmann, “Controlling diverse robots by inferring Jacobian fields
+with deep networks,” Nature, vol. 643, pp. 89–95, 2025. [Online].
+Available: https://doi.org/10.1038/s41586-025-09170-0
+[28] K.
+Rakelly,
+A.
+Zhou,
+D.
+Quillen,
+C.
+Finn,
+and
+S.
+Levine,
+“Efficient off-policy meta-reinforcement learning via probabilistic context
+variables,” in Proceedings of the 36th International Conference
+on
+Machine
+Learning,
+ser.
+Proceedings
+of
+Machine
+Learning
+Research, vol. 97.
+PMLR, 2019, pp. 5331–5340. [Online]. Available:
+https://proceedings.mlr.press/v97/rakelly19a.html
+[29] M. Fu, H. Huang, G. Datta, L. Y. Chen, W. Panitch, F. Liu,
+H. Li, and K. Goldberg, “ICRT: In-context imitation learning
+via next-token prediction,” in IEEE International Conference on
+Robotics and Automation, 2025, pp. 5937–5944. [Online]. Available:
+https://doi.org/10.1109/ICRA55743.2025.11128272
+[30] S. Yang, Z. Liu, X. Li, R. Xiao, K. Zhu, and M. Li, “ICI-VLA:
+In-context imitation with spatiotemporally aligned demonstrations
+for vision-language-action models,” 2026, arXiv:2609.07581. [Online].
+Available: https://arxiv.org/abs/2609.07581
+[31] J. Ding, X. Dai, R. Herzig, N. Hroub, J. Mai, D. Dai, B. Ghanem,
+and M. Elhoseiny, “ContextFlow: In-context flow matching for robot
+manipulation,” in European Conference on Computer Vision, 2026.
+[32] S. Lian, B. Yu, X. Lin, Z. Shen, L. T. Yang, Y. Jin, H. Liu, C. Wu,
+H. Yuan, C. Huang, and K. Chen, “IntentVLA: Short-horizon intent
+modeling for aliased robot manipulation,” in Proceedings of the 2026
+Conference on Empirical Methods in Natural Language Processing.
+Association for Computational Linguistics, 2026, pp. 5292–5310.
+[Online]. Available: https://aclanthology.org/2026.emnlp-main.230/
+[33] J. Wang, M. Chen, N. Karaev, A. Vedaldi, C. Rupprecht, and
+D. Novotny, “VGGT: Visual geometry grounded transformer,” 2025,
+arXiv:2503.11651. [Online]. Available: https://arxiv.org/abs/2503.11651
+[34] S. Bai, Y. Cai, R. Chen et al., “Qwen3-VL technical report,” 2025,
+arXiv:2511.21631. [Online]. Available: https://arxiv.org/abs/2511.21631
+[35] NVIDIA et al., “GR00T N1: An open foundation model for generalist
+humanoid
+robots,”
+2025,
+arXiv:2503.14734.
+[Online].
+Available:
+https://arxiv.org/abs/2503.14734
+[36] K. Black, N. Brown, D. Driess, A. Esmail, M. Equi, C. Finn, N. Fusai,
+L. Groom, K. Hausman, B. Ichter, S. Jakubczak, T. Jones, L. Ke,
+S. Levine, A. Li-Bell, M. Mothukuri, S. Nair, K. Pertsch, L. X. Shi,
+J. Tanner, Q. Vuong, A. Walling, H. Wang, and U. Zhilinsky, “π0:
+A vision-language-action flow model for general robot control,” 2024,
+arXiv:2410.24164. [Online]. Available: https://arxiv.org/abs/2410.24164
+[37] D. Driess, F. Xia, M. S. M. Sajjadi, C. Lynch, A. Chowdhery, B. Ichter,
+A. Wahid, J. Tompson, Q. Vuong, T. Yu, W. Huang, Y. Chebotar,
+P. Sermanet, D. Duckworth, S. Levine, V. Vanhoucke, K. Hausman,
+M. Toussaint, K. Greff, A. Zeng, I. Mordatch, and P. Florence, “PaLM-E:
+An embodied multimodal language model,” in Proceedings of the 40th
+International Conference on Machine Learning, ser. Proceedings of
+Machine Learning Research, vol. 202.
+PMLR, 2023, pp. 8469–8488.
+[Online]. Available: https://proceedings.mlr.press/v202/driess23a.html
+[38] J.-B. Alayrac, J. Donahue, P. Luc, A. Miech, I. Barr, Y. Hasson,
+K. Lenc, A. Mensch, K. Millican, M. Reynolds, R. Ring, E. Rutherford,
+S. Cabi, T. Han, Z. Gong, S. Samangooei, M. Monteiro, J. Menick,
+S. Borgeaud, A. Brock, A. Nematzadeh, S. Sharifzadeh, M. Binkowski,
+R. Barreira, O. Vinyals, A. Zisserman, and K. Simonyan, “Flamingo:
+A visual language model for few-shot learning,” in Advances in
+Neural Information Processing Systems, 2022. [Online]. Available:
+https://arxiv.org/abs/2204.14198
+[39] Z. Chen, Y. Duan, W. Wang, J. He, T. Lu, J. Dai, and Y. Qiao,
+“Vision transformer adapter for dense predictions,” in International
+Conference on Learning Representations, 2023. [Online]. Available:
+https://openreview.net/forum?id=plKu2GByCNW
+[40] Y. Lipman, R. T. Q. Chen, H. Ben-Hamu, M. Nickel, and M. Le, “Flow
+matching for generative modeling,” 2022, arXiv:2210.02747. [Online].
+Available: https://arxiv.org/abs/2210.02747
+[41] P. Khosla, P. Teterwak, C. Wang, A. Sarna, Y. Tian, P. Isola, A. Maschinot,
+C. Liu, and D. Krishnan, “Supervised contrastive learning,” 2020,
+arXiv:2004.11362. [Online]. Available: https://arxiv.org/abs/2004.11362
+9
+
+
+Identifying Embodiment Gaps as Context
+for Cross-Embodiment Robotic Policy Learning
+Supplementary Material
+APPENDIX A
+THEORETICAL ANALYSIS
+We analyze why a shared action interface and transferable task knowledge can leave system-dependent uncertainty in action
+selection. A local command–response model connects three aspects of cross-embodiment learning: changes in closed-loop
+behavior, ambiguity in pooled task experience, and the value of interaction-derived context. The analysis focuses on one
+translational component of the Cartesian interface, with identical sensing and task conditions, to isolate the dynamics gap. As
+in Sec. III-A, i indexes a system configuration that includes the robot and its controller.
+A. Shared Commands and System-Dependent Responses
+Consider the measured end-effector position pt along one axis and its requested displacement at. Over one control interval,
+let
+pt+1 = pt + biat,
+bi > 0.
+(A.1)
+The coefficient bi represents the effective response of system i, including the robot and its low-level controller. It measures
+realized motion per unit request in the shared command coordinates. We assume the commands considered below are feasible
+and that this local response remains constant over the analyzed motion.
+For a target position p⋆, define et = p⋆−pt. A fixed feedback policy with gain κ, at = κet, gives
+et+1 = (1 −biκ)et.
+(A.2)
+Thus, convergence requires 0 < biκ < 2. A gain that is stable on a source system need not remain stable after the effective
+response changes. For example, κ = 1 yields one-step convergence when bi = 1 but divergent oscillations when bi = 2.2.
+Conversely, response changes that preserve 0 < biκ < 2 can be absorbed by feedback, although they change the convergence
+rate. Shared command semantics alone therefore do not determine the behavior of the policy–system closed loop.
+B. Irreducible Ambiguity Without System Information
+Now consider two systems with b1̸ = b2 that present the same current policy input (ot, ℓ), including measured proprioception,
+and require the same nonzero displacement d over the next control interval. Conditioned on this input, suppose the two systems
+are equally likely. A policy without additional system information must use the same conditional action distribution on both
+systems. Its physical execution risk is
+R(π) = 1
+2Ea∼π
+[︁
+(b1a −d)2 + (b2a −d)2]︁
+.
+(A.3)
+This objective measures squared error in realized displacement. The expectation is over policy randomization at the shared
+current input.
+Proposition A.1 (An information-limited execution error). For any deterministic or randomized policy whose action depends
+only on the shared current input,
+R(π) ≥d2(b1 −b2)2
+2(b2
+1 + b2
+2)
+> 0.
+(A.4)
+The bound is attained by the deterministic command a⋆= d(b1 + b2)/(b2
+1 + b2
+2).
+Proof. Let µ and σ2 be the mean and variance of the policy’s action. Completing the square gives
+R(π) = b2
+1 + b2
+2
+2
+[︁
+(µ −a⋆)2 + σ2]︁
++ d2(b1 −b2)2
+2(b2
+1 + b2
+2) .
+(A.5)
+The first term is nonnegative and vanishes when a = a⋆almost surely. Policies with infinite second moment have infinite risk
+and also satisfy the bound.
+The same target displacement d requires commands d/b1 and d/b2 on the two systems. With identical policy inputs, the
+lower bound depends on d, b1, and b2. Action randomization contributes the nonnegative variance term in Eq. (A.5).
+10
+
+
+A task-tolerance interpretation follows from the minimax error:
+min
+a
+max
+i∈{1,2}
+|bia −d| = |d||b1 −b2|
+b1 + b2
+.
+(A.6)
+Indeed, writing ri = bia −d gives b2r1 −b1r2 = (b1 −b2)d; the triangle inequality yields the lower bound, attained by
+a = 2d/(b1 + b2). If the allowed error is smaller than this value, no single command can satisfy both systems over the specified
+interval. Meeting that precision requirement therefore requires distinguishing the two systems.
+C. Interaction Context and Frozen Execution
+Independent interactions supply information absent from the current image and proprioception. Under Eq. (A.1), a calibration
+sequence obeys ∆pj = biaj + νj, where νj is calibration measurement noise. An illustrative context estimate is
+ˆ︁bi =
+∑︁K
+j=1 aj∆pj
+∑︁K
+j=1 a2
+j
+,
+K
+∑︂
+j=1
+a2
+j > 0.
+(A.7)
+Without noise, any such excitation recovers bi. With noise, ˆ︁bi −bi = ∑︁
+j ajνj/ ∑︁
+j a2
+j. The estimator uses the recorded requests
+and measured displacements in the calibration sequence.
+Proposition A.2 (Context accuracy and control performance). Suppose a context provides an estimate satisfying ˆ︁bi ≥bmin > 0
+and |ˆ︁bi −bi| ≤ϵb. The fixed context-conditioned action rule a = d/ˆ︁bi satisfies
+|bia −d| ≤|d| ϵb
+bmin
+.
+(A.8)
+For repeated position control with at = (p⋆−pt)/ˆ︁bi, if ρ = ϵb/bmin < 1, then
+|et| ≤ρt|e0|.
+(A.9)
+Proof. Substitution gives bia −d = d(bi −ˆ︁bi)/ˆ︁bi, proving Eq. (A.8). The feedback rule similarly yields et+1 = (1 −bi/ˆ︁bi)et,
+whose magnitude is at most ρ|et|. Iterating establishes Eq. (A.9).
+Exact response context resolves the ambiguity in Proposition A.1. With approximate context, the execution error depends
+on the estimation accuracy. A fixed conditional rule can adjust its commands using the context of each system, illustrating
+history-conditioned adaptation [16], [26].
+D. Implications for Motion-Grounded Context Learning
+Measured motion provides a shared reference for identifying command–response and motion–image relationships. In a local
+vector model,
+∆p ≃Biap,
+∆v ≃Ji∆p,
+(A.10)
+where ap, ∆p ∈R3 are the translational request and measured response, and Bi ∈R3×3 is the effective response matrix. The
+local Jacobian Ji ∈Rdv×3 maps physical motion to image-feature displacement ∆v ∈Rdv, where dv is the feature dimension.
+Command–image pairs reveal the composition JiBi; measured motion provides separate evidence for command–response and
+motion–image relationships. This motivates INSIDE’s two motion-grounded context branches and their use by a shared policy.
+The local model shows how interaction-derived context can distinguish systems with identical current inputs and different
+response coefficients. The experiments evaluate the learned contexts through closed-loop manipulation, context reuse, and
+transfer to unseen systems.
+APPENDIX B
+BENCHMARK AND DATA
+Tasks and embodiments. We build on RoboTwin with five dual-arm embodiments: ALOHA AgileX, ARX X5, Franka Panda,
+Piper, and UR5 with WSG grippers. The platform combines a shared Cartesian interface with configurable sensing, robot
+placement, and control response. Its collection pipeline generates demonstrations for supported task–embodiment configurations
+and can be reused to expand individual experimental subsets. Controlled observation and dynamics variations use can transfer
+and bottle shaking.
+Figure S1 illustrates task–embodiment coverage with representative demonstrations. Can transfer and bottle shaking are
+represented on all five embodiments. Table S1 specifies the training subsets used by the reported experiments.
+11
+
+
+Fig. S1. Task–embodiment coverage in simulation. Rows denote tasks and columns denote robot embodiments. Each populated cell shows
+three head-camera frames from one demonstration, sampled at 20%, 50%, and 80% of the trajectory. Cells marked not available indicate
+combinations without demonstration examples in this collection. Table S1 gives the experimental training allocations.
+Unified observations and actions. Every policy receives synchronized head, right-wrist, and left-wrist RGB images (224×224),
+a task-specific language instruction, and a 14D measured state. For each arm, the state contains absolute world-frame position,
+orientation as a rotation vector, and current gripper width; the left arm precedes the right. Each 14D action contains a Cartesian
+translation increment, a world-frame rotation increment, and an absolute next gripper-width target per arm. Translations use
+metres and rotations use radians. Measured and target gripper widths use a common millimetre (mm) convention across
+embodiments. This interface accommodates both six- and seven-joint arms. A chunk consists of successive per-step increments,
+each applied relative to the live pose at execution.
+Corrective labels and execution. We replay expert pose targets through the Cartesian controller and record the resulting live
+observations. For arm b ∈{L, R}, let pb
+t and Rb
+t be the measured end-effector position and orientation at policy step t, and let
+the superscript ∗denote the expert target. The requested translation and rotation are
+ap,b
+t
+= p∗,b
+t+1 −pb
+t,
+∆ωb
+t = Log
+(︁
+R∗,b
+t+1(Rb
+t)⊤)︁
+,
+(B.1)
+together with the expert gripper target. After configuration-dependent command processing, the servo forms targets pb
+t + ˜︁ap,b
+t
+and Exp(˜︃
+∆ω
+b
+t)Rb
+t, where a tilde denotes the processed controller input. It interpolates motion over physics substeps, solves
+robot-specific IK, and applies joint-drive targets with motion limits. Thus, measured response remains dependent on the robot
+and controller. When available, post-processing controller inputs are stored separately from the pre-processing requests.
+Controlled system variations. Starting from 30 Hz control and 240 Hz physics, single-factor dynamics variants change control
+frequency to 10/15/20 Hz, action scale to 0.8/1.2, drive gain to 0.7/1.3, delay to 64/128 ms, or smoothing time constant to
+40/120 ms. Frequency changes alter physics steps per command. Gain scales stiffness by γ and damping by √γ; delay uses a
+command queue, and smoothing uses α = 1 −exp(−∆tctrl/τsmooth), where ∆tctrl is the controller interval and τsmooth the
+smoothing time constant. Delay is quantized to control steps. Requested and resolved settings are retained, and stored task
+timestamps follow a nominal sampling grid.
+Observation and geometric variants comprise four head-camera positions aimed at the workspace, focal-length scales 0.70/0.85,
+three base translations of 8 cm with heading adjustment, and arm-spacing scales 0.85/1.15 for modular platforms. Base and
+spacing changes affect workspace geometry as well as appearance while retaining world-frame coordinates. Each experimental
+subset selects supported configurations from these variants.
+12
+
+
+Replay validation. We validate demonstration executability by resetting the original scene seed and controller configuration,
+sampling stored trajectories without replacement, and replaying controller inputs through the same servo. Stored post-processing
+inputs bypass command processing to avoid applying it twice. The collection gate requires at least 8/10 successes. Collection-time
+dynamics replay achieved 1,025/1,030 successes (99.5%); the spatial supplement achieved 1,010/1,010. A separate 30 Hz
+diagnostic applied baseline requests through changed dynamics: same-configuration replay achieved 10/10, versus 48/70 (68.6%)
+across altered configurations, with one unstable initialization excluded. These rates measure demonstration executability and
+sensitivity to system changes.
+A. Full Problem Formulation
+1) Cross-Embodiment Robotic Systems: We characterize a general robotic system ei, including its embodiment and sensing
+and control configurations, by two mappings ei = (fi, hi). The dynamics fi describes the state transitions induced by policy
+commands, incorporating robot mechanics and low-level control, while hi maps the underlying physical state to policy
+observations:
+st+1 ∼fi(· | st, at),
+ot ∼hi(· | st).
+(B.2)
+Here i indexes system configurations and t indexes policy control steps. The variables st, ot, and at denote the underlying
+physical state, policy observation, and action request, respectively. Measured proprioception is a component of the policy
+observation ot.
+For bimanual manipulation, we adopt a shared observation and action interface across embodiments. The observation is
+ot = (It, yt), where It comprises three camera views and yt ∈R14 contains the two end-effector poses and gripper widths.
+For each arm b ∈{L, R} (left/right), we use relative Cartesian motion commands and an absolute gripper-width target:
+at = [aL
+t , aR
+t ] ∈R14,
+ab
+t = [ap,b
+t , ∆ωb
+t, gb,tar
+t
+].
+(B.3)
+Here ap,b
+t
+and ∆ωb
+t denote the requested three-dimensional translation and rotation increments, and gb,tar
+t
+the absolute target
+gripper width in mm. Motion increments are expressed in the world frame, with rotations left-composed with the current
+orientation. Robot-specific IK and low-level controllers execute these commands on both 6- and 7-DoF manipulators.
+2) Learning from Cross-Embodiment Data: Suppose demonstrations are collected from N robotic systems, where each
+system may represent a different embodiment or configuration. Let Di denote the task demonstrations collected from system ei.
+The pooled cross-embodiment dataset is
+D =
+N
+⋃︂
+i=1
+Di,
+Di = {ξi,n}Mi
+n=1,
+(B.4)
+where ξi,n denotes the n-th demonstration trajectory from system ei, and Mi is its trajectory count. Each training sample dt
+comprises the current observation ot, task instruction ℓ, and a demonstrated action chunk At of horizon H (H = 16 in the
+current policy):
+dt = (ot, ℓ, At),
+At = (at, . . . , at+H−1).
+(B.5)
+To account for system-dependent characteristics, we augment each training sample with a system context ci = E(Si), where
+Si is an independent interaction record under the same system configuration and E denotes the context encoders. Different
+records can give different context estimates for the same system. The resulting samples condition a single shared policy:
+daug
+t
+= (ot, ℓ, ci, At),
+ˆ︁At ∼πθ(· | ot, ℓ, ci).
+(B.6)
+Here ˆ︁At is the predicted action chunk, and aug marks context augmentation. The parameters θ are shared across systems
+and learned jointly with context extraction; the context supplies information about the corresponding system’s observation and
+execution characteristics.
+3) Cross-Embodiment Policy Deployment and Transfer: After training, a target system e∗provides its own context c∗. The
+shared policy generates actions conditioned on this context:
+ˆ︁At ∼πθ(· | ot, ℓ, c∗),
+(B.7)
+where the learned parameters θ remain fixed. Target interactions change the context without updating the parameters.
+We consider four transfer settings: (i) unseen dynamics configurations; (ii) unseen observation configurations; (iii) unseen
+task–embodiment combinations, where the task and embodiment are individually represented in training but their combination
+is held out; and (iv) robot embodiments excluded from cross-embodiment policy training. These settings examine whether
+transferable task knowledge can be reused under changes in observation mappings, control responses, and robot embodiments.
+Appendix A provides a local analysis of command ambiguity and the role of interaction-derived system context.
+13
+
+
+B. Training Subsets and Interaction Donors
+TABLE S1
+Training demonstration allocations. Source denotes the four non-UR5 embodiments; counts are balanced across the included source
+embodiments. Simulation task counts are can transfer/bottle shaking; real-world task counts follow Snack Packing/Drawstring Tightening/Cup
+Stacking. Std./Obs./Dyn. denote standard, observation-varying, and dynamics-varying demonstrations.
+Setting
+Total
+Source
+UR5
+Task counts
+Std./Obs./Dyn.
+Simulation: single- and mixed-embodiment learning
+S200
+200
+0
+200
+100/100
+40/80/80
+S500
+500
+0
+500
+250/250
+100/200/200
+S1000
+1,000
+0
+1,000
+500/500
+200/400/400
+M500
+500
+400
+100
+250/250
+100/200/200
+M1000
+1,000
+800
+200
+500/500
+200/400/400
+Simulation: embodiment and task–embodiment transfer
+Z800
+800
+800
+0
+400/400
+160/320/320
+Z1600
+1,600
+1,600
+0
+800/800
+320/640/640
+F810
+810
+800
+10
+405/405
+170/320/320
+F1610
+1,610
+1,600
+10
+805/805
+330/640/640
+Pair900
+900
+800
+100
+400/500
+180/360/360
+Real-world learning
+Single (one pair)
+50
+—
+—
+50 (one task)
+—
+Per-task mixed (three platforms)
+150
+—
+—
+150 (one task)
+—
+Held-out pairs (six training pairs)
+300
+—
+—
+100/100/100
+—
+M1000 composition. M1000 has 100 demonstrations for each task–embodiment pair: 20 standard, 40 observation-varying, and
+40 dynamics-varying. Table S2 lists the configuration-level allocation. M500 uses the same configurations with half as many
+demonstrations per configuration. Action minibatches sample valid action start positions, so sampling frequencies follow the
+numbers of valid starts in the trajectories.
+TABLE S2
+Configuration allocations in M and Z/F datasets. Counts are demonstrations per task–embodiment pair for each listed configuration.
+M500/M1000 cover five embodiments; the Z/F columns give source-only allocations for ALOHA, ARX X5, Franka, and Piper. All settings
+cover both tasks. Std./Obs./Dyn. denote standard, observation, and dynamics configurations.
+Family
+Configuration
+M500
+M1000
+Z800/F810
+source
+Z1600/F1610
+source
+Std.
+Standard configuration
+10
+20
+20
+40
+Obs.
+Backward base translation
+4
+8
+8
+12
+Higher head camera
+4
+8
+8
+12
+Lower head camera
+4
+8
+8
+12
+Focal-length scale 0.70
+4
+8
+8
+12
+Focal-length scale 0.85
+4
+8
+8
+12
+Left camera, offset (−12, 2, 0) cm
+0
+0
+0
+10
+Left base, translation (−8, 0, 0) cm
+0
+0
+0
+10
+Dyn.
+Action scale 0.80
+4
+8
+8
+12
+Dynamics-collection baseline
+4
+8
+8
+12
+Control frequency 20 Hz
+4
+8
+8
+12
+Drive gain 0.70
+4
+8
+8
+12
+Action smoothing 40 ms
+4
+8
+8
+12
+Action scale 1.20
+0
+0
+0
+10
+Drive gain 1.30
+0
+0
+0
+10
+Total
+Per task–embodiment pair
+50
+100
+100
+200
+Training evidence and data budgets. For each setting, task action supervision, context donors, auxiliary supervision, and
+normalization statistics use only its specified training demonstrations. A context donor is a different source trajectory under
+the recipient’s system configuration; a training trajectory can serve as a donor for other examples. Response supervision uses
+independent support and query records under the same system configuration. Configuration supervision samples records from
+the same training subset, with labels defined by embodiment and branch-specific settings. Context normalization uses one fixed
+registered window per training donor with equal record weighting.
+Z800 and Z1600 exclude UR5 records from all training evidence. They contain 200 and 400 demonstrations per source
+embodiment, respectively, equally split between can transfer and bottle shaking. Z1600 includes all Z800 demonstrations and
+adds four configurations (Table S2). F810 and F1610 add the same ten standard UR5 demonstrations, five per task, to the
+corresponding source sets. Pair900 excludes UR5 can transfer while retaining its bottle-shaking demonstrations; target context at
+evaluation comes from independent target-system records. Such evaluation records update context only, with model parameters
+and training normalization statistics fixed.
+14
+
+
+The real-world per-task and held-out-pair studies restrict all training evidence to their corresponding 150 and 300 demonstrations,
+respectively. For held-out pairs, evaluation context comes from the target platform’s observed training tasks under the same
+system configuration. Evaluation cells, defined by task, embodiment, and exact system configuration, are specified separately
+from the training allocations.
+APPENDIX C
+IMPLEMENTATION
+INSIDE extracts system context from robot interactions to condition a vision–language–action (VLA) policy. Measured
+motion connects action requests to images: command–response relationships describe control responses, while motion–image
+relationships describe observation mappings. We encode these relationships into complementary contexts and jointly learn
+context extraction and action generation through four policy-conditioning interfaces (Fig. 2).
+Notation. Bold lowercase symbols denote vectors, bold uppercase symbols matrices or tensors, and bold Greek symbols
+vector/tensor quantities or parameters. The observation ot and total context ci are tuples; functions such as fi, hi, E, and π
+remain unbold. Action chunks and context matrices stack actions or tokens as rows; sequence slices retain the corresponding
+per-step vector symbols.
+A. System Identification Sequences
+During policy training, each interaction sequence is a contiguous window extracted from another demonstration within the
+current training subset under the same system configuration ei. The recipient’s source demonstration is excluded from its
+donor pool. Within the matched embodiment and configuration group, a donor is sampled uniformly, followed by a uniform
+draw over that donor’s registered windows. Up to four window starts per donor are pre-indexed at approximately uniform
+positions. Donors may share the recipient’s task category. Within this interaction record, j indexes control transitions and k
+indexes sampled frames or the intervals between them; t elsewhere denotes the current policy step. A full window has K = 128
+transitions and K + 1 = 129 measured states. We sample F = 16 head-camera frames at approximately uniform one-based
+window-local indices
+tk = 1 + round
+(︃(k −1)(K −1)
+F −1
+)︃
+,
+k = 1, . . . , F.
+Thus, a full window samples states 1 through 128, eight or nine steps apart; state 129 is used for the last response, not sampled
+as an image. Existing caches may use floor instead of rounding; their stored indices are retained for both images and motion.
+For shorter windows with at least F transitions, K in this rule is replaced by the valid transition count. Writing these images
+as Ii = {Ihead
+tk
+}F
+k=1, the sequence is
+Si = (y1:K+1, a1:K, ∆t1:K, Ii),
+(C.1)
+where yj contains measured end-effector poses and gripper states, aj is the recorded Cartesian action request before configuration-
+dependent command processing, and ∆tj is the interval from recorded state j to j + 1. These intervals follow the nominal
+source timestamp grid. Shorter sequences are padded, with padded entries excluded from encoding.
+The realized end-effector motion generally deviates from the nominal motion specified by the Cartesian action request, and
+this discrepancy varies across system configurations. These system-dependent command–response relationships constitute the
+dynamics gap. We compute measured motion as ∆yj = yj+1 ⊖yj. The operator ⊖subtracts position and gripper values
+and computes relative orientation using the SO(3) logarithm. Relating these measured changes to corresponding images
+provides evidence about the observation mapping. Physical motion and response residuals are computed before applying fixed
+normalization statistics from training donors. The encoder equations below suppress this normalization for readability; padded
+inputs are masked after normalization.
+B. Motion-Guided Observation Context
+We use a frozen Visual Geometry Grounded Transformer (VGGT) [33] to jointly encode the sampled images. VGGT uses a
+DINOv2-based image tokenizer and is trained to predict camera intrinsics and extrinsics, depth, and 3D structure. Its features
+therefore provide rich visual and geometric cues for learning how physical motion appears under different camera configurations.
+We retain pooled patch features and the camera token from each frame, then project them to width 256:
+Vk = Proj(VGGT(Ii)k) ∈R17×256.
+(C.2)
+Here Vk contains 16 pooled patch tokens and one camera token; Proj includes pooling and linear projection. The set Ii
+contains interaction-history head-camera frames, whereas It denotes the current three-view policy input.
+For adjacent sampled frames, we compute ∆yframe
+k
+= ytk+1 ⊖ytk (denoted ∆yk in the main text). A small multi-layer
+perceptron (MLP) turns the measured state and motion into a query, which reads visual features from both frames as defined in
+15
+
+
+Eq. (3). The MLP concatenates its input vectors along the feature dimension; semicolons in [Vk; Vk+1] and Cobs
+i
+denote token
+concatenation. We suppress the fixed record index i on the frame-level outputs cobs
+k .
+For the one-based window-local indices, the dimensionless frame position and sampling span are
+D = max(tF −1, 1),
+ρk = tk −1
+D
+,
+δk = tk+1 −tk
+D
+.
+(C.3)
+This is the one-based form of the implementation’s normalized zero-based source-step offsets; these features are not elapsed
+seconds. Cross-attention uses the motion query to read keys and values from the paired visual tokens. Collecting the interval
+outputs gives Cobs
+i
+= [cobs
+1
+; . . . ; cobs
+F −1], with F −1 = 15 tokens of width 256, one per adjacent-frame interval. This readout
+associates visual changes with measured motion, providing observation context for policy learning.
+C. Temporal Dynamics Context
+The dynamics branch models the relationship between Cartesian action requests and measured responses. We define
+fnom(yj, aj) as the next state under ideal command realization: translation increments are added to the current position, rotation
+increments are left-composed with the current orientation, and the gripper reaches its absolute target. The resulting response
+residual is defined in Eq. (4). It captures the full request-to-response relationship, including scaling, delay, smoothing, and
+low-level control. Since pose increments are specified per control step, nominal realization does not multiply them by ∆tj.
+For arm b ∈{L, R}, let pb
+j be its measured position and ap,b
+j
+the translation component of its recorded action request. The
+translational residual is rp,b
+j
+= (pb
+j+1 −pb
+j) −ap,b
+j , the difference between realized and requested displacement. Sequences of
+these residuals describe how tracking, filtering, and delay affect command execution.
+An MLP embeds the state, request, and residual of each transition. Timing features use recorded transition intervals and
+accumulated recorded time Tj = ∑︁
+u<j ∆tu:
+zj = MLP([yj, aj, rj, log ∆tj]) + TimeEnc(Tj, ∆tj).
+(C.4)
+A two-layer temporal Transformer encodes dependencies across transitions. Eight learned queries then cross-attend to the
+encoded history, compressing it into eight 256-dimensional dynamics-context tokens as defined in Eq. (5).
+The resampler performs attention-based readout over the encoded history. Its normalized output contains eight 256-dimensional
+tokens describing the system’s effective control response.
+D. Context Conditioning for Cross-Embodiment Policies
+Our cross-embodiment VLA combines a Qwen3-VL-2B vision–language backbone [34] with a GR00T-style flow-based
+action expert [35]. The system context ci = (Cobs
+i
+, Cdyn
+i
+) can participate in visual–language processing, action generation, or
+both. We compare four interfaces for integrating this information:
+• VLM-Prefix: both contexts are projected into the VLM’s input-token space and prepended to its multimodal input sequence.
+• Split Conditioning: observation context is provided as a VLM prefix, while dynamics context is projected and appended
+to the action expert’s conditioning sequence.
+• Action Cross-Attention: both contexts are projected and appended to the action expert’s conditioning sequence, where
+they are read by its existing cross-attention blocks.
+• Late-Fusion: gated residual attention updates the head-camera tokens after the VLM using observation context, and the
+action hidden states after the action Transformer using dynamics context.
+All four designs use identical context-encoder architectures, complete context-token sequences, training data, and learning
+objectives; the modules of each model are jointly trained. RQ1 compares the task performance of these four interfaces;
+subsequent INSIDE experiments use Action Cross-Attention.
+E. Joint Learning Objectives
+Action learning. We train the policy using conditional flow matching [40]. Within this training paragraph, A is shorthand
+for the normalized representation of the demonstrated action chunk At. Given Gaussian noise ϵ ∼N(0, I), we interpolate
+Aτ = (1 −τ)ϵ + τA. Flow time τ ∈[0, 1] is dimensionless and distinct from physical control time and the smoothing
+constant τsmooth in Appendix B. It follows the base policy’s training sampler. The policy predicts the chunk-velocity matrix
+ˆ︁U = vθ(Aτ, τ | ot, ℓ, ci) and minimizes the flow-velocity error in Eq. (6). Noise and predicted velocity share the normalized
+chunk’s shape, including padding; I is the identity covariance after vectorization.
+The binary mask MA excludes invalid chunk entries and padded action dimensions. The MSE in Eq. (6) is
+MSE( ˆ︁U, A −ϵ) = ∥MA ⊙( ˆ︁U −A + ϵ)∥2
+F
+∑︁MA + η
+,
+η = 10−6.
+(C.5)
+16
+
+
+Here ⊙denotes elementwise multiplication; the numerator sums squared errors and the denominator counts valid coordinates
+across the sampled action batch. Action supervision jointly trains the policy, context encoders, and conditioning modules, while
+VGGT remains frozen.
+Cross-trajectory response prediction. For record pair n, the dynamics context Cdyn
+n
+is extracted from a support trajectory
+and used to predict responses of an independent query trajectory. The sampler selects different source-record SHA256 identities
+within the same exact context_key, so support and query records share the system configuration. Each rank samples Br = 4
+record pairs, with up to 16 query transitions per pair, without replacement within each query record.
+Let rqry
+n,j be the query trajectory’s physical response residual from Eq. (4). Its standardized target is
+¯rqry
+n,j = (rqry
+n,j −µr) ⊘max(σr, 10−6),
+(C.6)
+where µr, σr ∈R14 are fixed training-donor statistics. Division and the maximum are elementwise. Physical residuals are
+computed before this normalization; the arithmetic uses FP32 and invalid padded entries are masked to zero.
+The query features qqry
+n,j contain the current normalized query state and the eight most recent normalized requests, including
+the request at transition j, with their log recorded intervals and elapsed record times. They contain neither target residuals nor a
+sequence of earlier measured states. An MLP inside Dψ embeds these features; its query reads the support dynamics tokens
+through cross-attention, and an output MLP predicts the 14-dimensional standardized residual ˆ︁¯r
+qry
+n,j in Eq. (7).
+The nonempty set Jn contains the valid sampled query transitions. The MSE in Eq. (7) averages over the 14 standardized
+dimensions and valid queries in Jn within each record; the expectation then averages over the Br records. Thus records have
+equal weight even when their valid query counts differ. A record without any valid query raises an error; padded query slots
+never enter the denominator. The loss jointly trains the decoder and dynamics encoder. The response decoder operates only
+during training.
+Embodiment-aware supervision. For each branch g ∈{obs, dyn}, configuration labels χg
+n combine embodiment identity
+with branch-specific observation or dynamics settings, excluding task identity. The labels serve only as targets for auxiliary
+representation learning. The auxiliary batch contains Bg independent records for that branch. Let Mg
+n be the token validity
+mask, broadcast across feature coordinates. Define
+Fg
+n = Mg
+n ⊙Cg
+n,
+ug
+n = L2Norm(vec(Fg
+n)),
+hg
+n,cls = vec
+(︁
+Mg
+n ⊙LN(Fg
+n)
+)︁
+,
+Pg(· | Cg
+n) = softmax(Wghg
+n,cls + bg).
+(C.7)
+Layer normalization operates on each 256-dimensional token. The operator vec flattens in token order, and Wg, bg are the
+learned classifier weights and bias. Masking both before and after normalization prevents its learned bias from contributing at
+padded positions. Classification uses the flattened normalized tokens, whereas SupCon directly flattens the masked encoder
+outputs and applies L2 normalization. SupCon does not use the classifier’s layer normalization or linear head.
+Let Pg(n) = {m̸ = n : χg
+m = χg
+n} be the same-label positive set. Define sg
+nm = (ug
+n)⊤ug
+m/Tcon with contrastive temperature
+Tcon = 0.1. The two losses are
+Lg
+CE = −1
+Bg
+Bg
+∑︂
+n=1
+log Pg(χg
+n | Cg
+n),
+Lg
+SupCon = −1
+Bg
+Bg
+∑︂
+n=1
+1
+|Pg(n)|
+∑︂
+m∈Pg(n)
+log
+exp(sg
+nm)
+∑︁
+w̸=n exp(sg
+nw).
+(C.8)
+The CE reduction is the arithmetic mean of the negative log probabilities over records with authenticated nonnegative labels
+and at least one valid token. Outside the official SupCon batch, the generic CE path masks records failing either condition and
+divides by the eligible-record count clamped to at least one. With the official CE+SupCon objective, every record must be
+eligible, so this reduction is exactly the Bg-record mean in Eq. (C.8).
+Each rank independently samples up to eight available configuration classes and four distinct source records per class. Source
+SHA256 identities must be unique across the branch batch. Consequently, the positive set Pg(n) in Eq. (C.8) contains other
+independent records with the same label and excludes the anchor itself. The implementation requires at least one positive for
+every anchor and raises an error if this requirement is violated. For the current four-record-per-class sampler there are three
+positives per anchor. The contrastive denominator includes all other records in this rank-local branch batch, both positives and
+negatives, and excludes only self-comparison. Features are not gathered across GPUs to form additional negatives.
+17
+
+
+The temperature Tcon = 0.1 scales similarities in the SupCon logarithm. Its value is independent of the SupCon coefficient
+0.1 in Eq. (8). The two branch losses are averaged equally, regardless of their different token counts. Eq. (8) defines the
+unweighted Lconfig; the outer λc in Eq. (8) is applied once.
+Overall objective. The complete action and auxiliary objective is given in Eq. (8).
+The auxiliary weights follow λr = 0.01 min(1, nr/1000) and λc = 0.01 min(1, nc/1000), where nr and nc count the calls
+to the response and configuration auxiliary modules, respectively. The auxiliary warmups use these call counts independently of
+the optimizer’s learning-rate warmup. All four conditioning interfaces use the same training objective.
+F. Frozen Target-System Deployment
+At deployment, target-system interactions provide context while all model parameters remain fixed. The encoded context
+conditions each policy query and can be cached and reused across tasks under an unchanged system configuration. A configuration
+change requires new interaction data to refresh the context.
+For seen configurations, multiple registered windows from the demonstration-based training context bank form a context pool
+for each task–embodiment–configuration cell. For each evaluation rollout, one window is selected and its encoded context is
+reused for all policy predictions. Both branches encode that same window.
+The formal evaluation server uses an LRU cache for detached encoder outputs and validity masks, keyed by context identity,
+branch, device, and dtype. Queries selecting the same window reuse its 15 observation and eight dynamics tokens before
+interface-specific projection and fusion. The VLM, conditioning interface, and action generation still run for each query. The
+cache records hits and misses.
+G. Training and Evaluation Protocol
+TABLE S3
+Training and inference settings. The first block summarizes policy comparisons and the encoder visualization. The second gives the
+simulation INSIDE optimizer settings. LR: learning rate; BF16: bfloat16 precision.
+Setting
+Value
+Training budgets and execution
+Simulation policies
+20k updates; global batch 64; seeds 42, 43, 44; eight A100 GPUs
+Real-world policies
+20k updates; global batch 64; one training seed; eight A100 GPUs
+Context visualization
+40k updates; supervision variants in Appendix F
+Real-world inference
+One RTX 4090 GPU
+Policy execution
+16-action chunk; eight executed actions; four flow-integration steps
+Simulation INSIDE optimizer
+Optimizer
+AdamW
+LR
+Action expert: 10−4; VLM backbone: 10−5
+Precision
+BF16
+Weight decay
+10−5
+LR warm-up
+1,000 optimizer updates
+Gradient norm clipping
+1.0
+Table S3 summarizes training budgets, execution, and the simulation optimizer. The four INSIDE interfaces share 15
+observation and eight dynamics tokens, interaction-donor windows, and action, response-prediction, CE, and SupCon objectives.
+Their encoder and conditioning weights are trained independently. Pooled and Robot-ID use action supervision.
+Baseline roles. Pooled is the direct mixed-demonstration control without interaction-derived context, and Robot-ID adds an
+embodiment-configuration embedding. The four context interfaces compare injection routes using the same encoder architectures
+and objectives, with independently trained weights. Generic-History provides the interaction-history-conditioned comparison
+under the same demonstration sets and training budget (Table I).
+Every policy receives three RGB views and 14-dimensional measured proprioception. Appendix D specifies success
+measurement, evaluation coverage, and aggregation across training seeds.
+APPENDIX D
+COMPLETE RQ1/RQ2 RESULTS
+A. Evaluation Coverage
+An evaluation cell is defined by a task, an embodiment, and an exact system configuration. A scene fixes the task initialization
+within that cell. Table S4 summarizes the evaluated panels. Success rate is the fraction of valid rollouts that trigger the benchmark
+success predicate at least once. Rollouts terminate on task completion or their execution budget.
+All planned scene seeds are attempted. During reset, the simulator advances 2,000 settling physics steps and records 500
+further steps. If an actor’s orientation differs from its final orientation by more than 3◦within the last 200 steps, the check raises
+18
+
+
+UnStableError before the first policy query. Excluded records have zero policy queries and no executed action chunks. All
+21 RQ1 method–seed models share the same 48 excluded scenes. Completed task failures remain in the denominator.
+For each training seed, group and overall rates divide total successes by total valid rollouts. Reported means average these
+seed-specific rates; sample standard deviations use the n −1 denominator. Means are percentages and standard deviations are in
+percentage points. For the common-denominator panels in Tables II–IV, the mean also equals aggregate successes divided by
+aggregate valid rollouts. Fractional mean success counts represent averages over three seeds. We retain exact counts during
+calculation and round only the displayed percentages.
+TABLE S4
+Evaluation coverage. Counts are per method and training seed. A scene is a fixed task initialization within an exact configuration; training
+seeds reuse the same scene identities.
+Study
+Tasks
+Embodiments
+Cells
+Planned
+Valid
+RQ1
+Can transfer; bottle shaking
+Five embodiments
+27
+540
+492
+RQ2
+Can transfer
+UR5
+3
+60
+60
+RQ3: OOD13
+Can transfer; bottle shaking
+Five embodiments
+13
+260
+253
+RQ3: Pair900
+Can transfer
+UR5
+3
+60
+58
+RQ4
+Can transfer
+Five embodiments
+20
+400
+398
+The RQ1 comparison uses 27 cells, 540 planned rollouts, 492 valid rollouts, and 48 initialization exclusions per model and
+seed. Table S5 lists the exact configurations and per-cell counts. Can transfer has five standard, seven observation, and eight
+dynamics cells, with 100/139/159 valid scenes; bottle shaking has one standard, two observation, and four dynamics cells, with
+15/24/55 valid scenes. The 20 can-transfer cells are also the RQ4 panel. The three RQ2 cells are UR5 can transfer under the
+standard configuration, high head camera, and 40 ms smoothing. Pair900 evaluates the same three physical configurations with
+its own scene seeds, retaining 20/18/20 valid trials, respectively.
+TABLE S5
+RQ1 evaluation cells. Each row specifies a task, embodiment, and exact configuration; unlisted parameters retain standard settings. All 21
+method–seed models share the listed scenes. Plan, Valid, and Init. give planned trials, valid trials, and initialization exclusions per model.
+Std./Obs./Dyn. denote standard, observation-varying, and dynamics-varying configurations. The 20 can-transfer rows also form the RQ4 panel.
+Cell
+Task
+Embodiment
+Family
+Exact variation
+Plan
+Valid
+Init.
+0
+Can transfer
+ALOHA
+Std.
+Standard
+20
+20
+0
+1
+Can transfer
+ALOHA
+Obs.
+Head camera high
+20
+20
+0
+2
+Can transfer
+ALOHA
+Dyn.
+Smoothing 40 ms
+20
+20
+0
+3
+Bottle shaking
+ALOHA
+Std.
+Standard
+20
+15
+5
+4
+Can transfer
+ARX X5
+Std.
+Standard
+20
+20
+0
+5
+Can transfer
+ARX X5
+Obs.
+Head camera high
+20
+20
+0
+6
+Can transfer
+Franka
+Std.
+Standard
+20
+20
+0
+7
+Can transfer
+Piper
+Std.
+Standard
+20
+20
+0
+8
+Can transfer
+Piper
+Obs.
+Head camera high
+20
+19
+1
+9
+Can transfer
+Piper
+Dyn.
+Smoothing 40 ms
+20
+20
+0
+10
+Can transfer
+UR5
+Std.
+Standard
+20
+20
+0
+11
+Can transfer
+UR5
+Obs.
+Head camera high
+20
+20
+0
+12
+Can transfer
+UR5
+Dyn.
+Smoothing 40 ms
+20
+20
+0
+13
+Bottle shaking
+ALOHA
+Dyn.
+Drive gain ×0.70
+20
+10
+10
+14
+Bottle shaking
+ARX X5
+Obs.
+Head camera low
+20
+16
+4
+15
+Bottle shaking
+ARX X5
+Dyn.
+Drive gain ×0.70
+20
+14
+6
+16
+Bottle shaking
+Piper
+Obs.
+Focal length ×0.85
+20
+8
+12
+17
+Bottle shaking
+Piper
+Dyn.
+Action scale ×0.80
+20
+15
+5
+18
+Can transfer
+ALOHA
+Obs.
+Head camera low
+20
+20
+0
+19
+Can transfer
+ALOHA
+Dyn.
+Action scale ×0.80
+20
+19
+1
+20
+Can transfer
+ARX X5
+Obs.
+Head camera low
+20
+20
+0
+21
+Can transfer
+ARX X5
+Dyn.
+Control 20 Hz
+20
+20
+0
+22
+Bottle shaking
+ARX X5
+Dyn.
+Control 20 Hz
+20
+16
+4
+23
+Can transfer
+Franka
+Dyn.
+Action scale ×0.80
+20
+20
+0
+24
+Can transfer
+Piper
+Obs.
+Focal length ×0.85
+20
+20
+0
+25
+Can transfer
+Piper
+Dyn.
+Action scale ×0.80
+20
+20
+0
+26
+Can transfer
+UR5
+Dyn.
+Action scale ×0.80
+20
+20
+0
+Table S6 identifies the 13 OOD configurations, including their task and embodiment coverage. Observation combinations
+include one ARX X5 bottle-shaking cell; the other 12 cells evaluate can transfer.
+19
+
+
+TABLE S6
+Unseen-configuration evaluation cells. Comb. denotes unseen combinations of observed factors; Extrap. denotes values beyond the training
+ranges. Obs./Dyn. denote observation/dynamics variations. Unlisted parameters retain standard settings. Each cell has 20 planned trials per
+seed; valid/planned totals are 75/80, 59/60, 40/40, and 79/80 for Obs. Comb., Obs. Extrap., Dyn. Comb., and Dyn. Extrap., respectively.
+Cell
+Task
+Embodiment
+Stratum
+Exact variation
+Planned
+0
+Can transfer
+ALOHA
+Obs. Comb.
+Head camera high + focal ×0.85
+20
+1
+Can transfer
+ALOHA
+Obs. Extrap.
+Focal length ×0.60
+20
+2
+Can transfer
+ALOHA
+Dyn. Comb.
+Action scale ×0.80 + smoothing 40 ms
+20
+3
+Can transfer
+ALOHA
+Dyn. Extrap.
+Smoothing 80 ms
+20
+4
+Can transfer
+Piper
+Obs. Comb.
+Head camera high + focal ×0.85
+20
+5
+Can transfer
+Piper
+Obs. Extrap.
+Focal length ×0.60
+20
+6
+Can transfer
+Piper
+Dyn. Comb.
+Action scale ×0.80 + smoothing 40 ms
+20
+7
+Can transfer
+Piper
+Dyn. Extrap.
+Smoothing 80 ms
+20
+12
+Can transfer
+ARX-X5
+Obs. Comb.
+Head camera high + focal ×0.85
+20
+13
+Can transfer
+ARX-X5
+Obs. Extrap.
+Focal length ×0.60
+20
+16
+Bottle shaking
+ARX-X5
+Obs. Comb.
+Head camera high + focal ×0.85
+20
+23
+Can transfer
+Franka
+Dyn. Extrap.
+Smoothing 80 ms
+20
+35
+Can transfer
+UR5
+Dyn. Extrap.
+Smoothing 80 ms
+20
+B. Complete Interface Comparisons
+Table S7 reports each training seed’s success count and the mean with sample standard deviation. The task/family and
+embodiment breakdowns in Tables S8 and S9 use the same 27-cell panel.
+TABLE S7
+Interface results by training seed. M1000 models are evaluated on the 27-cell panel. Entries are successes/valid rollouts; the final column
+reports mean success (%) ± sample standard deviation (SD) across the three seeds. SD is in percentage points.
+Method
+Seed 42
+Seed 43
+Seed 44
+Mean ± SD (%)
+Pooled
+161/492
+170/492
+197/492
+35.8 ± 3.8
+Robot-ID
+190/492
+180/492
+180/492
+37.3 ± 1.2
+Generic-History
+203/492
+160/492
+227/492
+40.0 ± 6.9
+VLM-Prefix
+170/492
+218/492
+195/492
+39.5 ± 4.9
+Split Conditioning
+165/492
+168/492
+180/492
+34.8 ± 1.6
+Late-Fusion
+191/492
+159/492
+193/492
+36.8 ± 3.9
+Action Cross-Attention
+246/492
+231/492
+291/492
+52.0 ± 6.3
+TABLE S8
+Interface results by task and configuration family. Entries are successes/valid rollouts on the cells in Table S5; the final column reports
+mean success (%) ± sample standard deviation (SD, in percentage points) across three seeds. Std./Obs./Dyn. denote standard,
+observation-varying, and dynamics-varying configurations.
+Task
+Family
+Method
+Seed 42
+Seed 43
+Seed 44
+Mean ± SD (%)
+Can transfer
+Std.
+Pooled
+32/100
+33/100
+51/100
+38.7 ± 10.7
+Can transfer
+Std.
+Robot-ID
+44/100
+33/100
+42/100
+39.7 ± 5.9
+Can transfer
+Std.
+Generic-History
+46/100
+34/100
+55/100
+45.0 ± 10.5
+Can transfer
+Std.
+VLM-Prefix
+46/100
+51/100
+33/100
+43.3 ± 9.3
+Can transfer
+Std.
+Split Conditioning
+39/100
+31/100
+40/100
+36.7 ± 4.9
+Can transfer
+Std.
+Late-Fusion
+41/100
+28/100
+46/100
+38.3 ± 9.3
+Can transfer
+Std.
+Action Cross-Attention
+47/100
+45/100
+59/100
+50.3 ± 7.6
+Can transfer
+Obs.
+Pooled
+37/139
+38/139
+43/139
+28.3 ± 2.3
+Can transfer
+Obs.
+Robot-ID
+43/139
+32/139
+41/139
+27.8 ± 4.2
+Can transfer
+Obs.
+Generic-History
+42/139
+20/139
+52/139
+27.3 ± 11.8
+Can transfer
+Obs.
+VLM-Prefix
+26/139
+50/139
+39/139
+27.6 ± 8.6
+Can transfer
+Obs.
+Split Conditioning
+24/139
+34/139
+39/139
+23.3 ± 5.5
+Can transfer
+Obs.
+Late-Fusion
+43/139
+31/139
+34/139
+25.9 ± 4.5
+Can transfer
+Obs.
+Action Cross-Attention
+50/139
+39/139
+73/139
+38.8 ± 12.5
+Can transfer
+Dyn.
+Pooled
+46/159
+38/159
+46/159
+27.3 ± 2.9
+Can transfer
+Dyn.
+Robot-ID
+42/159
+47/159
+42/159
+27.5 ± 1.8
+Can transfer
+Dyn.
+Generic-History
+50/159
+49/159
+56/159
+32.5 ± 2.4
+Can transfer
+Dyn.
+VLM-Prefix
+43/159
+58/159
+60/159
+33.8 ± 5.8
+Can transfer
+Dyn.
+Split Conditioning
+53/159
+51/159
+42/159
+30.6 ± 3.7
+Can transfer
+Dyn.
+Late-Fusion
+46/159
+43/159
+60/159
+31.2 ± 5.7
+Can transfer
+Dyn.
+Action Cross-Attention
+74/159
+78/159
+82/159
+49.1 ± 2.5
+Bottle shaking
+Std.
+Pooled
+10/15
+12/15
+9/15
+68.9 ± 10.2
+Bottle shaking
+Std.
+Robot-ID
+11/15
+13/15
+12/15
+80.0 ± 6.7
+Bottle shaking
+Std.
+Generic-History
+11/15
+13/15
+14/15
+84.4 ± 10.2
+Bottle shaking
+Std.
+VLM-Prefix
+8/15
+8/15
+12/15
+62.2 ± 15.4
+Bottle shaking
+Std.
+Split Conditioning
+11/15
+9/15
+11/15
+68.9 ± 7.7
+Bottle shaking
+Std.
+Late-Fusion
+9/15
+10/15
+11/15
+66.7 ± 6.7
+Continued on next page
+20
+
+
+TABLE S8 (continued)
+Task
+Family
+Method
+Seed 42
+Seed 43
+Seed 44
+Mean ± SD (%)
+Bottle shaking
+Std.
+Action Cross-Attention
+14/15
+12/15
+11/15
+82.2 ± 10.2
+Bottle shaking
+Obs.
+Pooled
+10/24
+14/24
+16/24
+55.6 ± 12.7
+Bottle shaking
+Obs.
+Robot-ID
+14/24
+15/24
+11/24
+55.6 ± 8.7
+Bottle shaking
+Obs.
+Generic-History
+12/24
+15/24
+15/24
+58.3 ± 7.2
+Bottle shaking
+Obs.
+VLM-Prefix
+12/24
+19/24
+16/24
+65.3 ± 14.6
+Bottle shaking
+Obs.
+Split Conditioning
+10/24
+14/24
+13/24
+51.4 ± 8.7
+Bottle shaking
+Obs.
+Late-Fusion
+14/24
+13/24
+14/24
+56.9 ± 2.4
+Bottle shaking
+Obs.
+Action Cross-Attention
+19/24
+19/24
+20/24
+80.6 ± 2.4
+Bottle shaking
+Dyn.
+Pooled
+26/55
+35/55
+32/55
+56.4 ± 8.3
+Bottle shaking
+Dyn.
+Robot-ID
+36/55
+40/55
+32/55
+65.5 ± 7.3
+Bottle shaking
+Dyn.
+Generic-History
+42/55
+29/55
+35/55
+64.2 ± 11.8
+Bottle shaking
+Dyn.
+VLM-Prefix
+35/55
+32/55
+35/55
+61.8 ± 3.1
+Bottle shaking
+Dyn.
+Split Conditioning
+28/55
+29/55
+35/55
+55.8 ± 6.9
+Bottle shaking
+Dyn.
+Late-Fusion
+38/55
+34/55
+28/55
+60.6 ± 9.2
+Bottle shaking
+Dyn.
+Action Cross-Attention
+42/55
+38/55
+46/55
+76.4 ± 7.3
+TABLE S9
+Interface results by embodiment. Entries are successes/valid rollouts, aggregated over each embodiment’s evaluated tasks and
+configurations. The final column reports mean success (%) ± sample standard deviation (SD, in percentage points) across three seeds.
+Embodiment
+Method
+Seed 42
+Seed 43
+Seed 44
+Mean ± SD (%)
+ALOHA
+Pooled
+35/124
+28/124
+27/124
+24.2 ± 3.5
+ALOHA
+Robot-ID
+37/124
+34/124
+49/124
+32.3 ± 6.4
+ALOHA
+Generic-History
+36/124
+30/124
+35/124
+27.2 ± 2.6
+ALOHA
+VLM-Prefix
+30/124
+50/124
+28/124
+29.0 ± 9.8
+ALOHA
+Split Conditioning
+25/124
+28/124
+25/124
+21.0 ± 1.4
+ALOHA
+Late-Fusion
+38/124
+23/124
+38/124
+26.6 ± 7.0
+ALOHA
+Action Cross-Attention
+59/124
+55/124
+66/124
+48.4 ± 4.5
+ARX X5
+Pooled
+54/126
+71/126
+73/126
+52.4 ± 8.3
+ARX X5
+Robot-ID
+72/126
+76/126
+59/126
+54.8 ± 7.1
+ARX X5
+Generic-History
+74/126
+59/126
+80/126
+56.3 ± 8.6
+ARX X5
+VLM-Prefix
+58/126
+79/126
+67/126
+54.0 ± 8.4
+ARX X5
+Split Conditioning
+48/126
+53/126
+66/126
+44.2 ± 7.4
+ARX X5
+Late-Fusion
+63/126
+60/126
+66/126
+50.0 ± 2.4
+ARX X5
+Action Cross-Attention
+73/126
+73/126
+103/126
+65.9 ± 13.7
+Franka
+Pooled
+24/40
+16/40
+18/40
+48.3 ± 10.4
+Franka
+Robot-ID
+20/40
+14/40
+20/40
+45.0 ± 8.7
+Franka
+Generic-History
+16/40
+18/40
+14/40
+40.0 ± 5.0
+Franka
+VLM-Prefix
+20/40
+17/40
+21/40
+48.3 ± 5.2
+Franka
+Split Conditioning
+20/40
+16/40
+19/40
+45.8 ± 5.2
+Franka
+Late-Fusion
+23/40
+14/40
+15/40
+43.3 ± 12.3
+Franka
+Action Cross-Attention
+21/40
+23/40
+20/40
+53.3 ± 3.8
+Piper
+Pooled
+16/122
+24/122
+34/122
+20.2 ± 7.4
+Piper
+Robot-ID
+22/122
+30/122
+19/122
+19.4 ± 4.7
+Piper
+Generic-History
+33/122
+18/122
+47/122
+26.8 ± 11.9
+Piper
+VLM-Prefix
+22/122
+30/122
+29/122
+22.1 ± 3.6
+Piper
+Split Conditioning
+23/122
+22/122
+23/122
+18.6 ± 0.5
+Piper
+Late-Fusion
+36/122
+26/122
+34/122
+26.2 ± 4.3
+Piper
+Action Cross-Attention
+34/122
+28/122
+47/122
+29.8 ± 8.0
+UR5
+Pooled
+32/80
+31/80
+45/80
+45.0 ± 9.8
+UR5
+Robot-ID
+39/80
+26/80
+33/80
+40.8 ± 8.1
+UR5
+Generic-History
+44/80
+35/80
+51/80
+54.2 ± 10.0
+UR5
+VLM-Prefix
+40/80
+42/80
+50/80
+55.0 ± 6.6
+UR5
+Split Conditioning
+49/80
+49/80
+47/80
+60.4 ± 1.4
+UR5
+Late-Fusion
+31/80
+36/80
+40/80
+44.6 ± 5.6
+UR5
+Action Cross-Attention
+59/80
+52/80
+55/80
+69.2 ± 4.4
+C. Data Utilization
+Table II averages three training seeds on 60 valid UR5 scenes per seed. Table S10 gives their aggregate integer success
+counts, with a denominator of 180. The dataset allocations are listed in Table S1.
+Training exposure. All comparisons use a fixed total update budget. Single models receive 1,280,000 UR5 action samples; the
+recorded seed-42 Mixed sampler supplies approximately 201,907 UR5 samples. Pooled and INSIDE share the action data and
+sampling rule for each allocation, while INSIDE additionally optimizes its auxiliary objectives.
+Independent standard-only control. A separate standard-only Mixed-1000 comparison with seed 42 achieves 27/110 (24.5%)
+for Action Cross-Attention and 34/110 (30.9%) for Pooled. It has 120 planned slots and ten bottle-shaking initialization
+exclusions. On its 20 standard UR5 scenes, Single-200 achieves 6/20, Mixed Pooled 8/20, and Mixed INSIDE 10/20. These
+results use standard-only training and evaluation.
+21
+
+
+TABLE S10
+Success counts for data-allocation comparisons. Entries aggregate successes/valid rollouts across three training seeds, each evaluated on the
+same 60 UR5 scenes. Table II computes percentages from these integer totals and rounds only the displayed rates.
+Dataset
+Pooled
+Robot-ID
+Generic-History
+INSIDE
+S200
+20/180
+30/180
+46/180
+40/180
+S500
+30/180
+42/180
+47/180
+52/180
+S1000
+39/180
+43/180
+48/180
+74/180
+M500
+55/180
+46/180
+66/180
+102/180
+M1000
+78/180
+74/180
+93/180
+115/180
+Z800
+0/180
+0/180
+0/180
+0/180
+Z1600
+0/180
+0/180
+0/180
+0/180
+F810
+10/180
+8/180
+22/180
+23/180
+F1610
+22/180
+17/180
+36/180
+43/180
+APPENDIX E
+TRANSFER PROTOCOLS AND RESULTS
+TABLE S11
+Transfer training and evaluation protocols. All studies use three training seeds. Counts give matched valid scenes per seed; training
+allocations are listed in Table S1.
+Study
+Training set
+Evaluation target
+Context / parameter use
+Valid
+Unseen configurations
+M1000
+13 configurations on known embodiments
+Independent target-configuration records;
+frozen model
+253
+Unseen task–embodiment pair
+Pair900
+UR5 can transfer
+Independent matched-configuration UR5
+bottle-shaking records; frozen model
+58
+Zero-shot transfer
+Z800 / Z1600
+Held-out UR5
+Target-configuration demonstration context;
+frozen model
+60
+Few-shot transfer
+F810 / F1610
+UR5
+Joint training with ten UR5 demonstrations;
+demonstration context at evaluation
+60
+Frozen configuration transfer. Table III(a) evaluates the M1000 models on 13 task–embodiment–configuration cells. The
+VLM, action expert, context encoders, conditioning modules, and training normalization statistics are fixed during evaluation.
+The four groups have 75/59/40/79 valid scenes per seed for observation combinations, observation extrapolation, dynamics
+combinations, and dynamics extrapolation, respectively.
+Combination tests join factors seen separately during training: a raised head camera with focal scale 0.85, or action scale
+0.80 with 40 ms smoothing. Extrapolation tests focal scale 0.60 or 80 ms smoothing, beyond the corresponding training settings.
+Table S6 lists each exact cell.
+Interaction collection. For Table III(a,b), context comes from independent interaction windows sampled from task demonstrations
+under the target configuration. These demonstrations are separate from evaluation rollouts. Each compared condition begins
+from the same task initial state. Each context-enabled policy encodes the raw records with its own frozen encoder. Observation
+and dynamics contexts are matched to the target sensing and control configuration.
+Task–embodiment combination protocol. Pair900 holds out UR5 can transfer. Its 900 training demonstrations comprise 200
+from each of ALOHA, ARX X5, Franka, and Piper, plus 100 UR5 bottle-shaking demonstrations. Each task is observed on the
+source robots, and UR5 is observed on bottle shaking. Training context uses independent demonstrations within this subset.
+Evaluation covers the standard configuration, a raised head camera, and 40 ms action smoothing: 60 planned and 58 valid scenes
+per seed. The frozen policy extracts context only from independent UR5 bottle-shaking demonstrations under the matched
+configuration. The real-world counterpart holds out the three diagonal pairs specified in Appendix G.
+Held-out-embodiment data allocation. Table II(c) excludes UR5 from the source demonstrations. Z800 and Z1600 use
+four source embodiments; F810 and F1610 additionally include ten UR5 demonstrations during joint policy training. Source
+allocations and added configurations are listed in Table S2. For Z/F evaluation, context comes from target-configuration
+task demonstrations separate from the evaluation rollouts. One selected window is used throughout each rollout, with model
+parameters and training normalization statistics fixed.
+Unseen configurations for Robot-ID. Robot-ID uses a learned embedding table indexed by the system configurations
+represented during training. For an unseen test configuration, we reuse the embedding associated with its nearest available
+training configuration, determined from the recorded configuration metadata using a fixed matching rule. The embedding table
+and policy parameters remain frozen during evaluation. Unlike Robot-ID, INSIDE does not require configuration metadata to
+select its conditioning representation, instead inferring context from target-system interactions.
+22
+
+
+APPENDIX F
+CONTEXT ANALYSIS AND ABLATIONS
+Context matching and interventions. Table IV averages three training seeds on can transfer. The Std./Obs./Dyn. groups
+have 100/139/159 valid scenes per seed. Avg. divides the sum of the three groups’ mean success counts by the sum of their
+valid scene counts. Table IV(a) changes context while fixing the policy, physical configuration, task scenes, and policy noise.
+The matched record is compared with a record of another task under the same configuration. Mismatches replace observation
+context, dynamics context, or both using donor configurations from the same embodiment (Table S12). Matched history and
+Full objective use the can-transfer results of the Action Cross-Attention models in Table I.
+TABLE S12
+Context sources for paired interventions. The policy, physical configuration, evaluation scenes, and policy noise are fixed. Obs. and Dyn.
+denote observation and dynamics contexts; mismatched donors come from the same embodiment.
+Condition
+Context source/change
+Matched
+Same-configuration donor
+Different task
+Same configuration, other task
+Obs. mismatch
+Replace observation context only
+Dyn. mismatch
+Replace dynamics context only
+Joint mismatch
+Replace both context types
+Retraining ablations. Table IV(b) uses common initialization, data, and training budgets. The three variants omit motion
+guidance, response-prediction supervision, or the combined CE/SupCon objective. Without motion guidance, the frozen VGGT
+features and 15 observation-token outputs are retained, with learned queries replacing queries conditioned on measured motion.
+Each variant is trained independently with its remaining objectives. The paired interventions instead change the context input to
+an already trained, fixed policy.
+Context visualization. Figure 3 uses the same 808 observation and 824 dynamics trajectories for Without CE/SupCon, Without
+Action Loss, and Full. The three models use the same encoder architectures and initialization and train for 40k updates on
+the expanded two-task dataset spanning five embodiments and all collected configurations. Response prediction is retained
+throughout. Without CE/SupCon uses action and response supervision; Without Action Loss uses response and configuration
+supervision; Full combines all three. Each model and branch uses one projection, recolored by configuration and task in the two
+rows. Marker shapes identify embodiments. Thus, the two colorings show the same samples at the same projected coordinates.
+23
+
+
+APPENDIX G
+REAL-WORLD DETAILS
+Platforms and tasks. We evaluate Franka Research 3, Flexiv Rizon 4s, and AgileX NERO bimanual platforms (Table V).
+Each platform supplies a head/workspace view, two wrist views, measured gripper tool-center-point (TCP) poses, and gripper
+widths. Measured and target gripper widths use the same cross-platform convention in millimetres (mm). Cartesian state poses
+and action increments refer to these TCPs. We calibrate TCP and coordinate-frame transforms consistently across platforms,
+expressing poses and increments in a right-handed, z-up world frame centered between the arm-base origins.
+Table S13 summarizes the two training and evaluation splits. All training context records, auxiliary supervision, and
+normalization statistics come from the demonstrations in the corresponding training split. Table S3 gives training and inference
+settings.
+TABLE S13
+Real-world training and evaluation splits. Each task–platform pair contributes 50 demonstrations. Evaluation uses one training seed and 30
+trials per method and pair.
+Study
+Methods and training data
+Policy scope
+Evaluation pairs
+Cross-embodiment data
+utilization
+Single: 50 per pair; Pooled and INSIDE:
+150 per task, 50 per platform
+Single: one policy per pair;
+Pooled and INSIDE: one policy
+per task
+All nine task–platform pairs
+Held-out task–embodiment
+combinations
+Pooled and INSIDE: 300 demonstrations
+from six observed pairs
+One shared policy per method;
+each task and platform occurs in
+two training pairs
+Franka–Snack Packing; Flexiv–Drawstring
+Tightening; NERO–Cup Stacking
+Context and evaluation. For held-out pairs, INSIDE obtains context from independent records of the target platform’s observed
+tasks under the same system configuration. All model parameters remain fixed during evaluation. All platforms execute actions
+at 30 Hz. Trials end upon task completion or failure. Table S14 gives the complete success counts corresponding to Fig. 4.
+TABLE S14
+Complete real-world success counts. (a) Per-task cross-embodiment learning; (b) held-out task–embodiment pairs. Entries are
+successes/trials for one training seed. Pooled and INSIDE use the same mixed demonstrations in each study.
+Platform
+Task
+Single
+Pooled
+INSIDE
+(a) Cross-embodiment data utilization
+Franka
+Snack Packing
+7/30
+12/30
+19/30
+Flexiv
+Snack Packing
+9/30
+14/30
+20/30
+NERO
+Snack Packing
+4/30
+6/30
+14/30
+Franka
+Drawstring Tightening
+5/30
+10/30
+14/30
+Flexiv
+Drawstring Tightening
+7/30
+12/30
+18/30
+NERO
+Drawstring Tightening
+8/30
+16/30
+17/30
+Franka
+Cup Stacking
+11/30
+15/30
+21/30
+Flexiv
+Cup Stacking
+10/30
+14/30
+22/30
+NERO
+Cup Stacking
+14/30
+16/30
+19/30
+Total
+All nine pairs
+75/270
+115/270
+164/270
+(b) Held-out task–embodiment combinations
+Franka
+Snack Packing
+—
+3/30
+5/30
+Flexiv
+Drawstring Tightening
+—
+3/30
+6/30
+NERO
+Cup Stacking
+—
+5/30
+9/30
+Total
+Three held-out pairs
+—
+11/90
+20/90
+24
+
+
+A. Head-Camera Task Sequences
+Franka Research 3
+Snack Packing
+Drawstring
+Tightening
+Cup Stacking
+Flexiv Rizon 4s
+Snack Packing
+Drawstring
+Tightening
+Cup Stacking
+AgileX NERO
+Snack Packing
+Drawstring
+Tightening
+Cup Stacking
+Fig. S2. Head-camera task sequences across three embodiments. Each platform performs Snack Packing, Drawstring Tightening, and Cup
+Stacking. Each row contains five chronologically ordered frames from one recorded task episode, including its first and last frames. These
+sequences show the policy-input viewpoint and the visual differences across embodiments.
+25
+
+
+B. External-View Success and Failure Cases
+Franka Research 3
+Snack Packing
+Success
+Snack Packing
+Failure
+Drawstring
+Tightening
+Success
+Drawstring
+Tightening
+Failure
+Cup Stacking
+Success
+Cup Stacking
+Failure
+Flexiv Rizon 4s
+Snack Packing
+Success
+Snack Packing
+Failure
+Drawstring
+Tightening
+Success
+Drawstring
+Tightening
+Failure
+Cup Stacking
+Success
+Cup Stacking
+Failure
+Fig. S3. External-view success and failure cases: Franka Research 3 and Flexiv Rizon 4s. For each task, paired rows show a successful
+execution and a failed execution. Each row shows six chronologically ordered frames from left to right, covering the robot configuration and
+task workspace.
+26
+
+
+AgileX NERO
+Snack Packing
+Success
+Snack Packing
+Failure
+Drawstring
+Tightening
+Success
+Drawstring
+Tightening
+Failure
+Cup Stacking
+Success
+Cup Stacking
+Failure
+Fig. S4. External-view success and failure cases: AgileX NERO. For each task, paired rows show a successful execution and a failed
+execution. Each row shows six chronologically ordered frames from left to right, covering the robot configuration and task workspace.
+27

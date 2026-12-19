@@ -48,17 +48,17 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-09 ~ 2026-12-18</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-10 ~ 2026-12-19</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">共 1 篇</strong>
+    <strong class="dpr-home-dashboard-count">共 12 篇</strong>
   </div>
   <dl class="dpr-home-dashboard-stats">
     <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>1 次</dd></div>
     <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>0</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>1</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>12</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-18 06:03:03 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-19 05:59:05 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,9 +69,7 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>本期仅速读 1 篇，聚焦用自适应符号学习把分层动作接入多模态神经符号系统，为 FORGE 框架提供探索方向。</p>
-<p>值得关注的是“符号学习如何随任务自适应调整”与“分层动作如何分解复杂多模态任务”这两条思路，可作为神经符号系统落地研究的观察线索，但该文仅得 6.0 分且未经精读，结论尚需验证。</p>
-<p>建议普通读者先以速读把握其框架思路与适用场景，等后续精读或对照同类工作后再判断是否值得深入跟进。</p>
+<p>本期速读12篇机器人策略学习论文、精读0篇，聚焦鲁棒性与跨本体迁移。最值得关注REACH的可信加权传感器融合、SG-Drift的一步视觉运动策略训练时动作精化，以及KA-VLA的跨本体迁移（均7.0/10）。建议普通读者优先挑其中1~2篇精读，重点核对实验设置与鲁棒性结论。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -93,12 +91,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">速读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">1 篇</strong>
+    <strong class="dpr-home-dashboard-count">12 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="FORGE: Towards Adaptive Symbolic Learning for Multimodal Neuro-Symbolic System with Hierarchical Action">FORGE: Towards Adaptive Symbolic Learning for Multimodal Neuro-Symbolic System with Hierarchical Action</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="REACH: Trust-Weighted Sensor Fusion through Reachability Estimation for Robust Robot Policy Learning">REACH: Trust-Weighted Sensor Fusion through Reachability Estimation for Robust Robot Policy Learning</span></li><li><span class="dpr-home-dashboard-paper-title" title="SG-Drift: Training-Time Action Refinement for One-Step Visuomotor Policies">SG-Drift: Training-Time Action Refinement for One-Step Visuomotor Policies</span></li><li><span class="dpr-home-dashboard-paper-title" title="KA-VLA: A Kinematics-Aware Vision-Language-Action Model for Cross-Embodiment Transfer">KA-VLA: A Kinematics-Aware Vision-Language-Action Model for Cross-Embodiment Transfer</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">struct-rl <strong>1</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid-rl <strong>12</strong></span></div>
 </section>
 </div>
 
