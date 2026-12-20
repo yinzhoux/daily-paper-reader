@@ -48,17 +48,17 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-10 ~ 2026-12-19</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-11 ~ 2026-12-20</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">共 12 篇</strong>
+    <strong class="dpr-home-dashboard-count">共 18 篇</strong>
   </div>
   <dl class="dpr-home-dashboard-stats">
     <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>1 次</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>0</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>6</dd></div>
     <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>12</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-19 05:59:05 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-20 10:32:54 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,7 +69,7 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>本期速读12篇机器人策略学习论文、精读0篇，聚焦鲁棒性与跨本体迁移。最值得关注REACH的可信加权传感器融合、SG-Drift的一步视觉运动策略训练时动作精化，以及KA-VLA的跨本体迁移（均7.0/10）。建议普通读者优先挑其中1~2篇精读，重点核对实验设置与鲁棒性结论。</p>
+<p>12月11-20日共梳理18篇论文，精读6篇、速读12篇，焦点是人形机器人的灵巧全身操作与安全控制。最值得看的是两篇9.0分工作：《$Σ$-0》从任意示范学习人形灵巧全身操作，《SuperSafe》用约束强化学习实现安全全身控制，速读中还有3D价值地图赋能场景感知行走等方向。普通读者可优先关注这两篇精读，从人形机器人的安全性和示范学习入手，再按兴趣扩展到速读里的世界模型与机器人强化学习。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -78,12 +78,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">精读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">0 篇</strong>
+    <strong class="dpr-home-dashboard-count">6 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p class="dpr-home-dashboard-empty">今日暂无推荐。</p>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="$Σ$-0: Learning Humanoid Dexterous Whole-Body Manipulation from Any Demonstration">$Σ$-0: Learning Humanoid Dexterous Whole-Body Manipulation from Any Demonstration</span></li><li><span class="dpr-home-dashboard-paper-title" title="SuperSafe: Safe Humanoid Whole-Body Control via Constrained Reinforcement Learning">SuperSafe: Safe Humanoid Whole-Body Control via Constrained Reinforcement Learning</span></li><li><span class="dpr-home-dashboard-paper-title" title="Thinker-RSI: A Self-Improving Agentic Harness for Humanoid Robot">Thinker-RSI: A Self-Improving Agentic Harness for Humanoid Robot</span></li></ul>
   </div>
-
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid-rl <strong>6</strong></span></div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -94,9 +94,9 @@
     <strong class="dpr-home-dashboard-count">12 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="REACH: Trust-Weighted Sensor Fusion through Reachability Estimation for Robust Robot Policy Learning">REACH: Trust-Weighted Sensor Fusion through Reachability Estimation for Robust Robot Policy Learning</span></li><li><span class="dpr-home-dashboard-paper-title" title="SG-Drift: Training-Time Action Refinement for One-Step Visuomotor Policies">SG-Drift: Training-Time Action Refinement for One-Step Visuomotor Policies</span></li><li><span class="dpr-home-dashboard-paper-title" title="KA-VLA: A Kinematics-Aware Vision-Language-Action Model for Cross-Embodiment Transfer">KA-VLA: A Kinematics-Aware Vision-Language-Action Model for Cross-Embodiment Transfer</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="3D Value Maps from Human Demonstrations for Learning Scene-Aware Humanoid Locomotion">3D Value Maps from Human Demonstrations for Learning Scene-Aware Humanoid Locomotion</span></li><li><span class="dpr-home-dashboard-paper-title" title="Grounding Dexterous World Action Models in Physical Representations">Grounding Dexterous World Action Models in Physical Representations</span></li><li><span class="dpr-home-dashboard-paper-title" title="TrustIntervene: Certified Interventions via World Modeling for Real-Robot Agentic Reinforcement Learning">TrustIntervene: Certified Interventions via World Modeling for Real-Robot Agentic Reinforcement Learning</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid-rl <strong>12</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid-rl <strong>11</strong></span><span class="dpr-home-dashboard-tag">struct-rl <strong>1</strong></span></div>
 </section>
 </div>
 

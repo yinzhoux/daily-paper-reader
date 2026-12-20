@@ -1,0 +1,1514 @@
+Semi-Privileged Critics for Real-World RL
+Himanshu Gaurav Singh1,2*
+Fazal Mittu1*
+Pieter Abbeel1,2
+Jitendra Malik1,2†
+Angjoo Kanazawa1,2†
+Abhishek Gupta2,3†
+1University of California, Berkeley
+2Amazon, FAR
+3University of Washington
+Environment
+Rollouts {(ot, at)}
+Semi-Privileged information from VLM
+Subtask
+rewards rt
+Text-based
+state attributes lt
+Oﬀ-Policy RL
+Semi-Privileged Critic
+Qϕ(ot, at, lt)
+Flow Policy
+πθ(at | ot)
+rollouts
+rt
+lt
+πθ
+1.5
+3.0
+0.5
+1.0
+0.5
+1.0
+1.0
+2.0
+1.5
+3.0
+0.2
+0.4
+1.0
+2.0
+0.5
+1.0
+Figure 1. High-throughput contact-rich manipulation using RL with Semi-Privileged Critics (SPC). Left:
+SPC uses a frontier VLM to annotate real-world rollouts with intermediate binary milestone rewards 𝑟𝑡and text-based
+high-level state attributes 𝑙𝑡, enabling off-policy RL on long-horizon, contact-rich tasks. Right: We demonstrate SPC
+on the following tasks in the real world: Top row: Take a credit card out of a card holder and Install a phone into a
+protective case. Middle row: Unscrew a bottle cap, Load dishes into a dishrack, Place snacks into a paper bag. Bottom
+row: Take multiple credit cards out of a card holder, Clean up empty bottles from a table into a bin. Pickup Airpods
+(sim-to-real) (bottom-right) with a monocular, multi-fingered robot with touch sensing uses SPC in a high-fidelity
+simulator. Insets show throughput in completions per minute for the base policy (gray) and after RL with SPC (teal).
+Abstract
+We introduce RL with Semi-Privileged Critics (SPC), which uses a frontier Vision-Language Model not only to
+assign intermediate rewards, but also to supply asymmetric state conditioning for critic learning in real-world
+off-policy reinforcement learning. SPC proposes to use frontier VLMs to extract two signals for the critic:
+(i) binary intermediate rewards upon verified subtask completions, and (ii) text-based high-level state attributes
+relevant to task progress that are appended exclusively to the critic input. Intermediate rewards simplify credit
+assignment by shortening the horizons over which TD learning must bootstrap, while the state attributes
+simplify value estimation by supplying features that the critic would otherwise have to learn in latent space
+by predicting TD targets from raw observations. We find that this semi-privileged information substantially
+improves real-world RL. Across a suite of long-horizon, contact-rich manipulation tasks, including loading
+dishes into a dishrack, extracting credit cards from thin card holders, installing phones into protective cases,
+cleaning up a table, and unscrewing bottle caps, SPC improves success rates and increases execution throughput
+by 2.64x on average. Video results and additional details can be found at spc-rl.github.io.
+*Core contributors.
+†Equal co-advising.
+1
+arXiv:2612.23433v1  [cs.AI]  14 Dec 2026
+
+
+Semi-Privileged Critics for Real-World RL
+Environment
+Multimodal Agent
+· · ·
+· · ·
+· · ·
+ot1
+rt1 = 0
+lt1 = approaching
+· · ·
+· · ·
+· · ·
+ot2
+rt2 = 0
+lt2 = resting on edge
+· · ·
+· · ·
+· · ·
+ot3
+rt3 = 0
+lt3 = seated in case
+· · ·
+· · ·
+· · ·
+ot4
+rt4 = 1
+lt4 = seated in case
+πθ(at | ot)
+Flow-native RL ﬁne-tuning with LoRA
+Qϕ(ot, at, lt)
+TD target: rt + γ ˆ
+Qϕ(ot+1, at+1, lt+1)
+{(ot, at)}
+t=1,..,H
+{(ot, at, rt, lt)}H
+t=1
+πθ
+Figure 2. Overview of SPC on real-world phone case installation task. Rollouts are annotated by a frontier
+VLM with intermediate binary milestone rewards 𝑟𝑡∈{0, 1} and high-level, text-based, task-progress relevant state
+attributes 𝑙𝑡∈(e.g., {approaching, resting on edge, seated in case}). These signals train and condition the privileged
+critic 𝑄𝜙(𝑜𝑡, 𝑎𝑡, 𝑙𝑡), which guides off-policy flow-native updates to the actor 𝜋𝜃(𝑎𝑡∣𝑜𝑡) deployed in the environment.
+1 Introduction
+Off-policy reinforcement learning in the real world promises sample-efficient, autonomous improvement of robot
+policies, surpassing the ceilings imposed by imitation or simulation. Off-policy RL, however, remains challenging
+for complex real-world manipulation. Specifically, off-policy RL suffers from two coupled bottlenecks of temporal-
+difference (TD) learning: long-horizon credit assignment under sparse rewards, and value-function approximation
+from raw observations (Sutton and Barto, 1998; van Hasselt et al., 2018). In this paper, we present an approach that
+uses fine-grained visual understanding of frontier multimodal agents to overcome these bottlenecks for off-policy RL
+in the real world.
+Prior work in simulation has shown that intermediate rewards can guide exploration (Ng et al., 1999) and that giving
+critics access to the full simulator state can improve vision-based policies (Pinto et al., 2018). Both of these signals
+rely on privileged information readily available inside a simulator, but not in the real world. In this paper, we extract
+analogous signals for real-world RL by running a frontier VLM on robot trajectories: (a) for intermediate rewards, the
+VLM segments each trajectory into predetermined subtasks and assigns a binary reward upon each completion; and
+(b) in place of full simulator state, it extracts text-based high-level state attributes from each observation and provides
+them to the critic as cues about task progress.
+Intermediate rewards simplify credit assignment by shortening the horizons over which TD learning has to
+bootstrap. The state attributes, meanwhile, simplify value estimation by supplying information the critic would
+otherwise have to learn in latent space by predicting target-Q values from raw observations. While these signals
+are less rich than those derived from full state available in simulation, we find that this semi-privileged information
+can still significantly improve real-world RL on long-horizon, contact-rich manipulation tasks—improving policy
+throughput by 2.64x on average on tasks such as loading dishes into a dishrack, extracting credit cards from thin card
+holders, installing phones into protective cases, cleaning up a table, and unscrewing bottle caps. We call our approach
+RL with Semi-Privileged Critics.
+Unlocking the full benefit of these richer signals also requires using the right algorithmic framework for real-world
+RL finetuning. Many popular real-world RL stacks rely on residual-, edit- or steering-based architectures, where a
+separate network takes observations and a frozen base policy’s actions to predict a correction (Ankile et al., 2025; Xu
+et al., 2026a) to the base action or steer the diffusion noise input to the base policy (Wagenmaker et al., 2025). While
+simple, this formulation constrains the expressiveness of the finetuned policy, limiting its ability to learn complex,
+multimodal adjustments on contact-rich tasks. Instead, we adopt recent flow-native RL finetuning methods (Kim et al.,
+2026; Patil et al., 2026; Shi et al., 2026; Yang et al., 2023) paired with Low-Rank Adaptation (Hu et al., 2022), and show
+that they substantially outperform residual-based approaches. In Section 3.3, we show that flow-native RL also leads
+to smoother, lower-jerk behaviors than other finetuning algorithms.
+Paired with our real-world RL system, SPC improves success rate and throughput across our suite of challenging,
+long-horizon, contact-rich manipulation tasks. Our results demonstrate that pairing straightforward frontier-VLM
+supervision with flow-native RL provides a path to scale real-world RL for high-throughput, dexterous manipulation.
+2
+
+
+Semi-Privileged Critics for Real-World RL
+2 Method
+Our goal is to scale real-world RL to long-horizon, contact-rich manipulation tasks. Because physical interaction is
+expensive, practical real-world RL systems rely on off-policy algorithms to maximize sample efficiency. Off-policy deep
+RL, however, is notoriously brittle due to the deadly triad of function approximation, bootstrapping, and off-policy
+updates (Sutton and Barto, 1998; van Hasselt et al., 2018). Specifically, errors in value-function approximation from
+high-dimensional raw observations make temporal-difference (TD) targets noisy; when horizons are long and rewards
+are terminal, TD learning must bootstrap over long chains, causing this noise to further compound and destabilize
+both critic and policy learning.
+Notably, these same off-policy algorithms are often much easier to work with on simulation benchmarks than in
+the real world. Beyond the availability of cheap interaction data, simulation offers two structural advantages, derived
+from the availability of the ground-truth state, that directly mitigate the deadly triad: (a) intermediate rewards that
+anchor TD targets and shorten the effective credit-assignment horizon, and (b) asymmetric critics conditioned on
+privileged state (Pinto et al., 2018) that simplify value-function approximation. Neither signal is directly accessible
+for visuomotor policy learning in the real world. Our key insight is that a frontier Vision-Language Model (VLM)
+operating over robot rollouts can supply such information to the learning process as semi-privileged supervision.
+Alongside intermediate rewards, the VLM supplies text-based high-level state attributes that the critic would otherwise
+have to infer from pixels by minimizing TD error. Crucially, we can compute these signals in hindsight because they
+serve only to assign rewards and conditioning to the critic during training. The deployed actor selects actions from
+its observations alone, so the VLM remains completely outside the real-time control loop, making it practical for
+learning fast and dynamic robotic motion.
+Figure 2 illustrates an overview of SPC. In the remainder of this section, we first detail how SPC extracts semi-
+privileged intermediate rewards and state attributes from completed rollouts (Section 2.1). We then describe how
+we pair these signals with flow-native RL finetuning methods to directly improve a pretrained generative policy
+(Section 2.2), followed by our real-world training system for automated rewards, terminations, and asynchronous
+resets (Section 2.3).
+2.1 Extracting Semi-Privileged Information using frontier VLMs
+Given a completed rollout 𝜏= {(𝑜𝑡, 𝑎𝑡)}𝐻
+𝑡=1, SPC runs a frontier VLM offline to annotate each timestep 𝑡with the
+following privileged information:
+Binary subtask rewards (𝑟𝑡) For each task 𝑇, we provide the VLM with a set of semantic subtasks = {𝑔1, 𝑔2, … , 𝑔𝐾}.
+Given a rollout, the VLM first segments the episode into attempted subtasks, then independently verifies each segment
+and assigns a binary reward 𝑟𝑡= 1 to its end frame if the subtask succeeded, and 𝑟𝑡= 0 to all other frames (Algorithm 1).
+Figure 2 shows intermediate rewards for our Install a phone into a protective case task. Figure 3 provides another
+example, with our multi-step Take multiple credit cards out of a card holder task. Note that we do not impose a fixed
+execution order over the subtasks 𝑔𝑖∈. Real-world manipulation tasks often admit multiple valid subtask sequences,
+and expressive, multimodal policies naturally exhibit mode switching between them, especially since the policies are
+often not themselves conditioned on the subtasks. Therefore, we let the VLM identify the active subtask directly
+from the observed behavior rather than enforcing a predefined schedule. When the policy switches to a new subtask
+while the current one remains incomplete, we treat that end-frame as a regular non-terminal transition, allowing
+temporal-difference (TD) updates to bootstrap directly across the switch. An example of this assignment during a
+mode-switching episode is provided in Appendix E.
+Text-based high-level state attributes (𝑙𝑡) To predict future return, a critic must implicitly infer high-level features
+relevant to task progress from its observation input. When collecting real-world samples is expensive, learning these
+features from raw pixels through noisy TD targets alone is difficult. Denser rewards do not resolve this bottleneck on
+their own, because the critic still needs to implicitly learn representations that are relevant to task progress with
+supervision coming from noisy target-Q values. To simplify critic learning, we give the VLM a discrete set of possible
+state attributes = {𝐿1, 𝐿2, … , 𝐿𝑀}. The VLM assigns each observation 𝑜𝑡an attribute 𝑙𝑡∈(Algorithm 2). During
+training, 𝑙𝑡is appended solely to the critic input, yielding an asymmetric critic 𝑄𝜙(𝑜𝑡, 𝑎𝑡, 𝑙𝑡). This decreases the burden
+on the critic to learn representations from raw pixels, since the VLM supplies state attributes relevant to task progress.
+3
+
+
+Semi-Privileged Critics for Real-World RL
+Multi-card extraction with a page ﬂip
+L = G:
+extract
+transport
+flip
+rt = 0
+lt = extract
+rt = 0
+lt = extract
+rt = 1
+lt = extract
+rt = 1
+lt = transport
+rt = 0
+lt = flip
+rt = 1
+lt = flip
+rt = 1
+lt = extract
+rt = 1
+lt = transport
+extract
+transport
+flip
+extract
+transport
++1
++1
++1
++1
++1
+Phone case installation
+G:
+install phone in case
+L: {approaching, resting on edge, seated in case}
+rt = 0
+lt = approaching
+rt = 0
+lt = approaching
+rt = 0
+lt = resting on edge
+rt = 0
+lt = resting on edge
+rt = 0
+lt = seated in case
+rt = 1
+lt = seated in case
+install phone in case
++1
+Figure 3. Intermediate rewards (𝑟𝑡) and state attributes (𝑙𝑡) when = vs. ≠. Top (Take multiple credit
+cards out of a card holder): Multi-stage tasks decompose naturally into verifiable subtasks = {extract, transport, flip},
+each yielding a binary +1 completion reward at the end of its segment; setting = directly supplies the active
+execution phase to the critic at no extra specification cost. Bottom (Install a phone into a protective case): Contact-rich,
+single-stage tasks have only a single verifiable subtask (= {install phone in case}) with a terminal +1 reward,
+so reusing would give the critic no intermediate state distinction. Decoupling ≠into physical alignment
+states (approaching, resting on edge, seated in case) exposes value-critical features to the critic without introducing
+hard-to-verify intermediate rewards.
+In this respect, SPC mirrors asymmetric actor-critic in simulation (Pinto et al., 2018), where access to ground-truth
+full-state features substantially simplifies critic learning.
+What should the state attributes in encode to simplify critic learning? Ideally, elements of should correspond
+to those features that the critic would otherwise have to learn via the temporal difference objective. It should expose
+task-relevant distinctions that strongly affect expected future return. An obvious choice for in the case of a
+multi-stage task, then, is just the set of stages, or as defined above! For tasks in our suite that are predominantly
+multi-stage, for instance Take a credit card out of a card holder, we set = , reusing the subtask names to
+give the critic an explicit indicator of the active execution phase without inferring it from pixels, at no additional
+specification cost. For tasks short-in-horizon but with contact-rich failure modes, we instead define to capture
+key alignment or contact distinctions. For example, for the Install a phone into a protective case task, whether the
+phone is properly aligned with the case or not determines if it is ready to be snapped into place. So, we define
+= {approaching, resting on the case’s edge, seated in the case}, as in Figure 2. Arguably, such features can emerge in
+the latent representations of an ideal critic trained for this task. However, actually learning these representations from
+sparse reward supervision on small amounts of real-world data can be challenging (Fujimoto et al., 2025). Instead, we
+leverage the rich world understanding of a VLM to provide these attributes directly to the critic, making the learning
+problem much easier. Definitions of and for all our tasks can be found in Appendix A.
+2.2 Flow-Native RL Finetuning
+Having established how SPC trains a more accurate, semi-privileged critic 𝑄𝜙(𝑜𝑡, 𝑎𝑡, 𝑙𝑡) via VLM privilege, the next
+question is how to extract a performant policy from this critic in the real world. Our hypothesis is that an expressive
+parameterization of the actor would permit more efficient policy extraction from our critic. Many prior real-world RL
+stacks initialize from a pretrained generative policy 𝜋0(𝑎𝑡∣𝑜𝑡) but keep its weights frozen, instead learning additive
+action residuals (Ankile et al., 2025), edit policies (Xu et al., 2026a), or noise-space steering (Wagenmaker et al., 2025).
+While freezing 𝜋0 serves as a conservative safeguard when critics are noisy, it can restrict how far the actor can
+4
+
+
+Semi-Privileged Critics for Real-World RL
+Algorithm 1 Intermediate Reward Assignment
+Require: Rollout observations {𝑜𝑡}𝐻
+𝑡=1, task 𝑇, semantic subtasks = {𝑔1, … , 𝑔𝐾}, VLM VLM
+Ensure: Intermediate binary rewards {𝑟𝑡}𝐻
+𝑡=1
+1: Initialize 𝑟𝑡←0 for all 𝑡∈{1, … , 𝐻}
+2: ←segment
+VLM
+({𝑜𝑡}𝐻
+𝑡=1, 𝑇, )
+⊳Extract attempted segments {(𝑔𝑘, 𝑡start
+𝑘
+, 𝑡end
+𝑘)}
+3: for all (𝑔𝑘, 𝑡start
+𝑘
+, 𝑡end
+𝑘) ∈do
+4:
+𝑂𝑘←{𝑜𝑡}
+𝑡end
+𝑘
+𝑡=𝑡start
+𝑘
+⊳Slice observations for subtask 𝑔𝑘
+5:
+𝑦𝑘←verify
+VLM (𝑂𝑘, 𝑇, 𝑔𝑘) ∈{0, 1}
+⊳Independently verify subtask completion
+6:
+if 𝑦𝑘= 1 then
+7:
+𝑟𝑡end
+𝑘
+←1
+⊳Assign reward at segment end frame
+8:
+end if
+9: end for
+10: return {𝑟𝑡}𝐻
+𝑡=1
+Algorithm 2 Critic Feature Assignment
+Require: Rollout observations {𝑜𝑡}𝐻
+𝑡=1, task 𝑇, semantic categories = {𝐿1, … , 𝐿𝑀}, VLM VLM
+Ensure: Critic features {𝑙𝑡}𝐻
+𝑡=1
+1: {𝑙𝑡}𝐻
+𝑡=1 ←classify
+VLM ({𝑜𝑡}𝐻
+𝑡=1, 𝑇, )
+⊳Assign 𝑙𝑡∈to each observation 𝑜𝑡
+2: return {𝑙𝑡}𝐻
+𝑡=1
+depart from the base distribution. To get the most out of our semi-privileged critic, we therefore directly finetune the
+weights of the base flow policy 𝜋0(𝑎𝑡∣𝑜𝑡). We refer to this as flow-native finetuning. To reduce the computational
+cost of finetuning a large generative model, we parameterize the update with Low-Rank Adaptation (Hu et al., 2022).
+As we show in Section 3.3, direct flow-native finetuning consistently outperforms residual, edit-based, and steering
+baselines.
+Directly optimizing a multi-step flow policy against an off-policy critic 𝑄𝜙(𝑜𝑡, 𝑎𝑡, 𝑙𝑡) is challenging because naive
+backpropagation through the full ODE integration chain is unstable and memory-intensive. We address this by
+building on a recent flow-native finetuning algorithm—OGPO (Patil et al., 2026)—for policy improvement across all
+real-world RL runs (Algorithm 3). At each state, OGPO draws multiple action samples from the flow policy, evaluates
+them under the critic to construct a sampling-based advantage estimate, and updates the policy with a PPO-style
+clipped objective without differentiating through the sampling trajectory.
+To obtain tractable per-step log-probabilities along the denoising chain, OGPO converts the flow model’s determin-
+istic ODE into a marginal-preserving SDE via the stochastic interpolant correction of Albergo et al. (Albergo et al.,
+2025). While this ODE-to-SDE equivalence is exact in the continuous-time limit, discretization error degrades the
+approximation under low step counts (3–5) typical of flow manipulation policies. Empirically, we find that executing
+SDE-sampled actions on physical hardware produces overly jerky trajectories unsuitable for 20 Hz real-world control.
+We therefore decouple rollout execution from policy extraction: we collect real-world trajectories via standard ODE
+integration, and invoke the SDE formulation exclusively during policy extraction to sample denoising trajectories
+and compute tractable log-probabilities as in OGPO. Although this introduces a distribution mismatch for the critic,
+which is trained on ODE-sampled rollout actions but evaluated on SDE-sampled actions during policy extraction, we
+find empirically that this gap has negligible impact on RL.
+We find that our framework is agnostic to the specific flow-native optimizer; as shown in Appendix D, direct
+Q-gradient methods such as QF3 (Kim et al., 2026) can also achieve comparable sample efficiency to OGPO in our
+simulation environments. We leave further exploration of these methods to future work.
+2.3 Rewards, Terminations, and Resets in the Real World
+Running off-policy RL in the real world requires handling reward assignment, episode termination, and environment
+resets without bottlenecking data collection. As described in Section 2.1, all rewards are annotated offline by the VLM
+over the full completed episode. To further reduce human effort, we also automate episode termination by running a
+VLM monitor asynchronously alongside the deployed policy during rollout execution, halting the robot whenever it
+5
+
+
+Semi-Privileged Critics for Real-World RL
+Algorithm 3 Full SPC Training Loop with Offline VLM Supervision
+Require: Base flow policy 𝜋𝜃(with LoRA), critic 𝑄𝜙, target critiĉ 𝑄𝜙, replay buffer , subtasks , state categories , VLM VLM
+Ensure: Finetuned flow policy 𝜋𝜃
+1: while training budget remains do
+2:
+Collect rollouts with 𝜋𝜃(⋅∣𝑜𝑡)
+⊳1. Online collection
+3:
+for all rollout {(𝑜𝑡, 𝑎𝑡)}𝑇
+𝑡=0 do
+⊳2. Offline VLM annotation
+4:
+Annotate {𝑟𝑡} using VLM, 
+⊳Alg. 1
+5:
+Annotate {𝑙𝑡} using VLM, 
+⊳Alg. 2
+6:
+Add {(𝑜𝑡, 𝑎𝑡, 𝑟𝑡, 𝑙𝑡)}𝑇
+𝑡=0 to 
+7:
+end for
+8:
+for critic update steps do
+⊳3. Asymmetric critic update
+9:
+Sample (𝑜𝑡, 𝑎𝑡, 𝑟𝑡, 𝑙𝑡, 𝑜𝑡+1, 𝑙𝑡+1) ∼, 𝑎𝑡+1 ∼𝜋𝜃(⋅∣𝑜𝑡+1)
+10:
+Update 𝑄𝜙(𝑜𝑡, 𝑎𝑡, 𝑙𝑡) toward 𝑟𝑡+ 𝛾̂𝑄𝜙(𝑜𝑡+1, 𝑎𝑡+1, 𝑙𝑡+1)
+11:
+Soft-update target critiĉ 𝑄𝜙toward 𝑄𝜙
+12:
+end for
+13:
+for policy update steps do
+⊳4. Flow-native actor update
+14:
+Sample (𝑜𝑡, 𝑙𝑡) ∼
+15:
+Update 𝜋𝜃via OGPO / QF3 usinĝ 𝑄𝜙(𝑜𝑡, ⋅, 𝑙𝑡)
+⊳Actor sees only 𝑜𝑡
+16:
+end for
+17: end while
+18: return 𝜋𝜃
+enters an irrecoverable state. Together, automated offline reward labeling and online failure termination eliminate
+the need for continuous human oversight during rollouts, reducing human effort in data collection solely to resets
+between episodes when indicated by the VLM monitor.
+3 Experiments and Results
+Our experiments are designed to evaluate our approach against existing real-world RL methods and to isolate how
+each component of our system contributes to performance. Specifically, we aim to answer four key questions:
+(a) How does real-world RL with SPC perform on our real-world evaluation tasks?
+(b) Within our privileged signals, how do intermediate rewards and text-based high-level state attributes affect
+learning?
+(c) How does flow-native finetuning compare to existing RWRL finetuning approaches, and what behavioral differences
+emerge in the resulting policy compared to popular residual and edit-based methods?
+(d) How does our approach to real-world RL alter policy behavior on physical hardware? In particular, are throughput
+gains driven by higher joint velocities or more efficient manipulation trajectories?
+Setup
+Tasks. To answer these questions, we evaluate across a suite of 10 manipulation tasks: 7 in the real world and
+3 in simulation. Our real-world tasks are performed on a bimanual I2RT-YAM robot and span varying degrees of
+contact-rich dynamics and multi-step horizons: (1) Load dishes into a dishrack, (2) Take a credit card out of a card
+holder, (3) Install a phone into a protective case, (4) Unscrew a bottle cap, (5) Take multiple credit cards out of a card
+holder (with a page flip between cards), (6) Clean up empty bottles from a table into a bin, and (7) Place snacks into a
+paper bag. In simulation, we evaluate on 3 tasks from ABC-Sim (Allshire et al., 2026): Throw Plastic Bottles into Bin
+(Throw bottles), Load Dishes in Dishrack (Load dishes), and Handoff. Details about the task and reward specification of
+the tasks can be found in Appendix A.
+Base policy, VLM, and inference details. A base policy for RL should be one that has some basic capabilities in
+reasonably diverse scenarios. In our experiments, we use the open-source ABC-VLA (Allshire et al., 2026) checkpoint
+as our base policy for RL. SPC does not depend on the base policy’s details, and we expect it to be applicable with
+other base policies as well. For Take a credit card out of a card holder, Take multiple credit cards out of a card holder, and
+6
+
+
+Semi-Privileged Critics for Real-World RL
+Throughput (completions / min, higher ↑)
+Base
+SPC (Ours)
+1
+2
+3
+0
+3.00×
+0.8
+1.6
+2.4
+0
+1.86×
+0.5
+1.0
+1.5
+0
+4.54×
+1.5
+3.0
+4.5
+0
+2.91×
+0.2
+0.4
+0.6
+0
+2.25×
+0.5
+1.0
+1.5
+0
+2.33×
+1
+2
+3
+0
+1.56×
+Success rate (%, higher ↑)
+Base
+SPC (Ours)
+50
+100
+0
+60
+100
+65
+95
+30
+80
+70
+100
+40
+70
+40
+70
+100
+100
+Bottle
+clearing
+Dishrack
+loading
+Bottle-cap
+unscrewing
+Single-card
+extraction
+Multi-card extraction
+with a page ﬂip
+Phone case
+installation
+Place snacks into
+a paper bag
+Figure 4. Real-world policy performance. Throughput (top) and success rate (bottom) for the base and SPC-trained
+policies across seven real-world evaluation cohorts. SPC improves success rate and throughput of our policy across
+our real-world tasks. A completion is defined as successfully completing the full task.
+Install a phone into a protective case, we first finetune this checkpoint with behavior cloning on single-task data from
+ABC-130K (Allshire et al., 2026) to obtain a stronger base policy. More details of the base model and the finetuning
+can be found in Appendix B. To produce smooth real-world rollouts, we use real-time chunking (Black et al., 2025)
+during inference. RTC appends a delayed action history to the observation space; we account for this augmented
+observation during RL training. We use GPT-6 Astra (OpenAI, 2026) as the frontier VLM in our experiments.
+Critic architecture. To build the visual representation for the critic 𝑄𝜙(𝑜𝑡, 𝑎𝑡, 𝑙𝑡), we apply attention pooling over the
+image tokens produced by the actor’s VLM backbone, CLIP (Radford et al., 2021), and DINOv3 (Siméoni et al., 2025),
+yielding a 256-dimensional embedding per camera. These visual embeddings are concatenated with the robot joint
+state vector, the action chunk 𝑎𝑡, and the pooled adaLN conditioning vector from the adaLN (Peebles and Xie, 2023;
+Perez et al., 2017) diffusion head. To condition on the semi-privileged state attribute 𝑙𝑡∈, we map each category
+to a task-specific learnable embedding and concatenate it with this feature vector. The combined representation is
+passed through a three-layer MLP with hidden dimension 512, which predicts a categorical value distribution over
+bins spanning 0 and maximum possible return (Bellemare et al., 2017).
+Hyperparameters for our RL runs for each task can be found in Appendix C.
+3.1 Real-World Performance on Evaluation Tasks
+To answer question (a), Figure 4 compares the base and trained policies across our real-world tasks. We report
+success rate (SR) and throughput (completions per minute). Our evaluations are done using A/B testing over 20
+rollouts. We also control for the initial state within each A/B pair to further improve the reliability of our evaluation.
+The trained policy achieves higher observed throughput across all our tasks. Success rates also increase for all our
+tasks except Place snacks into a paper bag, where the base policy is already proficient in task completion, so we only
+see improvement in speed. This shows that SPC’s rewards provide a good proxy to real world performance metrics.
+3.2 How Do SPC’s Signals Help Training?
+To answer question (b), we test if SPC’s signals enable more sample-efficient policy improvement in the real world
+compared to doing real-world RL without them. We test SPC’s subtask rewards and state attributes in separate
+ablations.
+7
+
+
+Semi-Privileged Critics for Real-World RL
+Base
+RL w/o state attributes
+RL w/ state attributes (SPC)
+Phone case installation
+Bottle-cap unscrewing
+Throughput
+(comp./min)
+Success rate
+(%)
+0.5
+1.0
+1.5
+0
+0.39
+0.51
+0.90
+0.21
+0.39
+1.09
+50
+100
+0
+40
+45
+70
+30
+50
+90
+(a) Real-world critic state-attribute ablation
+0
+100
+200
+300
+400
+500
+0.8
+1.0
+1.2
+1.4
+1.6
+Env. steps (k)
+Mean disc. return
+Handoﬀ
+RL w/o stage attributes
+RL w/ stage attributes (SPC)
+(b) Simulated Handoff stage-conditioning (= )
+Figure 6. Ablation of high-level state attributes as critic input. (a) Throughput (top) and success rate (bottom)
+on phone case installation and bottle-cap unscrewing comparing the base policy, RL without state attributes, and
+full SPC with state attributes (both RL settings use the same SPC subtask rewards). SPC’s critic inputs enable policy
+improvement. (b) Mean discounted return across environment steps on simulated Handoff (= ) with and without
+stage attributes supplied to the critic.
+Subtask rewards Figure 5 compares training with SPC’s
+subtask rewards against training with a sparse, terminal-
+only binary reward on Take a credit card out of a card
+holder. We find that training with a terminal-only reward
+fails to improve over the base policy and degrades success
+rate, whereas subtask rewards drive substantial gains in
+both throughput and success rate. Without intermedi-
+ate rewards, the critic struggles with credit assignment
+across long horizons, and noisy gradients degrade the
+base policy over the course of RL.
+Base
+RL w/ sparse reward
+RL w/ subtask rewards (SPC)
+Take a credit card out of a card holder
+Throughput (comp./min)
+Success rate (%)
+1.5
+3.0
+4.5
+0
+1.02
+1.31
+2.99
+50
+100
+0
+70
+65
+100
+Figure 5. Comparing subtask rewards on single-card
+extraction. Throughput (left) and success rate (right) for
+base, sparse terminal-only RL, and SPC.
+Conditioning the critic on state attributes. Figure 6a compares policies trained with and without SPC’s state
+attributes supplied to the critic. In both conditions, the reward function is fixed for each task. Providing state
+attributes to the critic improves performance on both Install a phone into a protective case and Unscrew a bottle cap.
+These state attributes simplify value estimation and reduce noise in TD bootstrapping. In Figure 7, we qualitatively
+analyze the critic’s value predictions along rollouts when trained with versus without semi-privileged state attributes
+(𝑙𝑡). Conditioning on 𝑙𝑡enables the critic to track physical task progress more faithfully. On Unscrew a bottle cap,
+for instance, SPC’s predicted expected return drops when the robot grasps the bottle in the wrong orientation—
+appropriately reflecting that success is pushed further into the future, since the bottle must be regrasped before it can
+be unscrewed. Similarly, on Install a phone into a protective case, the conditioned critic’s Q-values more accurately
+track intermediate progress as the robot pushes the phone into alignment with the case.
+To isolate the effect of critic conditioning in the = regime, we evaluate it on the simulated Handoff task, where
+𝑙𝑡directly encodes the active subtask stage. Figure 6b compares RL with and without conditioning the critic on these
+VLM-extracted stage attributes. We find that the stage-conditioned critic achieves a higher performance ceiling than
+its unconditioned counterpart.
+8
+
+
+Semi-Privileged Critics for Real-World RL
+RL w/ state attributes (SPC)
+RL w/o state attributes
+(a) Unscrew a bottle cap
+0.2
+0.3
+0.5
+1.0
+Qtarget (log scale)
+w/o stays ﬂat
+penalizes wrong grasp
+approaching
+cap facing down
+cap facing up
+lt
+Selected rollout frames →
+(b) Install a phone into a protective case
+0.15
+0.2
+0.3
+0.5
+1.0
+mis-ranks misaligned
+tracks alignment
+approaching
+resting on edge
+seated in case
+Selected rollout frames →
+Figure 7. Qualitative critic value analysis with and without semi-privileged state attributes (𝑙𝑡). Target-critic
+mean 𝑄target evaluated on observations from an episode of (a) Unscrew a bottle cap and (b) Install a phone into a
+protective case. With state attributes supplied to the critic (SPC, teal), predicted Q-values drop when the bottle is
+grasped with the cap facing down and track progress monotonically as the phone aligns and seats in the case, whereas
+the unconditioned critic (amber) remains flat or mis-ranks misaligned states.
+3.3 Flow-Native Finetuning vs. Existing Methods
+To answer question (c), we compare our flow-native RL finetuning approach (with LoRA) against 3 representative
+baselines:
+1. Additive residuals: Representative of methods such as ResFiT (Ankile et al., 2025), Residual Policy Learning
+(Silver et al.) (Silver et al., 2019), and Policy Decorator (Yuan et al., 2025). A small network takes observations
+as input and predicts action deltas that are added directly to the frozen base policy’s actions.
+2. Edit-based residuals: Representative of edit-based approaches such as RLT (Xu et al., 2026a). A small network
+takes both observations and the frozen base policy’s proposed actions as input and predicts refined actions.
+3. Steering-based: Representative of latent noise-steering approaches such as DSRL (Wagenmaker et al., 2025),
+which learns to select appropriate initial noise vectors to steer the base model’s denoising process.
+We conduct this comparison on three simulation tasks: Throw bottles, Load dishes, and Handoff (Figure 8).
+We find that flow-native RL outperforms these baselines in both sample efficiency and final performance. By
+optimizing the generative policy directly, flow-native RL leverages the full expressiveness of the base policy, enabling
+both more effective exploration and traversal of a richer policy space.
+0
+250
+500
+0.0
+0.2
+0.4
+Environment steps (k)
+Mean disc. return
+0
+400
+800
+1200
+0.0
+0.2
+0.4
+0.6
+Environment steps (k)
+0
+250
+500
+0.0
+0.5
+1.0
+1.5
+Environment steps (k)
+Throw bottles
+Load dishes
+Handoﬀ
+Flow-native
+Steering-based
+Additive residuals
+Edit-based residuals
+Figure 8. Comparing flow-native RL with baselines. Comparing Flow-native, Steering-based, Additive residuals,
+and Edit-based residuals across three simulation environments (Throw bottles, Load dishes, and Handoff ).
+9
+
+
+Semi-Privileged Critics for Real-World RL
+Pickup Airpods (sim-to-real) on a monocular, multi-ﬁngered robot with touch sensing
+Tiny AirPod
+(a) Monocular, multi-ﬁngered robot setup
+Touch sensing
+(optical tactile pads)
+(b) Multi-ﬁngered grasp with touch sensing
+(c) Zero-shot success
+50
+100
+0
+Success rate (%)
+40%
+100%
+Base
+policy
+Flow-native
+RL
+Figure 10. Zero-shot Pickup Airpods (sim-to-real) on a monocular, multi-fingered robot with touch sensing.
+Left: (a) monocular, multi-fingered robot setup with the tiny AirPod target and (b) close-up of a multi-fingered
+grasp using fingertip touch sensing during real-world rollout, trained with SPC in a high-fidelity simulator. Right:
+(c) zero-shot real hardware pickup success rises from 40% with the base policy to 100% after flow-native RL finetuning.
+We also observe a clear qualitative and quantitative difference
+in execution smoothness of policies resulting from these ap-
+proaches: additive and edit-based residual methods produce
+noticeably jerkier trajectories than flow-native finetuning at
+similar task performance. Figure 9 quantifies this difference
+for the TD3 residual (Fujimoto et al., 2018) using joint com-
+mands on the Clean up empty bottles from a table into a bin
+task in the real world. We hypothesize that this arises because
+residual heads implicitly model exploration as an independent
+Gaussian perturbation on top of base actions. This injects non-
+smooth actions into the collected data and the learned policy.
+In contrast, the iterative denoising process in flow-native fine-
+tuning acts as a strong temporal inductive bias which naturally
+preserves smooth trajectories.
+500
+1,000
+1,500
+0
+Overall RMS jerk (rad/s3)
+195.2
+1,383.2
+210.7
+Base policy
+TD3 residual
+Flow-native
+Clean up empty bottles
+from a table into a bin
+Figure 9. Flow-native finetuning stays close to
+the base policy in overall RMS command jerk.
+TD3 residual RL has 6.6× the overall RMS command
+jerk of flow-native finetuning.
+To further stress-test flow-native finetuning in a high-DoF, precision-critical regime, we apply it to a diffusion
+policy controlling a monocular, multi-fingered robot with touch sensing tasked with picking up very small objects
+(Pickup Airpods (sim-to-real)) in a high-fidelity simulator. Flow-native finetuning reliably improves policy performance
+even under these fine-grained, high-dimensional contact dynamics. Moreover, the RL-finetuned policy transfers
+zero-shot to the real world: on the physical robot, AirPod pickup success rises from 40% with the base policy to 100%
+with the RL-finetuned policy (Figure 10).
+3.4 Behavioral Analysis on Physical Hardware
+Finally, to answer how real-world RL alters policy behavior, we decompose the mechanism behind SPC’s throughput
+gains into two complementary kinematic quantities: execution speed, measured by mean joint speed, and spatial
+efficiency, measured by total end-effector path length over successful episodes. Mean joint speed directly captures
+how fast the robot moves its actuators at each control step, quantifying raw execution tempo. Total end-effector path
+length is cumulative Cartesian distance traveled by the grippers to complete the task. It isolates strategic efficiency
+independently of speed. Simply replaying the teleoperated trajectory faster leaves total path length unchanged,
+whereas reducing path length requires changing the underlying motion plan to eliminate hesitation, redundant
+adjustments, and circuitous paths. Across both Load dishes into a dishrack and Take a credit card out of a card holder
+(Figure 11), SPC simultaneously increases mean joint speed and decreases total end-effector path length. These
+results indicate that SPC’s throughput gains stem not merely from executing the teleoperated strategy faster, but
+from discovering shorter, more direct trajectories alongside faster physical execution.
+10
+
+
+Semi-Privileged Critics for Real-World RL
+Base policy
+RL-ﬁnetuned (Ours)
+0.05
+0.10
+0.15
+0
+Joint speed (rad/s)
+0.086
+0.127
+0.076
+0.100
+Load dishes
+into a dishrack
+Take a credit card
+out of a card holder
+Mean joint speed (higher ↑)
+1
+2
+3
+4
+0
+Path length (m)
+3.66
+2.78
+3.14
+2.29
+Load dishes
+into a dishrack
+Take a credit card
+out of a card holder
+End-eﬀector path length (lower ↓)
+Figure 11. Faster joints and shorter paths on Load dishes into a dishrack and Take a credit card out of a
+card holder. Mean absolute joint velocity and total end-effector path length for the base and RL-finetuned policies.
+4 Related Work
+4.1 Real-World Reinforcement Learning
+Early real-world robot RL achieved physical sample efficiency by constraining the policy class or learning explicit
+forward dynamics models. In policy search, methods over parameterized motor primitives (Peters and Schaal, 2007;
+Kober and Peters, 2008; Peters et al., 2010) acquired physical skills in tens of rollouts, though they relied on low-
+dimensional state representations rather than raw pixels. In parallel, model-based real-world RL pursued sample
+efficiency by planning or optimizing inside learned dynamics models (Deisenroth and Rasmussen, 2011; Ebert et al.,
+2018; Nagabandi et al., 2020; Wu et al., 2023). While effective on shorter-horizon or localized skills, learned dynamics
+models struggle with compounding prediction errors over long horizons and discontinuous contacts. Levine et al.
+(2016) iteratively optimized local time-varying linear-Gaussian controllers via LQR and distilled them into visuomotor
+CNNs. Subsequent advances in model-free off-policy deep RL removed this reliance on local trajectory optimization:
+Kalashnikov et al. (2018) trained a vision-based Q-function across a fleet of robots and used the Cross-Entropy Method
+(CEM) for action extraction to achieve robust real-world grasping. More recently, practical single-robot frameworks
+such as SERL (Luo et al., 2024) and HIL-SERL (Luo et al., 2025) combined demo-bootstrapped off-policy RL with
+active human-in-the-loop interventions to train compact policies directly on hardware, though they remain primarily
+focused on shorter-horizon manipulation tasks. While recent systems have begun deploying RL post-training of
+pretrained policies on real robots (Ankile et al., 2025; Wagenmaker et al., 2025; Xu et al., 2026a; Xiao et al., 2026;
+Lei et al., 2025), scaling autonomous real-world RL to long-horizon, contact-rich manipulation without continuous
+human intervention remains bottlenecked by credit assignment and value estimation. This is the gap SPC addresses
+via VLM supervision.
+4.2 Off-Policy RL Algorithms and Generative Policy Finetuning
+Sample-efficient policy improvement from prior datasets builds on a long line of offline-to-online RL algorithms.
+Extending Reward-Weighted Regression (RWR) (Peters and Schaal, 2007) to deep architectures, Peng et al. (2019) and
+Nair et al. (2020) use advantage-weighted policy updates to keep actor updates close to the behavior distribution
+while rapidly finetuning online from offline demonstrations. Ball et al. (2023) further stabilized demo-bootstrapped
+off-policy RL by combining symmetric offline–online batch sampling with critic ensembles.
+As expressive diffusion and flow-matching models have become standard robot policies, algorithmic work has
+shifted toward post-training pretrained generative actors with RL rather than training compact policies from scratch.
+A dominant class of methods keeps the base policy frozen and trains lightweight wrappers to modify its behavior:
+additive per-step action residuals (Ankile et al., 2025), compact actor-critic heads over readout tokens or action
+edits (Xu et al., 2026a; Dong et al., 2026), latent noise-space steering (Wagenmaker et al., 2025), or residual probing
+distilled back into the base policy via supervised finetuning (Xiao et al., 2026). While freezing the base policy provides a
+conservative safeguard when critics are noisy, restricting updates to additive corrections, edits, or latent steering limits
+policy expressiveness on contact-rich, multi-modal tasks. More recent flow-native algorithms update generative policy
+weights directly without unstable backpropagation through the full sampling chain, using either sampling-based
+11
+
+
+Semi-Privileged Critics for Real-World RL
+PPO-style advantage updates over denoising trajectories (Patil et al., 2026) or Q-gradients (Kim et al., 2026; Lei et al.,
+2025; Shi et al., 2026; Park et al., 2025; Oberai et al., 2026; Yang et al., 2023; Zhang et al., 2025b; Li and Levine, 2026). We
+show that expressive flow-native finetuning substantially outperforms residual, edit-based, and steering approaches.
+SPC also connects to the line of work introduced by asymmetric actor-critic (Pinto et al., 2018), where the critic
+receives privileged ground-truth simulator state during training. In real-world robotics, SPARR (Guo et al., 2026)
+similarly leverages observation asymmetry by pairing a simulation-trained state-based base policy with a vision-
+conditioned real-world residual policy. Counterfactual Credit Assignment (Mesnard et al., 2020) conditions value
+baselines on trajectory-level hindsight information to reduce variance in credit assignment, and Le Critique (Venka-
+traman et al., 2026) extends privileged value functions to LLM RL by conditioning critics on training-time-only
+context. SPC brings this paradigm to purely real-world visuomotor RL without a simulator or oracle state: by using
+an off-the-shelf frontier VLM offline in hindsight to supply discrete state attributes (𝑙𝑡) exclusively to the critic.
+VaDaR (Saxena et al., 2026) leverages training-time subgoal completions to train a disaggregated per-subgoal critic
+and extract a subgoal-agnostic policy via completion-weighted value aggregation.
+4.3 Automating Rewards for Real-World RL
+Manually specifying rewards or annotating outcomes is a longstanding bottleneck for real-world RL. In simulation,
+LLM-based code-generation frameworks (Xie et al., 2024; Ma et al., 2024) synthesize dense executable reward functions
+directly from language instructions, but they rely on programmatic access to simulator state that is unavailable
+on physical robots. To extract visual rewards from raw pixels, representation-based methods (Ma et al., 2023a,b)
+pretrain goal- and language-conditioned value embeddings on human videos, while Du et al. (2023) and Wang et al.
+(2024) query pretrained VLMs for binary success classification or pairwise visual preferences. More recent zero-shot
+approaches elicit dense task-progress estimates directly from off-the-shelf video VLMs—by posing progress prediction
+as temporal ordering over shuffled frames (Ma et al., 2025), probing internal completion-token probabilities (Chen
+et al., 2026b), or decoupling objective scene description from scoring to curb confirmation bias (Memmel et al., 2026).
+A parallel line of work post-trains specialized robotic vision-language reward and process reward models (PRMs)
+on large-scale manipulation corpora to produce calibrated progress signals. These include language-conditioned
+progress models for cross-task adaptation (Zhang et al., 2025a), stage-aware dense reward models for long-horizon
+manipulation (Chen et al., 2025, 2026a), unified vision-language-action-critic models (Zhai et al., 2025), multi-view
+and history-aware PRMs paired with policy-invariant shaping (Tan et al., 2025; Xu et al., 2026b), general-purpose
+VLM reward models trained with counterfactual negative and temporal-clipping augmentations (Lee et al., 2026),
+and dual-objective models combining intra-trajectory progress with inter-trajectory comparisons (Liang et al., 2026).
+SPC’s reward design is substantially simpler: querying an off-the-shelf frontier VLM offline in hindsight solely for
+verifiable binary subtask rewards (𝑟𝑡) requires no domain-specific reward-model training and introduces far less bias
+into the underlying RL objective than dense progress shaping.
+5 Limitations and Future Work
+SPC’s primary limitation is the reliance on a user to manually specify the subtask set and state attributes 
+for each task. Methods that automatically infer subtasks and state attributes in free-form language would make
+the RL loop substantially more autonomous and scalable. Furthermore, truly scaling real-world RL requires joint
+multi-task training. Whereas single-task RL currently requires non-zero initial performance from the base policy to
+bootstrap improvement, training jointly across tasks could allow learning signals from one task to transfer to others,
+progressively expanding the policy’s capabilities and potentially enabling improvement even on tasks where the base
+policy initially achieves zero success. We leave these avenues as promising directions for future work.
+6 Conclusion
+We introduced RL with Semi-Privileged Critics (SPC), a framework for scaling off-policy reinforcement learning to
+long-horizon, contact-rich manipulation in the real world. By using a frontier VLM offline in hindsight to supply both
+verifiable binary subtask rewards and text-based high-level state attributes exclusively to the critic, SPC mitigates the
+coupled bottlenecks of long-horizon credit assignment and value estimation from raw pixels without placing the
+12
+
+
+Semi-Privileged Critics for Real-World RL
+VLM in the real-time control loop. Paired with flow-native RL finetuning, SPC improves success rates and increases
+execution throughput by 2.64x on average across seven real-world tasks.
+Acknowledgments
+Himanshu was funded by Komatsu Research, the DARPA Transfer from Imprecise and Abstract Models to Au-
+tonomous Technologies (TIAMAT) program, and internship at Amazon, FAR. We thank Lambda for sponsoring a part
+of the compute for this project. We would like to thank Ashish Kumar, Antonio Loquercio, Gurusha Juneja, Arthur
+Allshire, Chung Min Kim, Hongsuk Choi, David McAllister, Jesse Zhang, Mateo Guaman Castro, Rutav Shah, Harman
+Singh, Anusha Nagabandi, Max Simchowitz, Marius Memmel, Kenny Shaw and Rishabh Tiwari for discussions along
+the way. We would like to thank Akash Sharma and Shivansh Soni for helping in evaluations and recording videos.
+13
+
+
+Semi-Privileged Critics for Real-World RL
+References
+Michael Samuel Albergo, Nicholas Matthew Boffi, and Eric Vanden-Eijnden. Stochastic interpolants: A unifying
+framework for flows and diffusions. J. Mach. Learn. Res., 26:209:1–209:80, 2025.
+Arthur Allshire, Himanshu Gaurav Singh, Ritvik Singh, Adam Rashid, Hongsuk Choi, David McAllister, Justin Yu,
+Yiyuan Chen, Huang Huang, Pieter Abbeel, Xi Chen, Rocky Duan, Phillip Isola, Jitendra Malik, Fred Shentu, Guanya
+Shi, Philipp Wu, and Angjoo Kanazawa. Scalable Behavior Cloning with Open Data, Training, and Evaluation.
+arXiv preprint arXiv:2606.27375, 2026.
+Lars Ankile, Zhenyu Jiang, Rocky Duan, Guanya Shi, Pieter Abbeel, and Anusha Nagabandi. Residual Off-Policy RL
+for Finetuning Behavior Cloning Policies. arXiv preprint arXiv:2509.19301, 2025.
+Philip J. Ball, Laura Smith, Ilya Kostrikov, and Sergey Levine. Efficient Online Reinforcement Learning with Offline
+Data. In Proceedings of the 40th International Conference on Machine Learning, volume 202, pages 1577–1594, 2023.
+Marc G. Bellemare, Will Dabney, and Rémi Munos. A distributional perspective on reinforcement learning. In
+International Conference on Machine Learning, pages 449–458. PMLR, 2017.
+Kevin Black, Manuel Y. Galliker, and Sergey Levine. Real-Time Execution of Action Chunking Flow Policies. In
+Advances in Neural Information Processing Systems, 2025.
+Qianzhong Chen, Justin Yu, Mac Schwager, Pieter Abbeel, Yide Shentu, and Philipp Wu. SARM: Stage-Aware Reward
+Modeling for Long Horizon Robot Manipulation. arXiv preprint arXiv:2509.25358, 2025.
+Qianzhong Chen, Hau Zheng, Justin Yu, Suning Huang, Jiankai Sun, Ken Goldberg, Chuan Wen, Pieter Abbeel, Yide
+Shentu, Philipp Wu, and Mac Schwager. SARM2: Multi-Task Stage-Aware Reward Modeling for Self-Improving
+Robotic Manipulation. arXiv preprint arXiv:2606.10305, 2026a.
+Shirui Chen, Cole Harrison, Ying-Chun Lee, Angela Jin Yang, Zhongzheng Ren, Lillian J. Ratliff, Jiafei Duan, Dieter
+Fox, and Ranjay Krishna. TOPReward: Token Probabilities as Hidden Zero-Shot Rewards for Robotics. arXiv
+preprint arXiv:2602.19313, 2026b.
+Marc Peter Deisenroth and Carl Edward Rasmussen. PILCO: A Model-Based and Data-Efficient Approach to Policy
+Search. In Proceedings of the 28th International Conference on Machine Learning (ICML), pages 465–472, 2011.
+Perry Dong, Kuo-Han Hung, Tian Gao, Dorsa Sadigh, and Chelsea Finn. EXPO-FT: Sample-efficient reinforcement
+learning finetuning for vision-language-action models. arXiv preprint arXiv:2605.25477, 2026. URL https://arxiv.
+org/abs/2605.25477.
+Yuqing Du, Ksenia Konyushkova, Misha Denil, Akhil Raju, Jessica Landon, Felix Hill, Nando de Freitas, and Serkan
+Cabi. Vision-Language Models as Success Detectors. In Conference on Lifelong Learning Agents (CoLLAs), 2023.
+Frederik Ebert, Chelsea Finn, Sudeep Dasari, Annie Xie, Alex Lee, and Sergey Levine. Visual Foresight: Model-Based
+Deep Reinforcement Learning for Vision-Based Robotic Control. arXiv preprint arXiv:1812.00568, 2018.
+Scott Fujimoto, Herke van Hoof, and David Meger. Addressing function approximation error in actor-critic methods.
+In Proceedings of the 35th International Conference on Machine Learning, volume 80, pages 1587–1596, 2018. URL
+https://proceedings.mlr.press/v80/fujimoto18a.html.
+Scott Fujimoto, Pierluca D’Oro, Amy Zhang, Yuandong Tian, and Michael Rabbat. Towards general-purpose model-free
+reinforcement learning. In International Conference on Learning Representations, volume 2025, pages 83509–83552,
+2025.
+Yijie Guo, Iretiayo Akinola, Lars Johannsmeier, Hugo Hadfield, Abhishek Gupta, and Yashraj Narang. SPARR:
+Simulation-based policies with asymmetric real-world residuals for assembly. arXiv preprint arXiv:2602.23253, 2026.
+Edward J. Hu, Yelong Shen, Phillip Wallis, Zeyuan Allen-Zhu, Yuanzhi Li, Shean Wang, Lu Wang, and Weizhu Chen.
+LoRA: Low-Rank Adaptation of Large Language Models. In International Conference on Learning Representations,
+2022.
+14
+
+
+Semi-Privileged Critics for Real-World RL
+Dmitry Kalashnikov, Alex Irpan, Peter Pastor, Julian Ibarz, Alexander Herzog, Eric Jang, Deirdre Quillen, Ethan
+Holly, Mrinal Kalakrishnan, Vincent Vanhoucke, and Sergey Levine. Scalable Deep Reinforcement Learning for
+Vision-Based Robotic Manipulation. In Proceedings of The 2nd Conference on Robot Learning, volume 87, pages
+651–673, 2018.
+Chung Min Kim, Brent Yi, David McAllister, Hongsuk Choi, Himanshu Gaurav Singh, Jinkun Cao, Ken Goldberg,
+Pieter Abbeel, Carmelo Sferrazza, and Angjoo Kanazawa. QF3: Fast Flow RL with Filtered Q-Gradients. arXiv
+preprint arXiv:2610.08789, 2026.
+Jens Kober and Jan Peters. Policy Search for Motor Primitives in Robotics. In Advances in Neural Information Processing
+Systems (NeurIPS), volume 21, pages 849–856, 2008.
+Tony Lee, Andrew Wagenmaker, Karl Pertsch, Percy Liang, Sergey Levine, and Chelsea Finn. RoboReward: General-
+Purpose Vision-Language Reward Models for Robotics. arXiv preprint arXiv:2601.00675, 2026.
+Kun Lei, Huanyu Li, Dongjie Yu, Zhenyu Wei, Lingxiao Guo, Zhennan Jiang, Ziyu Wang, Shiyu Liang, and Huazhe Xu.
+RL-100: Performant robotic manipulation with real-world reinforcement learning. arXiv preprint arXiv:2510.14830,
+2025.
+Sergey Levine, Chelsea Finn, Trevor Darrell, and Pieter Abbeel. End-to-End Training of Deep Visuomotor Policies.
+Journal of Machine Learning Research, 17(39):1–40, 2016.
+Qiyang Li and Sergey Levine. Q-learning with adjoint matching. arXiv preprint arXiv:2601.14234, 2026.
+Anthony Liang, Yigit Korkmaz, Jiahui Zhang, Minyoung Hwang, Abrar Anwar, Sidhant Kaushik, Aditya Shah, Alex S.
+Huang, Luke Zettlemoyer, Dieter Fox, Yu Xiang, Anqi Li, Andreea Bobu, Abhishek Gupta, Stephen Tu, Erdem Bıyık,
+and Jesse Zhang. Robometer: Scaling General-Purpose Robotic Reward Models via Trajectory Comparisons. arXiv
+preprint arXiv:2603.02115, 2026.
+Jianlan Luo, Zheyuan Hu, Charles Xu, You Liang Tan, Jacob Berg, Archit Sharma, Stefan Schaal, Chelsea Finn,
+Abhishek Gupta, and Sergey Levine. SERL: A Software Suite for Sample-Efficient Robotic Reinforcement Learning.
+In 2024 IEEE International Conference on Robotics and Automation (ICRA), pages 16961–16969, 2024. doi: 10.1109/
+icra57147.2024.10610040.
+Jianlan Luo, Charles Xu, Jeffrey Wu, and Sergey Levine. Precise and Dexterous Robotic Manipulation via Human-in-
+the-Loop Reinforcement Learning. Science Robotics, 10(105):eads5033, 2025. doi: 10.1126/scirobotics.ads5033.
+Yecheng Jason Ma, Vikash Kumar, Amy Zhang, Osbert Bastani, and Dinesh Jayaraman. LIV: Language-Image
+Representations and Rewards for Robotic Control. In International Conference on Machine Learning (ICML), 2023a.
+Yecheng Jason Ma, Shagun Sodhani, Dinesh Jayaraman, Osbert Bastani, Vikash Kumar, and Amy Zhang. VIP: Towards
+Universal Visual Reward and Representation via Value-Implicit Pre-Training. In International Conference on Learning
+Representations (ICLR), 2023b.
+Yecheng Jason Ma, William Liang, Guanzhi Wang, De-An Huang, Osbert Bastani, Dinesh Jayaraman, Yuke Zhu,
+Linxi “Jim” Fan, and Anima Anandkumar. Eureka: Human-Level Reward Design via Coding Large Language
+Models. In International Conference on Learning Representations (ICLR), 2024.
+Yecheng Jason Ma, Joey Hejna, Ayzaan Wahid, Chuyuan Kelly Fu, Dhruv Shah, Jacky Liang, Zhuo Xu, Sean Kirmani,
+Peng Xu, Danny Driess, Ted Xiao, Jonathan Tompson, Osbert Bastani, Dinesh Jayaraman, Wenhao Yu, Tingnan
+Zhang, Dorsa Sadigh, and Fei Xia. Vision Language Models are In-Context Value Learners. In International
+Conference on Learning Representations (ICLR), 2025.
+Marius Memmel, Shawn Yin, Urvi Rutia, Angad Wadhwa, Eldon Li, Gavin Angeloff, Ankit Goyal, Jesse Zhang, Dieter
+Fox, Fabio Ramos, Anqi Li, and Abhishek Gupta. D&A: Decoupling Description and Assessment Enables VLMs as
+Zero-Shot Robotic Reward Models. arXiv preprint arXiv:2611.03622, 2026.
+15
+
+
+Semi-Privileged Critics for Real-World RL
+Thomas Mesnard, Théophane Weber, Fabio Viola, Shantanu Thakoor, Alaa Saade, Anna Harutyunyan, Will Dabney,
+Tom Stepleton, Nicolas Heess, Arthur Guez, et al. Counterfactual credit assignment in model-free reinforcement
+learning. arXiv preprint arXiv:2011.09464, 2020.
+Anusha Nagabandi, Kurt Konolige, Sergey Levine, and Vikash Kumar. Deep Dynamics Models for Learning Dexterous
+Manipulation. In Proceedings of the Conference on Robot Learning (CoRL), volume 100, pages 1101–1112. PMLR,
+2020.
+Ashvin Nair, Abhishek Gupta, Murtaza Dalal, and Sergey Levine. AWAC: Accelerating Online Reinforcement Learning
+with Offline Datasets. arXiv preprint arXiv:2006.09359, 2020.
+Andrew Y. Ng, Daishi Harada, and Stuart Russell. Policy Invariance Under Reward Transformations: Theory and
+Application to Reward Shaping. In International Conference on Machine Learning, 1999.
+Aditya Oberai, Seohong Park, and Sergey Levine. Reversal Q-learning. arXiv preprint arXiv:2606.17551, 2026.
+OpenAI. GPT-6 Astra: A New Generation of Intelligence, 2026.
+Seohong Park, Qiyang Li, and Sergey Levine. Flow Q-learning. arXiv preprint arXiv:2502.02538, 2025.
+Sarvesh Patil, Mitsuhiko Nakamoto, Manan Agarwal, Shashwat Saxena, Jesse Zhang, Giri Anantharaman, Cleah
+Winston, Chaoyi Pan, Douglas Chen, Nai-Chieh Huang, Zeynep Temel, Oliver Kroemer, Sergey Levine, Abhishek
+Gupta, Hongkai Dai, Paarth Shah, and Max Simchowitz. OGPO: Sample Efficient Full-Finetuning of Generative
+Control Policies. arXiv preprint arXiv:2605.03065, 2026.
+William S. Peebles and Saining Xie. Scalable diffusion models with transformers. In 2023 IEEE/CVF International
+Conference on Computer Vision (ICCV), pages 4172–4182, 2023.
+Xue Bin Peng, Aviral Kumar, Grace Zhang, and Sergey Levine. Advantage-Weighted Regression: Simple and Scalable
+Off-Policy Reinforcement Learning. arXiv preprint arXiv:1910.00177, 2019.
+Ethan Perez, Florian Strub, Harm de Vries, Vincent Dumoulin, and Aaron C. Courville. FiLM: Visual reasoning with a
+general conditioning layer. arXiv preprint arXiv:1709.07871, 2017.
+Jan Peters and Stefan Schaal. Reinforcement Learning by Reward-Weighted Regression for Operational Space Control.
+In Proceedings of the 24th International Conference on Machine Learning (ICML), pages 745–750, 2007.
+Jan Peters, Katharina Mülling, and Yasemin Altün. Relative Entropy Policy Search. In Proceedings of the AAAI
+Conference on Artificial Intelligence, volume 24, pages 1607–1612, 2010.
+Lerrel Pinto, Marcin Andrychowicz, Peter Welinder, Wojciech Zaremba, and Pieter Abbeel. Asymmetric Actor Critic
+for Image-Based Robot Learning. In Robotics: Science and Systems, 2018. doi: 10.15607/RSS.2018.XIV.008.
+Alec Radford, Jong Wook Kim, Chris Hallacy, Aditya Ramesh, Gabriel Goh, Sandhini Agarwal, Girish Sastry, Amanda
+Askell, Pamela Mishkin, Jack Clark, Gretchen Krueger, and Ilya Sutskever. Learning transferable visual models
+from natural language supervision. In International Conference on Machine Learning, 2021.
+Shashwat Saxena, Mehul Goel, Sreyas Venkataraman, Sarvesh Patil, and Max Simchowitz. Vadar: Implicit goal
+conditioning via value disaggregation. arXiv preprint arXiv:2610.26629, 2026.
+Kexin Shi, Junyao Shi, Poorvi Hebbar, Zhuolun Zhao, Tarun Amarnath, Yifan Su, Shikhar Bahl, and Deepak Pathak.
+FlowDPG: Deterministic policy gradient on flow matching policies for real-world manipulation. arXiv preprint
+arXiv:2606.22303, 2026.
+Tom Silver, Kelsey Allen, Josh Tenenbaum, and Leslie Kaelbling.
+Residual Policy Learning.
+arXiv preprint
+arXiv:1812.06298, 2019.
+Oriane Siméoni, Huy V. Vo, Maximilian Seitzer, Federico Baldassarre, Maxime Oquab, Cijo Jose, Vasil Khalidov, Marc
+Szafraniec, Seungeun Yi, Michael Ramamonjisoa, Francisco Massa, Daniel Haziza, Luca Wehrstedt, Jian-Yuan Wang,
+Timothée Darcet, Théo Moutakanni, Leonel Sentana, Claire Roberts, Andrea Vedaldi, Jamie Tolan, John Brandt,
+Camille Couprie, Julien Mairal, Hervé Jégou, Patrick Labatut, and Piotr Bojanowski. DINOv3, 2025.
+16
+
+
+Semi-Privileged Critics for Real-World RL
+Richard S. Sutton and Andrew G. Barto. Reinforcement learning: An introduction. MIT Press, 1998.
+Huajie Tan, Sixiang Chen, Yijie Xu, Zixiao Wang, Yuheng Ji, Cheng Chi, Yaoxu Lyu, Zhongxia Zhao, Xiansheng Chen,
+Peterson Co, Shaoxuan Xie, Guocai Yao, Pengwei Wang, Zhongyuan Wang, and Shanghang Zhang. Robo-Dopamine:
+General Process Reward Modeling for High-Precision Robotic Manipulation. arXiv preprint arXiv:2512.23703, 2025.
+Hado van Hasselt, Yotam Doron, Florian Strub, Matteo Hessel, Nicolas Sonnerat, and Joseph Modayil. Deep reinforce-
+ment learning and the deadly triad. arXiv preprint arXiv:1812.02648, 2018.
+Siddarth Venkatraman, Matthieu Dinot, and Laurence Aitchison. Le critique: Privileged value functions for LLM
+reinforcement learning. arXiv preprint arXiv:2608.16739, 2026.
+Andrew Wagenmaker, Yunchu Zhang, Mitsuhiko Nakamoto, Seohong Park, Waleed Yagoub, Anusha Nagabandi,
+Abhishek Gupta, and Sergey Levine. Steering Your Diffusion Policy with Latent Space Reinforcement Learning. In
+Proceedings of The 9th Conference on Robot Learning, volume 305, pages 258–282, 2025.
+Yufei Wang, Zhanyi Sun, Jesse Zhang, Zhou Xian, Erdem Bıyık, David Held, and Zackory Erickson. RL-VLM-F:
+Reinforcement Learning from Vision Language Foundation Model Feedback. In International Conference on Machine
+Learning (ICML), 2024.
+Philipp Wu, Alejandro Escontrela, Danijar Hafner, Pieter Abbeel, and Ken Goldberg. DayDreamer: World Models
+for Physical Robot Learning. In Proceedings of the 6th Conference on Robot Learning (CoRL), volume 205, pages
+2226–2240. PMLR, 2023.
+Wenli Xiao, Haotian Lin, Andy Peng, Haoru Xue, Tairan He, Yuqi Xie, Fengyuan Hu, Jimmy Wu, Zhengyi Luo,
+Linxi “Jim” Fan, Guanya Shi, and Yuke Zhu. Self-Improving Vision-Language-Action Models with Data Generation
+via Residual RL. In International Conference on Learning Representations, 2026.
+Tianbao Xie, Siheng Zhao, Chen Henry Wu, Yitao Liu, Qian Luo, Victor Zhong, Yanchao Yang, and Tao Yu.
+Text2Reward: Reward Shaping with Language Models for Reinforcement Learning. In International Conference on
+Learning Representations (ICLR), 2024.
+Charles Xu, Jost Tobias Springenberg, Michael Equi, Ali Amin, Adnan Esmail, Sergey Levine, and Liyiming Ke. RL
+Token: Bootstrapping Online RL with Vision-Language-Action Models. arXiv preprint arXiv:2604.23073, 2026a.
+Yijie Xu, Haopeng Jin, Run Zhou, Shengbang Liu, Sixiang Chen, Hongyang Cheng, Sicheng Hu, Peterson Co, Jinwen
+Luo, Huajie Tan, and Shanghang Zhang. Robo-Dopamine 2.0: History-Conditioned and OOD-Aware Process
+Reward Modeling for Robotic Manipulation. arXiv preprint arXiv:2608.15680, 2026b.
+Long Yang, Zhixiong Huang, Fenghao Lei, Yucun Zhong, Yiming Yang, Cong Fang, Shiting Wen, Binbin Zhou, and
+Zhouchen Lin. Policy representation via diffusion probability model for reinforcement learning. arXiv preprint
+arXiv:2305.13122, 2023.
+Xiu Yuan, Tongzhou Mu, Stone Tao, Yunhao Fang, Mengke Zhang, and Hao Su. Policy Decorator: Model-Agnostic
+Online Refinement for Large Policy Model. In International Conference on Learning Representations, 2025.
+Shaopeng Zhai, Qi Zhang, Tianyi Zhang, Fuxian Huang, Haoran Zhang, Ming Zhou, Shengzhe Zhang, Litao Liu, Sixu
+Lin, and Jiangmiao Pang. A Vision-Language-Action-Critic Model for Robotic Real-World Reinforcement Learning.
+arXiv preprint arXiv:2509.15937, 2025.
+Jiahui Zhang, Yusen Luo, Abrar Anwar, Sumedh Anand Sontakke, Joseph J. Lim, Jesse Thomason, Erdem Bıyık, and
+Jesse Zhang. ReWiND: Language-Guided Rewards Teach Robot Policies without New Demonstrations. arXiv
+preprint arXiv:2505.10911, 2025a.
+Tonghe Zhang, Chao Yu, Sichang Su, and Yu Wang. ReinFlow: Fine-tuning flow matching policy with online
+reinforcement learning. Advances in Neural Information Processing Systems, 38:106282–106319, 2025b.
+17
+
+
+Semi-Privileged Critics for Real-World RL
+A Task Descriptions, Rewards, Subtasks, and State Attributes
+All seven real-world tasks are performed on a bimanual I2RT-YAM robot using an overhead camera and two
+wrist-mounted cameras:
+• Load dishes into a dishrack. Two plastic plates on the tabletop beside a wire dishrack. Completion: Both
+plates are released and standing independently inside the dishrack.
+• Take a credit card out of a card holder. An open card holder with a credit card inside a thin transparent
+sleeve, beside a receiving bin. Completion: The card is fully extracted from its sleeve and released inside the
+receiving bin.
+• Install a phone into a protective case. A smartphone and a snug protective case separated on the tabletop.
+Completion: The phone is fully seated inside the protective case in the correct orientation with no protruding
+corners or edges.
+• Unscrew a bottle cap. A capped plastic water bottle resting on the tabletop. Completion: The cap is completely
+detached from the threaded neck of the bottle.
+• Take multiple credit cards out of a card holder. A book-style card holder with credit cards stored across
+successive transparent sleeves, beside a receiving bin. Completion: Two cards from successive sleeves are
+extracted and released inside the receiving bin.
+• Clean up empty bottles from a table into a bin. Five empty plastic bottles on the tabletop and a trash bin.
+Completion: All five bottles are released inside the bin below its rim.
+• Place snacks into a paper bag. Four packaged snacks on the tabletop beside an upright paper bag. Completion:
+All four snack packages are released inside and supported by the paper bag.
+Table 1 summarizes the reward rules, semantic subtasks , and high-level state attributes across both real-world
+and simulation tasks.
+Table 1. Reward rules, semantic subtasks , and high-level state attributes .
+Task
+Reward rule
+Subtasks 
+State attributes 
+Real world
+Load dishes into a dishrack
++1 for each plate successfully placed upright in
+the rack.
+Place plate in rack
+Picking and Placing; Poor
+placement; Upright,
+well-registered placement
+Take a credit card out of a card
+holder
++1 when the card is fully extracted; +1 when
+released into the bin.
+Extract; Transport
+= 
+Install a phone into a protective
+case
++1 for a fully seated phone in the correct
+orientation.
+Install phone in case
+Approaching; Resting on edge;
+Seated in case
+Unscrew a bottle cap
++1 when the cap is completely removed.
+Unscrew cap
+Approaching; Cap facing down;
+Cap facing up
+Take multiple credit cards out of a
+card holder
++1 for each completed extraction, transport, or
+page flip.
+Extract; Transport;
+Flip
+= 
+Clean up empty bottles from a
+table into a bin
++1 for each distinct bottle delivered into the
+bin; five bottles per episode.
+Place bottle in bin
+= 
+Place snacks into a paper bag
++1 for each snack placed into the paper bag;
+four snacks per episode.
+Place snack in bag
+= 
+Simulation
+Throw bottles
++1 on each bottle’s first detected entry into the
+bin.
+Place bottle in bin
+= 
+Load dishes
++1 when a distinct plate first satisfies the
+upright-in-rack completion test.
+Place plate in rack
+= 
+Handoff
++1 for the first stable donor grasp, +1 for the
+first verified handover, and +1 for completing
+the final delivery goal.
+Grasp; hand over;
+deliver
+= 
+18
+
+
+Semi-Privileged Critics for Real-World RL
+B Base Policy Checkpoint and Behavior-Cloning Finetuning
+Across our real-world experiments, all base policies start from the open-source vla_200k_v2 ABC-VLA checkpoint
+(pretrained on the xdof data mixture), defined in the public ABC repository.1 Per-task behavior-cloning (BC) finetuning
+details on ABC-130K (Allshire et al., 2026) prior to RL are summarized in Table 2.
+Table 2. Base policy checkpoint and single-task behavior-cloning (BC) finetuning details. All real-world
+policies initialize from the open-source ABC-VLA vla_200k_v2 checkpoint. The credit-card extraction and phone
+case tasks undergo single-task BC finetuning on ABC-130K (Allshire et al., 2026) before RL; all other real-world tasks
+start directly from the pretrained checkpoint.
+Task
+Pretrained
+checkpoint
+Gradient
+steps
+Batch
+size
+Optimizer
+Learning
+rate
+Weight
+decay
+Take a credit card out of a card holder
+vla_200k_v2
+15,000
+1,152
+AdamW
+1 × 10−5
+0.01
+Take multiple credit cards out of a card holder
+vla_200k_v2
+15,000
+1,152
+AdamW
+1 × 10−5
+0.01
+Install a phone into a protective case
+vla_200k_v2
+10,000
+1,152
+AdamW
+1 × 10−5
+0.01
+All other real-world tasks
+vla_200k_v2
+0
+–
+–
+–
+–
+C RL Hyperparameters
+Table 3 presents our hyperparameters for RL training across all seven real-world tasks. We find that number of
+critic updates per iteration is the most important hyperparameter. As tasks get harder, we advise to collect more
+episodes per iteration and perform fewer critic updates per iteration. This reduces possible critic overfitting, which
+we found as the biggest failure mode of our RL runs. All runs use 1 H200 node (8 GPUs).
+Table 3. Real-world RL hyperparameters across all seven tasks. Robot rollout time reports full-run execution
+time in minutes, excluding resets, learner updates, and evaluation.
+Hyperparameter
+Clean up
+empty bottles
+from a table
+into a bin
+Load dishes
+into a dishrack
+Unscrew a
+bottle cap
+Take a credit
+card out of a
+card holder
+Install a phone
+into a
+protective case
+Take multiple
+credit cards
+out of a card
+holder
+Place snacks
+into a paper
+bag
+Data collection and update budgets
+Robot rollout time (min)
+130
+66
+53
+352
+167
+389
+26
+Episodes per batch
+16
+16
+8
+16
+8
+16
+8
+Replay size (chunks)
+9,000
+9,000
+10,000
+9,000
+50,000
+50,000
+10,000
+Critic / actor updates
+1,600 / 200
+1,600 / 200
+80 / 40
+80 / 40
+80 / 40
+80 / 40
+80 / 40
+Optimization
+Batch size (critic / actor)
+64 / 256
+64 / 256
+256 / 8,192
+256 / 4,096
+256 / 8,192
+256 / 8,192
+256 / 8,192
+Actor learning rate
+4.5×10−5
+4.5×10−5
+2×10−4
+2×10−4
+2×10−4
+2×10−4
+2×10−4
+Clipping parameter 𝜖
+0.01
+0.01
+0.001
+0.01
+0.01
+0.01
+0.001
+Discounts and replay sampling
+Discount 𝛾
+0.990
+0.995
+0.999
+Extract: 0.997
+Transp.: 0.992
+0.999
+Ext., Flip: 0.998
+Transp.: 0.992
+0.999
+Actor sampling
+Uniform
+Uniform
+Uniform
+Equal subtasks
+Uniform
+Equal subtasks
+Uniform
+D QF3 and OGPO by Environment Steps
+On Handoff and Throw Bottles, QF3 and OGPO show similar overall learning trends over the first 500k environment
+steps (Figure 12).
+1https://github.com/amazon-far/abc/blob/d0832d12651d1b260a652861a14648dc5f3660c7/prepare.py#L86-L91
+19
+
+
+Semi-Privileged Critics for Real-World RL
+0
+125
+250
+375
+500
+0.4
+0.8
+1.2
+1.6
+Handoff
+0
+125
+250
+375
+500
+0.3
+0.4
+0.5
+0.6
+Throw Bottles
+Mean discounted return
+Environment steps (thousands)
+OGPO
+QF3
+Figure 12. QF3 vs. OGPO by environment steps. Mean discounted return versus environment steps. Each curve
+shows one run per method and task, selected by step-weighted mean return over the 500k-step budget. Each point
+averages 50 evaluation episodes.
+E Subgoal assignment when the policy switches across incomplete subtasks
+As described in Section 2.1, SPC does not impose a fixed execution order over semantic subtasks . Because
+expressive multimodal policies frequently switch between valid subgoals, the VLM identifies whichever subtask is
+actively attempted directly from the recorded observations and independently verifies completion at the end of each
+segment. Figure 13 illustrates this annotation on a 160s real-world rollout of Take multiple credit cards out of a card
+holder (= = {extract, transport, flip}). Throughout the episode, the policy makes several aborted subtask attempts.
+For example, aborting an initial extract attempt to perform a flip (0–18.9 s), executing multiple consecutive flip
+attempts around 58–75 s and 115–145 s, and interspersing unsuccessful extract and flip retries before completing
+the final card extraction and transport (145.1–156.9 s). Every incomplete segment ends with 𝑟𝑡= 0 as a standard
+non-terminal transition so TD updates bootstrap continuously across mode switches, while verified completions
+receive 𝑟𝑡= 1. Brief intervals where the active subtask is idle, occluded, or ambiguous are marked unclear; transitions
+marked unclear are not sampled in the batches for policy extraction.
+20
+
+
+Semi-Privileged Critics for Real-World RL
+Take multiple credit cards out of a card holder
+L = G:
+extract
+transport
+flip
+unclear
+8.1 s
+rt = 0
+lt = extract
+16.3 s
+rt = 0
+lt = flip
+18.9 s
+rt = 1
+lt = flip
+22.5 s
+rt = 0
+lt = flip
+43.9 s
+rt = 1
+lt = extract
+57.2 s
+rt = 1
+lt = transport
+64.9 s
+rt = 0
+lt = flip
+extract
+flip
+flip
+extract
+transport
++1
++1
++1
++1
+0 s
+15 s
+30 s
+45 s
+60 s
+75 s
+104.8 s
+rt = 0
+lt = extract
+120.1 s
+rt = 0
+lt = flip
+130.9 s
+rt = 0
+lt = flip
+142.1 s
+rt = 0
+lt = flip
+145.1 s
+rt = 1
+lt = flip
+149.2 s
+rt = 1
+lt = extract
+156.9 s
+rt = 1
+lt = transport
+extract
+flip
+flip
+flip
+transport
++1
++1
++1
+75 s
+95 s
+115 s
+135 s
+156.9 s
+Figure 13. VLM subtask segmentation and reward assignment during a long-horizon mode-switching
+rollout. Annotated 156.9 s real-world episode of Take multiple credit cards out of a card holder (= ), split across
+two timeline rows (top: 0–75 s; bottom: 75–156.9 s). Colored bars denote VLM-segmented subtask attempts (extract,
+transport, flip, or unclear), pins mark independently verified +1 milestone rewards, and callout thumbnails
+display representative observations with their assigned reward 𝑟𝑡and critic state attribute 𝑙𝑡. Aborted attempts and
+mode switches remain non-terminal (𝑟𝑡= 0), allowing off-policy TD learning to bootstrap cleanly across retries and
+recoveries, while transitions marked unclear are not sampled in batches for policy extraction.
+21

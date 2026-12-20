@@ -1,0 +1,936 @@
+Title: Grounding Dexterous World Action Models in Physical Representations
+
+URL Source: https://arxiv.org/pdf/2612.24998v2
+
+Published Time: Thu, 17 Dec 2026 03:16:57 GMT
+
+Number of Pages: 31
+
+Markdown Content:
+—-- 上海人工智能实验室 -:=-.==.. � Shanghai Artificial Intelligence Laboratory Grounding Dexterous World Action Models in Physical Representa-tions 
+
+Full author list in Contributors section (a)Naive WAMs: Implicit video–action learning           
+
+> Where the action acts
+> Implicit cross-modal coupling Representation gap
+> Pixel-level Photometric consistency
+> Video
+> 3D Point flow
+> Hand topology
+> Action
+> Downward verification(action -> pixels)
+> Upward abstraction(pixels -> action)
+> Geometric consistency Kinematic consistency
+> Physical grounding chain
+> Video Action
+
+≠  
+
+> Plausible future Executable action (b) Sage-DexMan: Explicit physical grounding
+
+Figure 1: A glance of Sage-DexMan. (a) Existing world action models (WAMs) learn the video– action link implicitly. For dexterous hands, actions affect pixels only through finger articulation and hand–object contact, both only partly visible, so the model predicts plausible futures with wrong actions, a failure fatal to dexterous manipulation. (b) Sage-DexMan grounds them in 3D point flow and hand topology chained by physical laws, so every action answers for the motion it creates. 
+
+## Abstract 
+
+World action models (WAMs) learn robot policies from the physical priors of video generators by jointly predicting future videos and actions, yet leave the correspon-dence between the two to be learned implicitly. This suffices for parallel grippers, whose actions translate almost directly into visible motion, but breaks down for dex-terous hands, where pixels reflect an action only through hand–object interaction and finger articulation, two processes that images expose only partially. Our key insight is that dexterous video–action correspondence can be physically factorized along these two processes, rather than inferred from underdetermined pixel observations. We present Sage-DexMan, a physically grounded world action model for dexterous manipulation that jointly predicts the chain mediating this correspondence: video, 3D point flow of hand–object interaction, kinematically defined hand topology, and robot actions. Camera projection, local 3D motion, and forward kinematics constrain the three adjacent links, respectively, holding every joint command accountable for the hand and object motion it produces. On 22 simulated and six real-world dexterous manipulation tasks, Sage-DexMan outperforms state-of-the-art VLAs and WAMs, with absolute gains in average success rate over the strongest baseline of 5.6 percentage points in simulation and 16.7 percentage points in real-world experiments. 
+
+Ñ Homepage | § Code arXiv:2612.24998v2 [cs.RO] 16 Dec 2026 1 Introduction 
+
+Robot policies are increasingly built on large generative priors. Vision-language-action models (VLAs) inherit semantic knowledge from web-scale vision-language data (Black et al., 2025; NVIDIA et al., 2025), while world action models (WAMs) inherit physical priors from video generators (NVIDIA, 2025; 2026a): by jointly predicting future videos and actions, they implicitly learn how actions relate to their visual consequences (Kim et al., 2026b; Li et al., 2026b; Miao et al., 2026; Yu et al., 2026; Yuan et al., 2026b). Dexterous manipulation is where such priors promise the most, yet deliver the least. Multi-fingered hands are essential for robots to handle the objects and tools of human environments (Billard and Kragic, 2019; Okamura et al., 2000), but controlling them demands coordinating many degrees of freedom through multiple, evolving contacts (OpenAI et al., 2020; Rajeswaran et al., 2018), precisely the physical knowledge a video prior is expected to supply. Yet existing dexterous WAMs largely inherit the gripper recipe, enlarging the action space to that of a high-DoF hand and expecting the video–action correspondence to emerge from joint generation (Kim et al., 2026b; Li et al., 2026b; Yu et al., 2026; Yuan et al., 2026b; Zhu et al., 2025). The expectation is reasonable for a parallel gripper, whose few degrees of freedom move a rigid end-effector plainly visible in the image. A dexterous hand breaks it: between the pixels a WAM observes and the action it must produce lie two physical processes that the image largely conceals. The first is interaction :visible changes arise from the hand and objects moving together through contact, and similar finger motions may leave an object at rest or move it substantially. The second is articulation : the hand moves according to how its fingers configure in 3D, of which the image captures only a partial, often self-occluded projection. Recovering actions from video thus requires inverting both processes from pixels alone, a severely ill-posed problem. In practice, a WAM fine-tuned on dexterous data predicts plausible futures alongside incorrect actions, and its videos barely respond when its actions are perturbed (Figure 1a). Recent work tightens the coupling through shared attention (Li et al., 2026b; Yu et al., 2026; Yuan et al., 2026b; Zhu et al., 2025), learned intermediate tokens (Bi et al., 2026; Fang et al., 2026; Li et al., 2025; Wang et al., 2026b), or learned dynamics (Wang et al., 2026c; Yu et al., 2026), yet the correspondence remains learned rather than physically defined, leaving interaction and articulation implicit. Our key insight is that this correspondence, ill-posed as a direct mapping from pixels, becomes well-constrained once factorized through the processes that mediate it. Camera projection relates pixels to the 3D motion of hand and object surfaces, 3D motion relates the hand surfaces to an articulated configuration, and inverse kinematics relates this configuration to joint commands. These relations form a physical grounding chain from video to action (Figure 1b), in which 3D point flow carries interaction and hand topology carries articulation. Since every link is fixed by geometry or kinematics, video and action no longer agree in a statistical sense; their agreement can be verified link by link. Building on this insight, we introduce Sage-DexMan, a world action model that makes interaction and articulation explicit in dexterous video generation. Rather than reading actions directly off pixels, Sage-DexMan generates the entire chain at once and requires every adjacent pair to obey its physical relation. A predicted action is thus admissible only when the frames, the 3D motion they reveal, and the finger configuration it commands are mutually consistent. We realize this chain in a pretrained video generator with three modules, which respectively bring the intermediate modalities in, let them communicate with video, and make all predictions agree. 
+
+Interaction–Articulation Modality Incorporation. To expose interaction and articulation, which video and action tokens leave implicit, we add 3D point flow and hand topology as generative modalities. Point flow traces the 3D motion of hand and object surfaces around contact regions, while hand topology is computed from robot joints by forward kinematics and therefore remains defined even when the fingers are occluded. Visual-Aligned Geometric Encoding. For the new modalities to exchange information with video, the backbone must know which image region each geometric token describes. Video patches carry this information through their positional encoding, but 3D points and hand topology points do not. We therefore project each geometric token onto the spatiotemporal grid of the video and give it the same rotary positional encoding (Su et al., 2024; Wang et al., 2024) as the patch it lands on, so that the pretrained attention relates a fingertip token to the patch depicting that fingertip, just as it relates neighboring patches. To keep the number of 2tokens tractable, dense point trajectories are first grouped into compact tokens by a pretrained point encoder (Wu et al., 2025). Physical Chain Consistency Learning. Attention lets the modalities exchange information but does not guarantee that their predictions agree. To enforce agreement at the level of the training objective, we impose photometric, local-motion, and kinematic consistency between adjacent modalities along the chain. Sage-DexMan is obtained through post-training alone, without retraining the video tokenizer or learning separate dynamics models. We evaluate Sage-DexMan on 22 five-fingered dexterous-hand tasks of Bench2Dex (Yang et al., 2026) and six real-world manipulation tasks. Sage-DexMan outperforms state-of-the-art VLAs (Black et al., 2025) and WAMs (Li et al., 2026b; NVIDIA, 2026a; Yuan et al., 2026b), achieving 53.2% average success in simulation and 62.5% in real-world experiments. Compared with the strongest baseline, the absolute gains in average success rate are 5.6 percentage points in simulation and 16.7 percentage points in the real world. Ablations show that the two intermediate modalities are complementary and that physical consistency brings substantial gains beyond adding them. In summary, our contributions are threefold: • We reveal that the video–action correspondence of dexterous manipulation is mediated by hand–object interaction and articulation, which pixels do not expose, and propose the physical grounding chain , which makes both explicit through 3D point flow and hand topology and links video to action through camera projection, local 3D motion, and kinematics. • We present Sage-DexMan, which realizes this chain in a pretrained video generator through hand-guided point-flow tokenization, kinematically defined hand topology, visual-aligned positional encoding, and three differentiable physical consistency objectives. • Sage-DexMan achieves state-of-the-art performance on 22 simulated and six real-world dexterous manipulation tasks, with absolute gains in average success rate over the strongest baseline of 5.6 percentage points in simulation and 16.7 percentage points in the real world. Our ablations validate the complementary roles of the intermediate modalities and the gains from physical consistency. 
+
+## 2 Related Work 
+
+World action models. World action models (WAMs) couple future-observation prediction with action generation for robot control (Bi et al., 2026; Li et al., 2025; Syed et al., 2026; Zhu et al., 2025). Building on pretrained video generators (NVIDIA, 2025; 2026a), several methods transfer video dynamics priors to policy learning (Kim et al., 2026b; Li et al., 2026b; Miao et al., 2026; NVIDIA, 2026a; Yu et al., 2026; Yuan et al., 2026b). A central question is how video and action predictions should be related. Cosmos Policy (Kim et al., 2026b) represents actions as video latent frames, while LingBot-VA (Li et al., 2026b) and OpenWAM (Yu et al., 2026) couple video and action experts through joint attention. Learned tokenizers, latent actions, and intermediate queries provide alternative interfaces (Bi et al., 2026; Fang et al., 2026; Li et al., 2025; Syed et al., 2026; Wang et al., 2026b; Zhang et al., 2026a). Other approaches incorporate executable-motion supervision through learned forward or inverse dynamics (Wang et al., 2026c; Yu et al., 2026), retain video as a training signal without generating it at deployment (Ma et al., 2026; Yuan et al., 2026b), or distill geometric priors into video features (Miao et al., 2026). In contrast, Sage-DexMan makes the video–action relation explicit for dexterous hands by jointly modeling the articulated hand and hand–object motion that mediate it. 
+
+Geometric representations. Point trajectories and flow provide an interface between visual prediction and control (Bharadhwaj et al., 2024; Wen et al., 2024; Xu et al., 2025). PointWorld (Huang et al., 2026) predicts action-conditioned 3D motion for planning, whereas Track4Action (Wang et al., 2026a) uses tracker features as training-only policy supervision. Recent WAMs incorporate optical flow, point maps, or metric scene and action trajectories into joint prediction (Chen et al., 2026; Wang et al., 2026d; Yan et al., 2026); EgoWAM (Li et al., 2026a) studies 3D motion flow for human–robot co-training, and UniFlowWAM (Tian et al., 2026) jointly models scene flow, visual features, and actions. Dexterous control additionally requires an articulated representation of the hand. Keypoint and 301 Interaction-Articulation Modality Incorporation         
+
+> 3D Point Flow
+> original
+> Sonata PTv3 shape
+> Hand Topology
+> joint-ID
+> 02 Visual-Aligned Geometric Encoding Shared QKV projection
+> ×LVideo
+> future
+> noise cluster
+> anchor
+> Action
+> noise
+> clean noisy
+> WAN VAE RGB
+> position
+> Geometry
+> Motion
+> original
+> Geometry
+> position
+> Motion
+> joint state norm.+ proj.
+> (A) (H) (F) (V)
+
+V FH A      
+
+> Joint Attention
+> Joint hidden states
+> Shared spatiotemporal RoPE
+> Video decoder
+> Point decoder Hand decoder Action decoder
+
+LVF :Photometric 
+
+LFH :Geometric 
+
+LHA :Kinematic Task instruction 03 Physical Chain Consistency Learning 
+
+VHFAL = Lflow + Lcons   
+
+> (t1,h1,w1) (t1,0,0) (t2,0,0) (t3,0,0)
+> (t2,h2,w2) (t3,h3,w3)
+> (t,h,w)
+> (t,0,0) tVisual-aligned
+
+Figure 2: Overview of Sage-DexMan. (1) Interaction–Articulation Modality Incorporation 
+
+adds 3D point flow and hand topology to video and actions, and tokenizes each modality with a dedicated encoder. (2) Visual-Aligned Geometric Encoding places geometric tokens in the video’s spatiotemporal coordinate system and uses Joint Attention for cross-modal interaction. (3) Physical Chain Consistency Learning constrains joint denoising with photometric, local-motion, and kinematic objectives along the physical grounding chain. At inference, Sage-DexMan jointly generates all four modalities and executes only the action chunk. skeletal representations support control and embodiment transfer (Cai et al., 2026; Haldar and Pinto, 2025; Kim et al., 2026a), while SkeleWAM (Sheng et al., 2026) models robot–object interactions through sparse 3D skeletons. Some of these models also explore high-DoF dexterous hands. Sage-DexMan combines these two forms of structure: it jointly generates point flow and kinematically defined hand topology with video and actions, then constrains each adjacent relation with camera projection, local 3D motion, or forward kinematics. Further discussion of existing WAMs for dexterous manipulation is provided in Section E, covering video–action coupling, geometric and articulated representations, and tactile inputs in relation to our physical grounding formulation. 
+
+## 3 Method 
+
+Motivation and pipeline overview. Pixels reflect a dexterous action only indirectly: visible changes arise from hand–object motion induced through contact, which in turn follows from the articulated hand configuration that the action commands. Figure 2 illustrates this structure through a chain connecting video ( 𝑉 ), point flow ( 𝐹 ), hand topology ( 𝐻 ), and actions ( 𝐴 ). Given the current visual observation o𝑡 , robot state s𝑡 , language instruction ℓ, and two current geometric anchors, 3D point geometry f0 and kinematically defined hand topology h0, Sage-DexMan jointly predicts future video latents z, point flow f, future hand topology h, and an executable action chunk a. Only a is executed at test time; the other three predictions provide physically grounded intermediate supervision and constraints. 
+
+Physical grounding chain. Rather than learning a direct video–action map, Sage-DexMan makes three relations explicit: camera projection connects video to point flow; local 3D motion connects 4point flow to hand topology; and kinematics connects hand topology to actions. (D1) Interaction– Articulation Modality Incorporation represents the two hidden processes with point flow and hand topology (Section 3.2); (D2) Visual-Aligned Geometric Encoding places their tokens in the video backbone’s spatiotemporal coordinate system so they can exchange information with video and action tokens (Section 3.3); (D3) Physical Chain Consistency Learning explicitly constrains every adjacent relation (Section 3.4). 
+
+3.1 Preliminaries: World Action Models 
+
+Given the current visual observation o𝑡 , robot state s𝑡 , and language instruction ℓ, a world action model jointly generates future video latents z and robot actions a over a prediction horizon 𝐻 :
+
+𝑝 𝜃 (︁ z1: 𝐻 /4, a1: 𝐻 | o𝑡 , s𝑡 , ℓ )︁ , (1) With flow matching (Lipman et al., 2023), every modality 𝑚 is interpolated between Gaussian noise 
+
+𝝐 𝑚 and data, x𝑚 𝜏 = (1 − 𝜏 ) 𝝐 𝑚 + 𝜏 x𝑚 , and a transformer 𝑓 𝜃 predicts the velocities 
+
+L𝑚 = 𝔼 𝜏, 𝝐 𝑓 𝑚 𝜃 ({ x𝑚 ′ 
+
+> 𝜏
+
+}𝑚 ′ , o≤𝑡 , ℓ, 𝜏 ) − ( x𝑚 − 𝝐 𝑚 ) 2. (2) All generative modalities share the same generation expert, including its QKV projections and FFNs, and interact through Joint Attention. Our baseline WAM consists of two modality streams, video ( 𝑉 )and action ( 𝐴 ), initialized from a pretrained Cosmos World Action Model (NVIDIA, 2026a). 
+
+3.2 Interaction–Articulation Modality Incorp. Design rationale. The video–action gap arises because both contact-mediated interaction and hand articulation are latent in pixels. We therefore introduce two complementary generative modalities: 3D point flow describes the motion of the hand and manipulated objects, while kinematically defined hand topology exposes finger articulation even under occlusion (Figure 3). 
+
+Point flow: interaction representation. 3D point  fl ow     
+
+> F
+> 3D trajectories
+> voxelize
+> spatial clusters
+> Sonata encoder
+> Geometry
+> feat ⊕ xyz
+> Motion
+> noisy, ×8
+> Hand topology
+> H
+> joint angles joint con fi guration
+> URDF FK
+> 21 topology points valid under occlusion Geometry
+> ID ⊕ xyz
+> Motion
+> noisy, ×8
+> existing modalities
+> VWan VAE ❄Anorm + proj
+
+Figure 3: Interaction–articulation modality incorporation. 
+
+3D point flow (F) is voxelized and grouped by the Sonata encoder into spatial clusters; hand topology (H) follows from the joint configuration by URDF forward kinematics, even under occlusion. Each cluster or topology point gives one clean geometry token and eight noisy motion tokens. Point flow bridges video and 3D geom-etry by lifting visually observed motion into a shared 3D space. This provides an explicit representation of scene motion in the camera coordinate frame, shared with the hand topology introduced in Section 3.2. 
+
+Point trajectories and targets. We construct 3D trajectories by tracking points on visible hands and objects us-ing CoTracker3 (Karaev et al., 2025) and lifting their image coordinates into 3D coordinates with metric depth, x =
+
+𝑍 K−1 [𝑢, 𝑣, 1]⊤, where 𝑍 is depth and K
+
+is the camera intrinsic matrix. For each prediction window starting at frame 𝑠 , we select 𝑁 = 1024 query points using hand-guided farthest point sampling (FPS) (Qi et al., 2017). Specif-ically, 512 points are sampled globally to cover the scene, while 256 points are sampled within 5 cm of each hand’s topology points defined in Section 3.2, allocating additional samples to hand–object interaction regions. Their future motion is represented as cumulative displacement, d𝑘,𝑖 = x𝑠 +𝑘,𝑖 − x𝑠,𝑖 , 𝑘 = 1, . . . , 32, where x𝑠,𝑖 denotes the 3D position of point 𝑖 at frame 𝑠 in the shared camera coordinate frame. Validity masks exclude occluded 5or lost points from supervision, and displacements are normalized using a scale computed from the training set. 
+
+Point tokenization. We first voxelize the input point cloud into 2 cm 3D grid cells, called voxels, grouping nearby points before feeding them into the pretrained Sonata encoder (Wu et al., 2024; 2025). Sonata extracts hierarchical geometric features and further aggregates voxel features into spatial clusters. For cluster 𝑐 with member points C𝑐 , we combine its Sonata feature with an explicit encoding of its 3D center ¯ x𝑐 :
+
+g𝑐 = 𝑊 𝑔 g𝑆 𝑐 + MLP 𝑥 𝑦𝑧 (¯x𝑐 /𝑠 𝑥 ), (3) where g𝑆 𝑐 is the Sonata feature of cluster 𝑐 , ¯ x𝑐 is the mean 3D position of its member points, 𝑊 𝑔 is a learned linear projection, and 𝑠 𝑥 = 1 m is a fixed coordinate normalization scale. The 32 future displacement steps are grouped into eight four-step blocks, corresponding to the eight future video latent frames. Let ˜d𝑏 𝑖 ∈ ℝ12 denote the concatenated noisy 3D displacements of point 𝑖 in block 𝑏 at noise level 𝜎 . Each cluster contributes one clean geometry token and eight noisy motion tokens: 
+
+e0 
+
+> 𝑐
+
+= 𝑃 0 (g𝑐 ) + mPF ,
+
+e𝑏 𝑐 = 𝑃 (︄[︄ g𝑐 ; 1
+
+|C 𝑐 |∑︁ 𝑖 ∈ C 𝑐 
+
+𝜙 (˜d𝑏 𝑖 )]︄)︄ + mPF + 𝛾 (𝜎 ), (4) where 𝑏 = 1, . . . , 8, 𝜙 is a motion MLP, 𝑃 0 and 𝑃 are learned projection heads, mPF is a learnable modality embedding, and 𝛾 (𝜎 ) encodes the flow-matching noise level. After joint processing by the backbone, the cluster-level hidden states are decoded into per-point velocities: ˆv𝑏 𝑖 = Dec (︂ o𝑏 𝑐 (𝑖 ) , s𝑖 , ˜d𝑏 𝑖 , 𝛾 (𝜎 ))︂ , (5) where o𝑏 𝑐 (𝑖 ) is the backbone output for the cluster containing point 𝑖 , s𝑖 contains the Sonata feature of the voxel containing point 𝑖 , skip features from intermediate Sonata layers, and the normalized offsets of the point from its cluster center. The use of intermediate-layer skip features is inspired by the skip-connected point encoder-decoder in PointWorld (Huang et al., 2026). x𝑠,𝑖 is the point’s current 3D position, provided separately to the decoder. Dec is a lightweight point transformer that uses self-attention among points within each sample to predict the flow-matching velocity of the four displacement steps. 
+
+Hand topology: articulation representation. Motivation. Point flow alone does not expose finger articulation and becomes unavailable when the hand is occluded. The hand topology bridges 3D scene motion and robot actions: it shares the point-flow coordinate frame for direct motion correspondence, while URDF-based forward kinematics determines its point positions from robot joint configurations. 
+
+Kinematic representation. We represent each hand using 𝐾 = 21 topology points arranged as a wrist reference and five four-point finger chains. The wrist reference is placed at the palm link; each finger is represented by the origins of its three distal links and its fingertip. Point positions are computed from robot joint configurations through URDF-based FK and transformed into the camera frame. This yields 42 points for bimanual manipulation, available even under visual occlusion. As for point flow, future topology-point motion is represented by cumulative displacement, Δp𝑘, 𝑗 =
+
+pcam  
+
+> 𝑠 +𝑘, 𝑗
+
+− pcam  
+
+> 𝑠, 𝑗
+
+, 𝑘 = 1, . . . , 32, where pcam  
+
+> 𝑠, 𝑗
+
+is the 3D position of topology point 𝑗 at frame 𝑠 . Displacements are normalized using its own training set. 
+
+Topology-point tokenization. Topology-point tokens follow the same encoding principle as point-flow tokens, but each topology point serves as an individual geometric unit, eliminating the need for spatial pooling or a point-level decoder. We combine a learned joint-identity embedding with its current 3D position to construct its geometric feature: 
+
+g𝑗 = 𝑊 id E𝑗 + MLP 𝑥 𝑦𝑧 (pcam  
+
+> 𝑠, 𝑗
+
+/𝑠 𝑥 ), (6) 6where E ∈ ℝ𝐾 ×𝑑 𝑒 is a learnable topology-point identity embedding table, E𝑗 denotes the embedding of topology point 𝑗 , and 𝑊 id projects it into the geometric feature space. Following Equation (4), each topology point contributes one clean geometry token and eight noisy motion tokens, using the same four-step temporal grouping and noise-level embedding as point flow. After processing by the Cosmos backbone, an MLP decoder directly predicts the flow-matching velocity for each topology point: ˆv𝑏 𝑗 = MLP dec (︂ [o𝑏 𝑗 ; Δ˜p𝑏 𝑗 ; 𝛾 (𝜎 )] )︂ , (7) where o𝑏 𝑗 is the corresponding backbone output, and Δ˜p𝑏 𝑗 ∈ ℝ12 contains the four noisy 3D displace-ments of topology point 𝑗 in block 𝑏 .
+
+3.3 Visual-Aligned Geometric Encoding Motivation. The modality-specific towers introduced above encode point flow and hand topology into tokens for the pretrained Cosmos architecture (NVIDIA, 2026a). However, introducing these tokens alone does not establish their correspondence with video and action tokens. We therefore design visual-aligned positional encoding to place them in a shared spatiotemporal coordinate system (Figure 4), enabling geometry-aware cross-modal interaction through Joint Attention. All four modalities use the shared generation expert, with modality-specific input encoders and prediction decoders. VFH   
+
+> t1 A (1,0,0)
+> (1, 5, 8)
+> t2 A (2,0,0)
+> (2, 4, 9)
+> t3 A (3,0,0)
+> (3, 4, 9)
+
+Figure 4: Visual-aligned geometric encoding. Video, point-flow and hand-topology tokens share the video patch grid: a geometric token takes the mRoPE coordi-nates (𝑡, ℎ, 𝑤 ) of the video patch it projects onto (high-lighted), while action tokens use temporal-only coordi-nates (𝑡, 0, 0).
+
+Spatial alignment. To establish spatial cor-respondence between geometric and video tokens, we project their 3D anchor posi-tions onto the video patch grid. For a 3D point x = (𝑥, 𝑦, 𝑧 )⊤ in the camera coordinate frame, its image coordinates are obtained through camera projection, [𝑢, 𝑣, 1]⊤ ∼ Kx ,where K denotes the camera intrinsic ma-trix. For point flow, each spatial cluster is as-signed the mean image coordinates of its member points. For hand topology, we directly project its current 3D point posi-tions. The resulting image coordinates are transformed according to the video prepro-cessing pipeline, including resizing, crop-ping, and padding, and mapped onto the video patch grid as [𝑤, ℎ ]⊤ = Avid [𝑢, 𝑣, 1]⊤,where Avid denotes the composed transfor-mation from image coordinates to video patch-grid coordinates, including the patch stride. This assigns both geometric modal-ities spatial positions consistent with the corresponding video regions. 
+
+Temporal alignment. The 32 future motion steps of action, point flow, and hand-topology trajectories are grouped into eight four-step blocks, corresponding to the eight future video latent frames. For motion step 𝑘 , we assign the temporal coordinate 𝑡 (𝑘 ) = ⌈𝑘 /4⌉, where 𝑘 = 1, . . . , 32, aligning every four motion steps with one future video latent frame. Current-state tokens, including the current video latent, action state, and geometric anchor tokens, share the temporal position of the current observation. Future motion tokens inherit the temporal position of their corresponding future latent frame. The spatial coordinates of geometric tokens remain anchored to their current positions throughout the prediction horizon. 7Visual-aligned mRoPE. With the spatial and temporal coordinates established, we apply the pretrained video’s multimodal rotary positional encoding (mRoPE) to the geometric tokens. For each token 𝑖 ,its assigned coordinates (𝑡 𝑖 , ℎ 𝑖 , 𝑤 𝑖 ) determine the rotary transformations ˜︁ q𝑖 = R(𝑡 𝑖 , ℎ 𝑖 , 𝑤 𝑖 )q𝑖 and ˜︁ k𝑖 =
+
+R(𝑡 𝑖 , ℎ 𝑖 , 𝑤 𝑖 )k𝑖 , where q𝑖 and k𝑖 are its query and key vectors, and R applies rotary positional encoding along the temporal and two spatial axes. As illustrated in the bottom-right of Figure 2, geometric tokens use the assigned coordinates (𝑡 𝑖 , ℎ 𝑖 , 𝑤 𝑖 ), while action tokens follow the native Cosmos setting with temporal-only coordinates (𝑡 𝑖 , 0, 0). By sharing the visual-aligned spatiotemporal coordinate system, point-flow and hand-topology tokens preserve their correspondence with video tokens while participating in unrestricted cross-modal attention within the shared generation expert. 
+
+3.4 Physical Chain Consistency Learning Motivation. Joint Attention enables cross-modal information exchange but does not explicitly enforce physical consistency. We therefore introduce three consistency objectives along the adjacent modality pairs of the physical grounding chain: video–point-flow, point-flow–topology, and topology–action (Figure 5). 
+
+Predicted quantities. All objectives operate on the predicted clean samples at the current denoising step, denoted by ˆ a, ˆh, ˆf, and ˆ z, respectively. Video ↔ point  fl ow 
+
+ℒfz  
+
+> photometric projected points keep their colour across decoded frames Point fl ow ↔ topology
+
+ℒhf 
+
+> local motion
+> fl ow around each topology point moves with that point Topology ↔ action actions
+
+ℒah 
+
+> kinematic FK of predicted actions (dashed) = predicted topology (solid)
+
+Figure 5: Physical chain consistency learning. Three objectives couple adjacent modalities of the chain: photometric consistency L 𝑓 𝑧 (video–point flow), local-motion consistency Lℎ 𝑓 (point flow– topology), and kinematic consistency L𝑎ℎ (topology–action, via differentiable forward kinematics). 
+
+Video–point-flow consistency. We decode the predicted clean video latents using the frozen Wan VAE while retaining gradients through decoding. Predicted 3D points are projected onto consecutive frames as u𝑘,𝑖 = 𝜋 (x0,𝑖 + 𝑠 PF ˆf𝑘,𝑖 ), where 𝑠 PF is the point-flow displacement scale and 𝜋 denotes camera projection. We enforce photometric consistency along the predicted tracks: 
+
+L 𝑓 𝑧 = 1
+
+|V 𝑓 𝑧 |∑︁ (𝑘,𝑖 ) ∈ V 𝑓 𝑧 
+
+𝜌 (︂ ˆ𝐼 𝑘 +1 (u𝑘 +1,𝑖 ) − ˆ𝐼 𝑘 (u𝑘,𝑖 ))︂ , (8) where ˆ 𝐼 𝑘 is the decoded frame, and V𝑓 𝑧 contains valid tracks whose projected positions lie within consecutive frames. 
+
+Point-flow–topology consistency. We align topology-point and point-flow motion over each four-step block. Let ¯d(𝑏 ) 
+
+> 𝑗
+
+denote the Gaussian-weighted point-flow displacement around topology point 𝑗 , as defined in Section B.3.1. We minimize 
+
+Lℎ 𝑓 = 1
+
+|V ℎ 𝑓 |∑︁ (𝑏, 𝑗 ) ∈ V ℎ 𝑓 
+
+𝜌 ©«
+
+Δ𝑏 ˆh𝑗 − ¯d(𝑏 )
+
+> 𝑗
+
+𝑠 FK 
+
+ª®¬
+
+, (9) where Δ𝑏 denotes displacement over block 𝑏 in meters, and Vℎ 𝑓 contains valid topology-point–block pairs with sufficient point-flow support. 
+
+Topology–action consistency. Although the chain is read from video to action, we evaluate this link in the forward direction: forward kinematics is closed-form and differentiable, whereas inverse kinematics requires iterative optimization and may admit multiple solutions. We thus apply differentiable 8URDF-based FK to the predicted clean actions and align the resulting camera-frame topology-point displacements with those predicted by the topology branch: 
+
+L𝑎ℎ = 1
+
+|V 𝑎ℎ |∑︁ (𝑘, 𝑗 ) ∈ V 𝑎ℎ 
+
+> 𝜌
+
+(︂ ΔFK (ˆa)𝑘, 𝑗 − ˆh𝑘, 𝑗 )︂ , (10) where ΔFK (ˆa) denotes the normalized topology-point displacements obtained through FK, V𝑎ℎ contains valid topology-point–time pairs, 𝜌 is the Charbonnier penalty. 
+
+Joint training and inference. All four modalities share the same noise level during training and are jointly denoised with modality-specific flow-matching losses and physical consistency objectives: 
+
+L =∑︁  
+
+> 𝑚 ∈ { 𝑧, 𝑓 ,ℎ,𝑎 }
+> 𝜆 𝑚
+
+L𝑚 + L cons . (11) Here, Lcons is the weighted sum of the three consistency objectives (Section B.3). At inference, the model jointly generates all four modalities conditioned on the current observations, robot state, language instruction, and geometric anchors; only the action chunk is executed. Training and inference details are provided in Section B.4. 
+
+## 4 Experiments 
+
+Our experiments evaluate the physical grounding chain for dexterous manipulation introduced in Section 3 through four questions. Q1: Does Sage-DexMan outperform representative VLAs and WAMs in simulation and the real world? (Section 4.2) Q2: Are 3D point flow and hand topology complementary as intermediate generative modalities (D1)? Q3: How do visual-aligned geometric encoding and cross-modal attention patterns influence the interaction among modalities (D2)? Q4: 
+
+What are the contributions of physical consistency objectives (D3)? (Q2–Q4: Section 4.3) 
+
+4.1 Setup Simulation. We jointly train and evaluate a single policy on the 22 five-fingered dexterous-hand tasks of Bench2Dex (Yang et al., 2026). Rendered depth provides the geometry for point flow. Evaluation covers four conditions: None (reference scene), Equi. (object pose and table height), Inv. (appearance and camera perturbations), and Full (both). Each task uses 50 rollouts per condition, totaling 200. We report per-task stable success rate (SR) and latched stage completion rate (LSCR), together with their 22-task averages. Metric definitions and perturbation details are provided in Section C.1. 
+
+Real world. Our platform features two 7-DoF Tianji arms, each equipped with a 20-DoF Wuji hand. Sandwich assembly (T1, easy) and dropper-based liquid transfer (T2, moderate) use single-arm control; micropipetting (T3, hard), paper cutting (T4, hard), bottle uncapping (T5, moderate), and pen uncapping and drawing (T6, easy) are bimanual. The action spaces are 27- and 54-dimensional, respectively. Visual observations come from a head-mounted RealSense D435 and two wrist cameras. Fast-FoundationStereo (Wen et al., 2026) estimates metric depth from the D435 infrared stereo pair for point-flow construction. We collect approximately 100 teleoperated demonstrations per task and evaluate each policy over 20 trials, reporting SR and LSCR. Task stages and scoring rules are detailed in Section C.2. 
+
+Baselines. We compare with 𝜋 0.5 (Black et al., 2025), Fast-WAM (Yuan et al., 2026b), LingBot-VA (Li et al., 2026b), and Cosmos 3 (NVIDIA, 2026a), fine-tuned on the same demonstrations and evaluated under the same protocol. Simulation additionally compares Cosmos adaptations of BridgeWAM (Fang et al., 2026), InternW0-Δ (Miao et al., 2026), mimic-video (Pai et al., 2025), and OpenWAM (Yu et al., 2026). Their implementations and training configurations are provided in Section C.3. 
+
+Implementation. We initialize Sage-DexMan from the pretrained 4B-parameter Cosmos3-Edge-DROID backbone (NVIDIA, 2026a) and fine-tune with AdamW at a base learning rate of 2 × 10 −5.Each sample contains 𝐻 = 32 future joint-position commands, sampled at 20 Hz in simulation and 9𝜋 0.5 Fast-WAM LingBot-VA Cosmos 3 BridgeWAM † InternW0-Δ† mimic-video † OpenWAM † Sage-DexMan Task / hand SR LSCR SR LSCR SR LSCR SR LSCR SR LSCR SR LSCR SR LSCR SR LSCR SR LSCR 26 Canned food / Sharpa 7.5 47.4 11.5 48.9 3.5 25.9 29.5 61.8 4.0 36.5 2.5 31.6 0.0 30.5 34.0 63.9 47.5 77.2                                                                                                                                                                                                                                                                                                                                                                                                             
+
+> 32 Baking / Sharpa 10.0 37.2 4.0 55.4 6.0 48.5 10.5 64.5 10.0 40.6 5.0 46.5 29.0 34.4 14.0 60.9 22.5 70.8
+> 73 Jigsaw / Sharpa 0.5 20.2 1.0 29.0 0.0 21.9 1.0 33.0 0.0 13.2 0.0 11.2 0.0 1.1 0.0 19.9 0.5 27.6 80 Desk / DexHand021 21.5 42.8 51.0 64.2 18.0 28.2 69.0 79.7 38.0 47.5 38.5 51.3 10.0 20.8 68.0 80.0 80.5 88.5
+> 22 Tools / Orca 59.0 71.2 63.5 81.6 28.5 69.4 39.0 66.9 45.0 66.6 38.5 67.1 0.0 28.9 24.5 58.1 64.0 83.5
+> 61 Medicine / Orca 24.5 48.0 36.5 55.0 6.0 28.5 65.0 78.0 30.0 48.2 20.0 38.5 31.5 52.7 61.5 74.3 78.5 85.7
+> 24 Stationery / Revo2 13.5 45.1 23.0 49.9 3.0 14.6 17.5 44.0 5.5 22.0 7.5 25.0 1.0 11.6 15.0 36.9 18.5 44.2 67 Faucet / Revo2 26.5 52.2 53.0 64.6 1.0 2.5 22.5 46.4 14.5 28.1 6.0 20.8 0.5 11.9 16.0 38.4 31.5 55.5 06 Fruit / RH56DFX 42.5 81.0 70.0 88.4 46.5 72.2 87.0 97.6 34.0 68.2 52.0 80.8 73.5 89.2 93.5 99.4 95.5 99.8
+> 12 Screwdriver / RH56DFX 53.0 77.2 64.5 81.6 45.0 59.9 74.5 89.5 28.5 61.0 49.0 72.0 31.0 57.5 73.0 89.5 85.0 96.6
+> 42 Trash / RH56DFX 40.0 55.5 42.0 60.5 19.0 49.8 49.0 68.3 29.5 45.7 21.0 42.7 6.5 18.2 51.5 71.8 51.0 74.0
+> 07 Citrus / RH5DG2 71.5 81.1 75.0 85.5 16.5 44.6 90.5 96.6 66.0 79.0 48.5 62.9 62.0 77.4 88.0 97.2 91.5 98.4
+> 34 Fridge / RH5DG2 40.0 68.1 56.0 77.1 9.0 43.9 52.0 76.9 30.0 63.1 39.0 67.1 5.0 39.9 48.5 75.8 26.5 65.2 60 Bread / RH5DG2 43.0 49.8 45.0 61.5 51.5 66.1 59.0 72.0 14.5 24.4 14.5 25.6 53.0 58.0 60.0 69.6 74.0 81.9
+> 08 Frying pan / Schunk 34.0 61.5 67.0 81.8 43.0 57.5 60.5 71.5 48.0 59.8 3.5 5.8 0.0 11.0 57.5 71.5 76.5 89.0
+> 44 Microwave / Schunk 73.0 84.4 93.5 96.2 84.0 89.9 86.5 92.6 69.0 81.6 66.5 80.0 39.5 62.1 83.0 91.6 74.0 86.6 43 Fridge / Shadow 20.0 45.0 9.5 37.4 4.5 39.2 21.5 56.4 4.5 31.8 9.5 36.0 0.5 14.2 31.0 60.6 34.0 67.0
+> 76 Soup / Shadow 1.0 20.0 12.0 45.5 18.5 36.9 5.0 30.4 0.0 11.4 0.0 12.0 0.0 1.1 6.5 35.3 3.5 34.5 21 Condiment box / Wuji 41.0 60.3 37.0 73.5 6.5 62.7 80.5 97.8 11.0 34.3 15.0 42.0 65.0 79.5 77.0 96.3 74.5 97.0 27 Ball box / Wuji 37.0 45.9 35.0 70.6 12.0 56.9 78.5 89.8 18.5 53.9 3.5 43.1 29.5 35.8 76.5 91.8 97.5 98.4
+> 03 Wine / Ability 35.0 71.7 52.5 83.8 11.5 60.7 36.5 78.2 31.0 69.8 23.0 67.7 8.0 47.8 33.0 79.5 38.0 81.5 79 Bimanual / Ability 9.0 21.2 53.5 64.0 7.0 20.2 11.5 23.8 3.5 12.8 9.0 24.8 0.0 0.0 3.5 12.5 5.0 14.5
+> 22-task average 32.0 53.9 43.5 66.2 20.0 45.5 47.6 68.9 24.3 45.4 21.5 43.4 20.2 35.6 46.2 67.0 53.2 73.5
+
+Table 1: Simulation results on Bench2Dex. SR and LSCR (%) across 22 five-fingered tasks, with 200 rollouts per task and a total training budget of 120k updates. Task names are abbreviated. † denotes our Cosmos 3 adaptations. Best results per task and metric are bold. 15 Hz in the real world. Simulation co-training uses a global batch size of 256 for 120k updates. Real-world policies train separately per task for 30k updates with a global batch size of 128. 
+
+Inference. Geometric inputs are processed as during training. Conditioned on RGB observations, joint states, language, and geometric anchors, Sage-DexMan jointly predicts all four modalities and executes only actions. Simulation uses four UniPC denoising steps and executes the full 32-action chunk; real-world deployment performs three denoising steps and requests a new chunk every 16 action steps asynchronously. The guidance scale is 1.0 in both settings. Inference runs on RTX 4090 GPUs in simulation and an RTX 5090 in the real world, with a separate A800 for geometric preprocessing. Optimization and asynchronous execution details are provided in Section B.4. 
+
+4.2 Main Results Simulation. Sage-DexMan leads both metrics in Table 1, achieving 53.2% SR and 73.5% LSCR averaged across 22 five-fingered dexterous-hand tasks. Against Cosmos 3, the strongest baseline, the gains are 5.6 and 4.6 percentage points. It achieves the highest SR on 11 tasks and the highest LSCR on 13, spanning eight hand embodiments. Relative to Cosmos 3, SR improves on 16 of the 22 tasks and LSCR on 17. The gains translate into more completed tasks as well as greater stage completion. On Bread, SR rises by 15.0 points over Cosmos 3, accompanied by a 9.9-point LSCR gain. Since both models inherit the same pretrained backbone, this comparison supports our central premise: the video prior is more effective for dexterous control when hand articulation and hand–object interaction are made explicit and coupled through physical relations. The four Cosmos adaptations yield lower average SR and LSCR than Cosmos 3; OpenWAM is strongest among them at 46.2% and 67.0%. With the same pretrained backbone and demonstration data, Sage-DexMan achieves 53.2% and 73.5%, respectively. The ablations in Section 4.3 examine the contributions of its intermediate modalities and physical consistency objectives. 
+
+Real world. Table 2 reports results on all six tasks. Sage-DexMan achieves 62.5% SR and 86.5% LSCR on average, exceeding Cosmos 3, the strongest baseline, by 16.7 and 20.1 percentage points. 10 Method Metric T1 T2 T3 T4 T5 T6 Avg.                                                                           
+
+> 𝜋 0.5
+> SR 35.0 0.0 0.0 0.0 0.0 80.0 19.2 LSCR 69.0 36.0 19.0 52.0 30.0 88.0 49.0 Fast-WAM SR 0.0 0.0 0.0 0.0 80.0 90.0 28.3 LSCR 8.0 12.0 21.0 20.0 90.0 96.0 41.2 LingBot-VA SR 0.0 0.0 0.0 0.0 100.0 0.0 16.7 LSCR 26.0 7.0 16.0 24.0 100.0 10.0 30.5 Cosmos 3 SR 50.0 30.0 10.0 45.0 50.0 90.0 45.8 LSCR 64.0 61.0 40.4 77.0 58.0 98.0 66.4
+> Sage-DexMan SR 70.0 40.0 10.0 55.0 100.0 100.0 62.5
+> LSCR 89.0 83.0 57.9 89.0 100.0 100.0 86.5
+
+Table 2: Real-world results. SR and LSCR (%) over 20 trials per task. Avg. averages all six tasks. Best results per task and metric are bold. 
+
+> (a) Baking (Task 32) (b) Ball Box Loading (Task 27)
+
+Figure 6: Inference visualization. Each task shows recorded rollout frames (top), predicted 3D point flow (middle), and hand structures reconstructed from predicted hand-topology points (bottom). Columns progress from left to right in time. Relative to Cosmos 3, SR improves on five tasks and ties on micropipetting, while LSCR improves on all six. The improvements cover both single-arm and bimanual manipulation. On bottle uncapping, SR rises from 50.0% for Cosmos 3 to 100.0%, tying LingBot-VA; Sage-DexMan also reaches 100.0% on pen uncapping and drawing. Micropipetting remains difficult: both Cosmos 3 and Sage-DexMan achieve 10.0% SR, while LSCR increases from 40.4% to 57.9%. Explicit physical structure therefore improves stage completion even where reliable full-task execution remains unresolved. 
+
+Inference visualization. Figure 6 shows recorded rollout frames, predicted point flow, and hand structures reconstructed from predicted topology points on two simulation tasks. 11 (a) Intermediate modalities          
+
+> VV++AA→+→+FF/+/+HH/+/+FF++HH
+
+Task A
+
+> 00
+> 50 50
+> 88.0 88.0
+> 63.0 63.0
+> V+A
+> 91.5 91.5
+> 64.5 64.5
+> +F
+> 90.2 90.2
+> 61.0 61.0
+> +H
+> 92.0 92.0
+> 71.0 71.0
+> (+8.0)
+> +F+H
+
+Task B
+
+> 00
+> 50 50
+> 82.4 82.4
+> 52.0 52.0
+> V+A
+> 76.9 76.9
+> 64.5 64.5
+> +F
+> 86.8 86.8
+> 66.0 66.0
+> +H
+> 76.2 76.2
+> 71.5 71.5
+> (+19.5)
+> +F+H
+
+(b) Cross-modal attention                    
+
+> restricted →+restricted →+FF↔↔HH→unrestricted →unrestricted
+> Task A
+> 66.0 66.0 89.7 89.7
+> 70.0 70.0 93.3 93.3
+> 71.0 71.0 (+5.0) (+5.0) 92.0 92.0
+> Task B
+> 58.5 58.5 83.5 83.5
+> 62.5 62.5 85.9 85.9
+> 71.5 71.5 (+13.0) (+13.0) 76.2 76.2
+> 0050 50 100 100
+
+(d) Physical consistency             
+
+> remove one objective at atime remove one objective at atime
+> 0050 50 100 100
+
+Task A   
+
+> 92.0 92.0
+> 71.0 71.0
+> 92.5 92.5
+> 71.0 71.0
+> 98.7 98.7
+> 78.5 78.5
+> 97.2 97.2
+> 80.0 80.0
+> 96.5 96.5
+> 80.5 80.5 (+9.5) (+9.5)
+> 0050 50 100 100
+
+Task B  
+
+> 76.2 76.2
+> 71.5 71.5
+> 85.3 85.3
+> 60.5 60.5
+> 85.1 85.1
+> 80.5 80.5
+> 88.2 88.2
+> 71.5 71.5
+> 81.8 81.8
+> 76.5 76.5 (+5.0) (+5.0)
+> no consistency
+> w/o
+
+ℒah 
+
+> w/o
+
+ℒhf 
+
+> w/o
+
+ℒfz  
+
+> all objectives
+
+(c) Positional encoding                                             
+
+> temporal only →visual-aligned temporal only →visual-aligned
+> Task A71.0 71.0 92.8 92.8
+> 71.0 71.0 (±0.0) (±0.0) 92.0 92.0
+> Task B57.5 57.5 82.6 82.6
+> 71.5 71.5 (+14.0) (+14.0) 76.2 76.2
+> 0050 50 100 100
+> italic =LSCR italic =LSCR SR (%) ·purple =Sage-DexMan ·()=change vs first variant in each panel ·dashed =first variant ·
+
+Figure 7: Ablations on Task A and Task B. (a) Intermediate modalities: variants add 3D point flow (𝐹 ), hand topology ( 𝐻 ), or both to the video–action baseline ( 𝑉 +𝐴 ), with unrestricted attention and visual-aligned encoding fixed. (b) Attention connectivity; +𝐹 ↔ 𝐻 restores flow–topology attention in the restricted variant. (c) Temporal-only versus visual-aligned mRoPE for geometric tokens. (a)–(c) use no consistency objectives. (d) Each removal variant omits one term from the full three-objective model: kinematic ( L𝑎ℎ ), local motion ( Lℎ 𝑓 ), or photometric ( L 𝑓 𝑧 ) consistency, with attention and positional encoding fixed. Bars and upright numbers give SR (%), parenthesized values the SR change from the first variant of each panel, and italic numbers LSCR (%); dashed lines mark the first variant, and purple bars mark the configuration used by Sage-DexMan. 
+
+4.3 Ablation Study 
+
+We address Q2–Q4 through ablations of intermediate modalities, cross-modal interaction and positional encoding, and physical consistency objectives. Experiments use Condiment Box Loading (Task A) and Ball Box Loading (Task B), training seed 42, and the 30k checkpoint. SR and LSCR (%) are evaluated over 200 rollouts per task, with 50 per condition; SR is the primary metric. 
+
+Q2: Complementary roles of intermediate modalities. Jointly modeling point flow and hand topology improves SR over the better single-modality variant by 6.5 and 5.5 points on Task A and Task B (Figure 7a), supporting their complementary contributions to task completion. Individual effects remain task-dependent: hand topology alone reduces Task A SR but achieves the highest Task B LSCR. 
+
+Q3: Cross-modal interaction and positional encoding. Unrestricted attention connects all modality pairs bidirectionally, while restricted attention retains only 𝑉 ↔ 𝐴 , 𝑉 ↔ 𝐹 , and 𝐴 ↔ 𝐻 . Unrestricted attention achieves the highest SR; restoring 𝐹 ↔ 𝐻 only partly recovers performance (Figure 7b). These results support unrestricted information exchange while the physical chain defines the consistency objectives. 12 The temporal-only variant assigns 𝐹 /𝐻 tokens coordinates (𝑡 𝑖 , 0, 0), following action tokens. Visual-aligned encoding improves Task B SR by 14.0 points, with Task A unchanged (Figure 7c). Additional depth-encoding ablations are provided in Section D.2. 
+
+Q4: Contributions of physical consistency objectives. Adding all three objectives improves SR by 9.5/5.0 points and LSCR by 4.5/5.6 points (Figure 7d). Individual effects vary: removing Lℎ 𝑓 
+
+improves Task B SR, while removing either Lℎ 𝑓 or L 𝑓 𝑧 increases LSCR on both tasks. Removing L𝑎ℎ ,however, causes the largest SR drop on both tasks, identifying kinematic consistency as the strongest contributor to full-task success. 
+
+## 5 Conclusion 
+
+Dexterous manipulation exposes a video-to-action gap in gripper-centric world action models. Sage-DexMan bridges this gap by jointly generating video, 3D point flow, hand topology, and actions through unrestricted cross-modal attention, while consistency objectives connect adjacent modalities. It achieves state-of-the-art results on Bench2Dex and real bimanual hands. Our ablations support the complementary roles of the intermediate modalities and the benefits of physical consistency. 
+
+## Limitations. 
+
+Tactile inputs and observation history. The current policy conditions on the latest visual obser-vations, robot state, and geometric anchors, without tactile inputs or an explicit observation history. Incorporating touch and temporal context could provide complementary contact information and retain scene information across successive action chunks. 
+
+Real-world geometric observations. Depth estimates can be noisy or incomplete in real-world deployment, while SAM-based segmentation introduces additional perception latency. More reliable depth estimation and faster segmentation could further improve the accuracy and timeliness of geometric observations. 13 Contributors 
+
+Chaojian Shi 1,2,∗, Xulan Qiu 3,∗, Hangxu Liu 1, Kaipeng Fang 1,4, Xuekun Jiang 1, Jinghao Yan 1,Jiafei Cao 1, Zhaoyang Lyu 1, Jiarong Xu 2,♮ , Yunsong Zhou 1,♮     
+
+> 1Shanghai Artificial Intelligence Laboratory
+> 2Fudan University
+> 3East China Normal University
+> 4University of Electronic Science and Technology of China
+
+## References 
+
+H. Bharadhwaj, R. Mottaghi, A. Gupta, and S. Tulsiani. Track2Act: Predicting point tracks from internet videos enables generalizable robot manipulation. In Computer Vision – ECCV 2024 ,volume 15134 of Lecture Notes in Computer Science , pages 306–324. Springer, 2024. doi: 10.1007/978-3-031-73116-7_18. H. Bi, H. Tan, S. Xie, Z. Wang, S. Huang, H. Liu, R. Zhao, Y. Feng, C. Xiang, Y. Rong, H. Zhao, H. Liu, Z. Su, L. Ma, H. Su, and J. Zhu. Motus: A Unified Latent Action World Model. In Pro-ceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) , pages 35101–35113, 2026. URL https://openaccess.thecvf.com/content/CVPR2026/html/ Bi_Motus_A_Unified_Latent_Action_World_Model_CVPR_2026_paper.html .A. Billard and D. Kragic. Trends and challenges in robot manipulation. Science , 364(6446):eaat8414, 2019. doi: 10.1126/science.aat8414. K. Black, N. Brown, J. Darpinian, K. Dhabalia, D. Driess, A. Esmail, M. R. Equi, C. Finn, N. Fusai, M. Y. Galliker, D. Ghosh, L. Groom, K. Hausman, B. Ichter, S. Jakubczak, T. Jones, L. Ke, D. LeBlanc, S. Levine, A. Li-Bell, M. Mothukuri, S. Nair, K. Pertsch, A. Z. Ren, L. X. Shi, L. Smith, J. T. Springenberg, K. Stachowicz, J. Tanner, Q. Vuong, H. Walke, A. Walling, H. Wang, L. Yu, and U. Zhilinsky. 𝜋 0.5: A vision-language-action model with open-world generalization. In Proceedings of The 9th Conference on Robot Learning , volume 305 of Proceedings of Machine Learning Research , pages 17–40, 2025. Z. Cai, Y. Li, Y. Wang, X. Zhan, Y. Yang, H. Ma, K. Li, T. Lu, J. Pang, L. Xu, and D. Lin. Skel-WAM: A Hand-Skeleton-Conditioned World Action Model for Human-to-Robot Manipulation Transfer. arXiv preprint arXiv:2609.21514 , 2026. URL https://arxiv.org/abs/2609.21514 .Y. Chen, P. Li, Y. Xu, Q. Ma, J. Yang, K. Wang, J. Yang, D. An, H. Guan, G. Liu, J. Si, J. Huang, J. Liu, N. Liu, Y. Huang, and L. Wang. FlowWAM: Optical flow as a unified action representation for world action models. arXiv preprint arXiv:2607.13017 , 2026. URL https://arxiv.org/abs/2607.13017 .J. Fang, R. Liu, Z. Lai, X. Wang, M. Jia, P. Sheng, W. Wan, M. Xu, and Y. Gao. BridgeWAM: Bridging Video and Action Experts via Latent Bridge Queries. arXiv preprint arXiv:2610.14746 , 2026. URL 
+
+https://arxiv.org/abs/2610.14746 .S. Haldar and L. Pinto. Point policy: Unifying observations and actions with key points for robot manipulation. In Proceedings of The 9th Conference on Robot Learning , volume 305 of Proceedings of Machine Learning Research , pages 1825–1846, 2025. URL https://proceedings.mlr.press/ v305/haldar25a.html .H. Hu, K. Kogashi, and T. Koike-Akino. TacSushi: Tactile-Grounded World–Action Modeling for Dexterous Food Manipulation. In Conference on Robot Learning (CoRL) Workshop on Dexterous Manipulation: Full-Stack Robotics on Learning and Design , 2026. Y. Hu, Y. Guo, P. Wang, X. Chen, Y.-J. Wang, J. Zhang, K. Sreenath, C. Lu, and J. Chen. Video Prediction Policy: A Generalist Robot Policy with Predictive Visual Representations. In Proceedings of the 42nd International Conference on Machine Learning , volume 267 of Proceedings of Machine Learning Research , pages 24328–24346, 2025. W. Huang, Y.-W. Chao, A. Mousavian, M.-Y. Liu, D. Fox, K. Mo, and L. Fei-Fei. PointWorld: Scaling 3D world models for in-the-wild robotic manipulation. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) , pages 20765–20779, 2026.    
+
+> *Core contributor. ♮Corresponding authors.
+
+14 N. Karaev, Y. Makarov, J. Wang, N. Neverova, A. Vedaldi, and C. Rupprecht. CoTracker3: Simpler and better point tracking by pseudo-labelling real videos. In Proceedings of the IEEE/CVF International Conference on Computer Vision (ICCV) , pages 6013–6022, 2025. B. Kim, S. H. Park, S. Sim, S. Moon, S. Lee, and J. Shin. Dexterous point policy: Learning point-based dexterous hand policies from human demonstrations. arXiv preprint arXiv:2606.10614 , 2026a. URL 
+
+https://arxiv.org/abs/2606.10614 .M. J. Kim, Y. Gao, T.-Y. Lin, Y.-C. Lin, Y. Ge, G. Lam, P. Liang, S. Song, M.-Y. Liu, C. Finn, and J. Gu. Cosmos Policy: Fine-tuning video models for visuomotor control and planning. In International Conference on Learning Representations (ICLR) , 2026b. B. Li, X. Yin, M. Lin, Y. Zhang, and D. Xu. EgoWAM: World action models beyond pixels with in-the-wild egocentric human data. In Proceedings of the 10th Conference on Robot Learning (CoRL) , 2026a. L. Li, Q. Zhang, Y. Luo, S. Yang, R. Wang, L. Zhang, M. Yu, Z. Gao, N. Xue, B. Zhou, X. Zhu, M. Ding, Y. Shen, and Y. Xu. Causal world modeling for robot control. In Proceedings of Robotics: Science and Systems (RSS) , Sydney, Australia, 2026b. doi: 10.15607/RSS.2026.XXII.016. S. Li, Y. Gao, D. Sadigh, and S. Song. Unified Video Action Model. In Proceedings of Robotics: Science and Systems (RSS) , Los Angeles, CA, USA, jun 2025. doi: 10.15607/RSS.2025.XXI.074. URL 
+
+https://www.roboticsproceedings.org/rss21/p074.html .Y. Lipman, R. T. Q. Chen, H. Ben-Hamu, M. Nickel, and M. Le. Flow matching for generative modeling. In International Conference on Learning Representations (ICLR) , 2023. S. Liu, Z. Zeng, T. Ren, F. Li, H. Zhang, J. Yang, Q. Jiang, C. Li, J. Yang, H. Su, J. Zhu, and L. Zhang. Grounding DINO: Marrying DINO with Grounded Pre-Training for Open-Set Object Detection. In 
+
+Computer Vision – ECCV 2024 , 2024. J. Lu, J. Xu, W. Hu, R. Zhu, C. Zhao, S.-K. Yeung, Y. Shan, and Y. Liu. Track4World: Feedforward World-Centric Dense 3D Tracking of All Pixels. arXiv preprint arXiv:2603.02573 , 2026. URL 
+
+https://arxiv.org/abs/2603.02573 .H. Ma, J. Cai, X. Xu, H. Li, Y. Yang, Y. Tian, J. Cao, H. Zhu, Z. Qiu, Zhaxizhuoma, Y. Yang, J. Peng, X. Wei, Y. Zhu, J. Jiang, X. Gao, H. Wang, F. Yuan, K. Li, X. Zhu, T. Wang, Y. Ding, J. Pang, J. Zeng, J. Zhang, B. Zhou, Y. Mu, C. Shen, and W. Zhang. InternVLA-A1.5: Unifying Understanding, Latent Foresight, and Action for Compositional Generalization. arXiv preprint arXiv:2607.04988 , 2026. URL https://arxiv.org/abs/2607.04988 .X. Miao et al. InternW0-Δ: A world action model bridging predictive dynamics and actions with 20k+ hours of open data. arXiv preprint arXiv:2609.31394 , 2026. URL https://arxiv.org/abs/ 2609.31394 .Motubrain Team. World Action Models in Real Time: An Empirical Study of Smooth Execution via Asynchronous Deployment. arXiv preprint arXiv:2608.01880 , 2026. URL https://arxiv.org/ abs/2608.01880 .NVIDIA. Cosmos world foundation model platform for physical AI. arXiv preprint arXiv:2501.03575 ,2025. URL https://arxiv.org/abs/2501.03575 .NVIDIA. Cosmos 3: Omnimodal world models for physical AI. https://research.nvidia.com/ labs/cosmos-lab/cosmos3/ , 2026a. NVIDIA. GR00T 2: Scaling Robot Foundation Models for Generalization, Dexterity, and Adaptation. Technical report, NVIDIA, 2026b. NVIDIA, J. Bjorck, et al. GR00T N1: An open foundation model for generalist humanoid robots. arXiv preprint arXiv:2503.14734 , 2025. URL https://arxiv.org/abs/2503.14734 .A. M. Okamura, N. Smaby, and M. R. Cutkosky. An overview of dexterous manipulation. In IEEE International Conference on Robotics and Automation (ICRA) , 2000. OpenAI, M. Andrychowicz, B. Baker, M. Chociej, R. Józefowicz, B. McGrew, J. Pachocki, A. Petron, M. Plappert, G. Powell, A. Ray, J. Schneider, S. Sidor, J. Tobin, P. Welinder, L. Weng, and W. Zaremba. Learning dexterous in-hand manipulation. The International Journal of Robotics Research , 39(1): 3–20, 2020. 15 J. Pai, L. Achenbach, V. Montesinos, B. Forrai, O. Mees, and E. Nava. mimic-video: Video-Action Models for Generalizable Robot Control Beyond VLAs. arXiv preprint arXiv:2512.15692 , 2025. URL 
+
+https://arxiv.org/abs/2512.15692 .C. Park, B. Kim, S. Park, H. Kwon, Y. Shukla, S. Sim, J. Shin, and M. Cho. PointWAM: 3D World Action Modeling for Dexterous Robotic Manipulation. arXiv preprint arXiv:2610.02840 , 2026. URL 
+
+https://arxiv.org/abs/2610.02840 .C. R. Qi, L. Yi, H. Su, and L. Guibas. PointNet++: Deep hierarchical feature learning on point sets in a metric space. In Advances in Neural Information Processing Systems , volume 30, 2017. A. Rajeswaran, V. Kumar, A. Gupta, G. Vezzani, J. Schulman, E. Todorov, and S. Levine. Learning com-plex dexterous manipulation with deep reinforcement learning and demonstrations. In Proceedings of Robotics: Science and Systems (RSS) , 2018. N. Ravi, V. Gabeur, Y.-T. Hu, R. Hu, C. Ryali, T. Ma, H. Khedr, R. Rädle, C. Rolland, L. Gustafson, E. Mintun, J. Pan, K. V. Alwala, N. Carion, C.-Y. Wu, R. Girshick, P. Dollár, and C. Feichtenhofer. SAM 2: Segment Anything in Images and Videos. In International Conference on Learning Representations (ICLR) , 2025. J. Sheng, H. Wang, and M. Liu. SkeleWAM: Skeleton world-action modeling for efficient robotic manipulation. arXiv preprint arXiv:2610.02120 , 2026. URL https://arxiv.org/abs/2610. 02120 .J. Su, M. Ahmed, Y. Lu, S. Pan, W. Bo, and Y. Liu. RoFormer: Enhanced transformer with rotary position embedding. Neurocomputing , 568:127063, 2024. doi: 10.1016/j.neucom.2023.127063. R. Syed, J. Mercat, S. Keh, K. Arora, P. Shah, A. Onol, M. Zhang, and T. Dear. SUAVE: Unified Video-Action Models via Masked Diffusion. arXiv preprint arXiv:2610.04009 , 2026. URL https: //arxiv.org/abs/2610.04009 .J. Tian, Z. Li, X. Wang, B. Lin, C. Wang, X. Zhan, C. Lu, and L. Yang. UniFlowWAM: A unified world–action model with visual semantics and 4D geometry. arXiv preprint arXiv:2610.30991 , 2026. URL https://arxiv.org/abs/2610.30991 .C. Wang, X. Wang, B. Lin, J. Tian, F. Zhang, C. Lu, and L. Yang. Track4Action: Distilling world-centric 3d tracker into vision-language-action policies. arXiv preprint arXiv:2608.03727 , 2026a. URL 
+
+https://arxiv.org/abs/2608.03727 .J. Wang, Q. Zhang, S. Yang, Y. Luo, Y. Shen, Z. Wu, Y.-G. Jiang, and Y. Xu. RepWAM: World Action Modeling with Representation Visual-Action Tokenizers. arXiv preprint arXiv:2606.13674 , 2026b. URL https://arxiv.org/abs/2606.13674 .P. Wang, S. Bai, S. Tan, S. Wang, Z. Fan, J. Bai, K. Chen, X. Liu, J. Wang, W. Ge, Y. Fan, K. Dang, M. Du, X. Ren, R. Men, D. Liu, C. Zhou, J. Zhou, and J. Lin. Qwen2-vl: Enhancing vision-language model’s perception of the world at any resolution. arXiv preprint arXiv:2409.12191 , 2024. URL 
+
+https://arxiv.org/abs/2409.12191 .R. Wang, Q. Liu, Y. Deng, G. Liu, Z. Liu, and K. Jia. EVA: Aligning video world models with executable robot actions via inverse dynamics rewards. arXiv preprint arXiv:2603.17808 , 2026c. URL https: //arxiv.org/abs/2603.17808 .R. Wang, Y. Su, W. Zhou, B. Yue, H. Liu, D. Lu, Y. Tian, Y. Fang, Z. Wu, X. Hu, J. Chen, Y. Guo, Z. He, J. Yuan, G. Liu, X. Xing, and K. Jia. UNITAS: A 3d-native world action model for embodied manipulation. arXiv preprint arXiv:2610.12099 , 2026d. URL https://arxiv.org/abs/2610. 12099 .B. Wen, S. Dewan, and S. Birchfield. Fast-FoundationStereo: Real-time zero-shot stereo matching. In 
+
+Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) , pages 7513–7524, 2026. C. Wen, X. Lin, J. So, K. Chen, Q. Dou, Y. Gao, and P. Abbeel. Any-point trajectory modeling for policy learning. In Proceedings of Robotics: Science and Systems (RSS) , 2024. X. Wu, L. Jiang, P.-S. Wang, Z. Liu, X. Liu, Y. Qiao, W. Ouyang, T. He, and H. Zhao. Point transformer V3: Simpler, faster, stronger. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) , 2024. 16 X. Wu, D. DeTone, D. Frost, T. Shen, C. Xie, N. Yang, J. Engel, R. Newcombe, H. Zhao, and J. Straub. Sonata: Self-supervised learning of reliable point representations. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) , pages 22193–22204, 2025. Z. Wu, C. Guo, T. Jiang, Z. Jiang, Z. Li, L. Yang, L. Duan, Y. Xue, H. Yin, S. Gao, M. R. Oswald, J. Zhang, P. Tan, and J. Song. Perceive, Predict, and Plan: a Unified World Action Model for Egocentric Dexterous Manipulation. arXiv preprint arXiv:2610.22363 , 2026. URL https://arxiv.org/ abs/2610.22363 .M. Xu, Z. Xu, Y. Xu, C. Chi, G. Wetzstein, M. Veloso, and S. Song. Flow as the Cross-Domain Manipulation Interface. In Proceedings of The 8th Conference on Robot Learning , volume 270 of 
+
+Proceedings of Machine Learning Research , pages 2475–2499, 2025. URL https://proceedings. mlr.press/v270/xu25a.html .G. Yan, J. Liu, Y. Fan, L. Cai, M. Liao, J. Zhang, and D. Fox. Flex-𝜋 : A multi-stream world-action model with compute flexibility. arXiv preprint arXiv:2608.10860 , 2026. URL https://arxiv.org/abs/ 2608.10860 .Z. Yang, Y. Zhang, D. Zhang, et al. Bench2Dex: Benchmarking visuo-tactile bimanual dexterous manipulation across dexterous hands. arXiv preprint arXiv:2609.15726 , 2026. URL https:// arxiv.org/abs/2609.15726 .H. Yu, D. D. Yuan, J. Zhang, C. Chen, Y. Feng, M. Baldonado, S. Cousins, L. Fei-Fei, J. Wu, and E. Adeli. OpenWAM: An open framework for composable world-action models. arXiv preprint arXiv:2610.07922 , 2026. URL https://arxiv.org/abs/2610.07922 .H. Yuan, Z. Wang, B. Shao, H. Lu, T. Darrell, I. Lourentzou, and W. Zhan. DexTacWAM: A Visuo-Tactile World-Action Model for Dexterous Manipulation. arXiv preprint arXiv:2609.24976 , 2026a. URL 
+
+https://arxiv.org/abs/2609.24976 .T. Yuan, Z. Dong, Y. Liu, and H. Zhao. Fast-WAM: Do world action models need test-time future imagination? arXiv preprint arXiv:2603.16666 , 2026b. URL https://arxiv.org/abs/2603. 16666 .Q. Zhang, L. Li, L. Zhang, S. Yang, Y. Luo, S. Li, R. Wang, J. Wang, J. Shao, G. Xu, J. Zhou, Y. Shen, Y. Jin, F. Xu, S. Ma, J. Liao, G. Lu, Z. Shi, Y. Wen, Y. Zhao, W. Tang, X. Wang, C. Li, J. Zhu, K. L. Cheng, N. Xue, X. Zhu, Y. Shen, and Y. Xu. Native Video-Action Pretraining for Generalizable Robot Control. arXiv preprint arXiv:2607.08639 , 2026a. URL https://arxiv.org/abs/2607.08639 .X. Zhang, X. Liu, Q. Tang, J. Wang, R. Wang, Z. Cheng, B. Lin, H. Wen, M. Li, K. Zhan, and Y. Liu. ME-Dex 1.0: Bringing Heterogeneous Tactile Sensing into World Action Modeling. arXiv preprint arXiv:2609.21449 , 2026b. URL https://arxiv.org/abs/2609.21449 .C. Zhu, R. Yu, S. Feng, B. Burchfiel, P. Shah, and A. Gupta. Unified world models: Coupling video and action diffusion for pretraining on large robotic datasets. In Proceedings of Robotics: Science and Systems (RSS) , 2025. 17 Appendix 
+
+## Overview 
+
+This supplement details how the physical representations in Sage-DexMan are constructed and used for joint prediction, and provides the protocols and additional evidence supporting the main paper. Sections A and B describe geometric data preparation, token encoders and decoders, consistency objectives, and training and inference. Sections C and D present evaluation protocols, baseline implementations, and perturbation and depth-encoding results. Section D.1 also visualizes predicted scene and hand motion. Section E discusses related world action models and directions for further development. 
+
+## Contents 
+
+A Data Preparation 19 
+
+A.1 Simulation Data . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 19 A.2 Real-world Data . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 19 A.3 Point-flow Target Construction . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 20 A.4 Hand-topology Target Construction . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 20 A.5 Query Selection and Normalization . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 20 
+
+B Model and Training Details 20 
+
+B.1 Geometric Encoders and Prediction Heads . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 21 B.2 Cross-modal Interaction and Positional Encoding . . . . . . . . . . . . . . . . . . . . . . . . . . 21 B.3 Physical Consistency Objectives . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 22 B.3.1 Point-flow–Topology Consistency . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 22 B.3.2 Video–Point-flow Consistency . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 23 B.3.3 Topology–Action Consistency . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 23 B.4 Training and Inference . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 23 
+
+C Evaluation Protocols and Baselines 24 
+
+C.1 Bench2Dex Evaluation . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 24 C.2 Real-world Tasks and Evaluation . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 25 C.3 Baselines and Training Configurations . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 27 C.3.1 Pretrained Policy Baselines . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 27 C.3.2 Video–Action Coupling Baselines . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 27 C.3.3 Training Configurations . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 29 
+
+D Further Experimental Analysis 29 
+
+D.1 Detailed Simulation Results . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 29 D.2 Additional Design Studies . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 30 
+
+E Discussion: World Modeling for Dexterous Manipulation 30 
+
+E.1 Video–Action Coupling . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 30 E.2 Geometric and Articulated Representations . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 31 E.3 Tactile World Modeling . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 31 
+
+18 A Data Preparation 
+
+We describe how raw recordings are converted into geometric observations and motion targets. Query selection and training-set normalization complete the preparation of model inputs and supervision. 
+
+A.1 Simulation Data 
+
+Each simulation task provides 100 demonstration episodes, of which 94 are used for training and six for validation. Alternate visual versions of the same trajectory are assigned to the same split. The recordings contain overhead and bilateral wrist RGB views, measured joint states, commanded joint positions, and camera calibration. Observations and actions are aligned at 20 Hz. Joint states and commands follow the recorded joint-name order, with absolute joint-position targets expressed in radians. We retain the original HDF5 RGB images and remove the return-to-home segment before constructing training windows. To obtain depth, we replay the recorded scene and robot motion in Isaac Sim and render metric depth aligned with the original 640 × 480 overhead RGB images. Depth is measured along the optical axis, and all geometry is expressed in the overhead camera’s optical frame, with 𝑥 pointing right, 𝑦 down, and 𝑧 forward. Visible hand and object masks are obtained by rasterizing their visual meshes at the recorded poses. A pixel is retained when its mesh depth agrees with the scene depth within 5 mm. These depth maps and masks are used to construct point-flow targets, while hand-topology targets are computed from joint states through URDF-based forward kinematics (Sections A.3 and A.4). 
+
+A.2 Real-world Data 
+
+Teleoperated demonstrations record RGB observations, joint states, and commands using the platform described in Section 4.1. 
+
+Stereo depth and RGB alignment. We estimate disparity from the head camera’s infrared stereo pair using Fast-FoundationStereo (Wen et al., 2026) with eight refinement iterations. Left and right frames are paired when their capture timestamps differ by at most 1 ms. Disparity is converted to metric depth using the calibrated focal length and baseline, and valid measurements within 0.15–2.5 m are retained. We align depth with RGB by back-projecting the stereo measurements, transforming them into the color-camera frame, and retaining the nearest surface at each projected pixel. Each stereo pair is assigned to the first RGB step at which both infrared frames are available. At the start of a training window, the geometric input uses the latest available pair and its associated RGB frame. 
+
+Foreground segmentation. For offline demonstrations, Grounding DINO (Liu et al., 2024) detects hand and object instances using task-specific prompts and search regions, and pretrained SAM2.1-large (Ravi et al., 2025) produces their masks. We select reliable initializations from frames 15, 30, 45, and 60, extending the search to later frames when an instance is initially occluded. SAM2 propagates these masks forward and backward over the 30 Hz recording. Projected URDF geometry constrains hand regions and excludes arms and wrist fixtures, while appearance, size, and overlap checks suppress background detections. Hand-side metadata identifies the left and right hands independently of detection order; each task object retains its own instance identity. 
+
+Input point clouds. For each stereo pair, we reconstruct an input point cloud from its aligned depth, RGB image, and instance masks, without accumulating geometry from earlier frames. Measurements are checked for support in the original stereo depth and for visibility after projection. Within each instance, connected-component and neighborhood-distance checks remove spatial outliers. Locally consistent depth support is used to recover missing measurements on hands and thin tools, while checks at boundaries and contact regions limit the inclusion of background depth. Hand surfaces retain stereo-derived geometry. The same single-frame reconstruction is used during training and online acquisition; temporal surface fusion is used only to construct offline object-motion labels (Section A.3). 19 A.3 Point-flow Target Construction 
+
+CoTracker3 (Karaev et al., 2025) establishes image-plane correspondences on visible hands and objects, which are lifted into 3D using metric depth as described in Section 3.2. Simulation tracks follow the 20 Hz observations. For real-world recordings, we run one dense tracking pass over adjacent RGB frames at 30 Hz, maintaining point identities and initializing tracks as new surfaces become visible. Lucas–Kanade optical flow validates the predicted image motion, and image-based checks suppress drift on static objects. Correspondences are further filtered by visibility, image bounds, and instance membership. For real-world data, points in the input cloud are associated with tracks of the same instance within 2.5 pixels. A fixed image-plane offset preserves each input point’s original query location. These track identities remain fixed throughout the prediction horizon; invalid correspondences are masked rather than replaced by newly tracked points. Future object positions are sampled from depth surfaces updated sequentially at 15 Hz with temporal filtering. Future hand positions instead use independent stereo-frame depth measurements, with linear interpolation allowed only between valid measurements separated by at most 0.25 s. This interpolation is used for offline supervision and does not alter input geometry. Targets are cumulative 3D displacements over 32 future steps, measured relative to the supplied input points. In simulation, these points come from the first frame of the window. In real-world data, they come from the most recent stereo-aligned frame available at the window start, which may be earlier than the window itself. Windows that share this frame reuse its point cloud and track associations. Query selection and displacement normalization are described in Section A.5. 
+
+A.4 Hand-topology Target Construction 
+
+We follow the 21-point ordering in Section 3.2: a wrist reference at the palm, followed by four points for each finger from thumb to little finger. Simulation embodiments use robot-specific URDF mappings. For the real Wuji hands, the points correspond to the palm-link origin, the anchors of joints 2–4 of each finger, and the fingertip-link origins. Recorded joint states are matched to URDF joints by name, and FK transforms the resulting points into the head-camera optical frame. Real-world data retain 42 points in left–right hand order, including for single-arm tasks. Current topology positions are computed from measured joint states at the window start. Future measured states provide cumulative displacement targets over the same 32-step horizon, with validity independent of visual occlusion. For hand-guided query selection, FK is also evaluated at the stereo frame’s timestamp to align the hand positions with the input cloud. The URDF and camera transform match the recorded hand and mounting configuration. 
+
+A.5 Query Selection and Normalization 
+
+Hand-guided farthest point sampling selects 1,024 queries from each input point cloud: 512 globally and up to 256 within 5 cm of each hand’s topology points. Any unfilled local budget is reassigned to global sampling. Selection uses only the available input geometry and follows the same procedure during training and inference. We normalize point-flow and hand-topology displacements by separate scalar standard deviations computed from valid training-set displacement components. For co-training, statistics are pooled across tasks, yielding 𝑠 PF = 0.02951 m and 𝑠 FK = 0.06196 m. Task-specific experiments use scales from their respective training sets. Absolute anchor coordinates use 𝑠 𝑥 = 1 m, as in the main paper. 
+
+## B Model and Training Details 
+
+We specify the geometric branches, their alignment with the pretrained video tokens, and the joint training and deployment configuration. Input construction and target normalization are described in Section A. 20 B.1 Geometric Encoders and Prediction Heads 
+
+We use the notation of Equations (3) to (5) and Section 3.2; branch dimensions are summarized in Table S1. We set 𝑑 = 256 for geometric features and 𝐷 = 2,048 for backbone tokens. 
+
+Point flow. Sonata (Wu et al., 2024; 2025) encodes centered XYZ, RGB, and surface normals on a 2 cm voxel grid. Its stage-2 features g𝑆 𝑐 ∈ ℝ128 are projected by 𝑊 𝑔 ∈ ℝ𝑑 ×128 and tokenized through Equations (3) and (4). The decoder in Equation (5) is implemented as 
+
+u𝑏 𝑖 = 𝑊 in [o𝑏 𝑐 (𝑖 ) ; s𝑖 ; ˜d𝑏 𝑖 ; 𝛾 (𝜎 )] + bin 
+
++ MLP anc (x𝑠,𝑖 /𝑠 𝑥 ),
+
+ˆv𝑏 𝑖 = 𝑊 out LN (︁ T ( U𝑏 )𝑖 )︁ + bout .
+
+(S1) Here u𝑏 𝑖 ∈ ℝ𝑑 and U𝑏 ∈ ℝ𝑁 ×𝑑 stacks the 𝑁 = 1,024 query features. The four-layer point transformer T
+
+has four attention heads and feed-forward width 4 𝑑 . The same decoder is applied to each four-step block separately with shared weights; attention spans the 1,024 queries of a sample within that block. The feature s𝑖 ∈ ℝ229 combines Sonata features of widths 32, 64, and 128 with three cluster-relative XYZ offsets and two image offsets, normalized by 𝑠 𝑥 and image size, respectively. The projection matrices are 𝑊 in ∈ ℝ𝑑 ×4,337 and 𝑊 out ∈ ℝ12 ×𝑑 , with biases bin ∈ ℝ𝑑 and bout ∈ ℝ12 . The anchor encoder is MLP anc : ℝ3 → ℝ𝑑 . The layers use pre-layer normalization and SiLU; the co-training decoder adds per-head root mean square (RMS) query/key normalization with 𝜖 = 10 −6. We initialize 
+
+𝑊 out and bout to zero. 
+
+Hand topology. The feature g𝑗 ∈ ℝ𝑑 in Section 3.2 combines the identity embedding E𝑗 ∈ ℝ64 ,projected by 𝑊 id ∈ ℝ𝑑 ×64 , with the current-position encoding. Each point contributes one clean geometry token and eight noisy motion tokens: 
+
+e0 
+
+> 𝑗
+
+= 𝑃 0 (g𝑗 ) + mHT ,
+
+e𝑏 𝑗 = 𝑃 (︁ [g𝑗 ; 𝜙 (Δ˜p𝑏 𝑗 )] )︁ + mHT + 𝛾 (𝜎 ). (S2) Here 𝑏 = 1, . . . , 8, mHT is the hand-topology modality embedding, and 𝑃 0, 𝑃 , and 𝜙 have topology-specific parameters. Each point is encoded independently, without spatial pooling. The decoder MLP dec : ℝ4,108 → ℝ12 takes the concatenated backbone output, noisy displacement, and noise embedding defined in Section 3.2. 
+
+Shared settings. Both branches use MLP 𝑥 𝑦𝑧 : ℝ3 → ℝ𝑑 and 𝜙 : ℝ12 → ℝ𝑑 , followed by token projections 
+
+𝑃 0 (g) = 𝑊 0 LN (g) + b0,𝑃 (r) = 𝑊 𝑃 LN (r) + b𝑃 , (S3) where g ∈ ℝ𝑑 is a geometry feature, r ∈ ℝ2𝑑 concatenates geometry and motion features, 𝑊 0 ∈ ℝ𝐷 ×𝑑 ,
+
+𝑊 𝑃 ∈ ℝ𝐷 ×2𝑑 , and b0, b𝑃 ∈ ℝ𝐷 . Here LN denotes layer normalization. All two-layer MLPs have hidden width 𝑑 and SiLU activation between linear layers. The noise embedding 𝛾 (𝜎 ) ∈ ℝ𝐷 uses an MLP from 
+
+ℝ64 to ℝ𝐷 on sinusoidal features of 1 ,000 𝜎 , with frequencies 𝜔 𝑙 = 10 ,000 −𝑙 /32 for 𝑙 = 0, . . . , 31. The geometric projections and prediction heads are trained from scratch, the pretrained backbone and Sonata are fine-tuned, and the video VAE is frozen. 
+
+B.2 Cross-modal Interaction and Positional Encoding 
+
+Visual-aligned mRoPE assigns each geometric token 𝑖 coordinates (𝑡 𝑖 , ℎ 𝑖 , 𝑤 𝑖 ) in the video’s coordinate system. Image-plane coordinates. The mapping Avid in Section 3.3 includes the recorded image-to-video affine transform and the video tokenizer’s spatial stride. The affine transform accounts for the anchor view’s placement in the camera-view mosaic and subsequent resizing, cropping, or padding. The composed transform is stored per sample to support different camera-view layouts. Let (𝑢 𝑣 , 𝑣 𝑣 )
+
+denote an anchor’s pixel coordinates after video preprocessing, and (ℎ0, 𝑤 0) the current video grid’s 21 Setting Point flow Hand topology Input queries 1,024 21 per hand Encoder features g𝑆 𝑐 ∈ ℝ128 E𝑗 ∈ ℝ64 
+
+Position MLP ℝ3 → ℝ𝑑 ℝ3 → ℝ𝑑 
+
+Motion MLP 𝜙 ℝ12 → ℝ𝑑 ℝ12 → ℝ𝑑 
+
+Geometry features ℝ𝑑 ℝ𝑑 
+
+Backbone tokens ℝ𝐷 ℝ𝐷 
+
+Tokens 9𝐶 9𝐽 
+
+Decoder 4 layers, 4 heads 2-layer MLP Decoder hidden width 𝑑 𝑑 
+
+Feed-forward width 4𝑑 —Output per four steps ℝ12 per query ℝ12 per point 
+
+Table S1: Geometric branch configuration. 𝐶 counts point clusters and 𝐽 topology points. Each contributes one clean geometry token and eight noisy motion tokens. spatial origin. Its continuous token coordinates are 
+
+ℎ𝑖 = ℎ0 + 𝑣 𝑣 + 1/232 − 12 ,𝑤 𝑖 = 𝑤 0 + 𝑢 𝑣 + 1/232 − 12 .
+
+(S4) The stride 32 combines the VAE’s 16 × spatial downsampling and 2 × 2 latent patches. The half-pixel offsets preserve pixel-center alignment. Coordinates are neither rounded to grid cells nor clipped at image boundaries. Point-flow clusters use mean member coordinates; topology points use camera-projected current positions. These image-plane coordinates remain fixed throughout the prediction horizon. 
+
+Temporal coordinates. Each four-step block shares the temporal coordinate of its corresponding video latent frame. Following Cosmos’s native frame-rate modulation, a block ending at action step 
+
+𝑘 uses 𝑡 𝑖 = 𝑡 0 + 6𝑘 / 𝑓 act , where 𝑡 0 is the current video frame’s temporal origin and 𝑓 act is the action rate in Hz. Thus, consecutive blocks are spaced by 1.2 temporal units at 20 Hz and 1.6 at 15 Hz; current geometry uses the current frame’s temporal origin. The block indices in Section 3.3 express this correspondence, while the implementation reuses the video’s frame-rate-adjusted coordinates. Action tokens retain their native temporal-only encoding (𝑡 𝑖 , 0, 0).
+
+B.3 Physical Consistency Objectives 
+
+The three objectives in Section 3.4 are evaluated on clean-sample estimates from a single joint denoising step. Using the noise-level convention of Equation (4), 𝜎 = 1 − 𝜏 , with 𝜎 = 0 denoting clean data. Each objective is active only when both participating modalities have 0 < 𝜎 < 0.5. Residuals use the Charbonnier penalty 𝜌 (e) =√︁ mean 𝑐 (𝑒 2 
+
+> 𝑐
+
+) + 𝜖 2 − 𝜖 , with 𝜖 = 0.01, and are averaged over valid entries. 
+
+B.3.1 Point-flow–Topology Consistency 
+
+For each four-step block 𝑏 , we recover the predicted positions of topology points and point-flow tracks at the block start by adding their cumulative displacements to their anchors. The neighborhood N (𝑏 )
+
+> 𝑗
+
+contains tracks within 3 𝑟 of topology point 𝑗 that are valid at both block endpoints. We aggregate their motion with normalized Gaussian weights: 
+
+𝑤 (𝑏 ) 
+
+> 𝑗𝑖
+
+=
+
+exp (︂ −∥ p(𝑏 ) 
+
+> 𝑗
+
+− x(𝑏 ) 
+
+> 𝑖
+
+∥22/( 2𝑟 2))︂∑︁   
+
+> 𝑖 ′∈ N (𝑏 )
+> 𝑗
+
+exp (︂ −∥ p(𝑏 ) 
+
+> 𝑗
+
+− x(𝑏 ) 
+
+> 𝑖 ′
+
+∥22/( 2𝑟 2))︂ 
+
+. (S5) 22 We set 𝑟 = 1.5 cm and compute neighborhoods and weights without gradients. A topology point contributes to the loss only if it is valid at both endpoints and its unnormalized neighbor weights sum to more than 0.5. The aggregated displacement in Equation (9) is ¯d(𝑏 ) 
+
+> 𝑗
+
+=∑︁   
+
+> 𝑖 ∈ N (𝑏 )
+> 𝑗
+> 𝑤 (𝑏 )
+> 𝑗𝑖 Δ𝑏
+
+ˆf𝑖 , (S6) where Δ𝑏 ˆf𝑖 is the displacement between block endpoints in meters. The difference from the topology-point displacement is normalized by 𝑠 FK . Gradients update both motion predictions while the aggrega-tion weights remain fixed. 
+
+B.3.2 Video–Point-flow Consistency 
+
+Predicted clean video latents are decoded through the frozen VAE, with gradients retained with respect to the latents. We project predicted 3D tracks into consecutive decoded frames and bilinearly sample their colors. A photometric residual is valid only when both track endpoints are valid and project inside the decoded image. To reduce decoder memory, we select 25% of eligible examples, capped at one example per GPU per step. For each selected example, we decode a 16 × 16 latent crop centered around the projected anchors and apply 2 × 2 average pooling to the decoded frames. Pixels in the crop’s outer latent-cell border are excluded from the objective. 
+
+B.3.3 Topology–Action Consistency 
+
+Predicted clean actions are converted to joint commands using the corresponding robot’s training-set normalization statistics. Differentiable URDF-based FK, using the mappings in Section A.4, maps these commands to topology-point displacements, which are compared with the topology branch’s predictions after normalization by 𝑠 FK . Padded action dimensions and invalid topology points are excluded. Gradients pass through FK to the action predictions and directly to the topology predictions. 
+
+Combined objective. The consistency contribution to Equation (11) is 
+
+Lcons = 𝜆 𝑓 𝑧 L 𝑓 𝑧 + 𝜆 ℎ 𝑓 Lℎ 𝑓 + 𝜆 𝑎ℎ L𝑎ℎ . (S7) Each enabled term has coefficient one. The VAE and FK parameters remain fixed, while gradients through their operations update the policy. All trainable geometric modules participate in distributed parameter sharding and gradient synchronization. 
+
+B.4 Training and Inference Noise sampling and joint denoising. All four modalities share one noise level per training example, with independently sampled Gaussian noise for their respective targets. We retain the pretrained video’s continuous noise sampler. Specifically, for 𝑢 ∼ U ( 0, 1), we compute  
+
+> 𝑟
+
+= 1 − 𝑢 − 1.29 [︁ cos 2 (𝜋𝑢 /2) − 1 + 𝑢 ]︁ ,𝜎 = 5𝑟 
+
+1 + 4𝑟 , 𝜏 = 1 − 𝜎. (S8) Here 𝜎 = 0 denotes clean data, consistent with Equation (4); 𝜏 follows the flow-matching convention in the main paper. We use a fixed shift of 5 and uniform loss weighting over sampled noise levels, without independent modality schedules. Current observations and geometric anchors remain clean conditioning inputs and are excluded from denoising targets. Conditioned on the current observations, robot state, language instruction, and geometric anchors, denoted by c𝑡 , the model jointly predicts flow-matching velocities: ˆv = 𝑓 𝜃 (y𝜏 ; c𝑡 , 𝜏 ), y𝜏 = (z𝜏 , f𝜏 , h𝜏 , a𝜏 ). (S9) 23 Modality-loss weights are 𝜆 𝑧 = 𝜆 𝑎 = 10 and 𝜆 𝑓 = 𝜆 ℎ = 1. Physical consistency uses the clean estimates and noise gate specified in Section B.3. 
+
+Optimization. For the optimizer in Section 4.1, we use (𝛽 1, 𝛽 2) = (0.9, 0.99 ), weight decay 0.05, and gradient clipping at 1.0. The learning rate warms up for 50 steps and then decays linearly to zero over 120k steps. Learning-rate multipliers are 5 × for action projections, 10 × for the point-flow codec, and 25 × for the hand-topology branch. The final simulation co-training run uses 32 A800 GPUs and a global batch size of 256. Real-world training uses eight A800 GPUs for T1–T4 and 16 for T5–T6, with a global batch size of 128. Task-specific ablations use a global batch size of 128 and are evaluated at 30k steps under a 40k-step learning-rate schedule. All runs use training seed 42. 
+
+Online geometric observations. In simulation, we reconstruct the current point cloud from overhead RGB and rendered depth, using visible hand and object masks rasterized from the current scene (Section A.1). In real-world deployment, we use the latest available stereo pair and its associated RGB and masks to reconstruct a single-frame point cloud (Section A.2). The segmentation module follows the initialization and filtering rules in Section A.2: it initializes from four observed start frames spaced 0.5 s apart, then propagates masks forward as new frames arrive. In both settings, hand topology is computed from current joint states through URDF-based FK and transformed into the camera frame (Section A.4); query selection follows Section A.5. CoTracker3 is used only to construct offline motion targets. 
+
+Joint inference. The model samples the joint future distribution 
+
+> 𝑝 𝜃
+
+(︁ z1: 𝐻 /4, f1: 𝐻 , h1: 𝐻 , a1: 𝐻 | c𝑡 )︁ ,
+
+c𝑡 = (o𝑡 , s𝑡 , ℓ, f0, h0), (S10) The prediction horizon, sampling settings, and execution rates follow Section 4.1. 
+
+Asynchronous execution. The client requests a new 32-action prediction every 16 action steps (approximately 1.07 s), using the latest available observations while continuing to execute the queued actions. Incoming predictions are aligned to the request’s action timeline, so actions whose timestamps have passed are skipped. At activation, the next queued action is preserved and the remaining overlap is blended with the new prediction, following the asynchronous blending strategy studied in (Motubrain Team, 2026). The new prediction’s weight increases from zero to one as 3 𝛼 2 − 2𝛼 3, where 𝛼 ∈ [ 0, 1] is normalized time over the remaining overlap. After the overlap, execution follows the new prediction. The executed overlap is determined by inference latency. Simulation inference runs on RTX 4090 GPUs. Real-world inference runs on an RTX 5090, with geometric preprocessing on a separate A800. 
+
+## C Evaluation Protocols and Baselines 
+
+We describe the simulation and real-world evaluation protocols, followed by baseline implementations and training configurations. 
+
+C.1 Bench2Dex Evaluation Evaluation conditions. The 22 five-fingered tasks follow the four-condition protocol of Bench2Dex (Yang et al., 2026). None restores a recorded reference scene. Equi. varies object positions and yaw within ±2 cm and ±10 ◦, respectively, and table height within ±5 cm, retaining the reference visual context. Inv. preserves object poses and table height while varying backgrounds, tabletop textures, lighting, distractors, and camera poses. Full combines both perturbation groups. Visual assets for perturbed conditions come from the benchmark’s unseen split. 
+
+Rollouts and termination. Each task has 50 rollouts per condition, giving 200 rollouts in total. Physics runs at 60 Hz and policy actions at 20 Hz. A rollout ends upon stable success or after 1.5 times the task’s expert reference duration. Stable success requires the terminal predicate to hold continuously for its configured dwell interval, 0.5 s by default. 24 Task Manipulation Arms Difficulty T1 Sandwich assembly Single Easy T2 Dropper-based liquid transfer Single Moderate T3 Micropipetting Bimanual Hard T4 Paper cutting Bimanual Hard T5 Bottle uncapping Bimanual Moderate T6 Pen uncapping and drawing Bimanual Easy 
+
+Table S2: Real-world task suite. Tasks span single-arm and bimanual manipulation at three difficulty levels. 
+
+Evaluation metrics. SR is the percentage of rollouts reaching stable success. LSCR credits a stage once its predicate and prerequisites are satisfied; the credit persists for the remainder of the rollout. For 𝐸 rollouts of a task with 𝑆 stages, LSCR = 100 
+
+> 𝐸𝑆
+> 𝐸
+
+∑︁ 
+
+> 𝑒 =1
+> 𝑆
+
+∑︁  
+
+> 𝑠 =1
+> 𝑙 𝑒,𝑠 ,
+
+(S11) where 𝑙 𝑒,𝑠 = 1 if rollout 𝑒 completes stage 𝑠 , and zero otherwise. Task scores average the four conditions equally; aggregate results average the 22 tasks equally. 
+
+C.2 Real-world Tasks and Evaluation 
+
+The six real-world tasks evaluated in Table 2 are summarized in Table S2. Figure S1 illustrates the stages described below. 
+
+Sandwich assembly. Bread slices are initially held in a rack, with egg and cheese pieces on a tray and lettuce nearby. The task comprises five stages: (1) the right hand retrieves the right-side bread slice and places it on the plate; (2) picks up a cheese slice and places it on the bread; (3) transfers the egg onto the stack; (4) picks up a lettuce leaf and places it over the filling; and (5) places the left-side bread slice on top to complete the sandwich. 
+
+Dropper-based liquid transfer. A dropper rests in a beaker beside a water cup and receiving tubes in a rack. The task comprises five stages: (1) the right hand retrieves the dropper from the beaker; (2) lowers its tip into the water cup and operates the bulb to aspirate liquid; (3) withdraws the dropper and positions its tip inside a receiving tube; (4) dispenses the liquid into the tube; and (5) returns the dropper to the original beaker. 
+
+Micropipetting. A micropipette rests on a stand beside a source beaker and a tube rack. The task comprises seven stages: (1) the left hand retrieves the micropipette from its stand; (2) transfers it to the right hand, which secures an operating grip; (3) the right hand lowers the tip into the beaker and actuates the plunger to aspirate water; (4) the left hand retrieves a receiving tube from the rack; (5) both hands align the tube opening with the pipette tip, and the right hand dispenses the water; (6) the left hand returns the tube to the rack; and (7) the right hand ejects the pipette tip. 
+
+Paper cutting. A sheet of paper and scissors are initially placed on separate blocks. The task comprises five stages: (1) the left hand retrieves the scissors; (2) the right hand inserts its fingers into the scissor handles to establish an operating grip; (3) the left hand picks up the red paper; (4) the right hand closes the blades to cut the paper while the left hand positions and supports it; and (5) the right hand reopens the scissor blades after cutting. 
+
+Bottle uncapping. A capped bottle is placed on blocks beside a small bucket. The task has four stages: (1) the left hand grasps and stabilizes the bottle; (2) the right hand rotates the cap through three turns to unscrew it; (3) it lifts the cap clear of the bottle; and (4) it deposits the cap in the bucket. 
+
+Pen uncapping and drawing. A capped marker rests in a cup beside a whiteboard. The five stages are: (1) the left hand lifts the marker; (2) the right hand receives and grips the barrel while the left 25 Sandwich assembly: assemble a sandwich with cheese, egg, and lettuce                          
+
+> 1Take abread slice from the rack
+> 2Place the cheese on the bread
+> 3Add the egg 4Place the lettuce over the filling
+> 5Top with the remaining bread slice
+
+Dropper-based liquid transfer: use a dropper to transfer water from a cup into a tube                         
+
+> 1Retrieve the dropper from the beaker
+> 2Aspirate water from the cup
+> 3Insert the tip into the receiving tube
+> 4Dispense water into the tube
+> 5Return the dropper to the beaker
+
+Micropipetting: transfer water from a beaker into a tube                            
+
+> 1Retrieve the micropipette
+> 2Transfer it to the other hand
+> 3Aspirate water from the beaker
+> 4Pick up areceiving tube
+> 5Align the tip and dispense
+> 6Return the tube to the rack
+> 7Eject the pipette tip
+
+Paper cutting: grasp the scissors and cut the red paper                        
+
+> 1Retrieve the scissors 2Grip the handles 3Pick up the red paper 4Cut while supporting the paper
+> 5Reopen the scissor blades after cutting
+
+Bottle uncapping: unscrew the bottle cap and place it in the bucket                       
+
+> 1Grasp the bottle 2Unscrew with three turns 3Lift the cap off the bottle 4Drop the cap into the bucket
+
+Pen uncapping and drawing: uncap the marker and draw a triangle on the whiteboard                        
+
+> 1Lift the marker from the cup
+> 2Grip the barrel 3Remove the cap 4Draw atriangle on the whiteboard
+> 5Drop the cap into the bucket
+
+Figure S1: Real-world task procedures. The six tasks are illustrated through the ordered stages used to compute LSCR, with parenthesized numbers matching the stage definitions in Section C.2. hand retains the cap; (3) the left hand removes the cap; (4) the right hand draws a triangle on the whiteboard; and (5) the left hand drops the cap into a small bucket. 
+
+Evaluation. Each task has approximately 100 demonstrations and 20 evaluation trials per model, using the same scene settings as data collection. A stage is deemed failed if its action is repeated more than five times without completion. Real-world stages are scored independently: 𝑙 𝑒,𝑠 = 1 when trial 𝑒 
+
+completes stage 𝑠 . SR measures full-task completion, and LSCR follows Equation (S11) with these stage indicators. 26 C.3 Baselines and Training Configurations 
+
+We compare four pretrained policies and four video–action coupling mechanisms adapted to Cosmos 3. All comparisons use the same demonstration splits, task instructions, and commanded joint-position targets within each setting. 
+
+C.3.1 Pretrained Policy Baselines 
+
+> 𝝅 0.5
+
+. We fully fine-tune pi05_base (Black et al., 2025), reinitializing action projections whose dimensions change. Simulation camera views are encoded separately, and normalized joint states are discretized into 256 bins in the text input. State and action use Bench2Dex’s quantile normalization and clipping, with nearly constant dimensions only centered. The policy predicts 20-action chunks; padding to 60 dimensions remains included in the loss. 
+
+Fast-WAM. Fast-WAM (Yuan et al., 2026b) initializes its video expert from Wan2.2-TI2V-5B and its action expert by interpolating the video weights. Training jointly supervises video and 32-step actions; deployment omits future-video generation and uses ten action-denoising steps. Concatenated camera images and a projected joint-state embedding provide conditioning. State and action use separate per-robot z-score statistics, clipped to ±5; padded action dimensions are excluded from loss. 
+
+LingBot-VA. We fine-tune lingbot-va-base (Li et al., 2026b), reinitializing dimension-dependent action projections. The policy trains autoregressively on complete episodes with concatenated images and no explicit joint-state input. Actions use per-robot quantile normalization clipped to ±1.5, with padding to 60 dimensions masked. Simulation execution uses 48 actions initially and 64 thereafter; video and action denoising use five and ten steps, with guidance scales 5.0 and 1.0, respectively. 
+
+Cosmos 3. The 𝑉 +𝐴 baseline initializes from Cosmos3-Edge-DROID (NVIDIA, 2026a) and jointly denoises video and actions without geometric branches or consistency objectives. Concatenated camera views and current joint positions condition 32-step predictions. Embodiment-specific action projections use quantile centers and half-ranges, with half-ranges bounded below by 0.05. Actions are padded to 64 dimensions with masked loss. Simulation inference uses four denoising steps and executes all 32 actions. 
+
+C.3.2 Video–Action Coupling Baselines 
+
+The four adaptations below use Cosmos3-Edge-DROID and retain the Cosmos 3 baseline’s observations, state inputs, action projections, normalization, and 32-step action horizon. They are evaluated in simulation without geometric branches. Their relation to Sage-DexMan is discussed in Section E. 
+
+BridgeWAM (Cosmos adaptation). We introduce 32 learnable Latent Bridge Queries (LBQs) following BridgeWAM (Fang et al., 2026), together with a randomly initialized two-layer action diffusion transformer of width 1,024. LBQs attend to current observations, state, language, and one another; future-video tokens can read LBQs, while the action decoder receives only their final features. Video and action flow-matching losses have equal weight, with an independent action-noise schedule. 
+
+InternW0-Δ (Cosmos adaptation). Following InternW0-Δ (Miao et al., 2026), Causal Imprint (CI) queries summarize current conditions for action prediction and inherit the current frame’s positional encoding. CI and action tokens cannot attend to future video. Auxiliary objectives predict future-latent differences, align CI with future features, and distill 4D geometric descriptors from Track4World (Lu et al., 2026) through a training-only head. Their weights are 5, 1, and 1, respectively; video and action losses each have weight 10. 
+
+mimic-video (Cosmos adaptation). Following mimic-video (Pai et al., 2025), we first fully fine-tune Cosmos on video, then freeze it to train a separate action decoder. The decoder cross-attends to features after the 20th transformer layer and uses 12 layers, width 1,024, and 16 attention heads. Video and action use separate flow times. Normalized time inputs and time-dependent layer normalization condition the decoder, with bounded modulation and normalized queries and keys. 27 (a) Pretrained Policy Baselines 
+
+Setting 𝜋 0.5 Fast-WAM LingBot-VA Cosmos 3 Initialization pi05_base Wan2.2-TI2V-5B LingBot-VA base Cosmos3-Edge-DROID GPUs 8 16 8 16 Global batch 256 windows 256 windows 16 episodes 256 windows Training steps 120k 120k 120k 120k Learning rate 2.5 × 10 −5 10 −4 10 −5 2 × 10 −5 / 10 −4
+
+Schedule Cosine to 2 .5 × 10 −6 Cosine to 10 −6 Constant Linear to 0 Warmup steps 1,000 6,000 100 50 Weight decay 10 −10 0.01 0.1 0.05 Action horizon 20 32 48, then 64 32 Explicit state input Yes Yes No Yes 
+
+(b) Video–Action Coupling Baselines 
+
+Setting BridgeWAM InternW0-Δ mimic-video OpenWAM Initialization Cosmos3-Edge-DROID GPUs 16 16 16 16 Global batch 256 windows 256 windows 256 windows 256 windows Training steps 120k 120k 60k + 60k 120k Learning rate 2 × 10 −5 / 10 −4 2 × 10 −5 / 5 × 10 −5 2 × 10 −5 2 × 10 −5
+
+Schedule Linear decay Linear decay Linear decay Linear decay Warmup steps 50 50 50 / 1,000 50 Weight decay 0.05 0.05 0.05 0.05 Action horizon 32 32 32 32 Explicit state input Yes Yes Yes Yes 
+
+Table S3: Simulation training configurations. (a) Pretrained policy baselines; (b) Cosmos adaptations. Paired learning rates denote backbone/action projections for Cosmos 3 and backbone/new modules for BridgeWAM and InternW0-Δ. Paired training and warmup budgets for mimic-video denote its video/decoder stages. 
+
+Setting 𝜋 0.5 Fast-WAM LingBot-VA Cosmos 3 Sage-DexMan Initialization pi05_base Wan2.2-TI2V-5B LingBot-VA base Cosmos3-Edge-DROID Cosmos3-Edge-DROID GPUs 8 8 8 8 8 / 16 Global batch 128 windows 128 windows 16 episodes 128 windows 128 windows Training steps 50k 50k 50k 30k 30k Learning rate 2.5 × 10 −5 10 −4 10 −5 2 × 10 −5 / 10 −4 2 × 10 −5 / 10 −4
+
+Schedule Cosine to 2.5 × 10 −6
+
+Cosine to 10 −6 Constant Linear to 0 Linear to 0 Warmup steps 1,000 2,000 100 50 50 Weight decay 10 −10 0.01 0.1 0.05 0.05 Action horizon 20 32 48, then 64 32 32 Explicit state input Yes Yes No Yes Yes 
+
+Table S4: Real-world training configurations. Training steps denote the final checkpoints used for evaluation. Decay schedules span 40k steps; cosine schedules retain their final learning rates thereafter. 
+
+OpenWAM (Cosmos adaptation). Following OpenWAM (Yu et al., 2026), training samples joint WAM, forward-dynamics, and inverse-dynamics modes with probabilities 0.6, 0.2, and 0.2. Forward dynamics predicts video conditioned on demonstrated actions; inverse dynamics predicts actions conditioned on demonstrated video. Conditioning tokens remain clean and are excluded from prediction loss. Deployment uses joint WAM mode. 28 Method Metric None Equi. Inv. Full                                                                                  
+
+> 𝜋 0.5SR 34.7 26.1 32.9 34.1 LSCR 57.2 48.1 55.5 55.0 Fast-WAM SR 52.6 40.6 40.0 40.5 LSCR 71.6 63.7 64.4 65.0 LingBot-VA SR 22.5 16.6 20.8 20.2 LSCR 47.7 42.4 46.4 45.3 Cosmos 3 SR 47.1 44.4 50.0 48.8 LSCR 67.6 65.3 71.8 70.8 BridgeWAM †SR 28.4 21.8 23.4 23.7 LSCR 47.6 43.4 45.8 45.0 InternW0-Δ†SR 22.5 20.5 21.9 20.9 LSCR 44.4 40.8 45.0 43.3 mimic-video †SR 20.3 17.5 21.7 21.5 LSCR 35.5 31.8 37.4 37.8 OpenWAM †SR 44.0 44.2 49.4 47.1 LSCR 65.2 64.6 71.1 67.2 Sage-DexMan SR 52.0 50.7 56.5 53.5
+> LSCR 72.8 70.7 75.9 74.7
+
+Table S5: Simulation results under perturbations. SR and LSCR (%) across 22 five-fingered tasks, with 50 rollouts per task and condition. Conditions are defined in Section C.1. † denotes our Cosmos 3 adaptations. Best results per condition and metric are bold. 
+
+C.3.3 Training Configurations 
+
+In simulation, policies are co-trained on the 22 tasks at 20 Hz, with normalization statistics computed per embodiment from training episodes. Window-based policies balance task contributions, while LingBot-VA samples complete episodes uniformly. Table S3 gives the simulation configurations. In the real world, each policy is trained separately per task at 15 Hz, using each task’s training split for normalization. Table S4 gives the complete real-world configurations. All runs use A800 GPUs and seed 42. Paired learning rates for Cosmos 3 and Sage-DexMan refer to the backbone and action projections; geometric-branch learning-rate multipliers follow Section B.4. 
+
+## D Further Experimental Analysis 
+
+D.1 Detailed Simulation Results 
+
+The complete per-task comparison is reported in Table 1. Here we provide further comparisons and a breakdown by evaluation condition. 
+
+Performance under perturbations. We evaluate the final policies on 22 simulation tasks under four conditions: None, Equi., Inv., and Full. Sage-DexMan achieves the highest SR under Equi., Inv., and Full, and the highest LSCR under all four conditions (Table S5). Its advantage over Cosmos 3 persists in every condition, indicating that the gains extend to both object-configuration and visual perturbations. Compared with None, Equi. reduces SR by only 1.3 points despite requiring motion adaptation, while Inv. and Full retain higher SR and LSCR, consistent with grounding control in hand–object geometry across visual changes. 
+
+Predicted motion. Figure S2 shows an additional inference example on Canned Food Tray Line Arrangement, complementing Baking and Ball Box Loading in Figure 6. The predicted point flow and hand structures reconstructed from topology points visualize scene motion and finger configuration alongside the executed rollout. 29 Canned Food (Task 26) 
+
+Figure S2: Additional inference visualization. Canned Food Tray Line Arrangement: recorded rollout frames (top), predicted 3D point flow (middle), and hand structures reconstructed from predicted topology points (bottom). Columns progress from left to right in time. 
+
+D.2 Additional Design Studies Encoding. The rotary transformation depends on the query–key pair. When both tokens belong to 𝐹 /𝐻 , each uses (𝑡 𝑖 , ℎ 𝑖 , 𝑤 𝑖 , 𝑧 𝑖 ); all other pairs retain the visual-aligned (𝑡 𝑖 , ℎ 𝑖 , 𝑤 𝑖 ) encoding from Section B.2. The depth coordinate 𝑧 𝑖 is computed from the current camera-frame depth 𝑑 𝑖 > 0:  
+
+> 𝑧 𝑖
+
+= 𝑑 −1 
+
+> 𝑖
+
+− 𝜌 0  
+
+> 𝑠 𝜌
+> ,𝜌 0
+
+= 𝑠 𝜌 = 1 m −1. (S12) Point-flow tokens use their cluster-center depth and topology tokens their anchor depth, fixed over the prediction horizon. For these geometric pairs, we reassign eight rotary channel pairs, each consisting of two dimensions rotated together, from the image-plane channels to depth. For token 𝑖 and pair 𝑟 ,the phase is  
+
+> 𝜔 𝑟
+
+= 0.125 · 32 𝑟 /7, 𝑟 = 0, . . . , 7,𝜃 depth  
+
+> 𝑖,𝑟
+
+= 𝑧 𝑖 𝜔 𝑟 . (S13) The frequencies are logarithmically spaced from 0.125 to 4.0. Temporal and remaining image-plane channels retain their original rotations. 
+
+Results. Without consistency objectives, depth encoding has mixed effects across the two tasks. With all three objectives, it improves both SR and LSCR on both tasks (Figure S3). In our implementation, depth-dependent rotary transformations apply only to geometric token pairs, requiring extra Q/K rotations and partitioned attention computations. This adds training overhead beyond the standard visual-aligned encoding. We therefore omit the extra depth axis in the main model, prioritizing training efficiency over the incremental SR gains of 2.5 and 4.5 percentage points on Tasks A and B. 
+
+## E Discussion: World Modeling for Dexterous Manipulation 
+
+Extending Sections 1 and 2, this section examines how video–action coupling, geometric representa-tions, and tactile observations support dexterous control. 
+
+E.1 Video–Action Coupling 
+
+Video-based policies connect prediction and control through joint generative processing (Kim et al., 2026b; Li et al., 2026b; Yuan et al., 2026b), learned intermediate representations (Fang et al., 2026; Miao et al., 2026; Wang et al., 2026b), or conditional dynamics (Yu et al., 2026). VPP (Hu et al., 2025) and mimic-video (Pai et al., 2025) learn action decoders conditioned on predictive video features, with evaluations that include dexterous manipulation. GR00T 2 (NVIDIA, 2026b) further demonstrates dexterous video–action generation through large-scale human and robot training. 30 Depth encoding                                                                
+
+> add adepth rotary axis for F/H token pairs add adepth rotary axis for F/H token pairs
+> 0050 50 100 100
+> Task A
+> 92.0 92.0
+> 71.0 71.0
+> 92.5 92.5
+> 73.0 (+2.0) 73.0 (+2.0)
+> 96.5 96.5
+> 80.5 80.5
+> 96.8 96.8
+> 83.0 (+2.5) 83.0 (+2.5)
+> 0050 50 100 100
+> Task B
+> 76.2 76.2
+> 71.5 71.5
+> 75.5 75.5
+> 67.5 (−4.0) 67.5 (−4.0)
+> 81.8 81.8
+> 76.5 76.5
+> 85.9 85.9
+> 81.0 (+4.5) 81.0 (+4.5)
+> no consistency
+> +depth encoding
+> all objectives
+> +depth encoding
+> ()=change with depth ·()=change with depth ·italic =LSCR italic =LSCR
+> SR (%) ·purple =Sage-DexMan ·dashed =w/o depth
+
+Figure S3: Depth-encoding ablation. SR and LSCR (%) on Task A and Task B under the protocol of Section 4.3. Each “+ depth encoding” row adds depth encoding to the configuration immediately above it, retaining its consistency-objective setting. Bars and upright numbers give SR, parenthesized values the SR change from adding depth encoding, and italic numbers LSCR; dashed lines mark the configuration without depth encoding, and the purple bar marks the configuration used by Sage-DexMan. The intermediate interface is particularly relevant to our formulation. BridgeWAM aggregates control-relevant features through Latent Bridge Queries, while InternW0-Δ combines predictive Causal Imprint tokens with geometric feature distillation. RepWAM learns semantic visual–action tokenizers and latent actions describing visual transitions. These interfaces organize information for control; Sage-DexMan retains the pretrained video tokenizer and introduces 3D point flow and hand topology as geometrically defined generative modalities during post-training. 
+
+E.2 Geometric and Articulated Representations 
+
+Explicit motion representations make hand–object interaction and articulation accessible beyond RGB appearance. PointWAM (Park et al., 2026) jointly forecasts scene and hand trajectories from a colored point cloud, then retargets hand motion to robot actions. P 3-WAM (Wu et al., 2026) jointly models egocentric video, articulated human-hand motion, and camera trajectories across perception, prediction, and planning; robot execution similarly follows retargeting. Skel-WAM (Cai et al., 2026) instead combines skeleton overlays and structured 2.5D keypoints, with a robot-trained action expert mapping predicted visual and skeletal dynamics to controls. Sage-DexMan jointly generates video, 3D point flow, kinematically defined hand topology, and robot joint commands. Its distinction lies in constraining their correspondence: camera projection, local motion, and forward kinematics connect adjacent predictions along the physical grounding chain (Sections 3 and 3.4). This links scene motion, hand articulation, and executable commands within one jointly trained model. 
+
+E.3 Tactile World Modeling 
+
+Tactile observations expose contact dynamics that vision may conceal. DexTacWAM (Yuan et al., 2026a) jointly models visual and fingertip tactile evolution, while ME-Dex 1.0 (Zhang et al., 2026b) couples video, tactile, and action experts through a canonical hand representation for heterogeneous sensors. TacSushi (Hu et al., 2026) gates current touch into a Cosmos-based policy and uses future sensory and task outcomes as training supervision. These methods exploit measured contact signals; Sage-DexMan grounds predictions through depth-derived geometry and robot kinematics. Tactile feedback could complement these constraints with information about slip and contact forces. The video–action coupling baselines in Section C.3.2 compare representative mechanisms under a common Cosmos initialization and demonstration collection. They connect this discussion to the simulation experiments while preserving a shared backbone and data setting. 31
