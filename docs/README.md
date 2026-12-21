@@ -48,17 +48,17 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-11 ~ 2026-12-20</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-12 ~ 2026-12-21</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">共 18 篇</strong>
+    <strong class="dpr-home-dashboard-count">共 12 篇</strong>
   </div>
   <dl class="dpr-home-dashboard-stats">
     <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>1 次</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>6</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>12</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>2</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>10</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-20 10:32:54 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-21 02:24:25 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,7 +69,7 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>12月11-20日共梳理18篇论文，精读6篇、速读12篇，焦点是人形机器人的灵巧全身操作与安全控制。最值得看的是两篇9.0分工作：《$Σ$-0》从任意示范学习人形灵巧全身操作，《SuperSafe》用约束强化学习实现安全全身控制，速读中还有3D价值地图赋能场景感知行走等方向。普通读者可优先关注这两篇精读，从人形机器人的安全性和示范学习入手，再按兴趣扩展到速读里的世界模型与机器人强化学习。</p>
+<p>本周期精选 12 篇机器人学习论文，并完成 2 篇精读。最值得关注的是两篇 8.0 分精读：ORTHOBASE 用俯视正交投影学习基座-姿态序列，支撑多物体移动操作；See2Push 将特权策略蒸馏为点云策略，实现非抓取式全身操作。普通读者可先看这两篇精读理解思路，其余 10 篇速读按兴趣补充，并留意点云与移动操作结合的趋势。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -78,12 +78,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">精读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">6 篇</strong>
+    <strong class="dpr-home-dashboard-count">2 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="$Σ$-0: Learning Humanoid Dexterous Whole-Body Manipulation from Any Demonstration">$Σ$-0: Learning Humanoid Dexterous Whole-Body Manipulation from Any Demonstration</span></li><li><span class="dpr-home-dashboard-paper-title" title="SuperSafe: Safe Humanoid Whole-Body Control via Constrained Reinforcement Learning">SuperSafe: Safe Humanoid Whole-Body Control via Constrained Reinforcement Learning</span></li><li><span class="dpr-home-dashboard-paper-title" title="Thinker-RSI: A Self-Improving Agentic Harness for Humanoid Robot">Thinker-RSI: A Self-Improving Agentic Harness for Humanoid Robot</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="ORTHOBASE: Learning Base-Pose Sequences for Multi-Object Mobile Manipulation from Top-Down Orthographic Scene Projections">ORTHOBASE: Learning Base-Pose Sequences for Multi-Object Mobile Manipulation from Top-Down Orthographic Scene Projections</span></li><li><span class="dpr-home-dashboard-paper-title" title="See2Push: Distilling Privileged Policies into Point-Cloud Policies for Non-Prehensile Loco-Manipulation">See2Push: Distilling Privileged Policies into Point-Cloud Policies for Non-Prehensile Loco-Manipulation</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid-rl <strong>6</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid-rl <strong>2</strong></span></div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -91,12 +91,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">速读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">12 篇</strong>
+    <strong class="dpr-home-dashboard-count">10 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="3D Value Maps from Human Demonstrations for Learning Scene-Aware Humanoid Locomotion">3D Value Maps from Human Demonstrations for Learning Scene-Aware Humanoid Locomotion</span></li><li><span class="dpr-home-dashboard-paper-title" title="Grounding Dexterous World Action Models in Physical Representations">Grounding Dexterous World Action Models in Physical Representations</span></li><li><span class="dpr-home-dashboard-paper-title" title="TrustIntervene: Certified Interventions via World Modeling for Real-Robot Agentic Reinforcement Learning">TrustIntervene: Certified Interventions via World Modeling for Real-Robot Agentic Reinforcement Learning</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="From Visual Priors to Actions: Vision-First Language-Conditioned Manipulation">From Visual Priors to Actions: Vision-First Language-Conditioned Manipulation</span></li><li><span class="dpr-home-dashboard-paper-title" title="Sampling-based Model Predictive Control over Latent World Models for Interaction-Aware Planning">Sampling-based Model Predictive Control over Latent World Models for Interaction-Aware Planning</span></li><li><span class="dpr-home-dashboard-paper-title" title="Flow Policy Optimization with Steerable Editing">Flow Policy Optimization with Steerable Editing</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid-rl <strong>11</strong></span><span class="dpr-home-dashboard-tag">struct-rl <strong>1</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid-rl <strong>9</strong></span><span class="dpr-home-dashboard-tag">struct-rl <strong>1</strong></span></div>
 </section>
 </div>
 

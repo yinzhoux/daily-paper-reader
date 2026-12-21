@@ -1,0 +1,804 @@
+Title: End-to-End Test-Time Training for Object Navigation
+
+URL Source: https://arxiv.org/pdf/2612.27496v1
+
+Published Time: Fri, 18 Dec 2026 01:23:08 GMT
+
+Number of Pages: 24
+
+Markdown Content:
+> 2026-12-18
+
+# End-to-End Test-Time Training for Object Navigation 
+
+Xinhao Li †1, Hanrong Ye 2, Yukang Chen 2, Pavlo Molchanov 2, Jan Kautz 2 and Sifei Liu 21University of California San Diego, 2NVIDIA 
+
+We study object navigation from the perspective of continual learning at test time, where a robot operates in a single unseen environment revealed upon deployment and receives tasks sequentially in an online stream. DAgger, an interactive imitation learning method, has become an important means of providing corrective learning signals, with recent general-purpose agents further showing promise for its automation. However, the scarcity of DAgger corrections available at test time remains a key challenge. To investigate continual learning under such sparse supervision, we assume only minimal correction upon a failed task, perform Test-Time Training (TTT) via online DAgger fine-tuning, and aim to generalize to unseen future tasks. To improve effectively from sparse corrective signals, we formulate an End-to-End Test-Time Training (TTT-E2E) framework for object navigation, which optimizes the initialization of the policy for learning at test time by meta-learning over simulated task streams at training time. Extensive experiments on standard object navigation benchmarks demonstrate the effectiveness of our method: using corrective labels on no more than 5% of actions, it significantly outperforms carefully tuned online fine-tuning baselines and performs competitively against prior methods that use larger models, more training data, or additional sensor inputs while keeping policy weights frozen at test time. These results provide a proof of concept for continual learning with TTT in embodied visual navigation. 
+
+## 1. Introduction 
+
+The conventional paradigm for adapting large vision-language models for visual navigation [1, 2, 3, 4, 5, 6, 7, 8] mainly consists of two stages: large-scale behavior cloning (BC) and deploying the policy with its weights frozen. Despite the promise of this paradigm, the prohibitive cost of collecting high-quality expert demonstrations significantly limits the quality, quantity, and diversity of the training data, making generalization to unseen environments challenging [9, 10, 2, 3, 5]. Further, the deployed policy cannot make any improvement, even after it sees and accumulates experience in the target environment, since its weights remain fixed. Numerous prior works attempt to address these limitations. To overcome the scarcity of BC data, standard DAgger fine-tuning [11, 12, 5, 13, 6, 7] performs extensive on-policy rollouts, collects expert corrections, and fine-tunes the policy on the resulting trajectories. Though effective, it essentially shares the same dilemma as BC, owing to the high cost of obtaining broad coverage of rollouts and expert corrections. To acquire scene-specific knowledge while keeping weights frozen, recent works explore agentic memory frameworks [14, 15]. However, because their memory scope, format, and update rules rely on pre-defined heuristics, it remains unclear whether they yield consistent improvement as diverse experiences accumulate in a novel environment. Moreover, since the underlying policy remains static, these frameworks typically need to invoke external agent calls frequently to read and write memory, incurring substantial cost and latency. We believe that the above limitations are partly connected to the conventional perspective of object navigation, in which the policy weights are frozen and the task episodes are sampled i.i.d. from distinct test scenes. Though valuable, it may differ from typical real-world use and impose unnecessary constraints. To bridge this gap, we formulate object navigation as continual learning at test time, where a robot operates in a single unseen environment revealed upon deployment and receives tasks sequentially in an online stream. DAgger [16, 17, 18, 19, 11], an interactive imitation learning method, provides a natural mechanism for supplying corrective feedback, with recent general-purpose coding agents [15] further showing promise for automating such supervision. However, under sequential task execution, corrective feedback available at test time is inherently sparse, which remains a key challenge. We therefore investigate whether a policy can learn on-the-fly from minimal DAgger corrections provided only upon task failure, and generalize those updates to unseen future tasks in the same environment.   
+
+> †Work done during an internship at NVIDIA. Code is available at https://github.com/NVlabs/TTT-E2E-Nav .© 2026 NVIDIA. All rights reserved. arXiv:2612.27496v1 [cs.RO] 16 Dec 2026 End-to-End Test-Time Training for Object Navigation
+
+Given this setting, it seems straightforward to perform Test-Time Training (TTT) via naive online DAgger fine-tuning. However, we find that even with a strong optimizer and a carefully tuned learning rate, standard online fine-tuning struggles to improve reliably due to the extreme scarcity of test-time supervision. End-to-End Test-Time Training (TTT-E2E) [20], which optimizes the model’s initialization for learning at test time via meta-learning, has shown strong potential as a scalable approach to continual learning over long contexts. Inspired by this idea, we formulate an end-to-end test-time training framework for object navigation. Unlike standard BC, which treats task trajectories as i.i.d. samples, we simulate a task stream by concatenating multiple expert trajectories from the same scene into one sequence for training. During meta-training, the outer loop first simulates a rollout by predicting actions for the current task using the current policy weights, while the inner loop then simulates TTT by taking multiple gradient steps on the expert trajectory, generating the new weights used by the outer loop for the next task. The outer-loop loss is averaged over many independent training sequences, and we optimize it with respect to the shared initialization for TTT. Experiments on MP3D, HM3D-v1, and HM3D-v2 validate our approach. With DAgger corrections on no more than 5% of actions, TTT-E2E significantly outperforms both carefully tuned online fine-tuning baselines and frozen policies given additional training-time compute, while performing competitively against prior methods with frozen weights that use larger models, more training data, or additional sensor inputs. Further analyses show that TTT-E2E retains past knowledge, transfers its learned gains to unseen tasks—within and across scenes—without further supervision, and incurs only modest training and inference overhead. Together, these findings provide a proof of concept for continual learning with TTT in embodied visual navigation. 
+
+## 2. Method 
+
+2.1. Setup 
+
+We study object navigation in a continual learning setting, in which a pre-trained policy operates in a single target environment where task episodes arrive in a stream. Let 𝐸 denote a distribution of environments, where 𝑒 ∼ 𝐸 is a sampled environment. Let 𝐷 𝑒 = {𝐷 𝑒 𝑡 }𝑇 𝑡 =1 
+
+denote a stream of 𝑇 task episodes arriving sequentially in 𝑒 . Each task 𝐷 𝑒 𝑡 is specified by a tuple consisting of a target object category and an initial observation— 𝐷 𝑒 𝑡 = ( 𝑔 𝑒,𝑡 , 𝑜 𝑒,𝑡  
+
+> 1
+
+). Let 𝜏 𝑒 𝑡 = {(𝑜 𝑒,𝑡 𝑖 , 𝑎 𝑒,𝑡 𝑖 )}𝑛 𝑡  
+
+> 𝑖 =1
+
+denote a trajectory for task 𝐷 𝑒 𝑡 , where 𝑜 𝑒,𝑡 𝑖 and 𝑎 𝑒,𝑡 𝑖 denote the observation and action at step 𝑖 , and 𝑛 𝑡 denotes the total number of steps. Let 𝑃 𝜋 (· | 𝐷 𝑒 𝑡 , 𝑒 ) denote the trajectory distribution induced by rolling out a policy 𝜋 on task 𝐷 𝑒 𝑡 in environment 𝑒 . Under behavior cloning at training time, each task episode in the dataset comes with a successful trajectory provided by an expert, 𝜏 𝑒 𝑡 ∼ 𝑃 𝜋 expert (· | 𝐷 𝑒 𝑡 , 𝑒 ). At test time, the policy 𝜋 𝜃 rolls out each trajectory 𝜏 𝑒 𝑡 ∼ 𝑃 𝜋 𝜃 (· | 𝐷 𝑒 𝑡 , 𝑒 ) as each task arrives. At test time, we assume only minimal DAgger corrections upon a failed rollout. Such corrective signals arrive sparsely online, requiring the policy to learn on-the-fly and generalize to unseen future tasks. 
+
+2.2. TTT via online DAgger fine-tuning 
+
+In this section, we first describe how TTT is performed at test time via online DAgger fine-tuning under our problem setup. To simplify notation, we omit the environment index 𝑒 and leave goal conditioning implicit. Algorithm 1 summarizes the overall process. At task 𝐷 𝑡 , the policy rolls out 𝜏 𝑡 using its latest weights 
+
+𝜃 𝑡 −1. If the rollout succeeds, the policy simply moves on to the next task. If it fails (e.g., stopping at the wrong object or timing out due to stagnation), the expert supplies sparse DAgger corrections, yielding a corrected trajectory ˜ 𝜏 𝑡 . Let 𝒞 𝑡 be the set of step indices in ˜ 𝜏 𝑡 whose action labels were supplied by the expert. We define the loss mask vector 𝑚 𝑡 ∈ { 0, 1}|˜𝜏 𝑡 | with entries 
+
+𝑚 𝑡 𝑖 = 1{𝑖 ∈ 𝒞 𝑡 }, (1) such that only actions from DAgger are used as supervision. Unlike standard training-time DAgger fine-tuning, where a mini-batch consists of many trajectories, we only have a single trajectory from the current task. Therefore, as shown in Algorithm 2, we partition the trajectory into mini-batches of 𝑏 action steps and 
+
+> 2End-to-End Test-Time Training for Object Navigation
+
+Algorithm 1 Test-Time Training via Online DAgger 
+
+Require: Initial weights 𝜃 0, task stream {𝐷 𝑡 }𝑇 𝑡 =1 , TTT mini-batch size 𝑏 , TTT learning rate 𝜂  
+
+> 1:
+
+for 𝑡 = 1 , . . . , 𝑇 do  
+
+> 2:
+
+𝜏 𝑡 ∼ 𝑃 𝜋 𝜃 𝑡 −1 (· | 𝐷 𝑡 ) 
+
+> 3:
+
+𝜃 ← 𝜃 𝑡 −1 
+
+> 4:
+
+if 𝜏 𝑡 fails task 𝐷 𝑡 then  
+
+> 5:
+
+˜𝜏 𝑡 , 𝑚 𝑡 ← DAgger (𝐷 𝑡 , 𝜏 𝑡 ) 
+
+> 6:
+
+𝜃 ← TrajectorySGD (˜ 𝜏 𝑡 , 𝑚 𝑡 , 𝜂, 𝑏, 𝜃 ) 
+
+> 7:
+
+end if  
+
+> 8:
+
+𝜃 𝑡 ← 𝜃  
+
+> 9:
+
+end for 
+
+Algorithm 2 Mini-Batch SGD on One Trajectory  
+
+> 1:
+
+function TrajectorySGD (𝜏, 𝑚, 𝜂, 𝑏, 𝜃 ) 
+
+> 2:
+
+𝑛 ← | 𝜏 | 
+
+> 3:
+
+for 𝑘 = 1 , . . . , ⌈𝑛/𝑏 ⌉ do  
+
+> 4:
+
+𝐵 𝑘 ← { (𝑘 − 1) 𝑏 + 1 , . . . , min( 𝑘𝑏, 𝑛 )} 
+
+> 5:
+
+𝑐 𝑘 ←∑︀ 𝑖 ∈𝐵 𝑘 𝑚 𝑖  
+
+> 6:
+
+if 𝑐 𝑘 > 0 then  
+
+> 7:
+
+ℓ𝑘 (𝜃 ) = 1
+
+> 𝑐 𝑘
+
+∑︀ 𝑖 ∈𝐵 𝑘 𝑚 𝑖 CE (︀ 𝜋 𝜃 (· | 𝑜 𝑖 ), 𝑎 𝑖 )︀  
+
+> 8:
+
+𝜃 ← 𝜃 − 𝜂 ∇𝜃 ℓ𝑘 (𝜃 ) 
+
+> 9:
+
+end if  
+
+> 10:
+
+end for  
+
+> 11:
+
+return 𝜃  
+
+> 12:
+
+end function 
+
+perform multiple gradient steps with learning rate 𝜂 , similar to TTT-E2E in language modeling, which uses mini-batches of tokens within a single sequence at test time. 
+
+2.3. Learning to (learn at test time) 
+
+Naively applying online DAgger fine-tuning as TTT to a behavior-cloned policy proves ineffective and brittle: it struggles to make rapid, consistent improvements due to data scarcity and requires a careful learning-rate sweep (see Sec. 3.2). We believe this challenge stems from a subtle train-test mismatch: standard BC optimizes direct action-prediction loss rather than the loss after TTT, so TTT is not optimized end-to-end at training time and has no guarantee of effectiveness at test time. In this section, we describe how to enable TTT-E2E on a navigation policy using the same data and objective as standard BC, with two simple modifications: a modified data sampler and teacher-forced TTT. Specifically, we randomly sample multiple expert trajectories from the same scene and concatenate them into a single sequence 𝒮 = {𝜏 𝑡 }𝑇 𝑡 =1 . Each sequence is treated as a simulated test stream on which we perform both action prediction and TTT. Concretely, given a weight initialization 𝜃 0, the loss on one sequence 𝒮 is: 
+
+ℒ(𝜃 0; 𝒮 ) = 1
+
+𝑇 
+
+> 𝑇
+
+∑︁ 
+
+> 𝑡 =1
+
+ℒ𝑡 (𝜃 𝑡 −1; 𝜏 𝑡 )= 1
+
+𝑇 
+
+> 𝑇
+
+∑︁ 
+
+> 𝑡 =1
+
+1
+
+𝑛 𝑡 𝑛 𝑡 ∑︁ 
+
+> 𝑖 =1
+
+CE (︀ 𝜋 (𝑜 𝑡 𝑖 ; 𝜃 𝑡 −1), 𝑎 𝑡 𝑖 )︀ ,
+
+(2) where 
+
+𝜃 𝑡 ← TrajectorySGD (︀ 𝜏 𝑡 , 1|𝜏 𝑡 |, 𝜂, 𝑏, 𝜃 𝑡 −1)︀ . (3) Unlike conventional BC, where trajectories are sampled i.i.d. and all action predictions use the same 𝜃 0,this loss closely simulates how TTT is performed at test time. Concretely, Eq. 2 simulates a rollout for each task in the stream by predicting actions with the current weights, while Eq. 3 simulates TTT by taking multiple SGD steps on an expert demonstration, producing updated weights that transfer learned behaviors to subsequent tasks. 
+
+> 3
+
+End-to-End Test-Time Training for Object Navigation $$\theta_f$$   
+
+> $$\theta_0$$ SGD $$\theta_1$$
+> $$\{o_i^1\}_{i=1}^{n_1}$$
+> $$\{z_i^1\}_{i=1}^{n_1}$$
+> $$\{\hat{a}_i^1\}_{i=1}^{n_1}$$
+> $$\mathcal{L}_1$$
+> $$\{a_i^1\}_{i=1}^{n_1}$$
+> $$\theta_f$$
+> $$\{o_i^2\}_{i=1}^{n_2}$$
+> $$\{z_i^2\}_{i=1}^{n_2}$$
+> $$\{\hat{a}_i^2\}_{i=1}^{n_2}$$
+> $$\{a_i^2\}_{i=1}^{n_2}$$
+> $$\mathcal{L}_2$$
+> Observations
+> in the 1st demo
+> Observations
+> in the 2nd demo
+> Actions
+> in the 1st demo
+> Actions
+> in the 2nd demo
+> $$\theta_f$$
+> SGD
+> $$\{\tilde{o}_i^1\}_{i=1}^{\tilde{n}_1}$$
+> $$\{(\tilde{a}^1_i, m^1_i)\}^{\tilde{n}_1}_{i=1}$$
+> $$D_1$$
+> $$\theta_f$$
+> $$\theta_0$$
+> Rollout
+> DAgger
+> $$\{(o^1_i, a^1_i)\}^{n_1}_{i=1}$$
+> $$\theta_1$$
+> $$\theta_f$$
+> $$D_2$$
+> Rollout
+> $$\{(o^2_i, a^2_i)\}^{n_2}_{i=1}$$
+> Specification
+> of the 1st task
+> Specification
+> of the 2nd task
+> Observations & actions
+> in the 1st rollout
+> Observations & actions
+> in the 2nd rollout
+> Actions & masks
+> in the 1st rollout
+> after DAgger
+> Observations
+> in the 1st rollout
+> after DAgger
+
+Training Time  Test Time 
+
+> $$\{\tilde{z}_i^1\}_{i=1}^{\tilde{n}_1}$$
+
+Figure 1 | A high-level illustration of our method at training time and test time with an example stream of two tasks. 𝜃 𝑓 denotes the parameters of the vision encoder and the first 3 /4 transformer blocks, which are fixed in the inner loop and at test time. 𝜃 0 denotes the initialization of fast weights in the last 1 /4 transformer blocks (other parameters in these blocks are omitted for clarity). 𝑧 denotes the input activations of the first fast-weight block, which can be cached for the inner loop SGD steps at training time to skip redundant computation. ℒ denotes the outer-loop loss used for training 𝜃 𝑓 and 𝜃 0 at training time. One detail worth noting is that we set the loss mask for TTT to all ones at training time, similar to 
+
+teacher forcing . The intuition behind this choice is two-fold. First, it is reasonable to assume that all actions in the expert demonstration contain valuable information, similar to the DAgger actions provided by the expert at test time. Second, it increases the number of simulated TTT gradient steps, potentially facilitating generalization at test time when TTT is performed over an extended period. To obtain a 𝜃 0 that leads to strong performance after TTT, we minimize this loss averaged over sequences from the training dataset by taking its gradient ∇𝜃 0 ℒ with respect to 𝜃 0. In meta-learning, gradient steps on 
+
+ℒ are called the outer loop, while those on ℓ𝑘 form the inner loop. Since the inner loop contains gradient steps, computing the exact gradient ∇𝜃 0 ℒ, as in MAML, requires second-order derivatives (gradients through gradients), which is costly in both computation and memory. In this paper, we instead adopt a first-order approximation similar to FOMAML, as detailed in Sec. 2.4.2. 
+
+2.4. Integration with modern VLMs 
+
+So far we have only discussed the test-time and training-time algorithms of TTT-E2E for a general navigation policy 𝜋 parameterized by 𝜃 without any specific instantiation. Yet an increasingly important paradigm today leverages a large Vision-Language Model (VLM) with a modern transformer architecture for navigation, thanks to their strong foundational capability in vision and language understanding. Therefore, it is important to see how our framework could integrate naturally with a modern VLM, which we will discuss in this section. Fig. 1 provides a high-level illustration of our method. 
+
+2.4.1. Architecture 
+
+Pre-trained transformer-based VLM. Built on large pre-trained transformer architectures, frontier VLMs are widely adopted as the initialization for strong navigation policies. Following prior works [7, 21, 5, 22], we experiment with Qwen2.5-VL-3B [23], a strong pre-trained VLM with a standard transformer architecture. Unlike the general framework where 𝜋 predicts actions based solely on the current observation, we follow prior streaming VLMs [5, 24] by conditioning the VLM on a sliding window of recent frame-action history; specifically, we retain the 8 most recent frame-action pairs alongside the current frame within the attention window, without incurring significant latency. At every episode boundary—during both training and test-time evaluation—we clear the KV-cache so that short-term attention context never leaks across episodes, while 
+
+4End-to-End Test-Time Training for Object Navigation 
+
+carrying forward the latest fast weights to preserve accumulated knowledge across consecutive episodes. We deliberately do not further complicate the memory mechanism of the VLM, as a clean BC recipe already yields a strong baseline policy competitive with recent methods that use more complex designs. Building on this simple baseline allows us to examine TTT-E2E without confounding factors. 
+
+Adding fast weights with gating. Following [20], we add fast-weight MLPs only in the last 1 /4 of the transformer blocks, incurring only modest parameter and latency overhead. Each fast-weight MLP shares the same architecture as the pre-trained VLM MLPs but is initialized from scratch, which we empirically find performs better. At test time and in the training inner loop, only these fast-weight MLPs are updated, with their initialization serving as 𝜃 0 in our general framework. To safely integrate the newly initialized fast-weight MLPs into the pre-trained VLM without disrupting its existing knowledge, we gate each fast-weight MLP output with tanh( 𝛼 ) using a learnable scalar 𝛼 ∈ R initialized to 0 .3, similar to [25, 26]. Concretely, each modified transformer block computes: 
+
+𝑋 ← 𝑋 + Attn( 𝑋 ), (4) 
+
+𝑋 ← 𝑋 + MLP( 𝑋 ), (5) 
+
+𝑋 ← 𝑋 + tanh( 𝛼 ) · FastMLP( 𝑋 ). (6) 
+
+2.4.2. Efficient training 
+
+Since we concatenate multiple expert trajectories into a long sequence and perform inner-loop gradient descent with a large VLM, efficient training on modern hardware like GPUs is critical. We address this through both algorithmic design and implementation optimizations. On the algorithmic side, computing the exact gradient ∇𝜃 0 ℒ(𝜃 0)—as in MAML [27] and the original TTT-E2E for language modeling [20]—requires storing or rematerializing the intermediate weights 𝜃 after each inner-loop gradient step for outer-loop backpropagation. Because TrajectorySGD performs multiple gradient steps per trajectory, this incurs substantial compute and memory overhead. To overcome this challenge, we adopt a first-order approximation of ∇𝜃 0 ℒ(𝜃 0), similar to FOMAML [27, 28], which approximates the Jacobian of the inner-loop adaptation with respect to the initialization as the identity. Specifically, starting from 
+
+∇𝜃 0 ℒ(𝜃 0) = 1
+
+𝑇 
+
+> 𝑇
+
+∑︁ 
+
+> 𝑡 =1
+
+∇𝜃 0 ℒ𝑡 (𝜃 𝑡 −1)= 1
+
+𝑇 
+
+> 𝑇
+
+∑︁ 
+
+> 𝑡 =1
+
+[︃ 
+
+> 𝑡 −1
+
+∏︁ 
+
+> 𝑖 =1
+
+(︂ 
+
+𝜕𝜃 𝑖 
+
+𝜕𝜃 𝑖 −1)︂ 
+
+> ⊤
+
+]︃ 
+
+∇𝜃 𝑡 −1 ℒ𝑡 (𝜃 𝑡 −1),
+
+(7) and applying the approximation 𝜕𝜃 𝑖 
+
+𝜕𝜃 𝑖 −1
+
+≈ 𝐼, (8) we obtain 
+
+∇𝜃 0 ℒ(𝜃 0) ≈ 1
+
+𝑇 
+
+> 𝑇
+
+∑︁ 
+
+> 𝑡 =1
+
+∇𝜃 𝑡 −1 ℒ𝑡 (𝜃 𝑡 −1), (9) which is simply the average of the first-order gradients from each task’s trajectory with respect to its current weights 𝜃 𝑡 −1. In practice, this is implemented by applying StopGrad to each inner-loop gradient ∇𝜃 ℓ𝑘 ,which is natively supported in modern deep learning frameworks such as PyTorch [29] and JAX [30]. On the implementation side, because the fast-weight MLPs reside only in the last 1 /4 of the transformer blocks, the inner loop does not need to backpropagate through the entire VLM. Furthermore, when predicting actions for the current trajectory with 𝜋 (𝑜 𝑡 𝑖 ; 𝜃 𝑡 −1), we cache the input activations to the first fast-weight block and reuse them in TrajectorySGD , avoiding redundant forward passes through the vision encoder and the first 3 /4 of the transformer blocks. For TTT, we also set the mini-batch size to 𝑏 = 8 action steps (approximately 2 ,048 tokens), enabling efficient parallelization on modern GPUs. 
+
+> 5End-to-End Test-Time Training for Object Navigation
+
+2.4.3. Inference 
+
+Compared with a frozen navigation policy, the inference overhead of our method arises solely from performing TTT on a DAgger-corrected rollout trajectory. However, since inference latency is dominated by the rollout phase (analogous to the decoding in language models), whereas TTT operates on an already-collected trajectory and can be parallelized within each mini-batch (analogous to the prefill in language models), this overhead is modest. Moreover, TTT only requires the more expensive backward pass on mini-batches that contain DAgger action labels; because these labels are sparse, many mini-batches can be skipped (as in Algorithm 2). 
+
+## 3. Experiments 
+
+Evaluation benchmarks and metrics. We evaluate on the object-goal navigation task [31] using the validation scenes of MP3D [32], HM3D-v1 [33], and HM3D-v2 [34]. We report the standard metrics: Success Rate (SR) and Success weighted by Path Length (SPL) [35]. 
+
+Training data. We combine the publicly released human demonstrations for object navigation from Habitat-Web [9] and PIRLNav [10]—comprising approximately 70K trajectories in MP3D and 77K trajectories in HM3D-v1 training scenes—to train a single policy evaluated across all three benchmarks. None of the training scenes overlap with the validation scenes. To keep the data pipeline simple and isolate the effect of TTT-E2E, we do not use heuristics or priors to further synthesize or augment the training data. 
+
+Implementation details. Following recent works [7, 21, 5, 22], we use Qwen2.5-VL-3B [23] as the base model for BC and, as in [3], condition it on the 8 most recent frame-action pairs along with the current frame to predict the current action. Similar to [7], we perform full fine-tuning for 3 epochs using a cosine learning-rate schedule with 10% linear warmup, peaking at 3e-5 and decaying to 3e-6. We use the AdamW optimizer with ( 𝛽 1, 𝛽 2) = (0 .9, 0.999), weight decay of 0, and gradient clipping of 1. We concatenate 4 human demonstrations from the same scene into a single sequence and use a global batch size of 64 sequences. For the TTT inner loop, we perform SGD with learning rate 𝜂 = 1 and mini-batch size 𝑏 = 8 action steps per trajectory (approximately 2 ,048 tokens) for parallelization. We also apply gradient clipping of 1 to the fast-weight updates and add an RMSNorm [36] after each fast-weight MLP, following [20]. 
+
+3.1. Evaluation protocols Evaluation tasks in a stream 
+
+We concatenate all task episodes from the same scene into a single stream and roll them out sequentially. Throughout the experiments, we explicitly indicate when a policy receives DAgger corrections upon a failed rollout and performs online fine-tuning with the resulting action labels. Specifically, MP3D, HM3D-v1, and HM3D-v2 contain 11, 20, and 36 validation scenes, respectively, with roughly 192, 96, and 22 episodes per scene. To avoid ordering artifacts and reduce variance, we sample 224 streams with random episode orders for MP3D and 448 each for HM3D-v1 and HM3D-v2 (scaled up for their larger scene counts), balanced across scenes and covering all episodes. Importantly, all reported metrics are computed from the policy’s original rollout on each task, prior to receiving any DAgger correction. To report global SR and SPL, we average over all task indices across all streams; to report per-task-index SR and SPL, we average over all streams at each individual task index. 
+
+DAgger rules 
+
+We simulate expert DAgger interventions in the Habitat simulator using the following rules: • The first intervention begins where a failed rollout ends, rejecting any END at an incorrect target so the episode can continue; • Subsequent interventions trigger when the policy stalls for more than 40 action steps or emits END at an incorrect target, in which case the END is rejected and overridden by immediate expert takeover; • Each intervention guides the policy toward the nearest valid target along the shortest path for at most 20 action steps before returning control to the policy, emitting END if a valid target is reached; • If another 500 action steps elapse without success, the expert guides the policy to the nearest valid target along the shortest path and emits END .
+
+> 6
+
+End-to-End Test-Time Training for Object Navigation 32 64 96 128 160 192 
+
+> Task index
+> 40 42 44 46 48 50 52 54 56
+> SR (%)
+> SWA frozen
+> SWA online (SGD) SWA online (Adam) TTT-E2E online (SGD)
+
+(a) Per-task-index SR within a task stream. TTT-E2E online with plain SGD ( 𝜂 = 1) achieves a stronger improvement and higher overall SR than SWA online 
+
+across optimizers with tuned learning rates. Solid lines and shaded regions denote the mean and ±1standard error across 224 task streams after applying a 15-task moving average to each stream. SWA online (SGD) SWA online (Adam) TTT-E2E online (SGD)  
+
+> 025k 50k 75k 100k
+> # Actions
+> 81.28k 4.53k
+> 5.6% of total
+> 81.16k 4.04k
+> 5.0% of total
+> 75.68k 3.72k
+> 4.9% of total
+> Total actions DAgger actions
+
+(b) Average total actions and DAgger corrective ac-tions in a task stream. DAgger corrective actions are very sparse and roughly account for only 5% of total actions, and TTT-E2E online receives fewer DAgger corrections than SWA online .
+
+Figure 2 | Comparison of within-stream performance and number of received DAgger corrections between 
+
+TTT-E2E online and standard online fine-tuning ( SWA online ) on MP3D validation scenes. TTT-E2E online 
+
+achieves higher SR and better improvement with fewer corrections. Under these rules, there is no complex failure diagnosis, temporal rollback, state reset, or dense demonstration, and expert intervention is typically limited to brief, local corrections. This protocol is motivated by practical household deployment, where a user cannot continuously supervise the robot and only intervenes occasionally when a task fails. 
+
+Method notations 
+
+• TTT-E2E frozen : A TTT-E2E policy meta-learned at training time, with weights kept frozen at test time. • TTT-E2E online : The same TTT-E2E policy, with fast weights updated via online DAgger fine-tuning at test time. • SWA frozen : A sliding-window attention policy trained with the same recipe but without meta-learning, with weights kept frozen at test time. • SWA online : The same SWA policy, with weights updated via online DAgger fine-tuning at test time. Since SWA lacks the dedicated fast-weight MLPs, we fine-tune the original MLPs in the last 1 /4 blocks. Thus, SWA frozen and SWA online serve as controlled baselines. 
+
+3.2. TTT-E2E vs. Standard Online Fine-Tuning 
+
+In this section, we verify the effectiveness of meta-learning by comparing how performance evolves over a task stream for TTT-E2E online and SWA online —representing end-to-end learned TTT and standard online fine-tuning, respectively. Figure 2a shows the per-task-index SR of each method on MP3D. Because SWA online does not meta-learn TTT with a preset optimization configuration, we perform a learning-rate sweep for each optimizer (see Appendix A.2) and report the best resulting curve. 
+
+TTT-E2E online outperforms all SWA online variants across optimizers and tuned learning rates, despite using plain SGD with learning rate 𝜂 = 1, matching its training inner loop. In contrast, with the same SGD optimizer, SWA online barely improves over SWA frozen . With the Adam optimizer and a carefully tuned learning rate, SWA online achieves larger gains, yet still falls short of TTT-E2E online despite higher memory and compute overhead. Figure 2b shows the average total actions taken in a task stream and the number of DAgger corrective actions received on MP3D. Under our DAgger rules, corrections are sparse: averaged across all streams, the 
+
+7End-to-End Test-Time Training for Object Navigation 1 2 3 4
+
+> BC epoch
+> 15 20 25 30 35 40 45 50 55
+> SR (%)
+> TTT-E2E online, val-scene SR
+> SWA, train-scene SR SWA, val-scene SR
+
+(a) Effect of increasing BC training epochs on SR. SR on both held-out episodes in training scenes and validation scenes first increases and then decreases due to overfitting on expert demonstrations, remaining below TTT-E2E online on validation scenes. 0 1k 10k 20k 
+
+> # Rollouts for DAgger fine-tuning
+> 40 45 50 55 60
+> SR (%)  TTT-E2E online, val-scene SR
+> SWA, train-scene SR SWA, val-scene SR
+
+(b) Effect of conventional DAgger fine-tuning in train-ing scenes with an increasing rollout budget on SR. SR on held-out episodes in training scenes keeps im-proving, whereas validation-scene SR plateaus due to the distribution gap and remains below TTT-E2E online .
+
+Figure 3 | Effect of two approaches to scaling training-time compute with weights frozen at test time, compared against TTT-E2E online , which learns continually at test time. per-stream ratio of DAgger corrective actions to total actions (including all actions executed by either the policy or DAgger throughout stream evaluation) is small—for example, for TTT-E2E online , it is only 4.9% on MP3D, and similarly 5.0% on HM3D-v1 and 3.9% on HM3D-v2. Despite receiving fewer corrections, 
+
+TTT-E2E online notably outperforms SWA online . These results confirm the effectiveness of TTT-E2E for improving online under sparse DAgger supervision at test time. 
+
+3.3. TTT-E2E vs. More Training-Time Compute 
+
+In this section, we investigate whether simply scaling training-time compute is more effective for generalization than TTT-E2E, by comparing against an SWA policy trained without meta-learning but given additional training-time compute. Within the scope of this work, we consider two standard ways of scaling training-time compute—(i) behavior cloning for more epochs on fixed data, and (ii) conventional DAgger fine-tuning in training scenes. In both scenarios, the SWA policy weights are kept frozen at test time for comparison with 
+
+TTT-E2E online .
+
+3.3.1. Behavior Cloning for More Epochs 
+
+Given an existing large dataset of expert demonstrations that is expensive to expand further, the most straightforward approach is to train for more epochs so the policy imitates the expert more closely and potentially generalizes better. To evaluate this approach, we track the performance of an SWA policy on MP3D across 4 BC epochs. We evaluate checkpoints on both held-out episodes (not covered by human demonstrations) in seen training scenes and episodes in unseen validation scenes, plotting the results in Fig. 3a. As expected, SR on both training and validation scenes improves from the 1st to 3rd epoch, after which it decreases, likely due to overfitting to the limited expert demonstrations. Interestingly, SR drops not only on unseen validation scenes, but also on held-out episodes in training scenes, indicating that overfitting occurs not only at the scene level but also at the behavior level. Consequently, naively increasing BC epochs does not enable SWA frozen to outperform TTT-E2E online —as shown in Fig. 3a, the red curve peaks and remains below the green dashed line. 
+
+3.3.2. DAgger Fine-Tuning in Training Scenes 
+
+To broaden coverage of desirable behaviors across diverse states, it is common to perform DAgger fine-tuning after BC by collecting on-policy rollouts in training scenes, obtaining expert DAgger corrections, and fine-tuning the policy on the resulting dataset. Although far smaller than the initial BC dataset, this process still typically requires a substantial number of rollouts and correction labels. 
+
+> 8
+
+End-to-End Test-Time Training for Object Navigation 
+
+Table 1 | Overall object navigation benchmark results. Bold and underline mark the best and second-best scores within each group and metric column. Observations MP3D HM3D-v1 HM3D-v2 Method Venue Policy model Depth Odometry SR (%) ↑ SPL (%) ↑ SR (%) ↑ SPL (%) ↑ SR (%) ↑ SPL (%) ↑                                                                                                                                                                                                                                                            
+
+> Training-free
+> ESC [39] ICML ’23 –✓✓28.7 14.2 39.2 22.3 ––VLFM [40] ICRA ’24 VER PointNav ✓✓36.4 17.5 52.5 30.4 63.5 32.5 OpenFMNav [41] NAACL ’24 GPT-4 ✓✓37.2 15.7 54.9 24.4 ––TriHelper [42] IROS ’24 RoBERTa ✓✓––56.5 25.3 ––SG-Nav-GPT [43] NeurIPS ’24 GPT-4 ✓✓40.2 16.0 54.0 24.9 49.6 25.5 UniGoal [44] CVPR ’25 LLaMA-2-7B ✓✓41.0 16.4 54.5 25.1 ––ApexNav [45] RA-L ’25 –✓✓39.2 17.8 59.6 33.0 76.2 38.0 WMNav [46] IROS ’25 Gemini 1.5 Pro ✓✓45.4 17.2 58.1 31.2 72.2 33.3 PIGEON-ZeroShot [47] CoRL ’26 GPT-4o ✓✓52.6 18.5 67.1 35.8 79.6 38.1 BeliefMapNav [48] NeurIPS ’25 VER PointNav ✓✓37.3 17.6 61.4 30.6 ––SysNav [49] arXiv ’26 Gemini 2.5 Flash ✓✓50.7 18.1 63.7 30.5 80.8 37.2 STRIVE [50] ICRA ’26 Gemini 2.0 Flash ✓✓52.3 23.1 62.9 34.2 79.6 38.7
+> Learning-based, RGB-D + odometry
+> SemExp [51] NeurIPS ’20 Semantic policy network ✓✓36.0 14.4 ––––PONI [52] CVPR ’22 U-Net ✓✓31.8 12.1 ––––CompassNav [21] ICLR ’26 Qwen2.5-VL-7B ✓✓42.0 17.5 56.6 27.6 61.6 27.8 IntentNav [8] CoRL ’26 InternVL3-2B ✓✓53.8 23.1 70.5 34.6 82.2 38.5
+> Learning-based, RGB-only
+> ZSON [53] NeurIPS ’22 ResNet-50 / RNN ✗✗15.3 4.8 25.5 12.6 ––PixNav [54] ICRA ’24 GPT-4 ✗✗––37.9 20.5 ––NaVid [2] RSS ’24 Vicuna-7B ✗✗––32.5 21.6 ––Uni-NaVid [4] RSS ’25 Vicuna-7B ✗✗––––73.7 37.1
+> Hydra-Nav-SFT [7] ICML ’26 Qwen2.5-VL-7B ✗✗49.0 16.5 ––72.9 27.7
+> SWA frozen –Qwen2.5-VL-3B ✗✗40.3 16.5 66.2 35.5 69.0 32.2
+> TTT-E2E frozen (ours) –Qwen2.5-VL-3B ✗✗43.5 17.2 65.5 36.2 68.6 32.0
+> w/ online DAgger FT at test time (all use SGD)
+> SWA online –Qwen2.5-VL-3B ✗✗43.4 17.5 66.2 35.6 68.6 32.0
+> TTT-E2E online (ours) –Qwen2.5-VL-3B ✗✗51.9 19.8 70.1 38.8 71.0 33.3
+
+Baseline results are taken from their respective papers or compiled following IntentNav [8] and Hydra-Nav [7]. 
+
+To study this approach, we collect on-policy rollouts from the best SWA checkpoint (3 BC epochs) under three budgets—1K, 10K, and 20K rollouts in MP3D training scenes—using the same DAgger rules defined in Section 3.1. Following prior work [7, 6, 37, 38], we fine-tune on the entire collected dataset, supervising on actions from originally successful trajectories and DAgger corrections. Because the resulting dataset is smaller, we reduce the global batch size to 1 /4 of that used in BC to ensure sufficient training steps, and train for 1 epoch per budget, as additional epochs yielded no noticeable gains. Fig. 3b shows the results. As expected, DAgger fine-tuning effectively corrects failure behaviors, yielding a substantial boost in SR. As the rollout budget grows, SR on held-out episodes in training scenes rises steadily, unlike the degradation seen with additional BC epochs. However, SR on unseen validation scenes increases initially and then plateaus, remaining well below TTT-E2E online . We hypothesize that training-time DAgger fine-tuning primarily identifies and corrects failure modes specific to the training scenes, which may not cover failure modes encountered in unseen validation scenes. One limitation of this study is that we apply the same DAgger rules at training time and test time. While useful as a controlled comparison, more sophisticated rules could be designed for training time—for example, a robot manufacturer could supply denser or more complex corrections. We leave exploring richer training-time DAgger rules to future work. 
+
+3.4. Overall Comparison with Prior Works 
+
+Table 1 provides an overall comparison with recent prior works on object navigation. Rather than claiming strict superiority—as prior methods do not assume test-time DAgger corrections, making our setting orthogonal—our goal is twofold: (i) to confirm the validity of TTT-E2E even without test-time DAgger corrections, and (ii) to examine whether, when sparse test-time corrections are available, continual learning with a smaller model can compete with frozen policies that rely on a larger model, more training data, or additional sensors. First, both SWA frozen and TTT-E2E frozen outperform the recent CompassNav, a strong learning-based method, on HM3D-v1 and HM3D-v2 (with TTT-E2E frozen also surpassing it in SR on MP3D), confirming the soundness of our simple training recipe. TTT-E2E frozen also outperforms SWA frozen on the more challenging MP3D benchmark. We hypothesize that expert demonstrations within the same scene share 
+
+9End-to-End Test-Time Training for Object Navigation 
+
+common structural patterns, which are captured by the fast weights during meta-training and facilitate smoother learning. Second, when sparse DAgger corrections are provided at test time, TTT-E2E online improves substantially over TTT-E2E frozen , whereas SWA online shows minimal gain. Notably, by learning at test time, TTT-E2E online achieves competitive performance against both Hydra-Nav-SFT on MP3D and HM3D-v2 despite using a smaller backbone and less training data and IntentNav on MP3D and HM3D-v1 despite using RGB-only observations without extra sensors or hand-crafted navigation heuristics—providing a proof of concept for the value of TTT in embodied navigation. 
+
+3.5. Backward and Forward Transfer Analysis 
+
+As with any continual learning method, we evaluate TTT-E2E online along two foundational dimensions [55]: backward transfer—whether the policy retains knowledge from past episodes without catastrophic forget-ting [56]—and forward transfer—whether it sustains its learned gains on unseen future episodes within the same scene or in a new scene once DAgger corrections stop. These properties are essential for real-world deployment, where a policy after TTT must perform reliably on previously encountered tasks, new tasks without further supervision, and even when the environment has changed. Table 2 | Backward and forward transfer of TTT-E2E online after online DAgger fine-tuning on the first 64 tasks in a stream. SR (%) Transfer type Task IDs Scene Before TTT After TTT Gain Backward 1–64 Same 43.67 52.54 +8.87 Forward (same scene) 65–192 Same 43.43 51.62 +8.19 Forward (cross scene) 65–192 Different 43.43 48.01 +4.58 To evaluate these properties, we divide task streams in MP3D into two segments—tasks 1–64 and tasks 65–192. We perform online DAgger fine-tuning for TTT-E2E online only on the first segment, then freeze its weights and evaluate: (i) backward transfer (knowledge retention) by re-evaluating on tasks from the first segment; (ii) within-scene forward transfer by evaluating on unseen tasks from the second segment in the same scene; and (iii) cross-scene forward transfer by evaluating on second-segment tasks in a stream sampled from a randomly selected different scene. We sample 224 such task streams across the 11 MP3D validation scenes and report SR averaged over each segment across all streams. As shown in Table 2, the policy exhibits strong positive backward transfer, maintaining an SR gain of 8.87% without catastrophic forgetting [56]. It also achieves strong within-scene forward transfer to unseen tasks in the same scene, yielding an SR gain of 8.19%. Finally, when evaluated on tasks from a different scene, TTT still demonstrates positive cross-scene forward transfer with a gain of 4.58%, smaller than the within-scene gains. We argue that this is not a bug but a feature of TTT, which generalizes most effectively to the exact target scene by specializing to it, while still enabling positive transfer to other scenes. 
+
+3.6. Computational Efficiency 
+
+In Sections 2.4.2 and 2.4.3, we described the architectural and systems designs that enable efficient training and inference for TTT-E2E. Here, we benchmark training throughput and inference latency on modern GPU hardware to confirm that TTT-E2E maintains reasonable efficiency in practice. We benchmark training throughput on a single node with 8 H100 GPUs for our 3B-backbone model, using a global batch size of 8 sequences, each consisting of 4 trajectories of 128 action steps (roughly the average length of expert demonstrations in our BC dataset). From a computational perspective, the primary difference between SWA and TTT-E2E during training is that TTT-E2E performs an additional 
+
+TrajectorySGD update after each trajectory in a sequence except the last. For sliding-window attention outside TrajectorySGD , we use PyTorch’s FlexAttention API to tune a block size that maximizes parallelism under memory constraints, whereas inside TrajectorySGD the block size is restricted to the TTT mini-batch size 𝑏 due to the sequential nature of mini-batch SGD. As shown in Figure 4a, with  
+
+> 10 End-to-End Test-Time Training for Object Navigation SWA TTT-E2E
+> 060 120 180 240
+> Actions / second
+> 244.47 186.32
+> Training throughput
+
+(a) The training throughput of TTT-E2E is about 76% of SWA’s due to fast-weight updates. This overhead is controlled by restricting fast weights to the final 1 /4 of transformer blocks, while caching inputs to the first fast-weight block avoids redun-dant recomputation. SWA TTT-E2E 
+
+> 0510 15 20
+> Seconds / task  14.76 17.13
+> Inference latency
+
+(b) The inference latency of TTT-E2E is about 16% higher than that of SWA due to fast-weight updates. Because autoregressive rollout inference is predominantly memory-bound, the relative over-head of updating fast weights is smaller than dur-ing training. 
+
+Figure 4 | Training and inference efficiency of TTT-E2E compared with SWA. Results are averaged over 10 trials (standard deviation < 1% of the mean in all settings). TTT-E2E incurs modest training overhead and even smaller inference overhead. a reasonably large mini-batch size of 𝑏 = 8 action steps, TTT-E2E retains about 76% of SWA’s training throughput (244.47 vs. 186.32 actions/s). We benchmark inference latency on 1 H100 GPU for our 3B-backbone model using a batch size of 1 rollout of 128 action steps. Computationally, the difference between SWA and TTT-E2E at test time is an additional 
+
+TrajectorySGD call following a rollout. As shown in Figure 4b, because inference is dominated by the rollout phase—which decodes one action per step and is memory-bound—the parallelized TrajectorySGD 
+
+update (with TTT mini-batch size 𝑏 = 8) adds only about 16% latency overhead (14.76 vs. 17.13 s/task). Further efficiency improvements are possible by increasing 𝑏 , reducing the number of fast-weight MLPs, or applying custom kernel optimizations, which we leave to future work. 
+
+## 4. Related Work 
+
+Object Navigation requires an agent to find a target object in an unseen environment under partial observability. Earlier work used reinforcement learning or modular mapping [51, 52, 53]. More recent methods use pre-trained vision-language models either to guide exploration and waypoint selection without task-specific training [39, 40, 43, 41, 44, 46, 50] or fine-tune them to predict actions or subgoals from expert demonstrations [2, 4, 7, 21, 8]. Agentic approaches accumulate scene knowledge with frozen policy weights by maintaining evolving navigation memories [14] or persistent notes and executable skills [15]. In contrast, we formulate object navigation as a continual learning problem on a sequential task stream with sparse DAgger corrections at test time, updating the policy’s fast weights online as new episodes arrive. 
+
+Test-Time Training (TTT) lets each test instance define its own learning problem [57]. One common form is TTT on nearest neighbors, which increases effective model capacity by fitting local models on retrieved neighbors in classical regression and classification [58, 59, 60] and language modeling [61]. Another form is TTT for novel instances, which addresses distribution shift [57, 62] or complex reasoning [63, 64, 65] via self-supervision or synthesized data. TTT has also been used for long sequence memory by updating weights sequentially, starting with online self-supervision for manipulation [66] and video segmentation [67]. For long-context language modeling, later works meta-learn TTT with KV-binding (TTT-KVB) [68, 69, 70, 71, 72] or next-token prediction [72, 20]. In embodied AI, recent works [37, 73] apply TTT-KVB to extend manipulation context windows. In this work, we formulate object navigation in a single environment as a sequence and extend TTT-E2E [20] so the policy improves continually from sparse DAgger corrections. 
+
+> 11 End-to-End Test-Time Training for Object Navigation
+
+Continual Learning studies how an agent learns sequentially from a stream of tasks and transfers knowledge to future tasks [74, 55, 75]. Standard benchmarks typically present sequences of distinct tasks and emphasize preventing catastrophic forgetting [56]. Common approaches regularize model parameters or outputs [76, 77, 78, 79], or use episodic memory to constrain gradient updates [55, 80] or replay past experience [74, 81, 75]. In our work, tasks in each stream are correlated episodes in the same test environment. Alongside backward transfer, we emphasize how experience from earlier episodes improves performance on unseen future episodes. 
+
+Learning to learn , also known as meta-learning or bi-level optimization, has long been proposed as a key component of intelligence [82, 83, 84, 85]. Gradient-based meta-learning differentiates through inner-loop optimization to learn hyperparameters [86], update rules [87], or a parameter initialization as in MAML [27]. To avoid the overhead of backpropagating through multi-step inner loops, prior works use implicit differentiation [88] or first-order approximations that bypass second-order derivatives [27, 28]. Following TTT-E2E [20], we use a MAML-style outer loop to learn an initialization for inner-loop test-time updates during object navigation in unseen deployment environments, but replace second-order differentiation with our first-order variant. 
+
+## 5. Limitations and Future Work 
+
+We show that TTT-E2E enables an object navigation policy to learn continually at test time from sparse DAgger corrections and generalize to unseen future tasks. Across standard object navigation benchmarks, this approach outperforms tuned standard online fine-tuning, provides an effective alternative to scaling training-time compute, and rivals frozen policies built on larger backbones, more training data, or richer sensor inputs. However, our evaluation relies on simulated expert interventions—generated by a shortest-path oracle in Habitat—as a proxy for human expert feedback. A key next step is to reduce or eliminate human involvement by leveraging frontier general-purpose agents or motion planners to supply automated corrective supervision at test time. Moreover, because our DAgger rules intervene only upon failure (stagnation or premature termination), TTT-E2E improves success rate without substantially improving path efficiency; designing feedback mechanisms that also optimize environment-specific navigation efficiency remains an open direction. Finally, extending TTT-E2E to physical robot deployment and robotic manipulation will test its ability to learn at test time across continuous, higher-dimensional state and action spaces. 
+
+## References 
+
+[1] Duo Zheng, Shijia Huang, Lin Zhao, Yiwu Zhong, and Liwei Wang. Towards learning a generalist model for embodied navigation. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition , pages 13624–13634, 2024. [2] Jiazhao Zhang, Kunyu Wang, Rongtao Xu, Gengze Zhou, Yicong Hong, Xiaomeng Fang, Qi Wu, Zhizheng Zhang, and He Wang. NaVid: Video-based VLM plans the next step for vision-and-language navigation. In Robotics: Science and Systems , 2024. [3] An-Chieh Cheng, Yandong Ji, Zhaojing Yang, Zaitian Gongye, Xueyan Zou, Jan Kautz, Erdem Bıyık, Hongxu Yin, Sifei Liu, and Xiaolong Wang. NaVILA: Legged robot vision-language-action model for navigation. In Proceedings of Robotics: Science and Systems , 2025. [4] Jiazhao Zhang, Kunyu Wang, Shaoan Wang, Minghan Li, Haoran Liu, Songlin Wei, Zhongyuan Wang, Zhizheng Zhang, and He Wang. Uni-NaVid: A video-based vision-language-action model for unifying embodied navigation tasks. In Robotics: Science and Systems , 2025. [5] Meng Wei, Chenyang Wan, Xiqian Yu, Tai Wang, Yuqiang Yang, Xiaohan Mao, Chenming Zhu, Wenzhe Cai, Hanqing Wang, Yilun Chen, Xihui Liu, and Jiangmiao Pang. StreamVLN: Streaming vision-and-language navigation via SlowFast context modeling. In IEEE International Conference on Robotics and Automation , 2026. [6] Zhuoyuan Yu, Yuxing Long, Zihan Yang, Chengyan Zeng, Hongwei Fan, Jiyao Zhang, and Hao Dong. CorrectNav: Self-correction flywheel empowers vision-language-action navigation model. In Proceedings of the AAAI Conference on Artificial Intelligence , 2026. 
+
+> 12 End-to-End Test-Time Training for Object Navigation
+
+[7] Zixuan Wang, Huang Fang, Shaoan Wang, Yuanfei Luo, Heng Dong, Wei Li, and Yiming Gan. Hydra-Nav: Object navigation via adaptive dual-process reasoning. In International Conference on Machine Learning ,volume 306 of Proceedings of Machine Learning Research , pages 126146–126169, 2026. [8] Yuxin Cai, Zongtai Li, Maonan Wang, Muyi Bao, Haokun Zhu, Ruofei Bai, Ding Zhao, Zirui Li, Wenshan Wang, Wei-Yun Yau, Ji Zhang, and Chen Lv. IntentNav: Learning spatial-visual object navigation from human demonstrations. In Conference on Robot Learning , 2026. [9] Ram Ramrakhya, Eric Undersander, Dhruv Batra, and Abhishek Das. Habitat-Web: Learning embodied object-search strategies from human demonstrations at scale. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition , 2022. [10] Ram Ramrakhya, Dhruv Batra, Erik Wijmans, and Abhishek Das. PIRLNav: Pretraining with imitation and RL finetuning for ObjectNav. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition , 2023. [11] Stéphane Ross, Geoffrey J. Gordon, and J. Andrew Bagnell. A reduction of imitation learning and structured prediction to no-regret online learning. In Proceedings of the Fourteenth International Conference on Artificial Intelligence and Statistics , volume 15 of Proceedings of Machine Learning Research , pages 627–635, 2011. [12] Jacob Krantz, Erik Wijmans, Arjun Majumdar, Dhruv Batra, and Stefan Lee. Beyond the nav-graph: Vision-and-language navigation in continuous environments. In European Conference on Computer Vision ,2020. [13] Haoxiang Shi, Xiang Deng, Zaijing Li, Gongwei Chen, Yaowei Wang, and Liqiang Nie. DAgger dif-fusion navigation: DAgger boosted diffusion policy for vision-language navigation. arXiv preprint arXiv:2508.09444 , 2025. [14] Qi Chai, Wenhao Shen, Nanjie Yao, Yue Xia, Kaiyong Zhao, Jie Ma, Guosheng Lin, and Hao Wang. EvolveNav: Proactive preflection and self-evolving memory for zero-shot object goal navigation. arXiv preprint arXiv:2606.18235 , 2026. [15] An-Chieh Cheng, Isabella Liu, Edmund Bu, Johan Bjorck, Hongxu Yin, Zhengyi Luo, Jan Kautz, Linxi Fan, Yuke Zhu, and Sifei Liu. ASENA: Self-evolving agents for embodied navigation. arXiv preprint arXiv:2609.39207 , 2026. [16] Ryan Hoque, Lawrence Yunliang Chen, Satvik Sharma, Karthik Dharmarajan, Brijen Thananjeyan, Pieter Abbeel, and Ken Goldberg. Fleet-DAgger: Interactive robot fleet learning with scalable human supervision. In Proceedings of the 6th Conference on Robot Learning , volume 205 of Proceedings of Machine Learning Research , pages 368–380, 2023. [17] Michael Kelly, Chelsea Sidrane, Katherine Driggs-Campbell, and Mykel J. Kochenderfer. HG-DAgger: Interactive imitation learning with human experts. In 2019 International Conference on Robotics and Automation (ICRA) , pages 8077–8083, 2019. [18] Ryan Hoque, Ashwin Balakrishna, Ellen Novoseller, Albert Wilcox, Daniel S. Brown, and Ken Goldberg. ThriftyDAgger: Budget-aware novelty and risk gating for interactive imitation learning. In Proceedings of the 5th Conference on Robot Learning , volume 164 of Proceedings of Machine Learning Research , pages 598–608, 2022. [19] Kunal Menda, Katherine Driggs-Campbell, and Mykel J. Kochenderfer. EnsembleDAgger: A bayesian approach to safe imitation learning. In 2019 IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS) , pages 5041–5048, 2019. [20] Arnuv Tandon, Karan Dalal, Xinhao Li, Daniel Koceja, Marcel Rød, Sam Buchanan, Xiaolong Wang, Jure Leskovec, Sanmi Koyejo, Tatsunori Hashimoto, Carlos Guestrin, Jed McCaleb, Yejin Choi, and Yu Sun. End-to-end test-time training for long context. arXiv preprint arXiv:2512.23675 , 2025. [21] LinFeng Li, Jian Zhao, Yuan Xie, Xin Tan, and Xuelong Li. CompassNav: Steering from path imitation to decision understanding in navigation. In International Conference on Learning Representations , 2026. 
+
+> 13 End-to-End Test-Time Training for Object Navigation
+
+[22] InternNav Contributors. InternNav: Internrobotics’ open platform for building generalized navigation foundation models. https://github.com/InternRobotics/InternNav , 2025. [23] Shuai Bai, Keqin Chen, Xuejing Liu, Jialin Wang, Wenbin Ge, Sibo Song, Kai Dang, Peng Wang, Shijie Wang, Jun Tang, Humen Zhong, Yuanzhi Zhu, Mingkun Yang, Zhaohai Li, Jianqiang Wan, Pengfei Wang, Wei Ding, Zheren Fu, Yiheng Xu, Jiabo Ye, Xi Zhang, Tianbao Xie, Zesen Cheng, Hang Zhang, Zhibo Yang, Haiyang Xu, and Junyang Lin. Qwen2.5-VL technical report. arXiv preprint arXiv:2502.13923 ,2025. [24] Duo Zheng, Shijia Huang, Yanyang Li, and Liwei Wang. Efficient-VLN: A training-efficient vision-language navigation model. arXiv preprint arXiv:2512.10310v1 , 2025. [25] Jean-Baptiste Alayrac, Jeff Donahue, Pauline Luc, Antoine Miech, Iain Barr, Yana Hasson, Karel Lenc, Arthur Mensch, Katherine Millican, Malcolm Reynolds, Roman Ring, Eliza Rutherford, Serkan Cabi, Tengda Han, Zhitao Gong, Sina Samangooei, Marianne Monteiro, Jacob L. Menick, Sebastian Borgeaud, Andy Brock, Aida Nematzadeh, Sahand Sharifzadeh, Mikołaj Bińkowski, Ricardo Barreira, Oriol Vinyals, Andrew Zisserman, and Karén Simonyan. Flamingo: A visual language model for few-shot learning. In 
+
+Advances in Neural Information Processing Systems , volume 35, 2022. [26] Karan Dalal, Daniel Koceja, Jiarui Xu, Yue Zhao, Shihao Han, Ka Chun Cheung, Jan Kautz, Yejin Choi, Yu Sun, and Xiaolong Wang. One-minute video generation with test-time training. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition , pages 17702–17711, 2025. [27] Chelsea Finn, Pieter Abbeel, and Sergey Levine. Model-agnostic meta-learning for fast adaptation of deep networks. In Proceedings of the 34th International Conference on Machine Learning , volume 70 of 
+
+Proceedings of Machine Learning Research , pages 1126–1135, 2017. [28] Alex Nichol, Joshua Achiam, and John Schulman. On first-order meta-learning algorithms. arXiv preprint arXiv:1803.02999 , 2018. [29] Adam Paszke, Sam Gross, Francisco Massa, Adam Lerer, James Bradbury, Gregory Chanan, Trevor Killeen, Zeming Lin, Natalia Gimelshein, Luca Antiga, Alban Desmaison, Andreas Kopf, Edward Yang, Zachary DeVito, Martin Raison, Alykhan Tejani, Sasank Chilamkurthy, Benoit Steiner, Lu Fang, Junjie Bai, and Soumith Chintala. PyTorch: An imperative style, high-performance deep learning library. In 
+
+Advances in Neural Information Processing Systems , volume 32, 2019. [30] James Bradbury, Roy Frostig, Peter Hawkins, Matthew James Johnson, Yash Katariya, Chris Leary, Dougal Maclaurin, George Necula, Adam Paszke, Jake VanderPlas, Skye Wanderman-Milne, and Qiao Zhang. JAX: Composable transformations of Python+NumPy programs. https://github.com/jax-ml/ jax , 2018. [31] Dhruv Batra, Aaron Gokaslan, Aniruddha Kembhavi, Oleksandr Maksymets, Roozbeh Mottaghi, Manolis Savva, Alexander Toshev, and Erik Wijmans. ObjectNav revisited: On evaluation of embodied agents navigating to objects. arXiv preprint arXiv:2006.13171 , 2020. [32] Angel Chang, Angela Dai, Thomas Funkhouser, Maciej Halber, Matthias Nießner, Manolis Savva, Shuran Song, Andy Zeng, and Yinda Zhang. Matterport3D: Learning from RGB-D data in indoor environments. In International Conference on 3D Vision (3DV) , 2017. [33] Karmesh Yadav, Santhosh Kumar Ramakrishnan, John Turner, Aaron Gokaslan, Oleksandr Maksymets, Rishabh Jain, Ram Ramrakhya, Angel X. Chang, Alexander Clegg, Manolis Savva, Eric Undersander, De-vendra Singh Chaplot, and Dhruv Batra. Habitat challenge 2022. https://aihabitat.org/challenge/ 2022/ , 2022. [34] Karmesh Yadav, Ram Ramrakhya, Santhosh Kumar Ramakrishnan, Theo Gervet, John Turner, Aaron Gokaslan, Noah Maestre, Angel Xuan Chang, Dhruv Batra, Manolis Savva, Alexander William Clegg, and Devendra Singh Chaplot. Habitat-Matterport 3d semantics dataset. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition , 2023. 
+
+> 14 End-to-End Test-Time Training for Object Navigation
+
+[35] Peter Anderson, Angel Chang, Devendra Singh Chaplot, Alexey Dosovitskiy, Saurabh Gupta, Vladlen Koltun, Jana Kosecka, Jitendra Malik, Roozbeh Mottaghi, Manolis Savva, and Amir R. Zamir. On evaluation of embodied navigation agents. arXiv preprint arXiv:1807.06757 , 2018. [36] Biao Zhang and Rico Sennrich. Root mean square layer normalization. In Advances in Neural Information Processing Systems , volume 32, 2019. [37] Yunfan Jiang, Yevgen Chebotar, Ruijie Zheng, Fengyuan Hu, Yunhao Ge, Jimmy Wu, Tianyuan Dai, Scott Reed, Fei-Fei Li, Yuke Zhu, and Linxi Fan. RoboTTT: Context scaling for robot policies. arXiv preprint arXiv:2607.15275 , 2026. [38] Isabella Liu, An-Chieh Cheng, Johan Bjorck, Zhiding Yu, Hongxu Yin, Jan Kautz, Linxi Fan, Yuke Zhu, and Sifei Liu. Recova: Agent-guided failure recovery for autonomous robotic manipulation. arXiv preprint arXiv:2610.01178 , 2026. [39] Kaiwen Zhou, Kaizhi Zheng, Connor Pryor, Yilin Shen, Hongxia Jin, Lise Getoor, and Xin Eric Wang. ESC: Exploration with soft commonsense constraints for zero-shot object navigation. In International Conference on Machine Learning , pages 42829–42842, 2023. [40] Naoki Yokoyama, Sehoon Ha, Dhruv Batra, Jiuguang Wang, and Bernadette Bucher. VLFM: Vision-language frontier maps for zero-shot semantic navigation. In IEEE International Conference on Robotics and Automation , pages 42–48, 2024. [41] Yuxuan Kuang, Hai Lin, and Meng Jiang. OpenFMNav: Towards open-set zero-shot object navigation via vision-language foundation models. In Findings of the Association for Computational Linguistics: NAACL 2024 , pages 338–351, 2024. [42] Lingfeng Zhang, Qiang Zhang, Hao Wang, Erjia Xiao, Zixuan Jiang, Honglei Chen, and Renjing Xu. TriHelper: Zero-shot object navigation with dynamic assistance. In IEEE/RSJ International Conference on Intelligent Robots and Systems , pages 10035–10042, 2024. [43] H. Yin, X. Xu, Z. Wu, J. Zhou, and J. Lu. SG-Nav: Online 3D scene graph prompting for LLM-based zero-shot object navigation. In Advances in Neural Information Processing Systems , volume 37, pages 5285–5307, 2024. [44] H. Yin, X. Xu, L. Zhao, Z. Wang, J. Zhou, and J. Lu. UniGoal: Towards universal zero-shot goal-oriented navigation. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition ,pages 19057–19066, 2025. [45] M. Zhang, Y. Du, C. Wu, J. Zhou, Z. Qi, J. Ma, and B. Zhou. ApexNav: An adaptive exploration strategy for zero-shot object navigation with target-centric semantic fusion. IEEE Robotics and Automation Letters , 2025. [46] Dujun Nie, Xianda Guo, Yiqun Duan, Ruijun Zhang, and Long Chen. WMNav: Integrating vision-language models into world models for object goal navigation. In IEEE/RSJ International Conference on Intelligent Robots and Systems , 2025. [47] Cheng Peng, Zhenzhe Zhang, Cheng Chi, Xiaobao Wei, Yanhao Zhang, Heng Wang, Pengwei Wang, Zhongyuan Wang, Jing Liu, and Shanghang Zhang. PIGEON: VLM-driven object navigation via points of interest selection. arXiv preprint arXiv:2511.13207 , 2025. [48] Zibo Zhou, Yue Hu, Lingkai Zhang, Zonglin Li, and Siheng Chen. BeliefMapNav: 3D voxel-based belief map for zero-shot object navigation. In Advances in Neural Information Processing Systems , 2025. [49] Haokun Zhu, Zongtai Li, Zihan Liu, Kevin Guo, Zhengzhi Lin, Yuxin Cai, Guofei Chen, Chen Lv, Wenshan Wang, Jean Oh, and Ji Zhang. SysNav: Multi-level systematic cooperation enables real-world, cross-embodiment object navigation. arXiv preprint arXiv:2603.06914 , 2026. [50] Haokun Zhu, Zongtai Li, Zhixuan Liu, Wenshan Wang, Ji Zhang, Jonathan Francis, and Jean Oh. STRIVE: Structured representation integrating VLM reasoning for efficient object navigation. In IEEE International Conference on Robotics and Automation , 2026. 
+
+> 15 End-to-End Test-Time Training for Object Navigation
+
+[51] Devendra Singh Chaplot, Dhiraj Gandhi, Abhinav Gupta, and Ruslan Salakhutdinov. Object goal navigation using goal-oriented semantic exploration. In Advances in Neural Information Processing Systems , volume 33, pages 4247–4258, 2020. [52] Santhosh Kumar Ramakrishnan, Devendra Singh Chaplot, Ziad Al-Halah, Jitendra Malik, and Kristen Grauman. PONI: Potential functions for ObjectGoal navigation with interaction-free learning. In 
+
+Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition , pages 18890– 18900, 2022. [53] Arjun Majumdar, Gunjan Aggarwal, Bhavika Devnani, Judy Hoffman, and Dhruv Batra. ZSON: Zero-shot object-goal navigation using multimodal goal embeddings. In Advances in Neural Information Processing Systems , volume 35, pages 32340–32352, 2022. [54] W. Cai, S. Huang, G. Cheng, Y. Long, P. Gao, C. Sun, and H. Dong. Bridging zero-shot object navigation and foundation models through pixel-guided navigation skill. In IEEE International Conference on Robotics and Automation , pages 5228–5234, 2024. [55] David Lopez-Paz and Marc’Aurelio Ranzato. Gradient episodic memory for continual learning. In 
+
+Advances in Neural Information Processing Systems , volume 30, 2017. [56] Michael McCloskey and Neal J. Cohen. Catastrophic interference in connectionist networks: The sequential learning problem. In Psychology of Learning and Motivation , volume 24, pages 109–165. Academic Press, 1989. [57] Yu Sun, Xiaolong Wang, Zhuang Liu, John Miller, Alexei Efros, and Moritz Hardt. Test-time training with self-supervision for generalization under distribution shifts. In Proceedings of the 37th International Conference on Machine Learning , volume 119 of Proceedings of Machine Learning Research , pages 9229–9248, 2020. [58] Charles J. Stone. Consistent nonparametric regression. The Annals of Statistics , 5(4):595–620, 1977. [59] Léon Bottou and Vladimir Vapnik. Local learning algorithms. Neural Computation , 4(6):888–900, 1992. [60] Hao Zhang, Alexander C. Berg, Michael Maire, and Jitendra Malik. SVM-KNN: Discriminative nearest neighbor classification for visual category recognition. In Proceedings of the IEEE Computer Society Conference on Computer Vision and Pattern Recognition , volume 2, pages 2126–2136, 2006. [61] Moritz Hardt and Yu Sun. Test-time training on nearest neighbors for large language models. In 
+
+International Conference on Learning Representations , 2024. [62] Yossi Gandelsman, Yu Sun, Xinlei Chen, and Alexei A. Efros. Test-time training with masked autoencoders. In Advances in Neural Information Processing Systems , volume 35, 2022. [63] Ekin Akyürek, Mehul Damani, Adam Zweiger, Linlu Qiu, Han Guo, Jyothish Pari, Yoon Kim, and Jacob Andreas. The surprising effectiveness of test-time training for few-shot learning. In Proceedings of the 42nd International Conference on Machine Learning , volume 267 of Proceedings of Machine Learning Research , pages 942–963, 2025. [64] Jonas Hübotter, Leander Diaz-Bone, Ido Hakimi, Andreas Krause, and Moritz Hardt. Learning on the job: Test-time curricula for targeted reinforcement learning. arXiv preprint arXiv:2510.04786 , 2025. [65] Mert Yuksekgonul, Daniel Koceja, Xinhao Li, Federico Bianchi, Jed McCaleb, Xiaolong Wang, Jan Kautz, Yejin Choi, James Zou, Carlos Guestrin, and Yu Sun. Learning to discover at test time. In Proceedings of the 43rd International Conference on Machine Learning , volume 306 of Proceedings of Machine Learning Research , pages 152432–152496, 2026. [66] Nicklas Hansen, Rishabh Jangir, Yu Sun, Guillem Alenyà, Pieter Abbeel, Alexei A. Efros, Lerrel Pinto, and Xiaolong Wang. Self-supervised policy adaptation during deployment. In International Conference on Learning Representations , 2021. [67] Renhao Wang, Yu Sun, Arnuv Tandon, Yossi Gandelsman, Xinlei Chen, Alexei A. Efros, and Xiaolong Wang. Test-time training on video streams. Journal of Machine Learning Research , 26(9):1–29, 2025. 
+
+> 16 End-to-End Test-Time Training for Object Navigation
+
+[68] Yu Sun, Xinhao Li, Karan Dalal, Jiarui Xu, Arjun Vikram, Genghan Zhang, Yann Dubois, Xinlei Chen, Xiaolong Wang, Sanmi Koyejo, Tatsunori Hashimoto, and Carlos Guestrin. Learning to (learn at test time): RNNs with expressive hidden states. In Proceedings of the 42nd International Conference on Machine Learning , volume 267 of Proceedings of Machine Learning Research , pages 57503–57522, 2025. [69] Tianyuan Zhang, Sai Bi, Yicong Hong, Kai Zhang, Fujun Luan, Songlin Yang, Kalyan Sunkavalli, William Freeman, and Hao Tan. Test-time training done right. In International Conference on Learning Representations , 2026. [70] Ali Behrouz, Peilin Zhong, and Vahab Mirrokni. Titans: Learning to memorize at test time. In Advances in Neural Information Processing Systems , volume 38, 2025. [71] Johannes von Oswald, Nino Scherrer, Seijin Kobayashi, Luca Versari, Songlin Yang, Sarthak Mittal, Maximilian Schlegel, Kaitlin Maile, Yanick Schimpf, Oliver Sieberling, Alexander Meulemans, Rif A. Saurous, Guillaume Lajoie, Charlotte Frenkel, Razvan Pascanu, Blaise Agüera y Arcas, and João Sacramento. MesaNet: Sequence modeling by locally optimal test-time training. In International Conference on Learning Representations , 2026. [72] Ali Behrouz, Meisam Razaviyayn, Peilin Zhong, and Vahab Mirrokni. Nested learning: The illusion of deep learning architectures. In Advances in Neural Information Processing Systems , volume 38, 2025. [73] Yusen Feng, Bingchen Han, Jiangran Lyu, Kai Liu, Yixin Zheng, Yuxuan Wan, Weiheng Liu, Sun Han, Ruiqin Li, Yulong Zhang, Fangfu Liu, Xuesong Shi, Libin Liu, Yizhou Wang, Zhizheng Zhang, and He Wang. WAM-TTT: Steering world-action models by watching human play at test time. In Conference on Robot Learning , 2026. [74] Arslan Chaudhry, Marcus Rohrbach, Mohamed Elhoseiny, Thalaiyasingam Ajanthan, Puneet K. Dokania, Philip H. S. Torr, and Marc’Aurelio Ranzato. On tiny episodic memories in continual learning. arXiv preprint arXiv:1902.10486 , 2019. [75] Matthew Riemer, Ignacio Cases, Robert Ajemian, Miao Liu, Irina Rish, Yuhai Tu, and Gerald Tesauro. Learning to learn without forgetting by maximizing transfer and minimizing interference. In International Conference on Learning Representations , 2019. [76] James Kirkpatrick, Razvan Pascanu, Neil Rabinowitz, Joel Veness, Guillaume Desjardins, Andrei A. Rusu, Kieran Milan, John Quan, Tiago Ramalho, Agnieszka Grabska-Barwinska, Demis Hassabis, Claudia Clopath, Dharshan Kumaran, and Raia Hadsell. Overcoming catastrophic forgetting in neural networks. 
+
+Proceedings of the National Academy of Sciences , 114(13):3521–3526, 2017. [77] Friedemann Zenke, Ben Poole, and Surya Ganguli. Continual learning through synaptic intelligence. In Proceedings of the 34th International Conference on Machine Learning , volume 70 of Proceedings of Machine Learning Research , pages 3987–3995, 2017. [78] Rahaf Aljundi, Francesca Babiloni, Mohamed Elhoseiny, Marcus Rohrbach, and Tinne Tuytelaars. Memory aware synapses: Learning what (not) to forget. In Proceedings of the European Conference on Computer Vision , pages 139–154, 2018. [79] Zhizhong Li and Derek Hoiem. Learning without forgetting. IEEE Transactions on Pattern Analysis and Machine Intelligence , 40(12):2935–2947, 2018. [80] Arslan Chaudhry, Marc’Aurelio Ranzato, Marcus Rohrbach, and Mohamed Elhoseiny. Efficient lifelong learning with A-GEM. In International Conference on Learning Representations , 2019. [81] Pietro Buzzega, Matteo Boschini, Angelo Porrello, Davide Abati, and Simone Calderara. Dark experience for general continual learning: A strong, simple baseline. In Advances in Neural Information Processing Systems , volume 33, 2020. [82] Jürgen Schmidhuber. Evolutionary Principles in Self-Referential Learning, or On Learning How to Learn: The Meta-Meta-... Hook . PhD thesis, Technische Universität München, 1987. [83] Yoshua Bengio, Samy Bengio, and Jocelyn Cloutier. Learning a synaptic learning rule. Technical report, Université de Montréal, 1990. 
+
+> 17 End-to-End Test-Time Training for Object Navigation
+
+[84] Sebastian Thrun and Lorien Pratt, editors. Learning to Learn . Springer, 1998. [85] Brenden M. Lake, Tomer D. Ullman, Joshua B. Tenenbaum, and Samuel J. Gershman. Building machines that learn and think like people. Behavioral and Brain Sciences , 40:e253, 2017. [86] Dougal Maclaurin, David Duvenaud, and Ryan P. Adams. Gradient-based hyperparameter optimization through reversible learning. In Proceedings of the 32nd International Conference on Machine Learning (ICML) , pages 2113–2122, 2015. [87] Marcin Andrychowicz, Misha Denil, Sergio Gomez, Matthew W. Hoffman, David Pfau, Tom Schaul, Brendan Shillingford, and Nando de Freitas. Learning to learn by gradient descent by gradient descent. In Advances in Neural Information Processing Systems (NeurIPS) , volume 29, 2016. [88] Aravind Rajeswaran, Chelsea Finn, Sham M. Kakade, and Sergey Levine. Meta-learning with implicit gradients. In Advances in Neural Information Processing Systems (NeurIPS) , volume 32, 2019. [89] Easop Lee, Lingyu Zhang, and Boyuan Chen. RTNav: Towards real-time zero-shot object navigation. 
+
+arXiv preprint arXiv:2608.26496 , 2026. 
+
+> 18 End-to-End Test-Time Training for Object Navigation
+
+## A. More Implementation Details 
+
+A.1. Simulation and Evaluation Configurations 
+
+Following [9, 10, 45, 89], we conduct all experiments in the Habitat simulator [33] using the robot and evaluation configurations summarized in Table 3. Table 3 | Robot and evaluation configurations across object navigation benchmarks. Shared cells indicate identical settings. 
+
+Config MP3D HM3D-v1 HM3D-v2 Robot dimensions Height: 0 .88 m; radius: 0 .18 m Camera RGB, 640 × 480; height: 0 .88 m; HFOV: 79 ∘
+
+Policy sensor inputs RGB only; no depth, GPS, or compass Sliding Disabled Action space Move, Left, Right, Look Up, Look Down, End Action semantics Move Move forward 0 .25 m Left / Right Rotate left / right by 30 ∘
+
+Look Up / Look Down Tilt the camera up / down by 30 ∘
+
+End Terminate the episode Success distance Geodesic distance to the nearest goal viewpoint Success threshold < 0.1 m < 0.1 m < 0.2 m Episode limit 500 action steps; timeout without End counts as failure 
+
+A.2. Optimization Configurations for SWA online 
+
+Because SWA online is not meta-learned with a preset test-time optimization configuration, we perform the optimizer and hyperparameter search detailed in Table 4 on 2K held-out episodes from the MP3D training scenes. The corresponding results on the MP3D validation scenes using the best configurations are reported in Section 3.2 of the main paper. Table 4 | Optimizer configurations and learning-rate sweeps for SWA online DAgger fine-tuning. 
+
+Optimizer State initialization Learning rates Best config SGD – [1, 3e-1, 1e-1, ..., 3e-4, 1e-4] LR: 3e-4 
+
+Adam Scratch / BC-stage final states [1e-3, 3e-4, 1e-4, ..., 3e-6, 1e-6] Scratch; LR: 3e-6 
+
+> 19
+
+End-to-End Test-Time Training for Object Navigation 
+
+## B. Comparison Against SWA with Extra MLPs 
+
+Compared with SWA , TTT-E2E adds fast-weight MLP layers in the last 1 /4 of the transformer blocks, increasing the total parameter count by about 15%. To control for this confounding factor, we conduct an ablation study that adds the same number of extra MLP layers to SWA , with the sole difference that no inner loop updates them as fast weights during training. As shown in Table 5, although SWA+extra MLPs 
+
+slightly outperforms SWA , it remains less effective than TTT-E2E because these extra parameters are not meta-learned at training time. Table 5 | Ablation on adding extra MLPs to SWA on MP3D. 
+
+Method Params SR (%) ↑ SPL (%) ↑
+
+SWA frozen 3.76B 40.3 16.5 
+
+SWA+extra MLPs frozen 4.36B 42.9 17.4 
+
+TTT-E2E frozen 4.36B 43.5 17.2 
+
+w/ online DAgger FT at test time (all use SGD) SWA online 3.76B 43.4 17.5 
+
+SWA+extra MLPs online 4.36B 46.9 18.6 
+
+TTT-E2E online 4.36B 51.9 19.8 
+
+## C. Diagnostic Analysis of Performance Gains from TTT 32 64 96 128 160 192 
+
+> Task index
+> 46 48 50 52 54 56
+> SR (%)
+> Navigation Success
+
+(a) Overall success rate improves with more task episodes. 32 64 96 128 160 192 
+
+> Task index
+> 17.5 18.0 18.5 19.0 19.5 20.0 20.5 21.0 21.5 22.0
+> SPL (%)
+> Success Weighted by Path Length
+
+(b) Overall SPL improves with more task episodes. 32 64 96 128 160 192 
+
+> Task index
+> 7.5 10.0 12.5 15.0 17.5 20.0 22.5 25.0 27.5
+> Ratio (%)
+> Navigation Stagnation
+
+(c) Navigation stagnation decreases with more task episodes. 32 64 96 128 160 192 
+
+> Task index
+> 83 84 85 86 87
+> Precision (%)
+> END Precision
+
+(d) END-action precision increases with more task episodes. 32 64 96 128 160 192 
+
+> Task index
+> 34 36 38 40 42
+> Path efficiency (%)
+> Path Efficiency on Successful Episodes
+
+(e) Path efficiency on successful episodes shows no substantial improve-ment with more task episodes. 
+
+Figure 5 | Diagnostic breakdown of TTT-E2E online performance gains on MP3D validation scenes. Over a task stream, overall SR and SPL rise (a, b) with reduced navigation stagnation (c) and higher END-action precision (d), whereas path efficiency on successful episodes remains largely unchanged (e). As shown in Section 3.2 of the main paper and in Figures 5a and 5b, the overall performance of TTT-E2E online improves in both SR and SPL as more task episodes are experienced. In this section, we present a diagnostic analysis to break down the sources of these performance gains. We define three diagnostic metrics targeting distinct aspects of navigation behavior and compute their values at each task index across 224 independent task streams: 
+
+20 End-to-End Test-Time Training for Object Navigation 
+
+• Navigation Stagnation (↓). The fraction of episodes that time out with a final-50-action trajectory diameter of ≤ 1 m, measuring failures caused by remaining in a small area without further exploration. • END-Action Precision (↑). Among episodes in which the policy emits END action, the fraction that succeed. This measures how accurately the robot recognizes that it has reached a valid target. We use a relaxed success threshold of 2 m for this diagnostic metric to observe the trend more clearly. • Path Efficiency on Successful Episodes (↑). Among successful episodes, the average ratio of geodesic shortest-path length to actual path length. This isolates navigation efficiency conditional on success, decoupling it from the success-rate component of SPL. As shown in Figures 5c and 5d, Navigation Stagnation decreases and END Precision increases with more task episodes experienced. This reflects that TTT-E2E online effectively internalizes the learning signals from our DAgger rules, which primarily correct the robot when it stagnates or incorrectly predicts END. In contrast, Path Efficiency on Successful Episodes does not exhibit a substantial upward trend. This is expected, as our DAgger rules provide sparse, local failure corrections rather than dense demonstrations of efficient navigation strategies tailored to the target environment. Consequently, the performance gains of TTT stem primarily from reduced stagnation and improved END prediction rather than more efficient path planning. We leave improving environment-specific navigation strategies efficiently at test time to future work. 
+
+## D. Qualitative Study 
+
+In this section, we present a qualitative study visualizing rollout examples in which TTT-E2E online overcomes the failure modes of TTT-E2E frozen after online DAgger fine-tuning on failed earlier episodes in the task stream. As analyzed in Appendix C, the performance gains from TTT stem primarily from reduced navigation stagnation and more precise END prediction; we illustrate two representative examples of each in Figures 6 and 7, respectively. However, TTT-E2E online does not fully resolve all failure modes. As shown in Figure 8, TTT-E2E online 
+
+makes partial progress compared with TTT-E2E frozen yet still fails to complete the episode successfully. Future work should focus on more effective test-time learning and generalization to better resolve such failure cases. 
+
+## E. Navigation Prompt 
+
+We use the following straightforward object navigation prompt similar to that used in [4]: Prompt used for object navigation 
+
+> You are a robot performing object navigation. Use the observation history and current observation to navigate to a {object_category}. For each observation, output exactly one action from: Move, Left, Right, Look Up, Look Down, or End. Move advances 0.25m; Left and Right turn 30 ∘; Look Up and Look Down tilt the camera 30 ∘. Use End only after reaching the goal. Output only the action.
+> 21
+
+End-to-End Test-Time Training for Object Navigation Shared start Local stagnation Does not stagnate Successful END 
+
+2 m 
+
+0 50 100 150 200 250 300 350 400 450 499 · timeout 
+
+0 50 100 113 · END 
+
+TTT-E2E online overcomes a local stagnation point 
+
+Scene: MP3D pLe4wQe7qrG · Goal: seating 
+
+TTT-E2E frozen Timeout · 500 actions · 1.781 m from goal 
+
+TTT-E2E online Success · 114 actions · 0.062 m from goal 
+
+Local stagnation 
+
+Difference Summary 
+
+TTT-E2E frozen stagnates near a column. TTT-E2E online passes the same area without stagnating and reaches the seating goal. 
+
+> Snapshots every 50 actions.
+
+TTT-E2E frozen TTT-E2E online 
+
+(a) Example 1: TTT-E2E online navigates smoothly, whereas TTT-E2E frozen stagnates. 2 m 
+
+Shared start Local stagnation Does not stagnate Successful END 
+
+0 50 100 150 200 250 300 350 400 450 499 · timeout 
+
+0 50 100 150 200 230 · END 
+
+TTT-E2E online overcomes a local stagnation point 
+
+Scene: MP3D TbHJrupSAjP · Goal: chair 
+
+TTT-E2E frozen Timeout · 500 actions · 8.103 m from goal 
+
+TTT-E2E online Success · 231 actions · 0.024 m from goal 
+
+Local stagnation 
+
+Difference Summary 
+
+TTT-E2E frozen oscillates beside gym equipment. TTT-E2E online passes the same area without oscillating and reaches the chair goal. 
+
+> Snapshots every 50 actions.
+
+TTT-E2E frozen TTT-E2E online 
+
+(b) Example 2: TTT-E2E online navigates smoothly, whereas TTT-E2E frozen stagnates. 
+
+Figure 6 | Successful examples of TTT-E2E online overcoming navigation stagnation. 
+
+22 End-to-End Test-Time Training for Object Navigation 2 m 
+
+Shared start Incorrect END Continues navigating Successful END 
+
+0 50 100 150 200 250 300 340 350 355 357 · END 
+
+0 8 14 20 30 50 56 · END 
+
+TTT-E2E online avoids an incorrect END decision 
+
+Scene: MP3D QUCTc6BB5sX · Goal: table 
+
+TTT-E2E frozen Incorrect END · 358 actions · 6.209 m from goal 
+
+TTT-E2E online Success · 57 actions · 0.026 m from goal Difference Summary 
+
+TTT-E2E frozen issues END beside a distractor piano. TTT-E2E online passes it without END and reaches the table goal. 
+
+> Selected action steps.
+
+TTT-E2E frozen TTT-E2E online 
+
+(a) Example 1: TTT-E2E online predicts END correctly, whereas TTT-E2E frozen does not. 2 m 
+
+Shared start Incorrect END Continues navigating Successful END 
+
+0 10 20 30 40 50 55 60 65 68 70 · END 
+
+0 40 50 57 65 100 140 · END 
+
+TTT-E2E online avoids an incorrect END decision 
+
+Scene: MP3D zsNo4HB9uLZ · Goal: table 
+
+TTT-E2E frozen Incorrect END · 71 actions · 6.407 m from goal 
+
+TTT-E2E online Success · 141 actions · 0.036 m from goal Difference Summary 
+
+TTT-E2E frozen ends beside a distractor mirror. TTT-E2E online passes it without END and reaches the table goal. 
+
+> Selected action steps.
+
+TTT-E2E frozen TTT-E2E online 
+
+(b) Example 2: TTT-E2E online predicts END correctly, whereas TTT-E2E frozen does not. 
+
+Figure 7 | Successful examples of TTT-E2E online avoiding incorrect END predictions. 
+
+23 End-to-End Test-Time Training for Object Navigation Shared start Local stagnation Escapes this area Stagnates elsewhere 2 m 
+
+0 50 100 150 200 250 300 350 400 450 499 · timeout 
+
+0 100 200 300 400 450 458 469 479 489 499 · timeout 
+
+TTT-E2E online escapes one stagnation area but stalls elsewhere 
+
+Scene: MP3D zsNo4HB9uLZ · Goal: picture 
+
+TTT-E2E frozen Timeout · 500 actions · 3.005 m from goal 
+
+TTT-E2E online Timeout · 500 actions · 1.699 m from goal 
+
+Difference Summary TTT-E2E frozen stagnates beside a bedroom tripod. TTT-E2E online escapes this area but stagnates in another small local area and times out. 
+
+> Selected action steps. Both policies fail.
+
+TTT-E2E frozen TTT-E2E online 
+
+(a) TTT-E2E online makes greater progress than TTT-E2E frozen but still stagnates. Shared start Incorrect END: sink Passes sink without END Another incorrect END 
+
+2 m 
+
+0 20 40 50 58 70 80 90 98 104 108 · END 
+
+0 50 100 150 159 170 200 235 251 285 311 · END 
+
+TTT-E2E online avoids one incorrect END but predicts another 
+
+Scene: MP3D QUCTc6BB5sX · Goal: cabinet 
+
+TTT-E2E frozen Incorrect END · 109 actions · 5.987 m from goal 
+
+TTT-E2E online Incorrect END · 312 actions · 1.751 m from goal 
+
+Difference Summary TTT-E2E frozen predicts END at a distractor sink. TTT-E2E online passes the sink without END but later predicts END at another distractor object. 
+
+> Selected action steps. Both policies fail.
+
+TTT-E2E frozen TTT-E2E online 
+
+(b) TTT-E2E online makes greater progress than TTT-E2E frozen but still predicts END incorrectly. 
+
+Figure 8 | Examples in which TTT-E2E online only partially overcomes the failure modes of TTT-E2E frozen .
+
+24
