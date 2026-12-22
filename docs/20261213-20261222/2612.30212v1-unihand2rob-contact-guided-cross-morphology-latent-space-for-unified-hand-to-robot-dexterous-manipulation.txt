@@ -1,0 +1,495 @@
+Title: UniHand2Rob: Contact-Guided Cross-Morphology Latent Space for Unified Hand-to-Robot Dexterous Manipulation
+
+URL Source: https://arxiv.org/pdf/2612.30212v1
+
+Published Time: Mon, 21 Dec 2026 02:23:12 GMT
+
+Number of Pages: 9
+
+Markdown Content:
+# UniHand2Rob: Contact-Guided Cross-Morphology Latent Space for Unified Hand-to-Robot Dexterous Manipulation 
+
+## Zixun Jiao 1,2 , Tianqi Shen 4, Fuqing Duan 1, Ning An 2,3 ∗
+
+> 1
+
+School of Artificial Intelligence, Beijing Normal University 
+
+> 2
+
+Institute of Mining Artificial Intelligence, Chinese Institute of Coal Science 
+
+> 3
+
+State Key Laboratory of Intelligent Coal Mining and Strata Control 
+
+> 4
+
+Department of Computer Science, City University of Hong Kong 
+
+Abstract 
+
+Transferring human dexterous manipulation to diverse robot hands is challenging because each morphology needs dis-tinct joint trajectories for the same interaction. Departing from pose-centric transfer, we observe that object motion and tem-poral contact evolution are more consistent across morpholo-gies than joint trajectories. We propose UniHand2Rob, which factorizes manipulation into a shared object-centric interac-tion representation and morphology-specific motion realiza-tion. The shared representation is a latent space anchored by object motion and contact evolution. HandVAE establishes a reference by projecting human hand parameters, object tra-jectories, and geometry-derived contact sequences into this space. Morphology-specific RobotVAEs map paired qpos tra-jectories into the same space and align them with the reference, associating distinct joint motions with a common interaction structure. Within this shared space, CP-Flow generates com-plete object-centric latent trajectories conditioned on task text, object geometry, prescribed object motion, and contact pro-posals. RobotVAE decoders then realize them as morphology-specific qpos trajectories. Experiments on three HOI datasets with six trained hand morphologies, seventh-hand adaptation, and execution in simulation and on a real robot validate this factorization through improved motion fidelity and contact preservation. 
+
+## Introduction 
+
+Cross-morphology dexterous manipulation asks a robot sys-tem to realize the same object interaction across different multi-fingered robot hands from human demonstrations. This problem is central to scalable robot learning because human hand-object interaction (HOI) data are easier to collect than robot-specific demonstrations for every hand morphology. Existing systems transfer human demonstrations to a chosen robot hand (Qin et al. 2022; Gupta et al. 2016; Qin et al. 2023) or unify actions through actuator coordinates, tokens, or latent chunks (Xu et al. 2023; Zhang et al. 2026a; Jiang et al. 2026; Bauer, Nava, and Katzschmann 2026). They im-prove reuse across embodiments, but still make embodiment-specific motion the main transfer target. Here, qpos denotes a robot’s generalized-position vector. This signal is hard to 
+
+> ∗
+
+Corresponding author. Copyright © 2027, Association for the Advancement of Artificial Intelligence (www.aaai.org). All rights reserved. 
+
+unify because robot hands differ in joint topology, degree-of-freedom (DoF) counts, link geometry, and actuation. As shown in Figure 1 (left), the same interaction can therefore require very different qpos trajectories after realization by different robot hands. The object being manipulated provides a common refer-ence shared by all embodiments. Our key observation is that the interaction becomes more stable when expressed on the object surface. Paired human demonstrations and their six retargeted robot realizations preserve the prescribed object trajectory, and their contacts concentrate around compati-ble object regions despite different joint trajectories. In Fig-ure 1 (middle), red denotes accumulated human-hand con-tact, blue denotes accumulated contact from the six dexterous hands, and purple denotes their intersection. The compati-bility curve summarizes the behavior of this trend across the three datasets. Our analysis reveals a shared interaction struc-ture across hand morphologies. Object motion and contact evolution characterize the interaction, while hand geometry and kinematics determine its embodiment-specific joint-level realization. To address the mismatch between human-hand motion and robot-hand qpos spaces, we learn a shared interaction latent space from paired human demonstrations and retar-geted robot trajectories. HandVAE defines a reference latent from human motion, object trajectory, and geometry-derived contact sequences. Six RobotVAEs align robot qpos latents to the same reference through latent, temporal, and forward-kinematics constraints. This separates object-centric interac-tion from morphology-specific realization. To tackle conditional generation in this shared space, we introduce Contact-Proposal Guided Interaction Flow (CP-Flow). CP-Flow maps Gaussian noise to complete interac-tion latent trajectories under text, object geometry, prescribed object motion, and contact guidance. At inference, a trained contact estimator supplies the object-surface contact pro-posal, and the chosen robot decoder maps the generated inter-action latent to executable qpos. For real-robot deployment, SAM 3D (Chen et al. 2026) reconstructs object geometry and pose from the first RGB frame before the same inference interface is used on a Unitree G1 with Inspire hand. Based on this observation, our contributions are: 
+
+• We design HandVAE and morphology-specific Robot-VAEs to encode human-object interactions and robot arXiv:2612.30212v1 [cs.RO] 18 Dec 2026 Figure 1: Motivation and key insight of UniHand2Rob. Left: The same interaction requires different MANO and robot qpos trajectories across hand morphologies. Middle: In paired retargeting data, human–object contact regions largely cover those of six dexterous hands, revealing shared object-centric contact evolution across morphologies, contact computation is detailed in Sec. 3.2. Right: UniHand2Rob uses object-centric contact to anchor a morphology-independent interaction latent space, guides a shared latent trajectory through this space with CP-Flow, and decodes it into morphology-specific qpos trajectories. qpos. Their alignment reveals a shared interaction latent space anchored by object motion and contact evolution. 
+
+• We propose CP-Flow, a contact-proposal-guided condi-tional flow that models the temporal development of in-teractions in shared interaction latent space. It generates complete object-centric latent trajectories from text, ob-ject geometry, prescribed object motion, and contact pro-posals. 
+
+• Experiments on three datasets cover six trained hand mor-phologies and adaptation to a seventh. The results vali-date the central insight of UniHand2Rob, object motion and contact evolution form a shared interaction structure across embodiments. 
+
+## Related Work 
+
+From Human HOI to Robot Retargeting. 
+
+MANO (Romero, Tzionas, and Black 2017) provides a com-pact representation of human hands. DexYCB (Chao et al. 2021), OakInk (Yang et al. 2022), and GRAB (Taheri et al. 2020) capture human HOI at scale, while HO3D (Hampali et al. 2020) and ContactPose (Brahmbhatt et al. 2020) pro-vide pose and contact annotations. Text2HOI (Cha et al. 2024) further predicts object-surface contact maps from text and object geometry (Shen et al. 2025; Shen, Lin, and An 2026) for HOI generation. To transfer human demonstra-tions to robot hands, DexMV (Qin et al. 2022), DexPi-lot (Handa et al. 2020), and Gupta et al.’s soft robotic hand framework (Gupta et al. 2016) target specific embodiments, whereas DexRetargeting (Qin et al. 2023) supports multiple morphologies by minimizing fingertip-position error under joint constraints. These methods either model human HOI or produce morphology-specific trajectories for individual hand pairs. UniHand2Rob instead learns the interaction structure shared by human demonstrations and their multiple retar-geted robot-hand realizations. 
+
+Contact-Guided Cross-Embodiment Representation. 
+
+UniHM (Zhang et al. 2026b), our closest prior work, trains a shared VQ-VAE tokenizer and employs a VLM for to-ken generation. LAD (Bauer, Nava, and Katzschmann 2026), XL-VLA (Jiang et al. 2026), UniDex (Zhang et al. 2026a), Pose-VLA (Lin et al. 2026), CrossDex (Yuan et al. 2025), UHAS (Casas et al. 2026), and LEGATO (Seo et al. 2025) ex-plore latent actions, actuator mappings, pose tokens, hand ge-ometry, or tool-centric representations for cross-embodiment transfer. In robot manipulation, GAAF-Dex (Yang et al. 2025), AffordVLA (Kong et al. 2026), Afford-VLA (Wang et al. 2026), and ContactGraspNet-related methods exploit affordance or contact cues for policy learning and grasp planning. UniHand2Rob differs by using object motion and contact evolution to define a shared object-centric interaction space across morphologies. It applies flow matching (Lipman et al. 2023) to generate interaction trajectories in this space and retains separate qpos decoders for morphology-specific motion realization. 
+
+## Methodology 
+
+Overview 
+
+Figure 2 formalizes UniHand2Rob as the generate-once, realize-per-morphology pipeline motivated by Figure 1. Given text, object geometry, prescribed object motion, con-tact guidance, and a target morphology, the model outputs executable qpos. The left block learns a shared interaction latent, HandVAE uses Ehand &Dhand , Epose object &Dpose object , and 
+
+Econtact &Dcontact , while RobotVAEs use Em
+
+> robot
+
+&Dm
+
+> robot
+
+for retargeted qpos. The right block uses CP-Flow to predict an interaction latent from text, object, and contact conditions, then decodes it with the selected robot decoder. During real-robot deployment, SAM 3D supplies object geometry and pose from the first RGB observation before the same inter-face is used for the Unitree G1 with Inspire hand. Let M =6 denote the number of robot morphologies. A length-T training sample is 
+
+X =(︁ s, θ1: T , th 
+
+> 1: T
+
+, O1: T , Pobj , Ch, Dh, {qm 
+
+> 1: T
+
+}Mm=1 )︁ ,
+
+(1) where s is the text instruction, (θ1: T , th 
+
+> 1: T
+
+) is the MANO hand motion, O1: T is the prescribed object pose sequence, and Pobj ∈ R1024 ×3 is the canonical object point cloud. We use ¯Pobj and ρobj for the normalized object points and object scale, and oobj 1: T ∈ RT ×7 for the vectorized object trajectory used by CP-Flow and the contact estimator. The contact terms 
+
+Ch ∈ { 0, 1}T ×1024 and Dh ∈ [0 , 1] T ×1024 are the per-frame contact sequence and distance sequence derived from Figure 2: UniHand2Rob framework. Left: HandVAE and morphology-specific RobotVAEs align human-object interactions and paired robot qpos trajectories in a shared latent space anchored by object motion and contact evolution. Right: CP-Flow generates interaction latents conditioned on text, object geometry, prescribed object motion, and contact proposals, which RobotVAE decoders convert into morphology-specific qpos trajectories. MANO geometry. The trajectories qm 
+
+> 1: T
+
+are morphology-specific retargeted qpos sequences from DexRetargeting (Qin et al. 2023). No robot contact map is used as a generator input. Let f h 
+
+> 1: T
+
+, f o 
+
+> 1: T
+
+, and f c 
+
+> 1: T
+
+denote features produced by Ehand ,
+
+Epose object , and Econtact , respectively. They are encoded from hand motion, object pose/points, and (Ch, Dh). The left half of Figure 2 learns the shared space as 
+
+zref 1: T =[︁ f h 
+
+> 1: T
+
+; f o 
+
+> 1: T
+
+; f c
+
+> 1: T
+
+]︁ ,
+
+zrobot ,m  
+
+> 1: T
+
+= Em
+
+> robot
+
+(qm 
+
+> 1: T
+
+) ≈ zref 1: T . (2) The corresponding decoders Dhand , Dpose object , Dcontact , and 
+
+Dm 
+
+> robot
+
+reconstruct the human, object-pose, contact, and robot-qpos branches. The hand, object-pose, and contact ar-chitectures are specified in the supplement. The right half predicts an interaction latent and realizes it for the selected morphology: 
+
+zint 1: T ∼ pθ (z1: T | s, ¯Pobj , ρ obj , oobj 1: T , G),
+
+ˆqm 
+
+> 1: T
+
+= Dm
+
+> robot
+
+(zint 1: T ), (3) where G denotes contact-map guidance represented on the object surface. In training, G = Ch is derived from MANO geometry. In inference, no fitted MANO hand is available, so neither Ch nor Dh is recomputed from MANO geome-try. Instead, G = ˆCprop  
+
+> h
+
+is supplied by the trained contact estimator. The distance field Dh is a geometry-derived super-vision signal for HandVAE, not an input at inference and not an output of the contact estimator. Morphology enters only through Dm
+
+> robot
+
+, so the same generated interaction latent can be decoded by different hands. 
+
+Contact Prior 
+
+The contact prior addresses the observation in Figure 1 (mid-dle), joint trajectories change sharply across morphologies, while object-side contact remains concentrated around com-patible functional regions. For each frame, the canonical ob-ject point cloud Pobj = {pi}1024  
+
+> i=1
+
+is aligned with the posed MANO hand mesh Vht . The human contact map is defined using a 10 mm threshold, 
+
+Cht,i = 1[dht,i ≤ 10 mm] , d ht,i = min 
+
+> v∈V ht
+
+∥Robj  
+
+> t
+
+pi + tobj  
+
+> t
+
+− v∥2, (4) 
+
+The distance channel is obtained from the same nearest-surface distance field: 
+
+Dht,i = clip( dht,i /d clip , 0, 1) , (5) where dclip is the clipping radius used in preprocessing. Thus, 
+
+Ch and Dh share the same MANO-derived geometric source during training and offline analysis, while inference uses only 
+
+ˆCprop  
+
+> h
+
+from the contact estimator. We define the human con-tact set as Ch(t) = {i | Cht,i = 1 }. To test whether this object-side signal is compatible with retargeted robot real-izations, we compute a post-hoc robot contact set Cmr (t)
+
+from FK anchor points of the retargeted robot trajectory un-der the same 10 mm threshold. This robot set is used only for the diagnostic in Figure 1. Neighborhood contact cover-age measures the proportion of robot contact points falling within a δ-neighborhood of human contact regions: 
+
+Coverage mδ =∑︁ t |Cmr (t) ∩ N δ (Ch(t)) |∑︁  
+
+> t
+
+|Cmr (t)| + ϵ , (6) where Nδ (Ch(t)) uses Euclidean distance on object points. Figure 1 (middle) reports the accumulated contact regions and compatibility curves. Across the three datasets, retar-geted robot contacts largely fall near human-contacted object regions, while exact contact patterns vary by morphology. This supports a bounded claim, human object-surface con-tact provides a high-recall functional region for many robot realizations, but it does not prescribe identical robot contact points. At inference, the contact prior is supplied as an esti-mated contact proposal rather than computed from fitted MANO geometry. We use a trained trajectory-conditioned temporal object-contact estimator as the proposal module for CP-Flow. Let es = fCLIP (s) be the text feature, ρobj =max i ∥pi −¯p∥2 the object scale, ¯Pobj = ( Pobj −¯p)/ρ obj the normalized object points, and oobj 1: T ∈ RT ×7 the prescribed object trajectory. The estimator predicts object-surface con-tact probabilities for the 256-frame horizon, 
+
+ˆCprop  
+
+> h
+
+= f contact  
+
+> ϕ
+
+( ¯Pobj , es, ρ obj , oobj 1: T ), (7) where ˆCprop  
+
+> h
+
+∈ [0 , 1] T ×1024 follows the temporal contact in-terface used by CP-Flow. The estimator is trained on the full DexYCB, OakInk, and GRAB contact-sequence corpus used by UniHand2Rob. The Contact Encoder receives G = ˆCprop 
+
+> h
+
+at inference, which keeps the proposal interface aligned with the CP-Flow condition above. For real-robot deployment, SAM 3D reconstructs the object geometry and pose from the first RGB observation before the estimator supplies G. Ar-chitecture and evaluation details are given in the supplement. 
+
+Shared Interaction Latent Learning 
+
+Shared Interaction Latent Learning corresponds to the left half of Figure 2. This stage handles the incompatible joint spaces in Figure 1 (left) by aligning demonstrations through their object-side interaction state. It builds a common inter-action space from human motion, object motion, and object-surface contact, while leaving qpos reconstruction to separate robot decoders. Contact supervision comes from Ch and Dh.The HandVAE defines the reference interaction latent. 
+
+Ehand processes MANO pose θt ∈ R48 and translation 
+
+tht ∈ R3, Epose object extracts object features from canonical points and object pose, and Econtact encodes (Ch, Dh). A temporal Transformer produces the Gaussian latent zref  
+
+> t
+
+. De-coders reconstruct MANO pose, object deltas, and human contact logits. Architectural details are in the supplement. The HandVAE objective is 
+
+Lhand = Lpose + Lobj + Lvel 
+
+⏞ ⏟⏟ ⏞
+
+> reconstruction
+
++λc(Lanchor + Lobj_contact + Ldist 
+
+⏞ ⏟⏟ ⏞
+
+> human contact supervision
+
+)+ λKL ∑︂ 
+
+> t
+
+DKL (q(zref  
+
+> t
+
+|x)∥N (0 , I )) , (8) 
+
+where Lpose covers MANO pose L1, translation, joint and vertex MPJPE. Lobj covers object rotation and translation. 
+
+Lvel enforces temporal velocity consistency. Human con-tact supervision uses anchor BCE, object-point BCE, and contact-distance regression with MANO-derived targets. For each robot morphology m, a separate RobotVAE maps retargeted qpos into the shared latent. The encoder Em
+
+> robot
+
+takes only the normalized robot qpos sequence, and the de-coder Dm 
+
+> robot
+
+reconstructs qpos for morphology m. Since 
+
+zref  
+
+> t
+
+already encodes object motion and contact, alignment transfers the object-centric interaction state without feeding 
+
+O1: T again to RobotVAE. The loss combines L1, cosine, and velocity-consistency terms, 
+
+Lm 
+
+> align
+
+= ∥μrobot ,m t − zref  
+
+> t
+
+∥1 +(︄ 1 − μrobot ,m t · zref 
+
+> t
+
+∥μrobot ,m t ∥∥ zref  
+
+> t
+
+∥)︄ 
+
++ ∥∆μrobot ,m t − ∆zref  
+
+> t
+
+∥1.
+
+(9) 
+
+An FK-to-human-contact loss encourages robot FK end-points to lie near human contact regions, 
+
+Lm 
+
+> fk-contact
+
+= 1
+
+T K ∑︂ t,k 
+
+wt,k [︁ − log (︁ Cht,π obj (xmt,k ) + ϵ)︁]︁ , (10) where xmt,k is the k-th FK anchor, πobj returns the nearest object-point index, and wt,k is a soft proximity weight. This loss scores robot FK anchors against human contact labels only. The full RobotVAE objective is 
+
+Lm 
+
+> robot
+
+= Lqpos + λaLm 
+
+> align
+
++ λf (Lfk_ep + Lm
+
+> fk-contact
+
+)+ λKL DKL (q(zrobot  
+
+> t
+
+|x)∥N (0 , I )) , (11) with λc=1 .0, λa=0 .1, λf =0 .1, λKL =0 .001 . The latent cap-tures interaction identity. Each decoder captures embodiment identity. 
+
+Contact-Proposal Guided Interaction Flow 
+
+CP-Flow corresponds to the right half of Figure 2. It ad-dresses inference-time generation when no paired robot tra-jectory is available by generating a complete object-centric interaction latent sequence rather than robot-specific joint motion. Text, object, and contact encoders condition a tempo-ral Transformer with frozen CLIP (Radford et al. 2021) text features, canonical object points, prescribed object poses, and object-surface contact guidance. Morphology is not an input to CP-Flow. It is introduced only when the generated latent is decoded by Dm
+
+> robot
+
+.Training constructs linear probability paths zα = (1 −
+
+α)z0 + αz1, where z0 ∼ N (0 , I ) and z1 is the full latent sequence from the frozen HandVAE. The flow matching ob-jective is 
+
+Lfm = Eα, z0,z1[︂ ∥vθ (zα, α | c) − (z1 − z0)∥22]︂ , (12) where c concatenates text, object pose/geometry, and contact-map guidance. During training, this guidance is the MANO-derived contact sequence. During inference, it is the proposal from the trained contact estimator described above: 
+
+zint 1: T ∼ pθ(︁ z1: T | s, ¯Pobj , ρ obj , oobj 1: T , ˆCprop 
+
+> h
+
+)︁ . (13) After CP-Flow generates zint 1: T , the selected decoder outputs 
+
+ˆqm 
+
+> 1: T
+
+= Dm
+
+> robot
+
+(zint 1: T ). Robot contact is then a consequence of FK, link geometry, and physical execution: 
+
+ˆCm 
+
+> 1: T
+
+= Contact(FK m(ˆ qm 
+
+> 1: T
+
+), Pobj ). (14) This quantity is used for analysis and evaluation, not as an input to the generator. The contact proposal guides the shared interaction latent, while each morphology-specific decoder realizes a feasible qpos trajectory according to its kinematics, joint limits, and link geometry. Experiments 
+
+Experimental Setup 
+
+Datasets. We construct DexOakGrab by unifying DexYCB (Chao et al. 2021), OakInk (Yang et al. 2022), and GRAB (Taheri et al. 2020), yielding 2,754 sequences of length T =256 . We adopt an 80/20 sequence-level split with seed 3407; dataset-specific preprocessing and split statistics are detailed in the supplementary material. Each sequence contains MANO parameters, object poses, 1024 canonical object points, action descriptions, and MANO-derived GT contact sequences with per-point distances. Predicted con-tact proposals are precomputed offline, while morphology-specific robot qpos trajectories are generated using DexRe-targeting (Qin et al. 2023). 
+
+Metrics. Following UniHM (Zhang et al. 2026b), we re-port Mean Per-Joint Position Error (MPJPE), Final Position Location Error (FPL), and Final Orientation Location Error (FOL). We additionally report Fréchet Inception Distance (FID) between generated and GT latent sequences. Interac-tion Distance (ID) measures the average absolute distance from fingertip endpoints to the nearest object surface point, ID = 1
+
+T · K
+
+> T
+
+∑︂ 
+
+> t=1
+> K
+
+∑︂ 
+
+> k=1
+
+|dt,k |, (15) where dt,k is the signed endpoint-to-surface distance, 
+
+T =256 , and K is the number of fingertip endpoints. Multi-morphology Contact Coverage (MCC, %) measures the frac-tion of robot contact points lying within a δ=10 mm neigh-borhood of GT human contact regions. It evaluates whether morphology-specific robot contacts remain on the object re-gions supported by the human interaction. Human Contact Inclusion (HCI, %) measures the fraction of GT human con-tact anchors covered by robot contacts, evaluating how com-pletely the intended human contact structure is preserved. MCC and HCI are complementary, MCC penalizes contacts outside the shared regions, whereas HCI penalizes missing human-supported regions. High values on both indicate ac-curate and complete contact transfer across morphologies. All contact metrics are computed against GT contact se-quences, and trajectory and contact metrics are evaluated in the unified world frame. For physical execution, Success Rate (SR, %) counts SAPIEN rollouts in which the robot grasps, lifts, maintains a stable hold, and completes the task phase. 
+
+Implementation. HandVAE, each RobotVAE, and CP-Flow are trained for 10k, 60k, and 20k iterations with batch sizes of 128, 64, and 32, respectively. All use AdamW (lr=10 −4), cosine annealing, and AMP on 2 ×A100-40GB GPUs. 
+
+Real-Robot Deployment. We validate on a Unitree G1 with Inspire hand (6-DoF arm, 12-DoF hand, open-loop). Object geometry is recovered via SAM 3D (Chen et al. 2026) from the first RGB observation. The reconstructed object and text are passed to the trained contact estimator. CP-Flow and the Inspire decoder then generate the qpos trajectory for ex-ecution. This validates the perception-to-realization pipeline on physical hardware. 
+
+Comparison with State-of-the-Art Methods 
+
+Table 1 compares UniHand2Rob with recent methods for human motion generation, cross-embodiment action repre-sentation, and unified dexterous manipulation. All results are obtained on the same unseen splits of the three datasets using dataset-provided object geometries and poses. At infer-ence, UniHand2Rob uses contact proposals predicted by the trained contact estimator. The baselines span pose-centric HOI generation, latent action modeling, and unified hand manipulation. The comparison evaluates trajectory fidelity and object-side interaction preservation after morphology-specific realization across six hand morphologies. UniHand2Rob achieves the strongest contact-structure results across all three datasets. On DexYCB, MCC in-creases from 24.40% (MotionGPT3) to 36.34%, and HCI increases from 23.22% (UniHM) to 31.32%. On GRAB, UniHand2Rob reaches 57.92% MCC and 64.09% HCI, im-proving over UniHM by 6.92 and 8.44 absolute points. On OakInk, MCC is close to the strongest baseline (33.39% vs. 32.69%), while HCI increases from 32.15% to 40.04%. These gains show that the generated robot trajectories cover human-supported object regions more consistently. The contact gains do not come from sacrificing mo-tion fidelity. UniHand2Rob obtains the lowest MPJPE on DexYCB, GRAB, and OakInk (48.02, 57.35, and 46.18), re-duces MPJPE by 18–29% relative to LAD, and achieves the lowest FPL and ID on all three datasets. UniHand2Rob is slightly less competitive than LAD on FOL for DexYCB and OakInk. Since CP-Flow first generates a shared interaction latent that is subsequently decoded into morphology-specific qpos, small realization errors can accumulate toward the final frame and affect wrist/root orientation accuracy. LAD retains more direct pose information through its latent action mod-eling and therefore obtains lower FOL. LAD also achieves a lower FID on GRAB, indicating a closer match to the global motion distribution. Nevertheless, UniHand2Rob con-sistently obtains stronger MCC/HCI and lower ID, showing that its generated trajectories better preserve object-centric contact structure across morphologies. The dataset-level results directly support the motivation in Figure 1. Joint trajectories differ across hand morpholo-gies, but their object-side interaction structure can be shared. UniHand2Rob achieves the lowest ID while improving both MCC and HCI on DexYCB. It obtains the highest MCC and HCI on the more diverse GRAB sequences. On OakInk, it also achieves the best MCC with a substantial HCI gain. These results show that robot contacts remain within human-supported object regions and cover the intended contact an-chors more completely. They validate our central insight that object motion and contact evolution provide shared structure for cross-morphology interaction generation. 
+
+Ablation Analysis 
+
+Table 2 starts from the Full model and groups the remain-ing rows by the role each component plays in object-centric transfer. Object-centric interaction structure examines w/o contact and w/o obj latent, isolating contact guidance and object latent conditioning. Cross-morphology latent align-ment examines w/o alignment, testing the shared latent link Dataset Method MPJPE ↓ FOL ↓ FPL ↓ FID ↓ ID ↓ MCC ↑ HCI ↑
+
+DexYCB DiffH2O (Christen et al. 2024) 112.76 ±0.01 25.86 ±0.02 30.82 ±0.03 54.16 ±0.03 55.36 ±0.14 16.62 ±0.18 20.95 ±0.04 
+
+FlowMDM (Barquero et al. 2024) 70.75 ±0.02 19.14 ±0.01 18.95 ±0.03 24.42 ±0.01 52.73 ±0.21 22.23 ±0.28 21.91 ±0.07 
+
+MotionGPT3 (Zhu et al. 2026) 83.07 ±0.09 24.24 ±0.08 20.55 ±0.03 36.21 ±0.13 48.40 ±0.24 24.40 ±0.08 21.14 ±0.08 
+
+LAD (Bauer et al. 2026) 67.18 ±0.09 18.87 ±0.03 18.91 ±0.03 23.70 ±0.07 52.65 ±0.18 22.76 ±0.12 21.93 ±0.08 
+
+UniHM (Zhang et al. 2026b) 82.39 ±0.01 31.50 ±0.00 23.23 ±0.00 58.64 ±0.01 74.16 ±0.15 22.83 ±0.19 23.22 ±0.11 
+
+Ours 48.02 ±0.03 23.60 ±0.04 16.47 ±0.02 22.93 ±0.05 16.93 ±0.19 36.34 ±0.16 31.32 ±0.29 
+
+GRAB DiffH2O (Christen et al. 2024) 93.28 ±0.02 33.89 ±0.01 42.76 ±0.02 57.93 ±0.01 95.39 ±0.32 41.16 ±0.10 48.75 ±0.08 
+
+FlowMDM (Barquero et al. 2024) 72.75 ±0.01 28.82 ±0.00 29.07 ±0.02 37.15 ±0.01 58.53 ±0.26 45.50 ±0.06 35.34 ±0.07 
+
+MotionGPT3 (Zhu et al. 2026) 85.23 ±0.12 32.81 ±0.05 44.02 ±0.05 54.53 ±0.12 49.54 ±0.31 48.75 ±0.39 48.96 ±0.21 
+
+LAD (Bauer et al. 2026) 69.97 ±0.05 27.59 ±0.04 35.13 ±0.03 36.44 ±0.09 74.00 ±0.28 47.95 ±0.28 49.10 ±0.35 
+
+UniHM (Zhang et al. 2026b) 74.60 ±0.01 58.17 ±0.01 44.14 ±0.00 66.68 ±0.03 52.40 ±0.16 51.00 ±0.08 55.65 ±0.04 
+
+Ours 57.35 ±0.05 24.98 ±0.04 25.90 ±0.03 39.02 ±0.09 21.71 ±0.21 57.92 ±0.14 64.09 ±0.09 
+
+OakInk DiffH2O (Christen et al. 2024) 91.85 ±0.02 25.17 ±0.01 27.39 ±0.03 42.13 ±0.01 89.67 ±0.26 27.93 ±0.04 30.45 ±0.04 
+
+FlowMDM (Barquero et al. 2024) 67.18 ±0.02 19.28 ±0.01 18.98 ±0.03 23.31 ±0.01 68.00 ±0.16 32.69 ±0.10 31.81 ±0.08 
+
+MotionGPT3 (Zhu et al. 2026) 83.97 ±0.09 26.22 ±0.10 20.69 ±0.06 41.25 ±0.25 61.89 ±0.29 27.52 ±0.06 30.32 ±0.06 
+
+LAD (Bauer et al. 2026) 61.87 ±0.06 18.13 ±0.03 15.49 ±0.03 21.20 ±0.03 69.37 ±0.32 30.36 ±0.08 30.49 ±0.03 
+
+UniHM (Zhang et al. 2026b) 72.39 ±0.00 43.58 ±0.01 23.24 ±0.00 23.11 ±0.01 66.98 ±0.24 32.44 ±0.07 32.15 ±0.07 
+
+Ours 46.18 ±0.05 19.12 ±0.05 15.31 ±0.02 19.85 ±0.06 20.51 ±0.21 33.39 ±0.12 40.04 ±0.14 
+
+Table 1: Cross-morphology generation on unseen DexYCB, GRAB, and OakInk splits. Results report mean ± standard deviation over three runs using the same object geometry and pose inputs. Best values are in bold.                         
+
+> Variant MPJPE ↓FOL ↓FPL ↓FID ↓ID ↓MCC ↑HCI ↑
+> Full model 50.52 (03) 22.57 (03) 19.23(01) 27.27(04) 19.72(12) 42.55 (08) 45.15 (11)
+> −contact 58.71(04) 37.20(02) 20.92(09) 33.21(04) 28.21(03) 15.63(05) 25.41(04)
+> −obj latent 51.25(03) 39.41(04) 17.63(04) 23.87 (08) 16.91(11) 21.24(07) 29.82(11)
+> −alignment 52.87(05) 40.99(01) 17.99(02) 26.64(08) 18.64(03) 21.68(03) 36.87(10)
+> −KL prior 51.63(07) 40.33(04) 17.46 (05) 24.82(12) 16.73 (15) 21.60(02) 35.60(09)
+> −CLIP 54.22(01) 39.17(08) 17.89(07) 26.66(02) 17.77(05) 24.81(07) 35.52(06) GT contact 45.62(07) 19.93(05) 18.23(04) 28.07(08) 15.40(05) 48.95(13) 50.33(17) AeroHand 50.03(05) 23.17(11) 18.92(02) 23.73(06) 20.17(12) 37.92(16) 40.28(08)
+
+Table 2: DexOakGrab ablation (three runs). 50.52(03) means 50.52 ± 0.03. Minus signs mark removals. Contact removal is the core ablation. GT contact gives the theoretical upper bound. Best means are bold. across qpos realizations. Conditional generation examines w/o KL prior and w/o CLIP, testing prior regularization and text conditioning. Proposal quality and morphology exten-sion compares GT contact and AeroHand, corresponding to oracle contact and seventh-hand transfer. 
+
+Object-centric interaction structure. Removing contact guidance causes the largest degradation, reducing MCC and HCI by 63 .3% and 43 .7% , while increasing MPJPE, FID, and ID by 16 .2% , 21 .8% , and 43 .1% . The coupled loss in mo-tion fidelity and functional-region coverage shows that con-tact is not merely a surface-attraction constraint, its temporal evolution specifies where and when the interaction occurs. Object latent conditioning provides the complementary mo-tion anchor. Removing it reduces MCC by 50 .1% and HCI by 34 .0% , while increasing FOL by 74 .6% . Together, object motion and contact evolution form the morphology-shared structure identified in our motivation. 
+
+Cross-morphology latent alignment. Removing align-ment reduces MCC by 49 .0% and increases FOL by 81 .6% .
+
+Success Rate (%) ↑
+
+Allegro Shadow Ability SVH Inspire LEAP Avg UniHM 63.33 66.67 73.33 53.33 63.33 46.67 61.11 LAD 56.67 63.33 50.00 56.67 56.67 53.33 56.11 Ours 80.00 76.67 66.67 63.33 76.67 50.00 68.89 
+
+Table 3: Physical execution in SAPIEN. Success rate (%) is computed over 30 test trajectories per morphology, with Avg reporting the mean over the six dexterous hands. Best values are in bold. Although this variant obtains lower FPL, FID, and ID, it pre-serves substantially less of the intended contact region. This discrepancy captures the limitation of pose-centric transfer: a hand can remain close to the object and match marginal tra-jectory statistics without realizing the correct interaction. La-tent alignment therefore transfers interaction identity across human and robot trajectories, while each decoder retains the geometry- and kinematics-dependent qpos realization of its morphology. 
+
+Conditional generation. The KL prior and CLIP condi-tioning organize the shared space for task-conditioned gener-ation. Without the KL prior, FOL increases by 78 .7% , while MCC and HCI decrease by 49 .2% and 21 .2% . The lower FID or ID of this variant does not indicate a better interaction, because these metrics measure global distribution similarity or surface proximity without identifying the contacted func-tional region. Removing CLIP increases MPJPE by 7.3% and FOL by 73 .5% , while reducing MCC by 41 .7% . Thus, ob-ject geometry and motion define the physical context, contact localizes the interaction, and text distinguishes the intended action within that context. 
+
+Proposal quality and morphology extension. GT con-Figure 3: Qualitative results. Left: LAD, UniHM, and UniHand2Rob at the same grasp frame for the same sequences across six dexterous hands, with contact regions overlaid (red backgrounds with crosses indicate failed grasps). Right: Real-robot validation of UniHand2Rob on Unitree G1, showing initial, grasped, and lifted states using qpos trajectories generated by our contact-guided latent-to-qpos interface. tact improves MCC and HCI by 15 .0% and 11 .5% , while reducing MPJPE and ID by 9.7% and 21 .9% . The full model nevertheless retains 86 .9% of the oracle MCC and 89 .7% 
+
+of its HCI, showing that the estimated proposal captures most of the transferable contact structure. AeroHand further evaluates a seventh morphology absent from the original shared-space training. With a new RobotVAE and only 5k 
+
+steps of CP-Flow adaptation, it retains 89 .1% of the full model’s MCC and 89 .2% of its HCI, with MPJPE remaining within 1.0% of the six-hand result. These results complete the evidence chain, the shared latent represents object-centric interaction rather than a particular hand configuration, and morphology-specific decoders realize this interaction in dis-tinct joint spaces. 
+
+Physical Execution in Simulation 
+
+Table 3 reports SAPIEN SR for PD-controlled replay across six morphologies. UniHand2Rob achieves the highest av-erage SR (68.89%), improving over UniHM and LAD by 7.78 and 12.78 points. It leads on Allegro, Shadow, SVH, and Inspire, with the largest gains on Allegro and Inspire. UniHM leads on Ability, and LAD leads on LEAP, indicat-ing that residual morphology-specific dynamics still affect execution. The average gain shows that contact-guided latent generation better survives dynamics, where contact timing, fingertip clearance, and small object-pose errors accumulate during rollout. 
+
+Qualitative Analysis 
+
+Figure 3 provides complementary evidence at the genera-tion and execution levels. In the frame-aligned compari-son on the left, LAD and UniHM frequently produce dis-placed palms, incomplete finger closure, or contacts outside task-relevant object regions. UniHand2Rob maintains closer hand-object alignment and concentrates contact around con-sistent functional regions across all six morphologies, match-ing its higher MCC/HCI and lower ID. Because all methods are visualized at the same interaction frame, the compari-son directly reflects their ability to preserve object-region interaction intent. The right panel instantiates the same representation on a Unitree G1 with an Inspire hand. Starting from object geome-try and pose estimated by SAM 3D, the contact estimator and CP-Flow generate an interaction trajectory that the Inspire de-coder converts into executable qpos. The bottle, cracker-box, and apple sequences progress from approach to grasp and lift, demonstrating that the same latent-to-decoder interface extends from cross-morphology generation to perception-conditioned hardware execution. 
+
+## Conclusion 
+
+We present UniHand2Rob, which addresses the mismatch be-tween human and robot joint trajectories by modeling object motion and contact evolution preserved across morphologies. A shared object-centric interaction latent space is constructed by aligning human-object sequences with paired robot qpos trajectories. Complete interactions are generated in this space from text, object geometry, prescribed object motion, and contact proposals, then decoded into morphology-specific qpos trajectories. Experiments on DexYCB, OakInk, and GRAB, together with SAPIEN evaluation across six dex-terous hands and Unitree G1 execution, demonstrate accu-rate, contact-preserving cross-morphology realization. Fu-ture work focuses on incorporating visual-tactile feedback and online object-state correction to enable robust closed-loop execution. Acknowledgments 
+
+This work was supported by the National Natural Sci-ence Foundation of China under Grants 52674217 and U24A20265. 
+
+## References 
+
+Barquero, G.; Escalera, S.; and Palmero, C. 2024. Seam-less Human Motion Composition with Blended Positional Encodings. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) , 457–469. Bauer, E.; Nava, E.; and Katzschmann, R. K. 2026. La-tent Action Diffusion for Cross-Embodiment Manipulation. In Proceedings of the IEEE International Conference on Robotics and Automation (ICRA) .Brahmbhatt, S.; Tang, C.; Twigg, C. D.; Kemp, C. C.; and Hays, J. 2020. ContactPose: A Dataset of Grasps with Object Contact and Hand Pose. In Proceedings of the European Conference on Computer Vision (ECCV) .Casas, L. F.; Teal, R.; Shah, K.; Tadepalli, A.; Jin, W.; and Xiang, Y. 2026. Cross-Embodiment Robot Manipulation via a Unified Hand Action Space. arXiv:2607.03570. Cha, J.; Kim, J.; Yoon, J. S.; and Baek, S. 2024. Text2HOI: Text-Guided 3D Motion Generation for Hand-Object Inter-action. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) , 1577– 1585. Chao, Y.-W.; Yang, W.; Xiang, Y.; Molchanov, P.; Handa, A.; Tremblay, J.; Narang, Y. S.; Van Wyk, K.; Iqbal, U.; Birch-field, S.; Kautz, J.; and Fox, D. 2021. DexYCB: A Benchmark for Capturing Hand Grasping of Objects. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) , 9044–9053. Chen, X.; Chu, F.-J.; Gleize, P.; Liang, K. J.; Sax, A.; Tang, H.; Wang, W.; Guo, M.; Hardin, T.; Li, X.; Lin, A.; Liu, J.-W.; Ma, Z.; Sagar, A.; Song, B.; Wang, X.; Yang, J.; Zhang, B.; Dollár, P.; Gkioxari, G.; Feiszli, M.; and Malik, J. 2026. SAM 3D: 3Dfy Anything in Images. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) , 7220–7232. Christen, S.; Hampali, S.; Sener, F.; Remelli, E.; Hodan, T.; Sauser, E.; Ma, S.; and Tekin, B. 2024. DiffH2O: Diffusion-Based Synthesis of Hand-Object Interactions from Textual Descriptions. In SIGGRAPH Asia 2024 Conference Papers ,1–11. Article 145. Gupta, A.; Eppner, C.; Levine, S.; and Abbeel, P. 2016. Learning Dexterous Manipulation for a Soft Robotic Hand from Human Demonstrations. In Proceed-ings of the IEEE/RSJ International Conference on In-telligent Robots and Systems (IROS) , 3786–3793. Doi: 10.1109/IROS.2016.7759557. Hampali, S.; Rad, M.; Oberweger, M.; and Lepetit, V. 2020. HOnnotate: A Method for 3D Annotation of Hand and Ob-ject Poses. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) .Handa, A.; Van Wyk, K.; Yang, W.; Liang, J.; Chao, Y.-W.; Wan, Q.; Birchfield, S.; Ratliff, N.; and Fox, D. 2020. DexPi-lot: Vision-Based Teleoperation of Dexterous Robotic Hand-Arm System. In Proceedings of the IEEE International Con-ference on Robotics and Automation (ICRA) , 9164–9170. Jiang, G.; Liang, Y.; Ye, J.; Huang, J.-Y.; Jing, C.; Duan, R.; Abbeel, P.; Wang, X.; and Zou, X. 2026. Cross-Hand Latent Representation for Vision-Language-Action Models. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) .Kong, W.; Su, Z.; Yu, W.; and Dong, H. 2026. Afford-VLA: Injecting Affordance Representations into Vision-Language-Action Models via Implicit Feature Alignment. arXiv:2605.17517. Lin, H.; Yu, H.; Huang, J.; Zhang, H.; Ling, Y.; Tan, P.; Xue, X.; and Fu, Y. 2026. Universal Pose Pretraining for General-izable Vision-Language-Action Policies. In Proceedings of Robotics: Science and Systems (RSS) .Lipman, Y.; Chen, R. T. Q.; Ben-Hamu, H.; Nickel, M.; and Le, M. 2023. Flow Matching for Generative Modeling. In 
+
+Proceedings of the International Conference on Learning Representations (ICLR) .Qin, Y.; Wu, Y.-H.; Liu, S.; Jiang, H.; Yang, R.; Fu, Y.; and Wang, X. 2022. DexMV: Imitation Learning for Dexterous Manipulation from Human Videos. In Proceedings of the European Conference on Computer Vision (ECCV) .Qin, Y.; Yang, W.; Huang, B.; Van Wyk, K.; Su, H.; Wang, X.; Chao, Y.-W.; and Fox, D. 2023. AnyTeleop: A Gen-eral Vision-Based Dexterous Robot Arm-Hand Teleopera-tion System. In Proceedings of Robotics: Science and Sys-tems (RSS) .Radford, A.; Kim, J. W.; Hallacy, C.; Ramesh, A.; Goh, G.; Agarwal, S.; Sastry, G.; Askell, A.; Mishkin, P.; Clark, J.; Krueger, G.; and Sutskever, I. 2021. Learning Trans-ferable Visual Models From Natural Language Supervision. In Proceedings of the International Conference on Machine Learning (ICML) , 8748–8763. Romero, J.; Tzionas, D.; and Black, M. J. 2017. Embodied Hands: Modeling and Capturing Hands and Bodies Together. 
+
+ACM Transactions on Graphics (Proceedings of SIGGRAPH Asia) , 36(6): 245:1–245:17. Seo, M.; Park, H. A.; Yuan, S.; Zhu, Y.; and Sentis, L. 2025. LEGATO: Cross-Embodiment Imitation Using a Grasping Tool. IEEE Robotics and Automation Letters , 10(3): 2854– 2861. Shen, T.; Lin, H.; and An, N. 2026. Search Multilayer Perceptron-Based Fusion for Efficient and Accurate Siamese Tracking. IEEE Transactions on Cognitive and Developmen-tal Systems .Shen, T.; Liu, S.; Feng, J.; Ma, Z.; and An, N. 2025. Topology-Aware 3D Gaussian Splatting: Leveraging Persis-tent Homology for Optimized Structural Integrity. Proceed-ings of the AAAI Conference on Artificial Intelligence , 39(7): 6823–6832. Taheri, O.; Ghorbani, N.; Black, M. J.; and Tzionas, D. 2020. GRAB: A Dataset of Whole-Body Human Grasping of Ob-jects. In Proceedings of the European Conference on Com-puter Vision (ECCV) .Wang, R.; Fu, Y.; Li, Y.; Lin, T.; Qian, T.; Elhoseiny, M.; Zhao, B.; Fu, Y.; Jiang, Y.-G.; and Xue, X. 2026. Afford-VLA: Action-Aligned Visual Planning via Internalized Af-fordance. arXiv:2605.24203. Xu, Y.; Wan, W.; Zhang, J.; Liu, H.; Shan, Z.; Shen, H.; Wang, R.; Geng, H.; Weng, Y.; Chen, J.; Liu, T.; Yi, L.; and Wang, H. 2023. UniDexGrasp: Universal Robotic Dexter-ous Grasping via Learning Diverse Proposal Generation and Goal-Conditioned Policy. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) .Yang, F.; Chen, W.; Yang, K.; Lin, H.; Luo, D.; Tang, C.; Li, Z.; and Wang, Y. 2025. Learning Granularity-Aware Affordances from Human-Object Interaction for Tool-Based Functional Dexterous Grasping. IEEE Transactions on Neu-ral Networks and Learning Systems , 36(11): 19589–19603. Yang, L.; Li, K.; Zhan, X.; Wu, F.; Xu, A.; Liu, L.; and Lu, C. 2022. OakInk: A Large-Scale Knowledge Repository for Understanding Hand-Object Interaction. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) .Yuan, H.; Zhou, B.; Fu, Y.; and Lu, Z. 2025. Cross-Embodiment Dexterous Grasping with Reinforcement Learning. In Proceedings of the International Conference on Learning Representations (ICLR) .Zhang, G.; Xu, Q.; Zhang, H.; Ma, J.; He, L.; Bao, Y.; Ping, Z.; Yuan, Z.; Lu, C.; Yuan, C.; Liang, T.; Tian, X.; Shao, M.; Zhang, F.; Ding, M.; Gao, Y.; Zhao, H.; Zhao, H.; and Xu, H. 2026a. UniDex: A Robot Foundation Suite for Universal Dexterous Hand Control from Egocentric Human Videos. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) .Zhang, Z.; Liu, J.; Shi, Y.; and Wang, J. 2026b. UniHM: Unified Dexterous Hand Manipulation with Vision Language Model. In Proceedings of the International Conference on Learning Representations (ICLR) .Zhu, B.; Jiang, B.; Wang, S.; Tang, S.; Chen, T.; Luo, L.; Zheng, Y.; and Chen, X. 2026. MotionGPT3: Human Motion as a Second Modality. In Proceedings of the International Conference on Learning Representations (ICLR) .

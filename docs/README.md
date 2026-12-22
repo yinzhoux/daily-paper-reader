@@ -48,17 +48,17 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-12 ~ 2026-12-21</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-13 ~ 2026-12-22</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">共 12 篇</strong>
+    <strong class="dpr-home-dashboard-count">共 11 篇</strong>
   </div>
   <dl class="dpr-home-dashboard-stats">
     <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>1 次</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>2</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>10</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>5</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>6</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-21 02:24:25 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-22 05:55:15 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,7 +69,7 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>本周期精选 12 篇机器人学习论文，并完成 2 篇精读。最值得关注的是两篇 8.0 分精读：ORTHOBASE 用俯视正交投影学习基座-姿态序列，支撑多物体移动操作；See2Push 将特权策略蒸馏为点云策略，实现非抓取式全身操作。普通读者可先看这两篇精读理解思路，其余 10 篇速读按兴趣补充，并留意点云与移动操作结合的趋势。</p>
+<p>本期（12.13—12.22）共收录11篇论文，其中精读5篇、速读6篇，主题聚焦人形机器人的全身操作与灵巧控制。最值得关注的是两篇9.0分精读：HOI2ROI利用生成的人-物交互数据，让室内人形机器人完成可靠的操作与移动；STANCE用接触路由世界模型实现可微的人形控制。建议普通读者先看这两篇精读，再快速浏览文本驱动机器人控制方向，把握“数据生成+世界模型”这一主线。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -78,12 +78,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">精读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">2 篇</strong>
+    <strong class="dpr-home-dashboard-count">5 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="ORTHOBASE: Learning Base-Pose Sequences for Multi-Object Mobile Manipulation from Top-Down Orthographic Scene Projections">ORTHOBASE: Learning Base-Pose Sequences for Multi-Object Mobile Manipulation from Top-Down Orthographic Scene Projections</span></li><li><span class="dpr-home-dashboard-paper-title" title="See2Push: Distilling Privileged Policies into Point-Cloud Policies for Non-Prehensile Loco-Manipulation">See2Push: Distilling Privileged Policies into Point-Cloud Policies for Non-Prehensile Loco-Manipulation</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="HOI2ROI: Toward Reliable Indoor Humanoid Loco-Manipulation from Generated Human-Object Interaction">HOI2ROI: Toward Reliable Indoor Humanoid Loco-Manipulation from Generated Human-Object Interaction</span></li><li><span class="dpr-home-dashboard-paper-title" title="STANCE: Contact-Routed World Models for Differentiable Humanoid Control">STANCE: Contact-Routed World Models for Differentiable Humanoid Control</span></li><li><span class="dpr-home-dashboard-paper-title" title="Mimic-Free Humanoid Loco-Manipulation via Agentic Reset Synthesis">Mimic-Free Humanoid Loco-Manipulation via Agentic Reset Synthesis</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid-rl <strong>2</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid-rl <strong>5</strong></span></div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -91,12 +91,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">速读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">10 篇</strong>
+    <strong class="dpr-home-dashboard-count">6 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="From Visual Priors to Actions: Vision-First Language-Conditioned Manipulation">From Visual Priors to Actions: Vision-First Language-Conditioned Manipulation</span></li><li><span class="dpr-home-dashboard-paper-title" title="Sampling-based Model Predictive Control over Latent World Models for Interaction-Aware Planning">Sampling-based Model Predictive Control over Latent World Models for Interaction-Aware Planning</span></li><li><span class="dpr-home-dashboard-paper-title" title="Flow Policy Optimization with Steerable Editing">Flow Policy Optimization with Steerable Editing</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Direct Text-Driven Humanoid Control as Motion Diffusion">Direct Text-Driven Humanoid Control as Motion Diffusion</span></li><li><span class="dpr-home-dashboard-paper-title" title="UniHand2Rob: Contact-Guided Cross-Morphology Latent Space for Unified Hand-to-Robot Dexterous Manipulation">UniHand2Rob: Contact-Guided Cross-Morphology Latent Space for Unified Hand-to-Robot Dexterous Manipulation</span></li><li><span class="dpr-home-dashboard-paper-title" title="ST-ICL: Spatiotemporal In-Context Learning from Demonstrations for Robotic Manipulation">ST-ICL: Spatiotemporal In-Context Learning from Demonstrations for Robotic Manipulation</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid-rl <strong>9</strong></span><span class="dpr-home-dashboard-tag">struct-rl <strong>1</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid-rl <strong>5</strong></span><span class="dpr-home-dashboard-tag">struct-rl <strong>1</strong></span></div>
 </section>
 </div>
 
