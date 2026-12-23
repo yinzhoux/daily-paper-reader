@@ -1,0 +1,1155 @@
+Title: Planning with Value-Aware Learned Goals for Hierarchical Reinforcement Learning
+
+URL Source: https://arxiv.org/pdf/2612.31641v1
+
+Published Time: Tue, 22 Dec 2026 01:23:06 GMT
+
+Number of Pages: 27
+
+Markdown Content:
+Published as a conference paper at ICLR 2027 
+
+# PLANNING WITH VALUE -A WARE LEARNED GOALS FOR HIERARCHICAL REINFORCEMENT LEARNING 
+
+M. Okan Araz 1,2,∗ Haldun Balim 1,∗,† Na Li 11Harvard University 2 ´Ecole Polytechnique F´ ed´ erale de Lausanne (EPFL) 
+
+{mustafaokan araz@seas, hbalim@fas, nali@seas }.harvard.edu 
+
+ Website § Code 
+
+ABSTRACT 
+
+Hierarchical reinforcement learning (HRL) decomposes long-horizon decision making across temporal scales, with a high-level policy periodically specifying goals and a low-level controller realizing them through primitive actions. De-parting from the conventional use of learned goal-conditioned policies for low-level control, we introduce Value-Aware Latent-Space Planning (VALP), a novel low-level policy-free framework that combines reinforcement learning for strate-gic decision making with world model-based planning for closed-loop control. VALP learns a compact, value-aware latent space that preserves task-relevant in-formation, in which a high-level policy specifies temporally extended abstract goals, while a model-predictive planner directly synthesizes primitive actions by planning through a learned latent world model toward these objectives. By cou-pling value-based representation learning and model-based planning, VALP sepa-rates learning task-relevant objectives for long-horizon decision making from their realization through short-horizon control. VALP significantly outperforms state-of-the-art HRL methods on long-horizon control tasks. Our findings highlight the importance of a task-relevant communication interface for hierarchical control and demonstrate how reinforcement learning for long-horizon decision making can be effectively combined with world model-based control for goal realization. 
+
+1 INTRODUCTION 
+
+Long-horizon control remains a persistent challenge in reinforcement learning (RL): consequential decisions may need to be taken long before their effects become apparent, while successful be-havior still requires precise control at the primitive-action level (Pateria et al., 2021). A natural response is hierarchical reinforcement learning (HRL), which decomposes decision making across temporal scales through mechanisms such as temporally extended options, learned skills, and goal-conditioned hierarchies (Sutton et al., 1999; Klissarov et al., 2025). In goal-conditioned HRL, a high-level policy specifies temporally extended objectives, while a lower-level controller realizes them (Vezhnevets et al., 2017; Nachum et al., 2018). Yet this decomposition creates a coupled learn-ing problem, as the policies at both levels evolve and must continually adapt to one another (Nachum et al., 2018; Levy et al., 2017). Moreover, temporal abstraction does not specify how intermediate objectives should be represented across levels. The prevailing approach in HRL is policy-centric: a high-level policy specifies intermediate objec-tives, and a goal-conditioned low-level policy learns to realize them (Levy et al., 2017; Nachum et al., 2018). These objectives were traditionally expressed in predefined state-based or hand-designed goal spaces (Levy et al., 2017; Nachum et al., 2018), making the communication inter-face a hand-engineered bottleneck. Subsequent work therefore learns goal representations from transition structure, using criteria such as reachability (Nachum et al., 2019; Zhang et al., 2020; Li et al., 2021b). Such criteria, however, need not preserve distinctions relevant to task progression. Prior work on state abstraction and value-aware model learning emphasizes preserving information essential for decision-making (Li et al., 2006; Ferns et al., 2012; Farahmand et al., 2017; Grimm et al., 2020), motivating goal representations that explicitly capture task value, as also explored in offline RL (Park et al., 2023). However, learning such representations online creates a tension be-tween adapting to evolving task value and maintaining coordination between hierarchical levels, as changes in goal semantics introduce additional nonstationarity (Li et al., 2021a).   
+
+> *Equal contribution. †Corresponding author.
+
+1arXiv:2612.31641v1 [cs.LG] 18 Dec 2026 Published as a conference paper at ICLR 2027 High Level 
+
+> Long-horizon decision making
+
+Abstract Goal Space 
+
+Low Level 
+
+> State–action space
+
+Representation    
+
+> Value-aware latent space
+> Policy
+> Critic Value imitator Goal compressor
+> MPC
+> Observation Encoder
+> Temporally extended goals
+> World-Model
+
+Figure 1: Framework Figure. The high-level policy selects temporally extended objectives in a value-aware goal space, whose representation is shaped by distillation from the high-level critic. A learned latent dynamics model predicts candidate trajectories, and the low-level model-predictive controller repeatedly optimizes prim-itive actions to track the selected goal, using receding-horizon control. 
+
+The evolving interface therefore motivates separating goal learning from goal realization. Instead of amortizing realization into a goal-conditioned policy, world-model-based control can optimize actions online toward the objective currently specified by the hierarchy. Recent advances in latent world models have made such planning increasingly effective for continuous control (Hansen et al., 2024; Wang et al., 2024a). Complementary approaches integrate diffusion-based trajectory genera-tion with learned dynamics to improve the dynamical consistency of generated plans (Balim et al., 2026b). Replanning through learned dynamics at each interaction allows the controller to adapt to evolving objectives without retraining a separate goal-conditioned policy (Assran et al., 2025; Ebert et al., 2018). However, finite planning horizons and compounding prediction errors limit the relia-bility of long primitive-action rollouts (Lambert et al., 2022; Asadi et al., 2019). Reasoning beyond the planning horizon therefore requires objectives that capture task progress beyond geometric prox-imity (Sikchi et al., 2022; Hansen et al., 2024). Thus, world-model-based control alleviates some limitations of policy-centric hierarchies while introducing others of its own. These trade-offs motivate viewing hierarchy as a mechanism for extending world-model predic-tive control beyond its local planning horizon. We introduce Value-Aware Latent-Space Planning (VALP), which augments short-horizon latent planning with a slower high-level policy that period-ically specifies intermediate objectives. To make these objectives useful for long-horizon decision making, VALP learns a compact value-aware goal representation shaped by high-level return, rather than relying on predefined geometric distances or transition structure alone. As the high-level policy and goal representation evolve during training, the objectives presented to the low level change as well. Rather than requiring a goal-conditioned policy to continually adapt to this evolving interface, VALP learns latent dynamics and re-optimizes primitive actions under the current goal definition at decision time. In this way, value learning determines what should be communicated across temporal scales, while model-based replanning determines how the current objective is realized. 
+
+Contributions. We introduce VALP, an online hierarchical control framework that uses reinforce-ment learning to select long-horizon objectives and model-predictive control with a world model to realize them through short-horizon closed-loop planning. Central to VALP is a value-aware goal-learning procedure that distills high-level critic information into a compact goal representation, pro-viding a learned communication interface between high-level decision making and low-level plan-ning. Rather than relying on a predefined goal space, this interface is learned online to capture distinctions relevant to long-horizon return. We demonstrate that VALP achieves higher perfor-mance and sample efficiency than representative flat and hierarchical baselines across long-horizon continuous-control benchmarks spanning dense and sparse rewards, visual observations, and in-creased task horizon. Further experiments examine whether the learned interface remains useful when the long-horizon task changes and characterize sensitivity to planning horizon and subgoal di-mensionality. Finally, we demonstrate how model-based planning supports more stable hierarchical learning by adapting action selection through online replanning as the goal semantics evolve. 2Published as a conference paper at ICLR 2027 
+
+2 PRELIMINARIES 
+
+Problem Setup. We consider an infinite-horizon Markov decision process (MDP) (Puterman, 1994), specified by the tuple (S, A, P, r, γ, μ 0). Here, S ⊆ Rn and A ⊆ Rm denote continu-ous state and action spaces, P : S × A → ∆( S) the transition dynamics, r : S × A → R the reward function, γ ∈ [0 , 1) the discount factor, and μ0 the initial-state distribution. At timestep t, the agent observes st, executes at, receives reward rt = r(st, a t), and transitions to st+1 ∼ P (· | st, a t).Using data collected through online interaction, the objective is to learn a policy that maximizes the expected discounted return E [∑︁ ∞ 
+
+> t=0
+
+γtrt], without access to the dynamics P or reward function r.
+
+Model predictive control (MPC). Given a dynamics model f , MPC approximates the infinite-horizon objective by solving a finite-horizon trajectory optimization problem (Kouvaritakis et al., 2016). At state st, MPC optimizes an action sequence at = ( at, . . . , a t+H−1) over a horizon H:
+
+a⋆t = arg max 
+
+> at
+
+E[︄ 
+
+> H−1
+
+∑︂ 
+
+> h=0
+
+γhr(ˆ st+h, a t+h) + γH V (ˆ st+H )]︄ ,
+
+where predicted states evolve as ˆst+h+1 = f (ˆ st+h, a t+h) from ˆst = st, and the terminal term V
+
+estimates return beyond the planning horizon. Only the first action a⋆t is executed, and the optimiza-tion problem is re-solved from each newly observed state, providing closed-loop feedback during execution. Because the maximization is generally intractable in high-dimensional action spaces, it is approximated by sampling-based optimizers (Williams et al., 2017; Pinneri et al., 2021). In practice, MPC relies on learned dynamics, often in a latent space (Hansen et al., 2024). However, world model-based control remains constrained by finite planning horizons (Hafner et al., 2019; Zhang et al., 2026). Longer horizons increase computational cost and compound model error, while shorter horizons require objectives that guide long-horizon task completion. We address this limita-tion through learned intermediate objectives that guide short-horizon planning. 
+
+3 VALUE -A WARE LATENT -S PACE PLANNING 
+
+For long-horizon control, VALP combines model-based planning, which provides precise closed-loop control but is limited in how far ahead it can optimize, with reinforcement learning, which optimizes long-term return but faces credit assignment that degrades as primitive-action sequences lengthen. As illustrated in Figure 1, VALP connects these two timescales through a learned latent interface between high-level goal selection and low-level model-based planning. Both levels operate on a learned latent state rather than raw observations. An encoder ϕθ : S → Z maps an observation to zt = ϕθ (st), and a latent dynamics model fθ : Z × A → Z predicts its evolution under primitive actions, ˆzt+1 = fθ (zt, a t). We learn this latent model without reconstructing observations, follow-ing prior work on decoder-free latent world models (Hansen et al., 2024; Assran et al., 2025), and Z
+
+serves both for model-based rollouts and as the state representation for high-level decision making. The two timescales are connected through a goal compressor ψθ : Z → G , which maps latent states into a dg -dimensional abstract goal space with dg ≪ dim Z. At the coarser timescale, a high-level policy πhi  
+
+> ϑ
+
+selects a new objective g ∈ G every H environment steps. Rather than predicting an objective outright, it emits a displacement ∆gτ ∼ πhi  
+
+> ϑ
+
+(· | zτ ) relative to the agent’s current position, giving gτ = ψθ (zτ ) + ∆ gτ , which is held fixed for the following H steps. A high-level critic 
+
+Qhi  
+
+> θ
+
+(z, ∆g) evaluates these choices from the uncompressed latent state using the return accumulated over each segment, so it learns which temporally extended objectives advance the task without representing how they are achieved. A second critic ˜︁ Qθ (ψθ (zτ ), ∆g) evaluates the same choices from the compressed representation ψθ (zτ ) and is trained to match Qhi  
+
+> θ
+
+, so G retains the information the high level uses to distinguish objectives. Importantly, goals in this learned space need not correspond to specific physical states or positions in the environment. Rather, they represent abstract objectives in a value-aware state representation, where states with similar high-level value profiles are mapped to nearby representations. At the finer timescale, primitive actions are determined by a model-predictive planner that uses sampling-based optimization over latent dynamics. 3.1 FRAMEWORK COMPONENTS 
+
+Learned components. We first introduce the learned components underlying VALP. These com-prise a latent world model for predicting action-conditioned transitions, a compact goal representa-tion defining the interface between temporal scales, and a high-level actor–critic for selecting and evaluating intermediate objectives. We summarize their parameterization below: 3Published as a conference paper at ICLR 2027 
+
+Encoder zt = ϕθ (st) ▷ maps observations to latent states 
+
+Latent dynamics ˆzt+1 = fθ (zt, a t) ▷ predicts latent transitions 
+
+Goal compressor gt = ψθ (zt) ▷ maps latent states to the compact goal space 
+
+High-level policy ∆gt ∼ πhi  
+
+> ϑ
+
+(· | zt) ▷ selects temporally extended objectives 
+
+High-level critic Qhi  
+
+> θ
+
+(zt, ∆gt) ▷ evaluates objectives from the latent state 
+
+Imitator critic ˜︁ Qθ (ψθ (zt), ∆gt) ▷ matches high-level values from the goal space 
+
+Model learning. The encoder ϕθ , latent dynamics fθ , high-level critic Qhi  
+
+> θ
+
+, goal encoder ψθ , and auxiliary critic ˜︁ Qθ are jointly trained from replay data D. We optimize: 
+
+Lmodel (θ) = Ldyn + λQLQ + λdist Ldist , (1) where Ldyn learns action-conditioned latent dynamics, LQ learns long-horizon task value, and Ldist 
+
+distills this value information into the compact goal representation. We train the latent dynamics to predict the next latent state and the high-level critic using temporal-difference learning (Sutton & Barto, 2018) with a distributional value objective; we defer these standard objectives to Appendix D. Our goal representation is learned through value distillation. Specifically, the auxiliary critic ˜︁ Qθ
+
+predicts the high-level critic from the compressed representation, 
+
+Ldist = E(s, ∆g)∼D [︂ CE (︂˜︁ Qθ (ψθ (z), ∆g), sg [︁ Qhi  
+
+> θ
+
+(z, ∆g)]︁)︂]︂ , z = ϕθ (s), (2) where sg denotes stop-gradient and CE is the distributional cross-entropy loss. By requiring the compressed representation to retain information sufficient to reproduce the high-level critic’s pre-dictions on replayed state–action pairs, this objective provides long-horizon value supervision to the goal space used for hierarchical communication and planning. The goal dimensionality thus induces a trade-off between value preservation and abstraction. A lower-dimensional representation imposes a stronger information bottleneck, potentially increasing critic imitation error, while providing the high-level policy with a more compact action space. Increasing the dimensionality relaxes this bot-tleneck but enlarges the space over which intermediate objectives must be selected. 
+
+Policy learning. The high-level policy can in principle be instantiated with any actor–critic al-gorithm (Konda & Tsitsiklis, 1999). We use Soft Actor-Critic (SAC) (Haarnoja et al., 2018), an off-policy maximum-entropy actor–critic method. The high-level actor πhi  
+
+> ϑ
+
+observes the latent state and outputs a relative goal, and is optimized separately from the model objective against: 
+
+Lπ (ϑ) = Es∼D , ∆g∼πhi  
+
+> ϑ(·| z)
+
+[︁ α log πhi  
+
+> ϑ
+
+(∆ g | z) − Qhi  
+
+> θ
+
+(z, ∆g)]︁ , z = sg[ ϕθ (s)] , (3) where the temperature α is adapted toward a target entropy (Haarnoja et al., 2018). The stop-gradients isolate the actor update from representation and critic learning, such that Lπ updates only the policy parameters. The high-level policy acts every H environment steps, so its replay transitions span entire segments. Consequently, stored displacements become off-policy as both the high-level policy that issues them and the goal space in which they are expressed evolve. We account for both sources of mismatch by relabeling sampled transitions before learning, as detailed in Appendix I. 3.2 WORLD -M ODEL PLANNING TOWARD LATENT GOALS 
+
+With intermediate objectives defined by the high-level policy, we next turn to their realization through primitive-action planning. Given a latent goal gt at state st, VALP optimizes a sequence of primitive actions through the learned latent dynamics to minimize its predicted terminal distance to 
+
+gt in goal space. We formulate this as the finite-horizon model-predictive control problem 
+
+a⋆t = arg min 
+
+> at
+
+∥ψθ (ˆ zt+ht ) − gt∥22 , ˆzj+1 = fθ (ˆ zj , a j ), ˆzt = ϕθ (st), (4) where at = ( at, . . . , a t+ht−1) and ht denotes the remaining horizon of the current high-level seg-ment. Starting from H, the planning horizon decreases as the segment progresses so that each rollout terminates at the segment boundary. Only the first action a⋆t is executed; after observing the result-ing state, VALP replans toward the same goal over the shortened horizon. This receding-horizon procedure allows primitive control to adapt to observed transitions while keeping the goal and its intended endpoint fixed throughout the segment. We solve equation 4 using the sampling-based iCEM optimizer (Pinneri et al., 2021); implementation details are provided in Appendix N. 4Published as a conference paper at ICLR 2027 
+
+Algorithm 1 Online learning with VALP 
+
+Require: Segment length H; model and policy parameters θ, ϑ ; replay buffers Dlo , Dhi  
+
+> goal selection environment interaction parameter update
+> 1:
+
+for each segment starting at τ = 0 , H, 2H, . . . do  
+
+> 2:
+
+Sample ∆gτ ∼ πhi  
+
+> ϑ
+
+(· | ϕ(sτ )) and set gτ ← ψ(ϕ(sτ )) + ∆ gτ 
+
+> 3:
+
+for t = τ, . . . , τ + H − 1 do  
+
+> 4:
+
+Plan toward gτ using sampling-based optimization (cf. App. N) over eq. 4  
+
+> 5:
+
+Execute at; observe (rt, s t+1 ); add (st, a t, s t+1 ) to Dlo  
+
+> 6:
+
+end for  
+
+> 7:
+
+Add (sτ , ∆gτ , R τ , s τ +H ) to Dhi , where Rτ =∑︁ τ +H−1 
+
+> t=τ
+
+rt 
+
+> 8:
+
+Sample from Dlo , Dhi and relabel high-level transitions (App. I)  
+
+> 9:
+
+Update model parameters θ using eq. 1  
+
+> 10:
+
+Update high-level policy ϑ using eq. 3  
+
+> 11:
+
+end for Value-aware goal geometry. The planning objective in equation 4 measures terminal error in our goal space. We characterize how proximity in this space relates to the value information it preserves. 
+
+Proposition 3.1 (Value Preservation) . Suppose the compressed critic approximates the high-level critic uniformly with error at most ϵ, such that 
+
+sup 
+
+> z, ∆g
+
+⃓⃓⃓ Qhi  
+
+> θ
+
+(z, ∆g) −˜︁ Qθ (ψθ (z), ∆g)⃓⃓⃓ ≤ ϵ. (5) 
+
+Further suppose that ˜︁ Qθ (·, ∆g) is L-Lipschitz in its first argument uniformly over ∆g. Then, for any latent states z1, z 2,
+
+sup 
+
+> ∆g
+
+⃓⃓ Qhi  
+
+> θ
+
+(z1, ∆g) − Qhi  
+
+> θ
+
+(z2, ∆g)⃓⃓ ≤ 2ϵ + L ∥ψθ (z1) − ψθ (z2)∥2 . (6) The proof is provided in Appendix K. Proposition 3.1 shows that under bounded distillation er-ror and the stated regularity assumption, nearby representations cannot induce arbitrarily different high-level value predictions for the fixed displacement. In particular, states mapped to the same rep-resentation differ in their high-level critic predictions by at most 2ϵ uniformly over ∆g. This result concerns preservation of value information rather than controllability. It does not imply that nearby representations are mutually reachable within a high-level segment, nor that Euclidean distance cor-responds to progress. VALP instead uses the learned latent dynamics and receding-horizon planning to realize selected targets, while value distillation determines which distinctions are retained by the hierarchical interface. We empirically assess whether the learned representation supports progress toward selected goals through a latent goal reachability analysis in Appendix H. 3.3 ONLINE LEARNING 
+
+VALP jointly learns its higher-level decision-making and model-based control components from online interaction, as summarized in Algorithm 1. During interaction, action selection follows the hierarchical procedure described in Section 3.2. At the beginning of each segment, the high-level policy selects a goal displacement ∆gτ and corresponding latent goal gτ , which is held fixed for the next H steps. At each primitive step within the segment, the planner optimizes an action se-quence toward gτ according to equation 4, executes the first action, and replans from the resulting observation. The resulting experience is stored at two temporal scales. Each primitive transition 
+
+(st, a t, s t+1 ) is added to Dlo for model learning, while at the end of each segment, the high-level transition (sτ , ∆gτ , R τ , s τ +H ) is added to Dhi for high-level value and goal encoder learning. Learning from high-level replay requires accounting for changes in the learned goal space during training. As the representation evolves, a stored displacement ∆gτ may no longer describe the observed segment transition under the updated goal representation. We therefore relabel sampled high-level transitions before applying the learning updates, replacing the stored displacement with one that better matches the observed endpoint while keeping the segment return and transition fixed (Appendix I). Using the resulting replay batches, we update the model parameters θ according to equation 1, jointly learning the latent dynamics, high-level value function, and value-aware goal representation. The high-level policy parameters ϑ are subsequently updated using equation 3. As these components evolve, the planner realizes the resulting goals using the current model and goal representation, avoiding the need to retrain a separate low-level policy. 5Published as a conference paper at ICLR 2027 0 50 100 150 200   
+
+> Time Steps
+> 0.00 0.25 0.50 0.75 1.00
+> Normalized Distance
+> LESSON HLPS VALP
+> Figure 2: VALP learns goal representations aligned with task progression. Goal-representation distance to the final parking configuration along the same successful trajectory. VALP tracks progress throughout the maneuver, while LESSON and HLPS become less aligned during intermediate and final phases.
+
+4 EXPERIMENTS 
+
+We organize our empirical evaluation around five questions: (Q1) What structure do value-aware goal representations learn, and are these representations effective for control? (Q2) Does combining value-aware temporal abstraction with world-model-based control improve long-horizon decision making? (Q3) Can VALP learn rich goal representations that support adaptation to changes in the task? (Q4) What properties do the learned goal representations exhibit, and how do the key design choices of VALP affect its performance? (Q5) Can VALP extend to a non-hierarchical manipulation task, and be combined with pretrained world models? To answer these questions, we evaluate VALP against representative baselines on continuous-control tasks spanning dense and sparse rewards, visual observations, and increased task scale. Section 4.1 studies the structure and control utility of the learned goal representations (Q1) , while Section 4.2 presents the main benchmark comparison (Q2) . Section 4.3 evaluates the representations under changes to the long-horizon task (Q3) . Section 4.4 examines the structure and task relevance of learned goal representations, ablates key design choices, and analyzes sensitivity to planning horizon and subgoal dimensionality (Q4) . Finally, Section 4.5 extends the evaluation to robotic manipulation and investigates the benefits of pretrained world models (Q5) .
+
+Baselines. We compare VALP against baselines spanning three families: flat RL , including SAC (Haarnoja et al., 2018), an off-policy actor–critic operating at the primitive-action timescale, and TD-MPC2 (Hansen et al., 2024), a model-based RL method combining learned latent dy-namics, sampling-based planning, and a learned policy; predefined-goal HRL , represented by HIRO (Nachum et al., 2018), which operates over a goal space derived from state coordinates; and learned-goal HRL , including HLPS (Wang et al., 2024b) and LESSON (Li et al., 2021b), which learn representations for intermediate goals using transition structure of the environment. All meth-ods use the same evaluation protocol; implementation details are provided in Appendix M. 4.1 GOAL LEARNING COMPARISON 
+
+Setup. We first examine whether the learned goal representation preserves information relevant to long-horizon task progress. We consider a controlled parking task in which a car must execute a temporally extended maneuver to reach a designated parking configuration in an open environment (see Appendix E.1). We train HLPS, LESSON, and VALP on this task and compare their learned representations along the same successful trajectory. After training, we execute a complex parking maneuver and track the distance to the final parking configuration in each method’s learned goal space throughout the trajectory. Training curves are provided for completeness in Appendix F.1. 
+
+Results. Figure 2 visualizes the representations induced by each method along the trajectory. VALP exhibits a smooth progression aligned with task structure, changing consistently as the car ap-proaches the final parking pose. In contrast, LESSON and HLPS become less aligned with task progress during intermediate and final maneuvering phases. This reflects their different objectives: LESSON and HLPS organize their goal spaces primarily through transition structure, whereas VALP incorporates value information to preserve task-relevant distinctions. These results address (Q1) ,showing that value-aware goal learning can produce representations aligned with task progress. 4.2 BENCHMARKS 
+
+Setup. We evaluate long-horizon continuous-control tasks in MuJoCo (Todorov et al., 2012), consid-ering four environments commonly used in hierarchical RL: AntMaze , AntPush , AntFall , and 
+
+AntFourRooms . For each environment, we consider four settings: dense reward, sparse reward, image-based observations, and large-scale variants with dense reward. Together, these settings vary 6Published as a conference paper at ICLR 2027 0 1 2 3 4 5
+
+> ×10 6
+> 0.00 0.25 0.50 0.75 1.00
+> Success Rate
+> AntMaze
+
+Dense      
+
+> 012345
+> ×10 6
+> 0.00 0.25 0.50 0.75 1.00
+
+Sparse      
+
+> 012345
+> ×10 6
+> 0.00 0.25 0.50 0.75 1.00
+
+Image      
+
+> 012345
+> ×10 6
+> 0.00 0.25 0.50 0.75 1.00
+
+Large                                                                       
+
+> 012345
+> ×10 6
+> 0.00 0.25 0.50 0.75 1.00
+> Success Rate
+> AntFourRooms
+> 012345
+> ×10 6
+> 0.00 0.25 0.50 0.75 1.00 012345
+> ×10 6
+> 0.00 0.25 0.50 0.75 1.00 012345
+> ×10 6
+> 0.00 0.25 0.50 0.75 1.00 012345
+> ×10 6
+> 0.00 0.25 0.50 0.75 1.00
+> Success Rate
+> AntPush
+> 012345
+> ×10 6
+> 0.00 0.25 0.50 0.75 1.00 012345
+> ×10 6
+> 0.00 0.25 0.50 0.75 1.00 012345
+> ×10 6
+> 0.00 0.25 0.50 0.75 1.00 012345
+> Time Steps ×10 6
+> 0.00 0.25 0.50 0.75 1.00
+> Success Rate
+> AntFall
+> 012345
+> Time Steps ×10 6
+> 0.00 0.25 0.50 0.75 1.00 012345
+> Time Steps ×10 6
+> 0.00 0.25 0.50 0.75 1.00 012345
+> Time Steps ×10 6
+> 0.00 0.25 0.50 0.75 1.00
+> SAC TD-MPC2 HIRO LESSON HLPS VALP-XY VALP
+
+Figure 3: VALP demonstrates increased sample efficiency. Training curves report success rate on randomly sampled goals across environments (rows) and settings (columns), varying reward structure, observation modal-ity, and task scale. Curves show the mean over five runs, with shaded area denoting standard error. Table 1: VALP outperforms baselines on challenging fixed goals. Success rate (%) at final checkpoint, averaged across environments within each setting. Subscripts denote variation across environments; HIRO and VALP-XY are not evaluated in image-based settings as their goal spaces use position coordinates. 
+
+Setting SAC TD-MPC2 HIRO LESSON HLPS VALP-XY VALP Dense 24.6 ±14.5 49.3 ±21.5 46.7 ±14.6 33.7 ±21.7 46.7 ±18.0 68.6 ±12.0 77.7 ±16.2 
+
+Sparse 0.0 ±0.0 31.2 ±23.4 28.2 ±16.3 28.2 ±17.4 51.1 ±12.1 25.3 ±10.4 62.6 ±21.3 
+
+Image 45.2 ±20.6 42.5 ±19.9 – 11.2 ±6.5 15.1 ±12.5 – 86.3 ±6.1 
+
+Large 34.1 ±19.7 1.0 ±1.0 62.2 ±19.2 11.7 ±5.9 29.5 ±16.5 65.9 ±14.2 86.4 ±6.5 
+
+Average 26.0 ±9.6 31.0 ±10.7 45.7 ±9.8 21.2 ±5.7 35.6 ±8.3 53.3 ±14.0 78.2 ±5.6 
+
+reward structure, observation modality, and task scale. We train all methods with randomly sampled task goals and evaluate them both on randomly sampled goals and a fixed challenging goal for each environment. As an additional baseline, we evaluate VALP-XY, which replaces the learned goal rep-resentation with the Ant’s XY position predictions, providing a hand-designed goal space against which to assess the contribution of our goal learning scheme. Environment details are provided in Appendix E.2. We report results over five independent runs for each method and environment. 
+
+Results. Figure 3 and Table 1 show that VALP achieves higher success rates and reaches strong performance earlier across the benchmark. The flat baselines SAC and TD-MPC2 perform compet-itively on simpler navigation tasks but degrade substantially on AntPush and AntFall , suggest-ing a benefit from temporal abstraction as tasks require longer sequences of coordinated decisions. Among hierarchical methods, HIRO remains competitive but relies on a predefined, position-based goal space. In contrast, HLPS and LESSON learn their goal spaces but generally underperform HIRO, highlighting the difficulty of learning an effective communication interface. VALP combines learned goals with long-horizon value information and exhibits greater sample efficiency, reach-ing high success rates earlier and achieving the highest fixed-goal success rate in all four settings. VALP-XY isolates the effect of our goal learning algorithm: replacing it with coordinate supervi-sion substantially reduces performance. This comparison provides evidence that value-aware goal 7Published as a conference paper at ICLR 2027 0 2 4 6 8 10        
+
+> Time Steps ×10 6
+> 0.00 0.25 0.50 0.75 1.00
+> Success Rate
+> 0246810
+> Time Steps ×10 6
+> 0.00 0.25 0.50 0.75 1.00
+> Success Rate
+
+AntMaze AntFourRooms      
+
+> Old Reset Position New Reset Position LESSON HLPS VALP VALP-DR
+
+Figure 4: VALP learns goal representations that remain useful as the task changes. Fine-tuning in 
+
+AntMaze and AntFourRooms after shifting the reset position from the training configuration (gray) to the opposite side of the environment (orange), while keeping the learned goal representation fixed. Curves show the mean over five seeds, with shading denoting standard error. 0 1 2 3 4 5                     
+
+> Time Steps ×10 6
+> 0.00 0.25 0.50 0.75 1.00
+> Success Rate
+> AntMaze
+> 012345
+> Time Steps ×10 6
+> 0.00 0.25 0.50 0.75 1.00
+> AntFourRooms
+> 012345
+> Time Steps ×10 6
+> 0.00 0.25 0.50 0.75 1.00
+> AntPush
+> 012345
+> Time Steps ×10 6
+> 0.00 0.25 0.50 0.75 1.00
+> AntFall
+> VALP-RL VALP-DR VALP
+
+Figure 5: Value-aware goal learning and model-based control are key design choices in VALP. Success rate throughout training compared with VALP-DR, which uses dynamics-based goal learning, and VALP-RL, which replaces model-based control with a learned low-level policy. 
+
+learning can offer advantages over a predefined coordinate-based interface. VALP also retains its sample-efficiency advantage under stochastic dynamics, as shown in Appendix F.3. Together, these results address (Q2) , showing that combining value-aware temporal abstraction with model-based control enables effective and sample-efficient long-horizon control. 4.3 GOAL REPRESENTATION TRANSFER 
+
+Setup. We evaluate whether learned goal representations remain useful when the agent is initialized in a different region (cf. Figure 4). After training, we freeze the goal representation and low-level control mechanism and retrain only the high-level actor and critic. For VALP, this freezes the world model and value-aware representation; for LESSON and HLPS, also the goal-conditioned low-level policy. We change the Ant’s reset position to the opposite side of the environments, requiring the high-level policy to solve the task from an unseen region using the fixed abstraction and controller. 
+
+Results. Figure 4 shows a clear difference in transfer after shifting the reset position. LESSON and HLPS exhibit little recovery in success rate during fine-tuning, despite retraining their high-level policies. In contrast, VALP recovers a substantial fraction of its original performance while keep-ing the learned representation and low-level control mechanism fixed. Although the environment dynamics and geometry remain unchanged, the new initialization requires a different sequence of intermediate decisions, testing whether the learned interface can be reused beyond the original task configuration. Importantly, VALP consistently outperforms VALP-DR, which uses dynamics-based goal learning with the same model-based controller. This comparison provides direct evidence that value-aware representations preserve decision-relevant information useful for transfer, beyond the benefits of the controller alone. Additional experiments in Appendix F.4 demonstrate that VALP’s learned goal representations remain effective even when the environment dynamics change. These results address (Q3) , supporting the reusability of VALP’s representation and planning interface. 4.4 ANALYSIS 
+
+We analyze the key design choices of VALP, including value-aware goal learning, low-level goal re-alization, planning horizon, and goal dimensionality. We compare value-aware representations with dynamics-based alternatives and model-based control with a learned goal-conditioned policy across four environments. We further examine the structure and task relevance of learned representations and evaluate sensitivity to planning horizon and goal dimensionality. 
+
+Goal Representation and Realization. We examine the roles of value-aware goal learning and model-based control through two ablations. First, we replace the value-aware objective with a dynamics-8Published as a conference paper at ICLR 2027 0.1M 0.25M 0.5M 1M 2M                
+
+> 012
+> Noise ( )
+> 0.0 0.2 0.4 0.6 0.8 1.0 1.2
+> PCA shift
+> 012
+> Noise ( )
+> 0123
+> 012
+> Noise ( )
+> 0.0 0.5 1.0 1.5 2.0 2.5 3.0
+> 012
+> Noise ( )
+> 0123
+> 012
+> Noise ( )
+> 0.0 0.5 1.0 1.5 2.0 2.5 3.0
+> 0510 15
+> Geodesic distance to goal (m)
+> Position Height + orientation Joint angles Torso velocity Joint velocity Consecutive steps
+
+Figure 6: VALP learns a topology-preserving goal representation insensitive to task-irrelevant variables. 
+
+Top: PCA projections of learned goals across training checkpoints, colored by geodesic distance to the target in AntMaze . Bottom: PCA displacement under noise of relative scale σ applied to different state variables. 
+
+based objective following Li et al. (2021b), with all other components unchanged. Figure 5 shows that VALP consistently outperforms this variant, denoted VALP-DR, demonstrating the benefit of incorporating value information into goal representations. Second, we replace the model-predictive controller with a learned goal-conditioned RL policy, denoted VALP-RL, while retaining the goal representation. VALP substantially outperforms this variant, suggesting that model-based replan-ning provides a more effective mechanism for realizing evolving latent goals without requiring a low-level policy to continually adapt to the interface. Further ablations in Appendix G demonstrate the benefits of learning a dedicated goal representation shaped by long-horizon value information. 
+
+Horizon. We sweep the planning horizon H ∈ { 5, 10 , 15 , 20 , 25 }. Short horizons ( H = 5 and 
+
+H = 10 ) rapidly converge to near-perfect success, while longer horizons progressively degrade performance due to increased optimization difficulty and compounding model errors. These results suggest that short-horizon MPC is sufficient for goal realization, while longer-horizon decisions are delegated to the high-level policy. 
+
+Subgoal Dimension. We sweep the latent subgoal dimension dg ∈ { 10 , 20 , 30 , 40 , 50 }. Performance remains consistently near-perfect across the entire range, with only minor differences in convergence speed. This robustness indicates that VALP is largely insensitive to the precise dimensionality of the goal space over a broad range, suggesting that the learned value-aware representation can provide effective planning objectives under substantially different degrees of latent compression. 
+
+Analysis of Learned Representations. We examine the evolution of VALP’s learned goal space on AntMaze in Figure 6. Early representations are diffuse and exhibit little organization with respect to task progress. As training progresses, a coherent structure emerges, with geodesic distance varying smoothly along the projected manifold. This suggests that the learned goal space captures the obstacle-constrained structure of the navigation task, providing meaningful objectives for low-level planning. To assess task relevance, we independently perturb five groups of state variables with Gaussian noise and measure displacement in the projected goal space. Position perturbations induce substantially larger changes than perturbations to joint configurations, velocities, or body orientation, with this distinction growing during training. Overall, value-aware goals increasingly emphasize task-relevant position information while suppressing less relevant state variations. Together, these experiments highlight the complementary roles of value-aware goal learning and model-based control in VALP. Value information shapes the hierarchical interface, while planning realizes evolving goals without a separate low-level policy. Performance remains robust across goal dimensions and short planning horizons, supporting these design choices and demonstrating the effectiveness of value-aware goals for hierarchical planning (Q4) .4.5 ROBOTIC MANIPULATION WITH PRETRAINED WORLD MODELS 
+
+Setup. We further investigate the applicability of VALP to robotic manipulation using the PushT environment, a contact-rich task requiring precise object positioning and orientation (see Ap-pendix E.4). We evaluate both state-based and image-based observations and examine whether offline world-model pretraining can improve subsequent online control. To this end, we introduce VALP-WM, which uses an encoder and latent dynamics model pretrained on an offline dataset and held fixed during online reinforcement learning. The high-level policy and value-aware goal rep-resentation are then learned online, while the low-level planner uses the pretrained dynamics to 9Published as a conference paper at ICLR 2027 0 1 2 3 4 5                   
+
+> Time Steps ×10 6
+> 0.00 0.25 0.50 0.75 1.00
+> Success Rate
+> Horizon
+> H= 5
+> H= 10 (default)
+> H= 15
+> H= 20
+> H= 25
+> 012345
+> Time Steps ×10 6
+> 0.00 0.25 0.50 0.75 1.00
+> Success Rate
+> Subgoal Dimension
+> dg= 10
+> dg= 20
+> dg= 30 (default)
+> dg= 40
+> dg= 50
+
+Horizon Subgoal Dimension 
+
+H = 5 99 ±0 dg = 10 100 ±0
+
+H = 10 † 100 ±0 dg = 20 100 ±0
+
+H = 15 96 ±2 dg = 30 † 100 ±0
+
+H = 20 88 ±2 dg = 40 100 ±0
+
+H = 25 65 ±6 dg = 50 100 ±0
+
+Figure 7: VALP is robust across horizon and subgoal dimensions. Planning horizon H and subgoal dimen-sion dg on Large AntMaze , varying one parameter at a time around the default ( H = 10 , dg = 30 , †). Curves show the mean and standard error over five seeds; the table reports final success rate and standard errors. 0.0 0.2 0.4 0.6 0.8 1.0  
+
+> Time Steps ×10 6
+> 0.00 0.25 0.50 0.75 1.00
+> Success Rate
+
+Image       
+
+> 0.0 0.2 0.4 0.6 0.8 1.0
+> Time Steps ×10 6
+> 0.00 0.25 0.50 0.75 1.00
+
+State                         
+
+> SAC TD-MPC2 TD-MPC2-WM LESSON HLPS VALP-WM VALP MPC
+> Image State
+> SAC 0.0±0.060 .0±24 .5
+> TD-MPC2 0.6±0.247 .4±18 .6
+> TD-MPC2-WM 34 .4±21 .498 .6±0.7
+> LESSON 0.0±0.00.0±0.0
+> HLPS 0.0±0.00.8±0.8
+> MPC 11 .0±4.039 .0±5.8
+> VALP-WM 76 .2±18 .898 .0±1.4
+> VALP 0.0±0.083 .6±2.1
+
+Figure 8: World-model pretraining improves VALP on visual manipulation. PushT from image and state observations. Curves show the mean and standard error over five seeds; the table reports final success rate. 
+
+realize selected goals. As a non-hierarchical reference, MPC plans primitive actions directly toward the target configuration through the same pretrained world model, without a high-level policy or learned goal representation. We also evaluate TD-MPC2-WM, a flat model-based counterpart that replaces TD-MPC2’s online-learned encoder and latent dynamics with the same frozen pretrained world model. Further implementation details are provided in Appendix E. 
+
+Results. Under state observations, VALP outperforms all baselines trained entirely online, while VALP-WM further improves performance achieving near-perfect success comparable to TD-MPC2-WM. This suggests that pretrained dynamics provide a stronger foundation for goal-directed plan-ning, even with low-dimensional state information. Under image-based observations, methods trained entirely online achieve near-zero success, highlighting the difficulty of jointly learning vi-sual representations, dynamics, and control from limited interaction. In contrast, both pretrained methods improve performance, with VALP-WM substantially outperforming TD-MPC2-WM and all other baselines. These findings demonstrate that value-aware goal learning can be effectively combined with pretrained world models for both state-based and visual manipulation. Together, these results answer (Q5) and, alongside the preceding experiments, support the effectiveness of VALP in combining long-horizon decision making with model-based control. 
+
+5 CONCLUSION 
+
+We introduced VALP, a model-based hierarchical RL framework for long-horizon decision-making. Our results suggest that the communication interface between controllers with different temporal scales need not be predefined or learned solely from transition structure. We argue that value infor-mation can shape what is communicated, while planning provides a flexible mechanism for acting on these learned objectives. VALP instantiates this perspective by learning compact, value-aware goals and realizing them through repeated planning in a learned world model. Across our experi-ments, this combination improves performance and sample efficiency across diverse long-horizon control settings and remains useful when the task configuration changes. More broadly, these results motivate separating the learning of what should be communicated across temporal scales from how 
+
+those objectives are realized. Several directions could extend this perspective. First, more expressive approaches to goal real-ization, such as learned diffusion policies (Chi et al., 2023) and model-based planners guided by generative trajectory priors (Balim et al., 2026a), could facilitate complex or multimodal behav-iors. Second, integrating VALP with large-scale pretrained world models, such as V-JEPA 2 (Assran et al., 2025), could extend value-aware temporal abstraction to more complex robotic tasks with high-dimensional visual observations. Finally, the separation between high-level RL and model-based low-level control provides a natural interface for incorporating explicit control constraints in safety-critical applications. 10 Published as a conference paper at ICLR 2027 ACKNOWLEDGEMENTS 
+
+This work was supported in part by the NSF AI Institute under Grant Numbers 2112085, 2624398, NSF ECCS-2401390, and ONR Grant N000142512173. The authors also thank Volkan Cevher for his valuable feedback and discussions. AI USE STATEMENT 
+
+In this work, we used generative AI tools to assist with software development and to refine the clarity, grammar, and presentation of author-written text. We did not use generative AI tools for research ideation, formulation of the research questions, or development of the core methodology. AI-assisted code was reviewed by the authors and tested for correctness before being incorporated into the experimental codebase. Similarly, AI-assisted edits to the manuscript were reviewed and revised by the authors to ensure that they accurately reflected the intended technical content, results, and claims. Generative AI was not used to autonomously conduct experiments, interpret experimental results, or determine the scientific conclusions of the work. We take responsibility for the final content of this work, including all text, claims, code, and other artifacts produced with the aid of generative AI. ETHICS STATEMENT 
+
+This work involves studies in simulated continuous-control environments and does not involve hu-man subjects, personal data, or sensitive datasets. We do not identify any significant ethical concerns specific to the methodology or experimental setting considered in this work. REPRODUCIBILITY STATEMENT 
+
+We use standard MuJoCo-based continuous-control benchmarks and describe the environments, evaluation protocol, implementation details, and hyperparameters in the main paper and Appendix. All reported results are obtained over multiple random seeds, with the corresponding experimen-tal settings documented to facilitate replication. Our implementation builds on publicly available benchmark environments and baseline codebases where applicable. The full source code, configu-ration files, and scripts required to reproduce the experiments are publicly available. 
+
+REFERENCES 
+
+Kavosh Asadi, Dipendra Misra, Seungchan Kim, and Michel L Littman. Combating the compounding-error problem with a multi-step model. arXiv preprint arXiv:1905.13320 , 2019. 2Mahmoud Assran, Quentin Duval, Ishan Misra, Piotr Bojanowski, Pascal Vincent, Michael Rabbat, Yann LeCun, and Nicolas Ballas. Self-supervised learning from images with a joint-embedding predictive architecture. In 2023 IEEE/CVF Conference on Computer Vision and Pattern Recog-nition (CVPR) , pp. 15619–15629. IEEE, 2023. 20 Mido Assran, Adrien Bardes, David Fan, Quentin Garrido, Russell Howes, Matthew Muckley, Am-mar Rizvi, Claire Roberts, Koustuv Sinha, Artem Zholus, et al. V-jepa 2: Self-supervised video models enable understanding, prediction and planning. arXiv preprint arXiv:2506.09985 , 2025. 2, 3, 10 Jimmy Lei Ba, Jamie Ryan Kiros, and Geoffrey E Hinton. Layer normalization. arXiv preprint arXiv:1607.06450 , 2016. 16 Haldun Balim, Yilun Du, and Na Li. Model-based online decision making via generative trajectory planning. In The Fortieth Annual Conference on Neural Information Processing Systems , 2026a. URL https://openreview.net/forum?id=mYWFATP3F9 . 10 Haldun Balim, Na Li, and Yilun Du. Model-based diffusion sampling for predictive control in offline decision making. In Forty-third International Conference on Machine Learning , 2026b. URL https://openreview.net/forum?id=IhBW4rQM7L . 2 Adrien Bardes, Quentin Garrido, Jean Ponce, Xinlei Chen, Michael Rabbat, Yann LeCun, Mahmoud Assran, and Nicolas Ballas. Revisiting feature prediction for learning visual representations from video. arXiv preprint arXiv:2404.08471 , 2024. 20 11 Published as a conference paper at ICLR 2027 Cheng Chi, Zhenjia Xu, Siyuan Feng, Eric Cousineau, Yilun Du, Benjamin Burchfiel, Russ Tedrake, and Shuran Song. Diffusion policy: Visuomotor policy learning via action diffusion. The Inter-national Journal of Robotics Research , pp. 02783649241273668, 2023. 10, 19, 20 Kurtland Chua, Roberto Calandra, Rowan McAllister, and Sergey Levine. Deep reinforcement learning in a handful of trials using probabilistic dynamics models. In NeurIPS , 2018. 15 Frederik Ebert, Chelsea Finn, Sudeep Dasari, Annie Xie, Alex Lee, and Sergey Levine. Visual fore-sight: Model-based deep reinforcement learning for vision-based robotic control. arXiv preprint arXiv:1812.00568 , 2018. 2, 15 Amir-massoud Farahmand, Andre Barreto, and Daniel Nikovski. Value-aware loss function for model-based reinforcement learning. In Artificial Intelligence and Statistics , pp. 1486–1494. PMLR, 2017. 1, 26 Norman Ferns, Prakash Panangaden, and Doina Precup. Metrics for finite markov decision pro-cesses. arXiv preprint arXiv:1207.4114 , 2012. 1, 16, 26 Carles Gelada, Saurabh Kumar, Jacob Buckman, Ofir Nachum, and Marc G Bellemare. Deepmdp: Learning continuous latent space models for representation learning. In International conference on machine learning , pp. 2170–2179. PMLR, 2019. 16, 26 Christopher Grimm, Andr´ e Barreto, Satinder Singh, and David Silver. The value equivalence princi-ple for model-based reinforcement learning. Advances in neural information processing systems ,33:5541–5552, 2020. 1, 16, 26 Tuomas Haarnoja, Aurick Zhou, Pieter Abbeel, and Sergey Levine. Soft actor-critic: Off-policy maximum entropy deep reinforcement learning with a stochastic actor. In International confer-ence on machine learning , pp. 1861–1870. Pmlr, 2018. 4, 6, 18, 26 Danijar Hafner, Timothy Lillicrap, Ian Fischer, Ruben Villegas, David Ha, Honglak Lee, and James Davidson. Learning latent dynamics for planning from pixels. In International conference on machine learning , pp. 2555–2565. PMLR, 2019. 3, 15 Danijar Hafner, Kuang-Huei Lee, Ian Fischer, and Pieter Abbeel. Deep hierarchical planning from pixels. Advances in Neural Information Processing Systems , 35:26091–26104, 2022. 15 Nick Hansen, Hao Su, and Xiaolong Wang. Td-mpc2: Scalable, robust world models for continuous control. In International Conference on Learning Representations , volume 2024, pp. 47376– 47405, 2024. 2, 3, 6, 15, 16, 18, 26 Nick Hansen, Jyothir SV, Vlad Sobal, Yann LeCun, Xiaolong Wang, and Hao Su. Hierarchical world models as visual whole-body humanoid controllers. In International Conference on Learning Representations , volume 2025, pp. 62175–62195, 2025. 15 Nicklas Hansen, Xiaolong Wang, and Hao Su. Temporal difference learning for model predictive control. arXiv preprint arXiv:2203.04955 , 2022. 15 Junsu Kim, Younggyo Seo, and Jinwoo Shin. Landmark-guided subgoal generation in hierarchical reinforcement learning. Advances in neural information processing systems , 34:28336–28349, 2021. 15 Martin Klissarov, Akhil Bagaria, Ziyan Luo, George Konidaris, Doina Precup, and Marlos C Machado. Discovering temporal structure: An overview of hierarchical reinforcement learning. 
+
+arXiv preprint arXiv:2506.14045 , 2025. 1, 16 Vijay Konda and John Tsitsiklis. Actor-critic algorithms. Advances in neural information processing systems , 12, 1999. 4 Basil Kouvaritakis, Mark Cannon, et al. Model predictive control: Classical, robust and stochastic ,volume 1. Springer, 2016. 3, 15 Nathan Lambert, Kristofer Pister, and Roberto Calandra. Investigating compounding prediction errors in learned dynamics models. arXiv preprint arXiv:2203.09637 , 2022. 2 12 Published as a conference paper at ICLR 2027 Andrew Levy, George Konidaris, Robert Platt, and Kate Saenko. Learning multi-level hierarchies with hindsight. arXiv preprint arXiv:1712.00948 , 2017. 1, 15 Lihong Li, Thomas J Walsh, and Michael L Littman. Towards a unified theory of state abstraction for mdps. AI&M , 1(2):3, 2006. 1, 16, 26 Siyuan Li, Jin Zhang, Jianhao Wang, Yang Yu, and Chongjie Zhang. Active hierarchical exploration with stable subgoal representation learning. arXiv preprint arXiv:2105.14750 , 2021a. 1, 15 Siyuan Li, Lulu Zheng, Jianhao Wang, and Chongjie Zhang. Learning subgoal representations with slow dynamics. In International Conference on Learning Representations , 2021b. 1, 6, 9, 15, 16, 19, 26, 27 Diganta Misra. Mish: A self regularized non-monotonic activation function. arXiv preprint arXiv:1908.08681 , 2019. 16 Ofir Nachum, Shixiang Shane Gu, Honglak Lee, and Sergey Levine. Data-efficient hierarchical reinforcement learning. Advances in neural information processing systems , 31, 2018. 1, 6, 15, 16, 26 Ofir Nachum, Shixiang Gu, Honglak Lee, and Sergey Levine. Near-optimal representation learning for hierarchical reinforcement learning. In International Conference on Learning Representa-tions , 2019. URL https://openreview.net/forum?id=H1emus0qF7 . 1, 15, 19, 26 Anusha Nagabandi, Gregory Kahn, Ronald S Fearing, and Sergey Levine. Neural network dynamics for model-based deep reinforcement learning with model-free fine-tuning. In 2018 IEEE interna-tional conference on robotics and automation (ICRA) , pp. 7559–7566. IEEE, 2018. 15, 20 Seohong Park, Dibya Ghosh, Benjamin Eysenbach, and Sergey Levine. Hiql: Offline goal-conditioned rl with latent states as actions. Advances in Neural Information Processing Systems ,36:34866–34891, 2023. 1, 15, 26 Shubham Pateria, Budhitama Subagdja, Ah-hwee Tan, and Chai Quek. Hierarchical reinforcement learning: A comprehensive survey. ACM Computing Surveys (CSUR) , 54(5):1–35, 2021. 1 Cristina Pinneri, Shambhuraj Sawant, Sebastian Blaes, Jan Achterhold, Joerg Stueckler, Michal Rolinek, and Georg Martius. Sample-efficient cross-entropy method for real-time planning. In 
+
+Conference on Robot Learning , pp. 1049–1065. PMLR, 2021. 3, 4, 16, 27 Martin L. Puterman. Markov Decision Processes: Discrete Stochastic Dynamic Programming . Wi-ley Series in Probability and Statistics. Wiley, 1994. ISBN 978-0-47161977-2. doi: 10.1002/ 9780470316887. URL https://doi.org/10.1002/9780470316887 . 3 Harshit Sikchi, Wenxuan Zhou, and David Held. Learning off-policy with online planning. In 
+
+Conference on Robot Learning , pp. 1622–1633. PMLR, 2022. 2 Sainbayar Sukhbaatar, Emily Denton, Arthur Szlam, and Rob Fergus. Learning goal embeddings via self-play for hierarchical reinforcement learning. arXiv preprint arXiv:1811.09083 , 2018. 15 Richard S Sutton and Andrew G Barto. Reinforcement Learning: An Introduction . MIT press, 2018. 4, 18 Richard S Sutton, Doina Precup, and Satinder Singh. Between mdps and semi-mdps: A frame-work for temporal abstraction in reinforcement learning. Artificial intelligence , 112(1-2):181– 211, 1999. 1 Emanuel Todorov, Tom Erez, and Yuval Tassa. Mujoco: A physics engine for model-based control. In 2012 IEEE/RSJ International Conference on Intelligent Robots and Systems , pp. 5026–5033. IEEE, 2012. doi: 10.1109/IROS.2012.6386109. 6 Alexander Sasha Vezhnevets, Simon Osindero, Tom Schaul, Nicolas Heess, Max Jaderberg, David Silver, and Koray Kavukcuoglu. Feudal networks for hierarchical reinforcement learning. In 
+
+International conference on machine learning , pp. 3540–3549. PMLR, 2017. 1, 16 13 Published as a conference paper at ICLR 2027 Shengjie Wang, Shaohuai Liu, Weirui Ye, Jiacheng You, and Yang Gao. Efficientzero v2: Mastering discrete and continuous control with limited data. arXiv preprint arXiv:2403.00564 , 2024a. 2 Vivienne Huiling Wang, Tinghuai Wang, Wenyan Yang, Joni kristian Kamarainen, and Joni Pajari-nen. Probabilistic subgoal representations for hierarchical reinforcement learning. In Forty-first International Conference on Machine Learning , 2024b. URL https://openreview.net/ forum?id=b6AwZauZPV . 6, 15, 16, 19, 22, 26 Grady Williams, Nolan Wagener, Brian Goldfain, Paul Drews, James M Rehg, Byron Boots, and Evangelos A Theodorou. Information theoretic mpc for model-based reinforcement learning. In 
+
+2017 IEEE international conference on robotics and automation (ICRA) , pp. 1714–1721. IEEE, 2017. 3, 16 Haoru Xue, Chaoyi Pan, Zeji Yi, Guannan Qu, and Guanya Shi. Full-order sampling-based mpc for torque-level locomotion control via diffusion-style annealing. In 2025 IEEE International Conference on Robotics and Automation (ICRA) , pp. 4974–4981. IEEE, 2025. 16 Mehdi Zadem, Sergio Mover, et al. Goal space abstraction in hierarchical reinforcement learning via set-based reachability analysis. In 2023 ieee international conference on development and learning (icdl) , pp. 423–428. IEEE, 2023. 15 Amy Zhang, Rowan Thomas McAllister, Roberto Calandra, Yarin Gal, and Sergey Levine. Learn-ing invariant representations for reinforcement learning without reconstruction. In International Conference on Learning Representations , 2021. URL https://openreview.net/forum? id=-2FCwDKRREu . 16, 26 Tianren Zhang, Shangqi Guo, Tian Tan, Xiaolin Hu, and Feng Chen. Generating adjacency-constrained subgoals in hierarchical reinforcement learning. Advances in neural information processing systems , 33:21579–21590, 2020. 1, 15 Wancong Zhang, Basile Terver, Artem Zholus, Soham Chitnis, Harsh Sutaria, Mido Assran, Randall Balestriero, Amir Bar, Adrien Bardes, Yann LeCun, et al. Hierarchical planning with latent world models. arXiv preprint arXiv:2604.03208 , 2026. 3, 15 Gaoyue Zhou, Hengkai Pan, Yann LeCun, and Lerrel Pinto. Dino-wm: World models on pre-trained visual features enable zero-shot planning. arXiv preprint arXiv:2411.04983 , 2024. 20 14 Published as a conference paper at ICLR 2027 
+
+# APPENDIX 
+
+This appendix provides additional experimental, architectural, and theoretical details that comple-ment the main text. Section A discusses related work and connections to prior approaches. Section B reports the hyperparameters, and Section C analyzes sensitivity to the goal-representation bound. Section D details the learning objectives. Sections E and F describe the experimental settings and present extended results, respectively. Section G provides additional ablations on value-aware goal learning, and Section H evaluates latent goal reachability. Section I explains the off-policy correc-tion procedure, and Section J reports computational cost and runtime details. Section K provides the proof of value preservation, while Section L discusses the limitations of value-aware goal learning. Finally, Sections M and N provide implementation details for the baselines and the iCEM planner. 
+
+A RELATED WORK 
+
+Hierarchical Reinforcement Learning. Goal-conditioned HRL decomposes long-horizon con-trol across temporal scales, with a high-level policy selecting subgoals and a goal-conditioned low-level policy realizing them through primitive actions (Levy et al., 2017; Nachum et al., 2018). Early approaches define this interface directly from the state space: Levy et al. (2017) use target states, while HIRO (Nachum et al., 2018) uses a predefined state subspace. Subsequent methods improve subgoal selection through reachability constraints (Zhang et al., 2020) or state-space landmarks (Kim et al., 2021). However, predefined goal spaces can be difficult to use with high-dimensional observations or task-irrelevant information. This has motivated learning compact subgoal represen-tations. Sukhbaatar et al. (2018) learn goal embeddings through self-play, while NOR (Nachum et al., 2019) derives a representation objective from hierarchical suboptimality. LESSON (Li et al., 2021b) learns temporally slow features, HESS (Li et al., 2021a) augments this with active explo-ration, and HLPS (Wang et al., 2024b) models long-range correlations and uncertainty through prob-abilistic goal representations. GARA (Zadem et al., 2023) constructs abstractions from reachability relations. These methods primarily organize goal spaces using transition or reachability structure; VALP instead couples the representation to the high-level value function to preserve distinctions relevant to long-horizon return. HIQL (Park et al., 2023) is the closest prior work to VALP in using value information to learn compact subgoal representations. However, HIQL operates offline, avoid-ing the continual co-adaptation between the policy, critic, data distribution, and goal representation arising in VALP’s online setting. VALP further separates value learning from goal compression by distilling a richer latent value function through a value imitator. Rather than requiring a low-level policy to adapt to the evolving representation, VALP realizes goals through world-model-based receding-horizon planning, reducing an additional source of policy co-adaptation. 
+
+World-model-based control. Learned dynamics models enable model-predictive control by opti-mizing primitive actions online rather than amortizing behavior into a policy. Early methods demon-strated this through neural dynamics models (Nagabandi et al., 2018), probabilistic ensembles (Chua et al., 2018), and visual prediction (Ebert et al., 2018). More recent approaches move planning into compact latent spaces: PlaNet (Hafner et al., 2019) plans from images, while TD-MPC (Hansen et al., 2022) and TD-MPC2 (Hansen et al., 2024) learn task-oriented latent world models for short-horizon trajectory optimization. Despite strong closed-loop control, these methods remain single-timescale, relying on finite-horizon primitive-action planning and value estimates for long-horizon behavior. Recent work introduces temporal abstraction into world-model-based control. Direc-tor (Hafner et al., 2022) learns a manager and goal-conditioned worker, Puppeteer (Hansen et al., 2025) performs model-based control through a predefined humanoid reference-motion interface, and HWM (Zhang et al., 2026) plans through world models at multiple temporal scales. VALP instead learns a task-aware interface: a high-level policy selects objectives in a value-aware latent goal space, which also defines the objective optimized by the low-level planner. This connects long-horizon decisions with short-horizon closed-loop control without requiring primitive-action planning over the full task horizon or a learned low-level policy to realize evolving goals. 
+
+Optimization-based control. Optimization-based control computes action sequences online from a predictive model and objective rather than amortizing the entire control strategy into a learned policy. Model predictive control (MPC) repeatedly solves a finite-horizon trajectory optimization problem and replans after each executed action (Kouvaritakis et al., 2016). Sampling-based variants extend this approach to nonlinear dynamics and general, potentially nonconvex or non-differentiable 15 Published as a conference paper at ICLR 2027 objectives. MPPI (Williams et al., 2017) optimizes control sequences from sampled trajectories, while iCEM (Pinneri et al., 2021) improves sampling efficiency through temporally correlated action sampling and reuse of previous trajectories. Recent work such as DIAL-MPC (Xue et al., 2025) further demonstrates the effectiveness of sampling-based optimization for high-dimensional control. VALP builds on these methods as a local control mechanism rather than relying on them for long-horizon strategic reasoning. A slower high-level policy selects value-aware latent objectives, while the optimizer focuses on realizing each objective over a short horizon. This temporal abstraction allows optimization-based control to operate within its effective local planning regime while long-horizon decisions are handled at the higher level. 
+
+Value-Preserving Abstractions. State abstraction has a long history in reinforcement learning, with foundational work studying representations that preserve value functions, optimal policies, or behavioral equivalence (Li et al., 2006; Ferns et al., 2012). More recent approaches extend these principles to learned representations, including DeepMDP (Gelada et al., 2019) and bisimulation-based representation learning (Zhang et al., 2021), which connect latent representations to task-relevant behavioral similarity. In model-based RL, the value-equivalence principle (Grimm et al., 2020) similarly emphasizes preserving information relevant to decision making rather than modeling all aspects of the environment. Beyond goal representations, HRL encompasses a broader range of temporal abstraction mechanisms, including options, skills, and policy architectures (Klissarov et al., 2025). For instance, Vezhnevets et al. (2017) learn a latent communication interface between a manager and a worker. VALP builds on this line of work by learning a value-aware communication interface for online hierarchical control. Unlike methods primarily concerned with state abstraction or value-equivalent model learning, VALP uses high-level critic distillation to shape a compact goal space that serves both high-level subgoal selection and low-level model-based planning. 
+
+B HYPERPARAMETERS 
+
+Hyperparameter selection. Table 2 summarizes the hyperparameters used in our experiments. We adopt standard SAC settings and largely follow the original iCEM configuration (Appendix N). We use a fixed planning horizon H and subgoal dimension dg across all Ant environments without task-specific tuning. The sensitivity analysis in Section 4.4 demonstrates robustness to both choices. 
+
+Networks. We parameterize all networks as multilayer perceptrons (MLPs), with each hidden layer followed by LayerNorm (Ba et al., 2016) and a Mish activation (Misra, 2019). We additionally apply SimNorm (Hansen et al., 2024) to the outputs of the observation encoder and latent dynamics model to encourage structured and bounded latent representations. Specifically, each output vector is partitioned into groups of eight coordinates, and a softmax operation is applied independently within each group. This constrains each group to lie on a probability simplex, ensuring nonnegative coordinates that sum to one. Such normalization provides a bounded latent representation while allowing the networks to learn expressive features for downstream prediction and decision-making. 
+
+Goal Domain. Prior HRL methods use predefined high-level action ranges, such as coordinate-dependent bounds in HIRO (Nachum et al., 2018) or action-space-based ranges in LESSON and HLPS (Li et al., 2021b; Wang et al., 2024b). To avoid environment-specific scaling, we use a nor-malized goal representation with a common high-level action range ∆gt ∈ [−1, 1] dg . The planner’s target is obtained by adding this displacement to the current goal representation, without clipping. We bound the representation to [−c, c ]dg using 
+
+ψθ (z) = c tanh (︃ uθ (z) − μc√v + ϵ)︃ ,
+
+where uθ (z) ∈ Rdg is the LayerNorm-normalized output of the goal compressor, μ and v are running per-coordinate means and variances, and ϵ = 10 −6 ensures numerical stability. These statistics are updated from sampled high-level transitions at each gradient step: 
+
+μ ← (1 − ηstat )μ + ηstat ˆμ, v ← (1 − ηstat )v + ηstat ˆv, 
+
+where ˆμ and ˆv are batch statistics. This normalization provides a consistent scale for goal selection and planning. We use c = 3 , bounding each goal dimension to [−3, 3] , and provide sensitivity analysis to this selection in Appendix C. 16 Published as a conference paper at ICLR 2027 
+
+Table 2: Hyperparameters for VALP. 
+
+Hyperparameter 
+
+Hierarchy 
+
+Horizon H 10 Subgoal dimension (Ant / CarPark) 30 / 5 Latent state dimension 512 Goal-representation bound 3.0 Goal statistics momentum ( ηstat ) 0.001 
+
+Networks 
+
+Encoder / actor / critic hidden dims [256 , 256 , 256] 
+
+Latent dynamics hidden dims [512 , 512 , 512 , 512] 
+
+Goal-representation hidden dims [256 , 256 , 256] 
+
+iCEM 
+
+Initial population size N 300 Optimization iterations 3Population decay γp 1.25 Number of elites K 10 Momentum coefficient ρ 0.1 Initial sampling std. σinit 0.5 Variance floor 0.025 Colored-noise exponent β 2.0 Elite reuse fraction 0.3 Shifted-elite fraction 0.3 
+
+Off-policy Correction 
+
+Candidate subgoals 256 Candidate noise std. 0.5 
+
+Optimization 
+
+Optimizer AdamW Learning rate 3 × 10 −4
+
+Temperature learning rate 7 × 10 −3
+
+Batch size 256 Discount factor γh 0.99 Target network update 0.005 Distillation loss weight ( λdist ) 1 × 10 −4
+
+Critic loss weight ( λQ) 1 × 10 −3
+
+Training 
+
+Evaluation environments 10 High-level buffer size 3 × 10 5
+
+Low-level buffer size 1 × 10 6
+
+Evaluation interval 5 × 10 40 1 2 3 4 5
+
+Time Steps ×10 6
+
+> 0.00 0.25 0.50 0.75 1.00
+> Success Rate
+
+Random Goal      
+
+> 012345
+
+Time Steps ×10 6
+
+> 0.00 0.25 0.50 0.75 1.00
+> Success Rate
+
+Fixed Goal       
+
+> c= 2 c= 3 (default) c= 4
+
+Figure 9: VALP is robust to the goal-representation bound. Training curves report success rate on randomly sampled goals (left) and a fixed challenging target (right) on AntMaze for c ∈ { 2, 3, 4}. Curves show the mean over five runs, with shaded area denoting standard error. 
+
+C SENSITIVITY TO THE GOAL -R EPRESENTATION BOUND 
+
+We evaluate the sensitivity of VALP to the goal-representation bounds c ∈ { 2, 3, 4} on AntMaze .As shown in Figure 9, performance remains comparable across all three values under both random-goal and fixed-goal evaluation. These results indicate that VALP is relatively insensitive to the representation bound within the tested range. 17 Published as a conference paper at ICLR 2027 
+
+D LEARNING OBJECTIVES 
+
+We complement the learning formulation in Section 3.1 with the objectives and implementation details deferred from the main text. In particular, we specify the latent dynamics and value-learning losses in equation 1, and provide additional details on entropy-temperature adaptation. Primitive transitions are sampled from Dlo , while high-level segments are sampled from Dhi .
+
+World-model. The encoder and dynamics model are concurrently trained by minimizing the one-step prediction error, 
+
+Ldyn = E(st,a t,s t+1 )∼D [︂ ∥fθ (ϕθ (st), a t) − sg[ ϕθ (st+1 )] ∥22]︂ . (7) The next-state representation is treated as a stop-gradient target, ensuring that the dynamics model predicts toward the next latent encoding rather than reducing the loss by modifying the target itself. 
+
+Value function. We train Qhi  
+
+> θ
+
+using soft temporal-difference learning on high-level transitions. For a segment starting at τ with length ℓτ ≤ H, let Rτ =∑︁ ℓτ −1 
+
+> j=0
+
+rτ +j be its accumulated reward. With zτ = ϕθ (sτ ) and z+ 
+
+> τ
+
+= ϕθ (sτ +ℓτ ), the target is 
+
+yτ = Rτ + γh(︁ Qhi ¯θ (z+ 
+
+> τ
+
+, ∆g+ 
+
+> τ
+
+) − α log πhi  
+
+> ϑ
+
+(∆ g+ 
+
+> τ
+
+| z+ 
+
+> τ
+
+))︁ , (8) where ∆g+ 
+
+> τ
+
+∼ πhi  
+
+> ϑ
+
+(· | z+ 
+
+> τ
+
+), ¯θ denotes slowly updated target-critic parameters, and γh is the discount applied per high-level transition. Following TD-MPC2 (Hansen et al., 2024), we use a distributional cross-entropy objective for value prediction: 
+
+LQ = ED[︁ CE (︁ Qhi  
+
+> θ
+
+(zτ , ∆gτ ), sg( yτ ))︁]︁ . (9) This loss updates the critic and encoder while holding the target fixed via stop-gradient operator. Following standard practice, we update the target critic using an exponential moving average of the online critic parameters (Sutton & Barto, 2018). 
+
+Temperature updates. We automatically tune the entropy temperature α using the SAC objec-tive (Haarnoja et al., 2018), 
+
+Lα = −E[︁ log α sg [︁ log πhi  
+
+> ϑ
+
+(∆ g | zτ ) + Htarget ]︁]︁ , (10) where ∆g ∼ πhi  
+
+> ϑ
+
+(· | zτ ) and Htarget is the target entropy. The stop-gradient isolates this update from the high-level policy, such that minimizing Lα adjusts only α toward the prescribed entropy level. 
+
+E EXPERIMENTAL DETAILS AntMaze AntFall AntPush AntFourRooms CarPark 
+
+> Figure 10: Environments we use in our experiments.
+
+E.1 CAR PARKING ENVIRONMENT 
+
+We consider a parking task in an open rectangular arena with boundary walls and no internal ob-stacles, as illustrated in Figure 10. The car follows kinematic bicycle dynamics, with continuous actions controlling acceleration and steering rate, allowing both forward and reverse motion. The observation is (x, y, cos θ, sin θ, v, δ ), where (x, y ) denotes the rear-axle position, θ the heading, v
+
+the signed speed, and δ the normalized steering angle. The target specifies a parking position and heading. Reaching the target therefore requires coordinating navigation and orientation. The car starts at rest, facing along the arena, from a position sampled within a designated start region. Target positions are sampled within a corridor beyond this region, with random headings. E.2 MUJOCO ENVIRONMENTS 
+
+We evaluate VALP on four long-horizon continuous-control environments based on the MuJoCo Ant agent: AntMaze , AntPush , AntFall , and AntFourRooms (see Figure 10). Following prior 18 Published as a conference paper at ICLR 2027 work (Nachum et al., 2019; Li et al., 2021b; Wang et al., 2024b), the environments are constructed from cubic maze blocks. During training, target locations are sampled from the navigable regions of the environment. For evaluation we provide both results where the goal is randomly sampled from the same regions of training and on a fixed challenging target. 
+
+AntMaze . AntMaze is a U-shaped navigation environment in which the Ant must reach a target located at the opposite end of the maze. The maze blocks a direct route to the target, forcing the Ant to follow the U-shaped corridor around the central wall before approaching the target from the opposite side. The environment is constructed from 4 × 4 × 4 blocks, resulting in corridors of width 
+
+4.
+
+AntPush . AntPush introduces object interaction into the navigation problem. A movable 4 ×
+
+4 × 4 block obstructs the route to the target. Directly pushing the block forward eventually blocks the passage; instead, the Ant must first move around the block and push it aside to clear the path before proceeding toward the target. 
+
+AntFall . AntFall extends the navigation problem to three dimensions. The Ant and target are located on a raised platform separated by a chasm that cannot be crossed directly. A movable 
+
+4 × 4 × 4 block is provided near the Ant and can be pushed into the chasm to form a bridge. The Ant must first move toward the block, push it into the gap, and then safely traverse it to reach the target. Accordingly, the task goal is specified in three dimensions, (x, y, z ).
+
+AntFourRooms . AntFourRooms is a substantially larger navigation environment consisting of four rooms connected by narrow passages. The Ant must navigate between rooms through the corresponding doorways to reach the target, requiring a sequence of intermediate navigation de-cisions over a longer horizon. The environment uses 2 × 2 × 2 maze blocks, allowing the larger four-room topology while maintaining narrow passages that require precise locomotion. E.3 SETTINGS 
+
+Dense Reward. In the dense-reward setting, the agent receives a shaped reward based on its ℓ2-distance to the target throughout the episode, providing continuous feedback on task progress. 
+
+Sparse Reward. In the sparse-reward setting, intermediate progress is not rewarded. The agent receives a reward of 0 only upon reaching the target and −1 otherwise, making exploration and long-horizon credit assignment substantially more challenging. 
+
+Large Environments. To evaluate performance over longer decision horizons without changing the underlying task structure, we additionally consider enlarged versions of all four environments under the dense-reward setting. We double the physical dimensions of the maze blocks: blocks in 
+
+AntMaze , AntPush , and AntFall are increased from 4 × 4 × 4 to 8 × 8 × 8, while those in 
+
+AntFourRooms are increased from 2 × 2 × 2 to 4 × 4 × 4. The maze topology and task structure remain unchanged, but the distances that must be traversed are doubled. Therefore, episode lengths are also doubled. 
+
+Image Observations. For the image-based variants of these environments, we use the dense-reward setting, remove the Ant’s x- and y-coordinates from the state observation and augment the remaining proprioceptive features with a low-resolution 5 × 5 × 3 top-down view of the local envi-ronment, following prior work (Nachum et al., 2019; Li et al., 2021b; Wang et al., 2024b). E.4 PUSH T E NVIRONMENT AND WORLD MODEL PRETRAINING 
+
+Environment. PushT is a planar manipulation task in which a circular pusher moves a T-shaped block from a randomized initial pose to a fixed target pose (Chi et al., 2023). The agent controls the pusher’s position and must manipulate the block through contact to achieve the desired position and orientation. We consider both state-based observations, consisting of the pusher’s position and ve-locity and the block’s pose, and image-based observations consisting of RGB images. Both settings share the same action space, reward function, and success criterion. An episode is successful when the block is within 10 pixels and 10 ◦ of the target pose, or covers more than 95% of the target area. 19 Published as a conference paper at ICLR 2027 0 1 2 3 4 5                
+
+> Time Steps ×10 6
+> 0.00 0.25 0.50 0.75 1.00
+> Success Rate
+> LESSON HLPS VALP 020 40 60 80 100 0123
+> 020 40 60 80 100 120
+> Time Steps
+> 0.00 0.25 0.50 0.75 1.00
+> Normalized Distance
+> LESSON HLPS VALP
+
+Figure 11: VALP learns goal representations consistently aligned with task progression. Left: Learning curves showing the success rate of VALP, LESSON, and HLPS on the CarParking environment. Curves report the mean over five seeds, with shaded regions denoting standard error. Right: Additional successful parking trajectories comparing goal-representation distance to the final configuration for VALP, LESSON, and HLPS, demonstrating that VALP learns representations consistently aligned with task progression. 
+
+The agent receives −1 at each step until success, when the reward becomes 0. Episodes terminate upon success or after 300 control steps. 
+
+Dataset and World Model Pretraining. We pretrain state-based and image-based world models on the PushT dataset released with DINO-WM (Zhou et al., 2024), using its original train/validation split. The dataset was generated by replaying expert demonstrations from Chi et al. (2023) under varying levels of action noise, providing broader state coverage, including transitions without contact between the pusher and block. Each episode contains simulator states, actions, and 224 × 224 RGB frames. The state-based world model predicts changes in the low-dimensional simulator state from the current state and action, following Nagabandi et al. (2018). The image-based model follows a joint-embedding predictive architecture (JEPA) (Assran et al., 2023; Bardes et al., 2024), using a convolutional encoder and action-conditioned predictor trained to match future latent representations over multiple steps without image reconstruction. 
+
+Integration with VALP-WM and TD-MPC2-WM. Both pretrained world models remain frozen during VALP training. In the state-based setting, the planner predicts future states through the learned dynamics model. In the image-based setting, three consecutive RGB frames are resized to 
+
+64 × 64 and encoded using the pretrained JEPA target encoder, with future latent states predicted through the action-conditioned model. In both settings, VALP learns its value-aware goal represen-tation and high-level policy on top of the fixed world model, while the low-level planner optimizes primitive actions toward the selected latent goals. For TD-MPC2-WM, the pretrained world model is similarly kept fixed, while its reward, value, and policy networks are trained online using the original TD-MPC2 objectives, with actions selected through its sampling-based planner. 
+
+F EXTENDED RESULTS 
+
+F.1 CAR PARKING ENVIRONMENT 
+
+Learning Curves. As shown in Figure 11, VALP learns the car parking task substantially faster and converges to near-perfect success, while LESSON and HLPS remain at markedly lower suc-cess rates throughout training. Unlike the navigation benchmarks, CarParking requires coordinated position and heading control under kinematic vehicle dynamics. These results extend the main benchmark findings to a qualitatively different long-horizon control problem, suggesting that VALP can generalize across tasks with different dynamics and control requirements. 
+
+Goal Representation. Figure 11 shows additional successful parking trajectories and the corre-sponding normalized representation distance to the final configuration. The same qualitative pattern as in Figure 2 appears across these examples: VALP remains most consistently aligned with task progress, with its distance consistently decreasing as the car approaches the target pose. LESSON is broadly aligned but exhibits more fluctuations, while HLPS shows larger deviations and is less consistent throughout the maneuver. These results further support that VALP learns a goal represen-tation that better tracks task-relevant progress. 20 Published as a conference paper at ICLR 2027 0 1 2 3 4 5
+
+> ×10 6
+> 0.00 0.25 0.50 0.75 1.00
+> Success Rate
+> AntMaze
+
+Dense      
+
+> 012345
+> ×10 6
+> 0.00 0.25 0.50 0.75 1.00
+
+Sparse      
+
+> 012345
+> ×10 6
+> 0.00 0.25 0.50 0.75 1.00
+
+Image      
+
+> 012345
+> ×10 6
+> 0.00 0.25 0.50 0.75 1.00
+
+Large                                              
+
+> 012345
+> ×10 6
+> 0.00 0.25 0.50 0.75 1.00
+> Success Rate
+> AntFourRooms
+> 012345
+> ×10 6
+> 0.00 0.25 0.50 0.75 1.00 012345
+> ×10 6
+> 0.00 0.25 0.50 0.75 1.00 012345
+> ×10 6
+> 0.00 0.25 0.50 0.75 1.00 012345
+> ×10 6
+> 0.00 0.25 0.50 0.75 1.00
+> Success Rate
+> AntPush
+> 012345
+> ×10 6
+> 0.00 0.25 0.50 0.75 1.00 012345
+> ×10 6
+> 0.00 0.25 0.50 0.75 1.00 012345
+> ×10 6
+> 0.00 0.25 0.50 0.75 1.00 012345
+
+Time Steps ×10 6     
+
+> 0.00 0.25 0.50 0.75 1.00
+> Success Rate
+> AntFall
+> 012345
+
+Time Steps ×10 6     
+
+> 0.00 0.25 0.50 0.75 1.00 012345
+
+Time Steps ×10 6     
+
+> 0.00 0.25 0.50 0.75 1.00 012345
+
+Time Steps ×10 6
+
+> 0.00 0.25 0.50 0.75 1.00
+
+SAC TD-MPC2 HIRO LESSON HLPS VALP-XY VALP 
+
+Figure 12: VALP is more robust to fixed challenging targets. Training curves report success rate on a fixed challenging evaluation target across environments (rows) and settings (columns). Curves show the mean over five runs, with shaded area denoting standard error. Table 3: VALP achieves the strongest overall performance on fixed challenging targets. Final success rates are reported across all environments and settings, averaged over five independent seeds. 
+
+Task Setting SAC TD-MPC2 HIRO LESSON HLPS VALP-XY VALP AntMaze Dense 41.6 ±22.4 98.0 ±1.1 66.8 ±20.7 98.0 ±1.6 88.0 ±5.3 89.2 ±3.0 100 ±0.0 
+
+Sparse 0.0 ±0.0 98.8 ±0.5 54.0 ±22.7 78.8 ±19.2 74.4 ±19.1 52.8 ±21.7 99.6 ±0.4 
+
+Image 58.4 ±23.9 97.6 ±0.4 – 21.6 ±19.2 52.4 ±21.6 – 100 ±0.0 
+
+Large 58.8 ±24.0 4.0 ±4.0 80.4 ±19.6 24.4 ±19.0 77.6 ±10.2 90.0 ±1.8 100 ±0.0 
+
+AntFourRooms Dense 56.8 ±23.2 69.2 ±12.8 73.2 ±19.0 3.6 ±3.6 26.8 ±8.0 86.4 ±2.5 99.6 ±0.4 
+
+Sparse 0.0 ±0.0 0.0 ±0.0 58.8 ±24.0 0.0 ±0.0 63.2 ±15.8 29.2 ±18.4 97.2 ±2.3 
+
+Image 95.6 ±1.2 2.4 ±2.4 – 0.0 ±0.0 0.8 ±0.8 – 72.8 ±14.7 
+
+Large 76.4 ±19.1 0.0 ±0.0 98.8 ±0.5 0.0 ±0.0 16.8 ±11.4 88.8 ±3.3 94.4 ±4.7 
+
+AntPush Dense 0.0 ±0.0 0.0 ±0.0 37.2 ±16.0 13.6 ±10.8 64.0 ±7.9 38.0 ±3.4 31.2 ±19.1 
+
+Sparse 0.0 ±0.0 0.0 ±0.0 0.0 ±0.0 21.2 ±10.2 48.4 ±14.1 5.6 ±5.1 39.2 ±17.0 
+
+Image 26.8 ±16.5 36.0 ±14.9 – 23.2 ±14.4 7.2 ±3.7 – 92.4 ±2.7 
+
+Large 1.2 ±0.8 0.0 ±0.0 10.0 ±10.0 18.8 ±16.4 21.2 ±13.0 32.0 ±4.2 79.6 ±6.5 
+
+AntFall Dense 0.0 ±0.0 30.0 ±8.3 9.6 ±7.7 19.6 ±11.1 8.0 ±4.2 60.8 ±3.3 80.0 ±4.0 
+
+Sparse 0.0 ±0.0 26.0 ±10.8 0.0 ±0.0 12.8 ±8.8 18.4 ±5.1 13.6 ±13.6 14.4 ±14.4 
+
+Image 0.0 ±0.0 34.0 ±14.2 – 0.0 ±0.0 0.0 ±0.0 – 80.0 ±5.9 
+
+Large 0.0 ±0.0 0.0 ±0.0 59.6 ±5.7 3.6 ±3.6 2.4 ±1.5 52.8 ±5.8 71.6 ±6.2 
+
+Average 26.0 31.0 45.7 21.2 35.6 53.3 78.2 
+
+21 Published as a conference paper at ICLR 2027 
+
+Table 4: VALP performs consistently across diverse benchmark settings. Final success rates are reported across all considered settings with randomly sampled evaluation goals, averaged over five independent seeds. 
+
+Task Setting SAC TD-MPC2 HIRO LESSON HLPS VALP-XY VALP AntMaze Dense 48.4 ±18.2 98.8 ±0.8 76.8 ±14.5 98.4 ±1.0 92.4 ±1.5 89.6 ±1.5 100 ±0.0 
+
+Sparse 21.2 ±12.6 99.2 ±0.8 68.8 ±19.1 97.2 ±1.4 84.0 ±6.3 84.8 ±5.9 100 ±0.0 
+
+Image 60.8 ±21.6 96.8 ±1.0 – 78.4 ±5.1 69.2 ±11.7 – 100 ±0.0 
+
+Large 82.0 ±6.0 87.2 ±1.4 98.0 ±2.0 71.2 ±9.1 84.0 ±3.7 91.6 ±2.0 100 ±0.0 
+
+AntFourRooms Dense 58.0 ±20.5 91.6 ±1.3 72.4 ±17.7 58.4 ±6.1 73.6 ±4.6 92.8 ±2.6 99.6 ±0.4 
+
+Sparse 8.4 ±3.1 81.2 ±1.8 70.8 ±14.5 65.2 ±3.8 82.4 ±3.0 84.4 ±2.6 99.2 ±0.5 
+
+Image 87.6 ±2.3 81.2 ±2.2 – 29.2 ±2.0 20.8 ±2.8 – 98.8 ±0.5 
+
+Large 68.8 ±17.2 76.8 ±2.3 98.0 ±0.6 22.0 ±3.2 64.8 ±3.5 95.6 ±1.2 96.4 ±1.9 
+
+AntPush Dense 74.8 ±7.2 79.6 ±0.4 92.8 ±3.1 78.4 ±1.6 91.2 ±2.9 83.2 ±1.8 86.0 ±3.9 
+
+Sparse 41.2 ±7.9 79.6 ±1.0 73.6 ±9.5 78.0 ±1.9 86.0 ±2.5 78.8 ±1.0 89.6 ±4.1 
+
+Image 73.6 ±16.4 87.2 ±2.9 – 74.8 ±6.5 68.8 ±3.9 – 98.4 ±0.4 
+
+Large 48.0 ±17.2 77.6 ±1.7 85.2 ±4.0 80.0 ±1.9 76.8 ±1.6 82.8 ±1.4 94.0 ±3.3 
+
+AntFall Dense 70.8 ±5.0 81.6 ±2.6 72.0 ±2.0 75.6 ±2.9 64.4 ±2.0 85.6 ±1.9 92.0 ±1.4 
+
+Sparse 38.4 ±12.7 73.2 ±3.2 61.6 ±4.5 77.2 ±2.6 57.2 ±2.9 72.0 ±2.6 71.2 ±4.5 
+
+Image 62.8 ±3.3 80.4 ±4.4 – 71.2 ±1.8 50.8 ±2.7 – 94.8 ±1.4 
+
+Large 59.6 ±1.8 68.8 ±1.6 79.6 ±5.4 67.2 ±5.0 58.4 ±2.8 78.8 ±1.2 93.6 ±0.8 
+
+Average 56.5 83.8 79.1 70.2 70.3 85.0 94.6 
+
+F.2 MUJOCO ENVIRONMENTS 
+
+Benchmark. Table 4 reports the final success rates corresponding to the benchmark learning curves in Figure 3. VALP achieves the highest average performance across all configurations. VALP attains the highest final success rate in 13 of the 16 configurations, highlighting its consistency across reward structures, observation modalities, and task scales. 
+
+Fixed Challenging Target. Figure 12 and Table 3 report performance when every method is eval-uated on a fixed challenging target. The advantage of VALP becomes substantially more pronounced in this setting: it achieves an average success rate of 78 .2% , compared with 53 .3% for the next-best method. The learning curves show that this gap is not limited to final performance; VALP typi-cally reaches high success earlier and maintains it more consistently. Flat world-model control with TD-MPC2 remains strong on AntMaze , but degrades sharply on tasks requiring longer-horizon co-ordination, indicating that accurate short-horizon control alone is insufficient for reliably reaching difficult distant objectives. Hierarchical baselines remain competitive in individual configurations, but their performance varies considerably across tasks and settings. The substantial gap between VALP and VALP-XY further highlights the role of the learned value-aware goal space: retaining the same world-model controller while restricting the high-level interface to coordinate-based goals leads to a large drop in average performance. Together, these results indicate that coupling long-horizon goal selection with closed-loop world-model planning is particularly beneficial when suc-cess requires repeatedly realizing a specific, difficult sequence of intermediate objectives. F.3 EXTENSION TO STOCHASTIC DYNAMICS 
+
+Setup. We evaluate whether VALP remains effective when the environment dynamics are stochas-tic. Following HLPS (Wang et al., 2024b), we use the stochastic variant of AntMaze, in which Gaussian noise with standard deviation σ = 0 .1 is added to the (x, y ) position of the Ant after every environment step. The noise is applied both during training and evaluation. All other aspects of the task follow the dense-reward AntMaze setting of Section 4.2. We compare VALP against the learned-goal hierarchical baselines HLPS and LESSON, and report results over five independent runs for each method. 
+
+Results. Figure 13 shows that VALP retains its sample efficiency under stochastic dynamics. On randomly sampled goals, VALP reaches near-perfect success within roughly 10 6 steps, while LES-SON approaches the same level only after about 3 × 10 6 steps and HLPS plateaus around 0.8. The gap widens on the fixed challenging goal, which requires a long sequence of coordinated subgoals around the central wall, so that perturbations accumulate over a longer horizon. VALP solves this goal reliably after about 1.2×10 6 steps. LESSON eventually reaches comparable final performance, but only after roughly 3.3 × 10 6 steps and with large variation across runs in between. HLPS, de-spite modeling subgoal uncertainty explicitly, does not make progress on the fixed goal until about 
+
+2.5 × 10 6 steps and reaches only about 0.35 success, with high variance across runs. These results further demonstrate the effectiveness of VALP under stochastic dynamics. 22 Published as a conference paper at ICLR 2027 0 1 2 3 4 5
+
+Time Steps ×10 6
+
+> 0.00 0.25 0.50 0.75 1.00
+> Success Rate
+
+Random Goal      
+
+> 012345
+
+Time Steps ×10 6
+
+> 0.00 0.25 0.50 0.75 1.00
+
+Fixed Goal   
+
+> HLPS LESSON VALP
+
+Figure 13: VALP is robust under stochastic dynamics. Training curves report success rate on randomly sampled goals (left) and a fixed challenging target (right) on AntMaze under stochastic conditions. Curves show the mean over five runs, with shaded area denoting standard error. 0 2 4 6 8 10  
+
+> Time Steps ×10 6
+> 0.00 0.25 0.50 0.75 1.00
+> Success Rate
+
+AntMaze               
+
+> Old Reset Position New Reset Position LESSON HLPS VALP VALP-DR
+> Random Goal Fixed Goal LESSON 62.4 ±5.7 0.0 ±0.0
+> HLPS 46.4 ±3.1 0.0 ±0.0
+> VALP 96.0 ±1.4 96.8 ±2.3
+> VALP-DR 44.8 ±2.1 0.0 ±0.0
+
+Figure 14: VALP’s goal interface remains effective for changed task layout and dynamics. Fine-tuning in AntMaze after shifting the reset position to the opposite side of the environment and limiting every joint torque to 75% of its original range. The learned goal representations are held fixed during training. 
+
+F.4 REPRESENTATION TRANSFER ACROSS MODIFIED DYNAMICS 
+
+Setup. To test transfer beyond a change in initialization, we additionally restrict the Ant’s actu-ation. Starting from the same trained AntMaze agents, we shift the reset position to the opposite side of the environment as in Section 4.3 and, in addition, limit every joint torque to 75% of its original range throughout fine-tuning and evaluation. As before, we freeze the goal representa-tion and the low-level control mechanism and retrain only the high-level actor and critic for 10 Menvironment steps. Because the low-level controllers were trained with the full torque range, the restriction changes the motions they can produce and, consequently, the transitions the high-level policy observes for a given subgoal. We report results over five independent runs. 
+
+Results. Figure 14 shows that VALP’s advantage persists when both the initial configuration and available actuation change. The baselines LESSON, HLPS, and VALP-DR exhibit little improve-ment throughout training, suggesting that their learned representations do not support effective adap-tation to the new task. In contrast, VALP recovers to nearly 100% success despite keeping its goal representation fixed. Together with Section 4.3, these results demonstrate that VALP’s learned rep-resentations remain effective under changes to both task configuration and dynamics. 
+
+G IMPORTANCE OF VALUE -A WARE GOAL REPRESENTATIONS 
+
+Setup. We investigate the importance of value-aware goal learning through two additional base-lines. LatentMPC plans directly in the original latent state space without a separate value-aware goal representation. The high-level policy selects state-space subgoals, which are mapped into the latent space z through the shared encoder. The low-level planner then optimizes action sequences to min-imize the predicted latent distance to the encoded subgoal. VALP-RW retains VALP’s architecture but replaces value distillation with an auxiliary objective that predicts cumulative extrinsic rewards over each high-level segment from the compressed representation and selected goal displacement. Together, these baselines assess the benefits of a dedicated value-aware goal space and long-horizon value supervision. 
+
+Results. Figure 15 compares VALP with both baselines under fixed challenging goal evaluation across the four Ant environments. VALP consistently outperforms both variants, demonstrating the importance of learning a dedicated goal representation shaped by long-horizon value information. Compared with LatentMPC, VALP achieves higher success rates, particularly on AntFourRooms, 23 Published as a conference paper at ICLR 2027 0 1 2 3 4 5                     
+
+> Time Steps ×10 6
+> 0.00 0.25 0.50 0.75 1.00
+> Success Rate
+> AntMaze
+> 012345
+> Time Steps ×10 6
+> 0.00 0.25 0.50 0.75 1.00
+> AntFourRooms
+> 012345
+> Time Steps ×10 6
+> 0.00 0.25 0.50 0.75 1.00
+> AntPush
+> 012345
+> Time Steps ×10 6
+> 0.00 0.25 0.50 0.75 1.00
+> AntFall
+> LatentMPC VALP-RW VALP
+
+Figure 15: Value-aware goal learning improves long-horizon control. Success rates of VALP and two representation-learning variants, LatentMPC and VALP-RW, on fixed challenging targets across four environ-ments. LatentMPC plans in the original encoded latent space, while VALP-RW replaces value distillation with segment reward prediction. Curves show the mean over five seeds, with shaded regions denoting standard error. 
+
+AntPush, and AntFall. On AntMaze, LatentMPC eventually approaches VALP’s performance but requires substantially more environment interactions. These results suggest that the original latent state representation, although sufficient for dynamics prediction, does not necessarily provide an effective space for specifying and tracking temporally extended objectives. 
+
+H LATENT GOAL REACHABILITY 
+
+Proposition 3.1 establishes that proximity in the learned goal representation bounds differences in high-level value predictions under the stated assumptions. However, this property does not guarantee that selected latent goals are reachable through primitive actions. We therefore investigate whether the learned representation supports effective goal realization by measuring the progress of the model-predictive controller toward high-level objectives throughout training. 
+
+Setup. We evaluate VALP on AntMaze with dense rewards and a fixed goal, collecting 100 episodes at training checkpoints from 0.1M to 5M steps. We measure goal-tracking performance as the percentage of high-level segments in which the controller reduces the Euclidean distance to the selected goal in the learned representation space. 
+
+Table 5: VALP learns to reliably track selected latent goals throughout training. We report the percentage of high-level segments that end closer to their selected subgoals in the learned goal space. Results are evaluated on fixed-goal AntMaze using 100 episodes per checkpoint, with each segment spanning 10 primitive steps.             
+
+> Training Steps 0.1M 0.25M 0.5M 1M 2M 5M Segments Ending Closer (%) 42.1 61.6 80.8 95.0 99.9 100.0
+
+Results. As shown in Table 5, the fraction of segments ending closer to their selected goals in-creases from 42.1% at 0.1M steps to 95.0% at 1M steps, reaching nearly 100% thereafter. This suggests that, as the goal representation and world model improve, the planner becomes increas-ingly effective at realizing objectives selected by the high-level policy. Importantly, this progress is measured in the learned value-aware goal space rather than predefined geometric coordinates. While Proposition 3.1 does not guarantee goal reachability, these results demonstrate that effec-tive goal tracking emerges empirically through joint representation learning and world-model-based planning. Thus, the learned representation not only preserves task-relevant value distinctions but also provides a practical objective space for short-horizon control. 
+
+I OFF -P OLICY CORRECTION 
+
+VALP trains from replayed trajectory segments collected under earlier versions of the planner and the learned goal representation. As both evolve, a stored displacement ∆gτ may specify a different objective in the current goal space, and the current planner may produce different behavior when pursuing it. The stored displacement may therefore no longer be consistent with the segment’s observed outcome under the current controller. To mitigate this mismatch, we relabel sampled high-level transitions before gradient updates. For a segment starting at τ with length ℓτ , we construct a candidate set C(∆ gτ ) containing the stored displacement and Gaussian perturbations clipped to [−1, 1] dg . We select ˜︂ 
+
+∆gτ = arg min  
+
+> δ∈C (∆ gτ)
+
+⃦⃦ ψθ (zτ +ℓτ ) −[︁ ψθ (zτ ) + δ]︁⃦⃦ 2 , zt = ϕθ (st). (11) 24 Published as a conference paper at ICLR 2027 This selects the candidate whose implied absolute goal is closest to the observed endpoint under the current representation. The selected displacement ˜︂ ∆gτ replaces the stored displacement ∆gτ
+
+for high-level critic learning and value distillation, while the segment reward and observed states remain unchanged. 
+
+J COMPUTATION TIME 
+
+We compare action-selection and update times on a single AntMaze environment using an NVIDIA RTX 5090 GPU. For a fair comparison, we use a horizon of H = 10 steps for all hierarchical meth-ods. After compilation, we measure action selection and updates separately over 100 consecutive environment steps, grouped into ten windows of ten steps. Each action window covers one com-plete subgoal segment. Update timings follow each method’s training update-to-data ratio and are amortized per environment step. Environment simulation and replay sampling are excluded. All timing measurements use JAX implementations for runtime consistency. While our main bench-mark experiments use the authors’ original PyTorch implementations of LESSON and HLPS, we additionally implement these methods in JAX for the computational comparison. The reported run-times for LESSON and HLPS are measured using our JAX implementations. Table 6 reports the mean and standard error across the ten window averages. VALP has a similar action-selection cost to TD-MPC2, while both are slower than direct policy execution. Conversely, VALP requires less update time per environment step than hierarchical methods LESSON, HLPS, and HIRO under their respective training schedules. 
+
+Table 6: Action-selection and amortized update time in milliseconds per environment step, reported as mean ±
+
+standard error over ten 10-step window averages from one run.                                           
+
+> Method SAC TD-MPC2 HIRO LESSON HLPS VALP Action (ms/step) 0.133 ±0.001 2.015 ±0.002 0.200 ±0.002 0.199 ±0.002 0.275 ±0.002 1.936 ±0.008
+> Update (ms/step) 0.140 ±0.001 0.314 ±0.001 1.641 ±0.008 1.972 ±0.017 1.919 ±0.026 0.377 ±0.002
+
+K PROOF OF VALUE PRESERVATION 
+
+We provide the proof of Proposition 3.1. Recall that Qhi  
+
+> θ
+
+denotes the fixed high-level critic, ˜︁ Qθ
+
+its compressed imitator, and ψ the mapping from latent states to the learned goal representation. The high-level action is a goal displacement ∆g. We assume that the compressed critic uniformly approximates the high-level critic, 
+
+sup 
+
+> z, ∆g
+
+⃓⃓⃓ Qhi  
+
+> θ
+
+(z, ∆g) −˜︁ Qθ (ψ(z), ∆g)⃓⃓⃓ ≤ ϵ, (12) and that ˜︁ Qθ is uniformly L-Lipschitz in its representation argument, i.e., ⃓⃓⃓˜︁ 
+
+Qθ (u1, ∆g) −˜︁ Qθ (u2, ∆g)⃓⃓⃓ ≤ L∥u1 − u2∥2 (13) for all representations u1, u 2 and high-level actions ∆g.
+
+Proof of Proposition 3.1. Consider arbitrary latent states z1, z 2 and fix a high-level action ∆g.Adding and subtracting the corresponding predictions of the compressed critic gives ⃓⃓ 
+
+Qhi  
+
+> θ
+
+(z1, ∆g) − Qhi  
+
+> θ
+
+(z2, ∆g)⃓⃓ =⃓⃓⃓ Qhi  
+
+> θ
+
+(z1, ∆g) −˜︁ Qθ (ψ(z1), ∆g)+˜︁ Qθ (ψ(z1), ∆g) −˜︁ Qθ (ψ(z2), ∆g)+˜︁ Qθ (ψ(z2), ∆g) − Qhi  
+
+> θ
+
+(z2, ∆g)⃓⃓⃓ .
+
+(14) Applying the triangle inequality yields ⃓⃓ 
+
+Qhi  
+
+> θ
+
+(z1, ∆g) − Qhi  
+
+> θ
+
+(z2, ∆g)⃓⃓ 
+
+≤⃓⃓⃓ Qhi  
+
+> θ
+
+(z1, ∆g) −˜︁ Qθ (ψ(z1), ∆g)⃓⃓⃓ 
+
++⃓⃓⃓˜︁ Qθ (ψ(z1), ∆g) −˜︁ Qθ (ψ(z2), ∆g)⃓⃓⃓ 
+
++⃓⃓⃓˜︁ Qθ (ψ(z2), ∆g) − Qhi  
+
+> θ
+
+(z2, ∆g)⃓⃓⃓ .
+
+(15) 25 Published as a conference paper at ICLR 2027 By the uniform approximation assumption in equation 12, the first and third terms in equation 15 are each bounded by ϵ. Applying the Lipschitz condition in equation 13 to the second term gives ⃓⃓⃓˜︁ 
+
+Qθ (ψ(z1), ∆g) −˜︁ Qθ (ψ(z2), ∆g)⃓⃓⃓ ≤ L ∥ψ(z1) − ψ(z2)∥2 . (16) Combining these bounds, ⃓⃓ 
+
+Qhi  
+
+> θ
+
+(z1, ∆g) − Qhi  
+
+> θ
+
+(z2, ∆g)⃓⃓ ≤ 2ϵ + L ∥ψ(z1) − ψ(z2)∥2 . (17) Since equation 17 holds for every ∆g, taking the supremum over the high-level action establishes 
+
+sup 
+
+> ∆g
+
+⃓⃓ Qhi  
+
+> θ
+
+(z1, ∆g) − Qhi  
+
+> θ
+
+(z2, ∆g)⃓⃓ ≤ 2ϵ + L ∥ψ(z1) − ψ(z2)∥2 , (18) which proves Proposition 3.1. 
+
+Scope of the result. Proposition 3.1 is conditional on uniform approximation and Lipschitz as-sumptions. The empirical distillation objective used by VALP minimizes imitation error over sam-pled transitions and therefore does not itself establish the uniform bound in equation 12. Moreover, the result is one-directional: proximity in the learned representation bounds differences in high-level value predictions, but similar value predictions need not imply proximity in representation space. Most importantly, the proposition does not establish reachability or controllability in the learned goal space. Value-equivalent states may differ in their local controllability, and Euclidean distance in the representation need not correspond to control effort or temporal distance. These properties are therefore not implied by Proposition 3.1; VALP instead uses learned latent dynamics and model-predictive replanning to track selected targets. 
+
+L LIMITATIONS OF VALUE -A WARE GOAL LEARNING 
+
+Value-based representation learning seeks to preserve information relevant to decision making rather than reconstructing all aspects of the environment (Li et al., 2006; Ferns et al., 2012; Grimm et al., 2020; Farahmand et al., 2017). Recent approaches extend these principles to learned representa-tions and hierarchical abstractions (Gelada et al., 2019; Zhang et al., 2021; Nachum et al., 2019; Park et al., 2023). However, the quality of such representations depends on the accuracy and in-formativeness of the learning signals used for supervision. Sparse rewards, insufficient exploration, and inaccurate value estimates can limit the ability to distinguish states with different long-term consequences, potentially leading to less informative abstractions. Our sparse-reward experiments (Section 4.2) demonstrate that VALP remains effective under challenging reward conditions, while our representation analyses (Section 4.4) show that the learned goal space captures task-relevant structure and suppresses sensitivity to less relevant variables. Moreover, value preservation does not inherently guarantee reachability or controllability, although our empirical goal-tracking anal-ysis (Appendix H) demonstrates that the learned representation supports effective progress toward selected objectives. While these results provide evidence that the potential limitations do not pre-vent effective learning in our evaluated settings, broader guarantees on representation quality and controllability remain an important direction for future work. 
+
+M BASELINE IMPLEMENTATIONS 
+
+We describe the source and any modifications for each baseline. Unless stated otherwise, we use the hyperparameters recommended by the original authors and evaluate all methods under the common protocol described in Section 4. 
+
+SAC and TD-MPC2. We implement SAC (Haarnoja et al., 2018) and TD-MPC2 (Hansen et al., 2024) in JAX, following the implementations described in the original papers. 
+
+HIRO. We implement HIRO (Nachum et al., 2018) in JAX following the algorithmic formulation of the original paper. We use the Ant’s planar (x, y ) position as the two-dimensional subgoal space. 
+
+LESSON and HLPS. We use the official implementations released by the authors of LESSON (Li et al., 2021b) and HLPS (Wang et al., 2024b), retaining their published hyperparameter settings without modification. 26 Published as a conference paper at ICLR 2027 
+
+VALP-XY. We replace VALP’s value-aware goal representation with a two-dimensional repre-sentation trained to predict the Ant’s ground-truth (x, y ) coordinates, while keeping the remaining architecture unchanged. 
+
+VALP-RL. We replace VALP’s model-predictive low-level controller with a learned goal-conditioned RL policy trained to reach the same value-aware latent goals, while keeping the re-maining architecture unchanged. 
+
+VALP-DR. We replace VALP’s value-aware goal representation with a representation learned from transition dynamics using the slowness-based objective of Li et al. (2021b), while keeping the remaining architecture unchanged. 
+
+N ICEM 
+
+Improved Cross-Entropy Method (iCEM) iteratively refines a sampling distribution over candidate action sequences (Pinneri et al., 2021). At each iteration, sequences are sampled and evaluated through the dynamics model, and the highest-scoring candidates, called elites, are used to update the distribution’s mean and variance. Temporally correlated sampling, elite reuse, and a progressively smaller population improve sampling efficiency. After optimization, the first action of the best evaluated sequence is executed, and planning is repeated from the next observed state. Within VALP, iCEM serves as the sampling-based trajectory optimizer for low-level goal realization. We follow the original paper for the core optimization procedure, while evaluating candidate action sequences through the learned latent dynamics using terminal Euclidean distance to the high-level subgoal as the planning objective. Following the paper’s fixed hyperparameters (Table S5), we use 
+
+K = 10 elites, initial standard deviation σinit = 0 .5, momentum coefficient ρ = 0 .1, population decay factor γp = 1 .25 , and an elite reuse fraction of 0.3. Following its low-budget learned-model setting, we use three optimization iterations, with an initial population of 300 candidate sequences. Sampling uses temporally correlated Gaussian noise with exponent β = 2 , which we select specif-ically for VALP, followed by clipping to the action bounds. Elites are reused between optimization iterations and shifted between consecutive control steps. Across consecutive replanning steps before the planning horizon resets, the sampling mean is warm-started from the previous solution, while the variance is reset at each solve. The mean candidate is evaluated in the final iteration, and the first action of the best evaluated sequence is executed. 27

@@ -1,0 +1,821 @@
+Title: Learning to Decompose and Act: Landmark-Based Manager–Worker Policies for Generalized Planning at Scale
+
+URL Source: https://arxiv.org/pdf/2612.33585v1
+
+Published Time: Tue, 22 Dec 2026 04:48:37 GMT
+
+Number of Pages: 36
+
+Markdown Content:
+# LEARNING TO DECOMPOSE AND ACT : LANDMARK -BASED MANAGER –W ORKER POLICIES FOR 
+
+# GENERALIZED PLANNING AT SCALE 
+
+Michael Aichmüller & Hector Geffner 
+
+RWTH Aachen University 
+
+## ABSTRACT 
+
+Learning policies on small tasks that generalize zero-shot to orders-of-magnitude larger instances remains a core challenge in sequential decision-making. Gener-alized planning over symbolic PDDL domains isolates this combinatorial scaling problem from perceptual confounders, yet remains computationally hard: as ob-ject counts grow, both plan horizons and applicable actions explode—reaching tens of millions of actions per state—stalling primitive action policies and clas-sical search planners alike. We introduce Landmarker, a two-level relational hi-erarchy that decomposes tasks into single-atom subproblems drawn from auto-matically extracted necessary intermediate facts, called landmarks : a manager selects the next landmark, and a worker generates primitive actions to achieve it. Both policies are Relational Graph Neural Networks that generate deci-sions autoregressively—predicate or schema, followed by object arguments—re-encoding each partial choice into the graph to avoid complete candidate enumer-ation while also breaking object symmetries. Crucially, both levels train indepen-dently via polynomial, intentionally incomplete width-based search: the manager trains by RL against a planning-width based search whose structural capability limit forces scale-invariant decomposition, while the worker imitates plans from said search and replaces it at deployment. On the IPC 2023 learning track (train-ing on ≤ 40 objects, testing up to 1461 ), Landmarker solves 91% of test instances through greedy policy execution without backtracking. It surpasses every learned policy or heuristic ( ≤ 74% ) and classical search planners including Fast Down-ward Stone Soup (70%) and LAMA (65%), reviving landmarks in their original role as subgoals. 
+
+## 1 INTRODUCTION 
+
+A central challenge in sequential decision-making is size and horizon generalization : learning poli-cies on small tasks that transfer zero-shot to instances with orders of magnitude more entities, combi-natorially larger action spaces, and much longer horizons. In pixel-based, embodied, or open-ended benchmarks, algorithmic generalization failures are entangled with perception noise, partial observ-ability, and ambiguous rewards. Generalized planning over symbolic PDDL domains strips away those confounders and isolates the pure combinatorial reasoning problem. A domain specifies fixed relational predicates and parameterized action schemas (such as transporting packages by truck over a road network; Figure 1a), while instances vary arbitrarily in objects, initial state, and conjunctive goal. Having the symbolic transition model does not render the task trivial: classical planners given the exact same model still hit an exponential search wall at scale, failing on hard instances and dead-end domains even with hours of compute. Generalized planning is thus a rigorous, verifiable testbed for (hierarchical) reinforcement learning, relational representation learning, and structured action generation—directly relevant to model-based domains such as task-and-motion planning, formal verification, and typed tool orchestration. Existing approaches learn symbolic rules (Francès et al., 2021), neural heuristics inside search (Chen et al., 2024a;b), primitive action (flat) policies (Toyer et al., 2020; Ståhlberg et al., 2022a;b; Aich-müller et al., 2026a), or lookahead policies that pick a subgoal state only after local search generates an expanded set of alternatives (Aichmüller & Geffner, 2025; Aichmüller et al., 2026b). Yet scaling 1arXiv:2612.33585v1 [cs.AI] 20 Dec 2026 (a) Atomic decomposition of a Transport task task goal G = {at( p1, l 3), at( p2, l 1)}
+
+Manager    
+
+> πM(g|s, G )
+
+Worker                     
+
+> πW(a|s, g )
+> l1l2l3
+> t
+> p2p1p2p1
+> s0
+> l1l2l3
+> tp1
+> p2p2p1
+> s1
+> l1l2l3
+> t
+> p2p2p1
+> s2
+> l1l2l3
+> t
+> p2p1
+> s3
+
+in( p1, t ) at( p1, l 3) at( p2, l 1) task goal reached 
+
+> drive( t, l 1, l 2)pick -up( t, l 2, p 1)drive( t, l 2, l 3)drop( t, l 3, p 1)pick -up( t, l 3, p 2)drive( t, l 3, l 2)drive( t, l 2, l 1)drop( t, l 1, p 2)
+
+(b) Manager training from subgoal outcomes (c) Worker training from search plans 
+
+Manager πM LIW(1)  
+
+> width-based search
+> subgoal gs′, outcome
+
+IW(2)  
+
+> width-based search
+
+Worker πW
+
+> plans reaching landmark atoms
+
+Figure 1: Landmarker learns a manager πM (g | s, G ) selecting single-atom landmark subgoals g
+
+and a worker πW (a | s, g ) achieving them with primitive actions. (a) A transport task solved via three atomic subgoals; in( p1, t ) is a necessary intermediate fact (landmark) absent from G. Dashed boxes mark goal locations; capacity arguments are omitted. (b–c) Both levels train independently via width-based search (Section 2): the manager trains by RL with LIW(1) as worker, and the worker imitates IW(2) plans, replacing search at test time. from small training instances ( ≤ 40 objects) to large test instances ( > 1,000 objects) exposes two obstacles: 1. Combinatorial goals and long horizons. Larger instances combine many goal atoms into unseen conjunctions requiring hundreds or thousands of actions; in dead-end domains, achieving goal atoms in the wrong order renders the task unsolvable without backtracking. 2. Combinatorial decision spaces. A predicate or action schema of arity r admits up to 
+
+nr instantiations over n objects. The initial state of the largest test instance of childsnack 
+
+(preparing and serving gluten-free and regular sandwiches to children, combining breads, fillings, trays, and sandwiches across 1 326 objects) has 47 million applicable actions, mak-ing enumerative scoring intractable. We address the first obstacle with Landmarker, a manager–worker hierarchy that reverses lookahead-then-select into guided atomic decomposition . The manager selects one ground atom g from an au-tomatically extracted vocabulary of landmarks —facts, or disjunctions of facts, that every solution plan must satisfy (Hoffmann et al., 2004). Choosing g in state s defines the single-atom subproblem 
+
+P [s, g ] with initial state s and goal {g}. The worker applies primitive actions until g holds (or fails), after which the manager chooses again from the reached state s′ (Figure 1a). Because atomic sub-goals come from the domain’s fixed predicate vocabulary, their goal forms recur across all instance sizes; the worker reuses its skills while the manager learns a dead-end-avoiding, state-dependent serialization (Lipovetzky & Geffner, 2012; Bonet & Geffner, 2024). Historically, landmarks were introduced as subgoals for a base planner (Porteous et al., 2001; Hoffmann et al., 2004), but that static control loop underperformed against landmark-counting heuristics such as LAMA (Richter & Westphal, 2010). Meanwhile, hierarchical RL learns both levels but typically within one fixed environment (Nachum et al., 2018; Levy et al., 2019; Kim et al., 2021). Landmarker learns to order and achieve landmark subgoals across instances whose objects, goals, and candidate sets grow by orders of magnitude. To address the second obstacle, both policies are Relational Graph Neural Networks (R-GNNs) that generate decisions autoregressively—a predicate or schema followed by its object arguments (Janisch et al., 2023). Each partial choice is written back into the graph via typed relations and message passing is re-run. Consequently, a decision of arity k needs only k +1 passes independently of object count n, instead of scoring up to O(nk) candidates. Conditioning on prior bindings also breaks symmetries among indistinguishable objects, e.g., binding one package to the first slot lets message passing route its destination to the second slot, increasing relational expressivity. 2Finally, to avoid HRL co-adaptation non-stationarity, we train both policies independently using polynomial, intentionally incomplete width-based search (Lipovetzky & Geffner, 2012) (Figure 1b– c). During manager RL, a bounded-width search (LIW(1)) executes each subgoal. Its incomplete-ness is a design feature, because novelty pruning tests structural complexity rather than a hand-crafted step or time limit and, thus, enforces meaningful decomposition along the scale-invariant capability boundary . Separately, the worker imitates plans from goal-free bounded-width searches (IW(2)) and replaces search at deployment. Our contributions are: • Landmark-based hierarchical policies with generative relational decoding: a two-level architecture decomposing variable-size tasks into single-atom landmark subproblems, us-ing graph-conditioned autoregressive R-GNNs to avoid O(nr ) enumeration and break ob-ject symmetry. • Decoupled training via width-based search proxy: independent training in which inten-tionally incomplete width-based search provides a stationary, scale-invariant executor for manager RL and hindsight-relabeled plans for worker imitation, with the learned worker replacing search at test time. • Strong zero-shot scale generalization on IPC 2023: Landmarker solves 818/900 test instances (including 259/300 of the hard set), outperforming every learned policy, learned heuristic, and classical portfolio including Fast Downward Stone Soup (634) and LAMA (582), while scaling where width-based search times out. 
+
+## 2 BACKGROUND 
+
+We review classical planning, landmarks, width-based search, and relational GNNs (notation in Appendix G). 
+
+Classical planning and general policies. We study typed STRIPS domains with negative precon-ditions and positive conjunctive goals. A domain defines object types, predicates, and parameterized action schemas shared across instances; an instance P specifies finite objects O, initial state I, and goal atoms G. A ground atom applies a predicate to objects, e.g., at( p1, l 2) in Figure 1(a). An action schema defines preconditions and effects over parameters—e.g., drive( x, y, z ) requires at( x, y ) and 
+
+road( y, z ), deletes at( x, y ), and adds at( x, z )—and grounding binds parameters to objects, yielding a ground action such as drive( t, l 1, l 2). A state s is the set of true ground atoms. Action a is applica-ble in s if pre +(a) ⊆ s and pre −(a) ∩ s = ∅, yielding (s \ del( a)) ∪ add( a). Predicates unmodified by actions (e.g., road ) are static ; others are fluent . A plan is an applicable action sequence from I
+
+to a state containing G. We write P [s, G ] for instance P from state s with goal G, and P [s, g ] for 
+
+P [s, {g}]. A general policy acts across instances of a domain regardless of |O| .
+
+Landmarks. A fact landmark is a ground atom that holds at least once along every solution plan (e.g., in( p1, t ) in Figure 1a). A disjunctive landmark is a set of atoms such that every solution visits a state satisfying at least one member (Hoffmann et al., 2004), so individual members need not themselves be necessary. We extract landmarks from the delete relaxation , which drops delete effects and negative fluent preconditions while keeping static conditions: intuitively, facts persist once achieved (a truck or package can occupy multiple places simultaneously), making necessary facts tractable to compute. Because every true plan also solves the delete relaxation, every relaxation landmark is a landmark of the original task. 
+
+Width-based search. Iterated Width, IW( k), is a breadth-first search that prunes any new state unless some tuple of at most k atoms becomes jointly true for the first time (Lipovetzky & Geffner, 2012). For fixed k, IW( k) runs in time and space polynomial in the number of ground atoms, but is incomplete : it is guaranteed to find a plan only if the problem’s width (how many atoms must be tracked jointly to progress) is at most k; otherwise it may prune every solution. In transport ,driving an empty truck to a package has width 1 (each new truck location is a novel atom), whereas delivering a loaded package requires tracking both the truck’s location and the carried package, hence width 2. Our landmark-guided variant, LIW(1), tests only pairs containing one atom from the landmark vo-cabulary and one free atom (falling back to IW(1) when no landmark holds); the ‘1’ counts the free 3atom. Once in( p1, t ) is recognized as a landmark, LIW(1) tracks (in( p1, t ), at( t, l )) and solves the delivery cheaply. LIW(1) keeps every state IW(1) keeps and at most those IW(2) keeps, remaining polynomial and incomplete. Like BFWS( f5) and BFWS( R) (Lipovetzky & Geffner, 2017; Francès et al., 2017), LIW(1) focuses novelty using relevant atoms; however, BFWS ranks states to stay complete, whereas LIW(1) prunes states—a property we build on in training (Section 3.3). 
+
+Relational graph neural networks. Planning states are relational structures with predicates of varying arities and ordered arguments. Relational Graph Neural Networks (R-GNNs; Ståhlberg et al., 2022a) perform message passing over these structures by treating each object o ∈ O as a node and each ground atom q = P (o1, . . . , o r ) ∈ R as a directed hyperedge. Object embeddings start at 
+
+h0 
+
+> o
+
+= 0 ∈ Rd. At each layer 0 ≤ l < L , every atom q = P (o1, . . . , o r ) computes r position-specific messages through a predicate-specific multilayer perceptron: 
+
+MLP P(︁ hlo1 ∥ · · · ∥ hlor)︁ =(︁ mlq, 1, . . . , m lq,r )︁ ∈ Rr×d, (1) where ∥ denotes concatenation and mlq,j ∈ Rd is sent to the object at argument position j.Each object aggregates its incident messages via a coordinatewise smooth maximum mlo = 
+
+> 1
+> β
+
+log ∑︁ (q,j )∈I (o) exp( βm lq,j ), where I(o) lists every occurrence of o at position j of atom q and 
+
+β > 0 controls sharpness. Embeddings update synchronously as hl+1  
+
+> o
+
+= hlo + MLP U (hlo ∥ mlo),with parameters shared across objects and layers. Unary type atoms ensure every object receives messages (Appendix C.1). Object-level outputs read from hLo , and graph-level outputs pool over all objects. Because parameters depend only on the domain’s predicates and not on |O| , the network is permutation-equivariant over objects and transfers directly to instances of arbitrary size. 
+
+## 3 LANDMARKER : L EARNING TO SELECT AND ACHIEVE SUBGOALS 
+
+We present in the following first Landmarker’s landmark hierarchy (Section 3.1), followed by the generative relational decision interface (Section 3.2), and, finally, the decoupled width-based train-ing (Section 3.3). 3.1 TWO -L EVEL LANDMARK HIERARCHY 
+
+Given state s and task goal G, the manager πM (g | s, G ) selects one ground atom g as the next subgoal, and the worker πW (a | s, g ) selects primitive actions from (s, g ) alone to solve the single-atom subproblem P [s, g ].
+
+Landmark vocabulary and execution. Once per instance, we extract fact landmarks Lfact and disjunctive landmark sets Ldisj from the delete relaxation via the lifted necessary-subgoal rule of Wichlacz et al. (2022) without grounding actions—taking 3.5 s on the largest childsnack instance versus 37 min and 24 GB for grounded extraction (Appendix A). Let Lland be the union of Lfact and all sets in Ldisj (hereafter referred to jointly as landmarks). The manager’s candidate vocabulary in state s is C(s) = Lland ∩ F dyn (s), where Fdyn (s) denotes valid fluent atoms false in s. Extrac-tion gives necessary candidates but neither a valid ordering nor subproblem difficulty—which the manager must learn. Starting from s = I, Landmarker executes without backtracking until G ⊆ s or a budget expires:                                                       
+
+> Landmarker Test-Time Execution (given instance P, policies πM, π W, landmarks Lland )
+> Initialize state s←Iand visited-state closed set Svis ← { I}.While G̸⊆s(within decision budget): 1. Subgoal selection: Manager πM(g|s, G )generates g∈ C (s) = Lland ∩ F dyn (s)via width-2 beam decoding. 2. Subgoal execution: Worker πW(a|s, g )applies up to a step budget (100 at test time) of appli-cable actions (width-2 beam, excluding transitions into Svis ), updating sand Svis , until g∈sor no valid action remains. 3. Progress check: If sdid not change, temporarily exclude gat sand retry. Otherwise, clear exclusions and continue.
+
+4R(2) with prefix [ at | p1 | ? ] Rs,G           
+
+> p1p2p3
+> t
+> package package package truck
+> l0
+> l1l2l3
+> in in at at road road road road at G,F at G,F c
+> decision
+> q1
+> q2
+> package slot location slot
+> slots at
+> focus assigned eligible eligible
+
+Figure 2: Decision graph R(2) when selecting the destination in at( p1, ?) . The inner box contains 
+
+Rs,G (at G,F marks unsatisfied goals). Nodes c, q 1, q 2 and relation slots at record the prefix: p1 is bound to q1 via assigned , and focus marks q2 with eligible locations E2 = {l1, l 2}. Re-running message passing breaks symmetry between p1 and p2 and routes p1’s goal to l1 before scoring. Double arrows denote symmetric relations. In Figure 1(a), the worker achieves in( p1, t ) via drive( t, l 1, l 2) and pick -up( t, l 2, p 1), and the man-ager then selects at( p1, l 3) and at( p2, l 1). Because g constrains only one atom, achieving it may undo an earlier goal atom, and the induced state-dependent serialization carries no worst-case width bound. During manager training, LIW(1) plays the role of the worker in step 2 without a closed set or action cap; at test time, πW replaces LIW(1) without retraining the manager. To avoid enumerating polynomial candidate sets, both policies factorize an atom p(o1, . . . , o k)—and analogously an action A(o1, . . . , o k)—into predicate (or schema) followed by ordered object arguments: 
+
+π (p(o1, . . . , o k) | s, G ) = πpred (p | s, G )
+
+> k
+
+∏︂ 
+
+> i=1
+
+πarg (oi | s, G, p, o <i ). (2) We call (p, o 1, . . . , o k) the decision’s tokens t0, . . . , t k, and write zi = ( s, G, t <i ) for the prefix before token ti.3.2 GENERATIVE RELATIONAL DECISION -M AKING 
+
+Both policies use separate R-GNNs (Section 2) with the same relational encoding and autoregressive graph-conditioned decoding. A state s and goal G over objects O are encoded as the atom set 
+
+Rs,G = {P (¯ o) | P (¯ o) ∈ s} ∪ { PG,T (¯ o) | P (¯ o) ∈ G ∩ s} ∪ { PG,F (¯ o) | P (¯ o) ∈ G \ s}, (3) where ¯o is an object tuple (including constants) and PG,T , P G,F mark satisfied and unsatisfied goals; the worker sets G = {g}.
+
+Graph-conditioned autoregressive decoding. Instead of decoding from static embeddings, we encode each partial choice into the graph and re-run message passing before the next token (Janisch et al., 2023). At step 0, we add a decision node c and one node per selectable predicate in C(s) (or per selectable schema for the worker), run message passing, and score those nodes. At argument step 
+
+i ∈ { 1, . . . , k }, given p and o<i , we construct the decision graph R(i) (Figure 2) by adding c and slot nodes q1, . . . , q k: relation slots p links the slots, focus( c, q i) marks the current slot, symmetric 
+
+assigned relations link earlier slots qj (j < i ) to bound objects oj , and symmetric eligible relations link qi to its allowed objects Ei.Each pass starts from zero node embeddings using the same R-GNN on R(i). Each eligible object 
+
+o ∈ Ei is scored from its updated embedding, the slot embeddings, and the pooled object em-bedding, normalized by softmax over Ei (Appendix C.1). Writing prior bindings into R(i) also 
+
+increases relational expressivity by breaking object symmetries: in Figure 2, p1 and p2 are symmet-ric inside t before slot q1 is assigned, so fixed embeddings cannot match l1 specifically to p1; adding 5assigned( q1, p 1) lets message passing distinguish l1 from l2 (Appendix B formalizes this via colour refinement / 1-WL). 
+
+Eligible sets, achiever relations, and scaling. At argument step i, the allowed tokens Ti = Ei
+
+are computed without enumerating complete candidates: • Manager eligibility: C(s) is stored in a prefix trie; Ei is the set of children extending 
+
+(p, o <i ) toward a currently false landmark atom in C(s).• Worker eligibility: Ei contains type-compatible objects satisfying every precondition literal of schema A whose last unbound parameter is i, checked via a state atom index so every completed action is applicable (Appendix C.2). • Worker achiever relations: To inform the worker which applicable choices advance g, we match g to schema add-effects, check bindings against s, and regress through missing pre-conditions up to depth 2, adding achiever relations without changing Ei (Appendix C.3). For example, if g = at( p1, l 3) and truck t is at l2 carrying p1, drop( t, l 3, p 1) lacks precon-dition at( t, l 3), so regression marks drive( t, l 2, l 3) as a depth-1 achiever. A greedy decision of arity k thus takes k+1 forward passes (typically 2–5, independent of |O| )—and beam decoding of width b runs one pass per beam prefix—avoiding the O(nk) cost of enumerating complete candidates. 3.3 DECOUPLED TRAINING WITH WIDTH -B ASED SEARCH 
+
+To eliminate HRL co-adaptation non-stationarity, we train πM and πW independently (and in par-allel) using fixed width-based searches: LIW(1) executes manager subgoals during RL, and IW(2) generates plans for worker imitation. 
+
+Manager learning. From (s, G ), the manager proposes g ∈ C (s) and LIW(1) attempts P [s, g ],returning s′ and the outcome. Every subgoal costs 1 (whether achieved or not), and dead ends (states without applicable actions) incur a terminal value equal to exhausting the remaining rollout horizon; the manager thus minimizes subgoal count while avoiding dead ends in a stationary environment (Nachum et al., 2018). Crucially, LIW(1)’s incompleteness is intentional. It runs with no limit on time, actions, or expanded states, failing only when novelty pruning finds no low-width plan. Unlike a hand-tuned step limit, this capability boundary is scale-invariant : it applies the same structural criterion on small and large instances while letting plan lengths grow naturally. A complete executor would solve arbitrarily hard single-atom subgoals, leaving the manager no incentive to decompose; LIW(1) forces decomposition along a generalizable width boundary. A shared-backbone critic estimates Q(zi, t ), the negative number of subgoals remaining after ex-tending prefix zi by token t ∈ T i. Intermediate tokens ( i < k ) bootstrap to the next token’s expected target-network value under πM , while the final token receives reward −1 and bootstraps to s′ via a target-network tree-backup return floored by the best observed return from (s, G, g ) (Appendix C.4). On achieved subgoals from the buffer, the actor maximizes expected critic value over all allowed tokens: 
+
+Lactor = −E[︂ 1
+
+k + 1 
+
+> k
+
+∑︂ 
+
+> i=0
+
+∑︂ t∈T i
+
+πM (t | zi) Q(zi, t )]︂ , (4) with Q held fixed, so every allowed token supplies gradient signal (Ciosek & Whiteson, 2018). At test time, only πM is used. 
+
+Worker learning. The worker learns independently of the manager from goal-free IW(2) searches launched from sampled training states. IW(2) prunes less than LIW(1) and finds more shortest plans, though it is too costly at test and sometimes even training scale. Because each search is goal-free, one sweep yields plans for every landmark atom it reaches—a planning analogue of hindsight relabeling. At the start state, an optimal-action set loss raises the combined probability of all shortest-plan first actions and pushes down actions that start only longer plans. At later plan states, the worker imitates the next plan action via advantage-weighted regression (Peng et al., 2019) with cross-entropy weight 
+
+w = min (︁ eA/β , w max )︁ , (5) 6where β is a temperature, wmax clips weights, and w is fixed during differentiation. The advan-tage A uses a worker critic V (s, g ) trained on unit action costs bounded by the known plan length (Aichmüller et al., 2026a) (Appendix C.4). 
+
+## 4 EXPERIMENTS 
+
+We evaluate three questions: (1) whether Landmarker generalizes zero-shot to much larger instances than seen in training, surpassing learned policies and classical search portfolios; (2) how much performance comes from learning at both levels rather than from the symbolic landmark structure; and (3) which test-time components matter and what decompositions emerge. 4.1 EXPERIMENTAL SETUP 
+
+Domains, training, and evaluation. We use all ten domains of the IPC 2023 learning track (Taitler et al., 2024): logistics ( transport , ferry , miconic ), dead-end resource domains ( childsnack , floortile ,
+
+spanner ), manipulation and science ( blocksworld , satellite , rovers ), and grid puzzles ( sokoban ). Each domain has 90 test instances in three tiers of 30 ( easy , medium , hard ). We split the official training set into 59–69 training and 30 validation instances (at most 40 objects, 124 in sokoban ;test instances reach 1 461 objects, 9 880 in sokoban ), and generate 10 checkpoint-selection instances per tier using the official generators (Appendix D). Per domain, we train managers (3 seeds, 300 episodes) and workers (3 seeds, up to 50 epochs), ranking manager checkpoints by validation then hard/medium selection coverage (Appendix C.5). Because validation imperfectly predicts extreme-scale transfer, we pair the top manager checkpoints with the five best workers and report both the best pairing per domain and the mean across all pairings (Appendix E). Every test run allows 1 hour and 24 GiB— including landmark extraction—at most 1 000 manager decisions, and 100 worker actions per subgoal, with beam width 2 and a closed set of visited states preventing revisits (Appendices C.4 and C.5). 
+
+Baselines. Under the same 1 hour / 24 GiB budget, we compare against: (i) classical search : Fast Downward Stone Soup 2023 (FDSS; Büchner et al., 2023), the top-coverage reference planner in IPC 2023 (Seipp & Segovia-Aguas, 2023), and LAMA (Richter & Westphal, 2010; Helmert, 2006); (ii) learned heuristics : WL-GOOSE (Chen et al., 2024b) and Distincter (Bai et al., 2025) (stronger published result under 30 min / 8 GB; Appendix E); and (iii) neural policies : Flat–AA and lookahead policy AIW–AD (Aichmüller et al., 2026b) (published 1 h result), plus flat GABAR (Mangannavar et al., 2025). To isolate the worker, we also run the same managers with LIW(1) and with a GABAR worker trained on the exact same IW(2) plans and objective. 4.2 SCALE GENERALIZATION RESULTS 
+
+Table 1 reports coverage per domain and tier. Landmarker solves 818 of 900 test instances (91%), outperforming every learned and classical baseline—solving all 90 instances in seven domains and 
+
+259 of 300 hard instances (86%), versus 668 (182 hard) for AIW–AD and 634 (91 hard) for FDSS. On the hard tier, Landmarker solves nearly 3× as many instances as FDSS and LAMA. Moreover, even the mean across all tested manager–worker pairings sums to 706/900 (min 600; Table 13), still surpassing every baseline. 
+
+Dead-end domains and worker transfer. Childsnack , floortile , and spanner have irreversible dead ends: using a gluten-free ingredient on the wrong sandwich, painting tiles that trap robots, or walking past spanners on a one-way path. Executing a single state trajectory without backtracking, Landmarker solves all 90 childsnack , all 90 spanner , and 85 floortile instances (25/30 hard)—where FDSS and LAMA solve only 1/30 hard childsnack instance each and no baseline solves a medium or hard floortile instance . Replacing πW with LIW(1) under the same managers drops coverage to 620 (62 hard, due to search timeouts), and replacing πW with the fixed-embedding GABAR worker drops coverage to 407 (66 hard; Table 10). Sokoban is the sole exception: its worker reaches only 77% of atomic validation tasks (vs. 94–100% elsewhere), solving 19 instances where LIW(1) with the same manager solves 40 (vs. FDSS 42, LAMA 46). 7Table 1: Coverage per domain (of 90), tier (of 300), and total (of 900) on IPC 2023 under 1 h and 24 GiB. Landmarker ( πW ) and LIW(1) use the same manager checkpoints (width 2, best pairing per domain), counting landmark extraction within the hour. ∗Published (1 h). †Published 3-trial mean (30 min, 8 GB; no by tier breakdown available). Percentages in parentheses; row maxima in bold. 
+
+Landmarker Flat policies Lookahead Systematic search Domain πW LIW(1) GABAR Flat–AA AIW–AD ∗ FDSS LAMA Distincter † WL-GOOSE blocksworld 90 (100) 59 (66) 11 (12) 90 (100) 90 (100) 61 (68) 61 (68) 88 (98) 77 (86) childsnack 90 (100) 50 (56) 30 (33) 41 (46) 64 (71) 56 (62) 36 (40) 64 (71) 29 (32) ferry 90 (100) 63 (70) 55 (61) 86 (96) 80 (89) 63 (70) 69 (77) 83 (92) 88 (98) miconic 90 (100) 90 (100) 36 (40) 90 (100) 90 (100) 90 (100) 90 (100) 90 (100) 90 (100) 
+
+satellite 90 (100) 58 (64) 16 (18) 52 (58) 88 (98) 90 (100) 90 (100) 48 (53) 58 (64) spanner 90 (100) 88 (98) 30 (33) 90 (100) 90 (100) 67 (74) 30 (33) 90 (100) 79 (88) transport 90 (100) 57 (63) 13 (14) 79 (88) 86 (96) 68 (76) 72 (80) 50 (56) 29 (32) floortile 85 (94) 60 (67) 10 (11) 0 (0) 0 (0) 26 (29) 15 (17) 2 (2) 2 (2) rovers 84 (93) 55 (61) 3 (3) 36 (40) 67 (74) 71 (79) 73 (81) 42 (47) 39 (43) sokoban 19 (21) 40 (44) 2 (2) 14 (16) 13 (14) 42 (47) 46 (51) 32 (36) 39 (43) 
+
+Easy 289 (96) 297 (99) 173 (58) 248 (83) 253 (84) 296 (99) 285 (95) n/a 265 (88) 
+
+Medium 270 (90) 261 (87) 33 (11) 186 (62) 233 (78) 247 (82) 198 (66) n/a 165 (55) 
+
+Hard 259 (86) 62 (21) 0 (0) 144 (48) 182 (61) 91 (30) 99 (33) n/a 100 (33) 
+
+Total (900) 818 (91) 620 (69) 206 (23) 578 (64) 668 (74) 634 (70) 582 (65) 589 (65) 530 (59) 
+
+Table 2: Ablation summary over all 900 test instances (one change to Landmarker at a time; per-domain breakdowns in Tables 11, 12, and 14). Learning at both levels, closed-set cycle avoidance, and beam width ≥ 2 drive performance; budgets and thresholds are insensitive.                                                                            
+
+> Group Variant Easy (300) Med (300) Hard (300) Total (900) Reference Landmarker (πM+πW, beam 2, closed set, depth 2) 289 270 259 818 (91%) Manager Random unsatisfied goal atom (same πW)210 179 149 538 (60%) Fixed random goal order (same πW)202 162 147 511 (57%) Random candidate landmark (same πW)95 35 18 148 (16%) Worker LIW(1) search executor (same πM)297 261 62 620 (69%) GABAR fixed-embedding GRU worker (same πM)203 138 66 407 (45%) Achiever regression depth 0 289 241 206 736 (82%) Achiever regression depth 1 291 252 230 773 (86%) Test-time No closed set of visited states 255 197 168 620 (69%) Greedy decoding (beam width 1) 264 198 178 640 (71%) Beam width 3 / 4 / 8 / 16 289 270 221–254 780–813 (87–90%) Failed-subgoal exclusions off 286 266 252 804 (89%) Budgets, retries, or blocked cap ( ×0.5or ×2)288–289 270 258–259 817–818 (91%)
+
+4.3 ABLATIONS AND ANALYSIS OF LEARNED DECOMPOSITIONS 
+
+Learning vs. symbolic structure and test-time sensitivity. Table 2 directly tests whether sym-bolic landmarks render the problem trivial. Keeping the exact same candidates and learned worker 
+
+πW , a random landmark selector collapses from 818 to 148 (16%). A random unsatisfied goal-atom selector solves 538 instances matching performance on order-insensitive domains, but drops to 10 in childsnack , 0 in floortile , 6 in spanner , and 58 in blocksworld . Even where random goal ordering preserves coverage, the learned manager yields 14–31% shorter plans in ferry , miconic , and satel-lite , and 5.6 × shorter plans in blocksworld (Appendix E). Achiever regression improves coverage monotonically from 736 (depth 0) to 818 (depth 2). On test-time settings (Table 12; full component inventory in Table 16), halving or doubling budgets, retries, or the blocked cap effectively do not impact coverage, disabling exclusions loses 14 instances (8 of which in rovers ), and every beam width 2–16 scores 780–818. Only the closed set and beam—instead of greedy—decoding matter substantially. Without the former childsnack drops from 90 to 5 as the worker loops and the latter improves coverage from 640 to 818. 
+
+Learned subgoal structure. Figure 3 analyzes the subgoals chosen on solved instances. In eight domains, the manager selects almost exclusively goal atoms (panel a) at a median of 1.0 subgoal per goal atom (b), rarely undoing achieved goals, while the worker achieves each subgoal in a median of 1.5–4 actions (13 in childsnack , 11 in sokoban ; panel c). Blocksworld uses fewer than 80 25 50 75 100             
+
+> blocksworld childsnack ferry miconic satellite spanner transport floortile rovers sokoban
+> on served at served have_image ,pointing tightened carrying at painted communicated_image_data , . . .
+> at
+> 0.5 12510 20 12510 20
+
+(a) Chosen subgoals (%) (b) Subgoals per goal atom (c) Actions per subgoal     
+
+> goal atom other landmark atom median interquartile range 10th–90th percentile
+
+Figure 3: Subgoals selected by Landmarker on solved test instances: (a) task-goal atoms vs. inter-mediate (non-goal) landmarks with dominant predicates; (b) subgoals per goal atom; (c) primitive worker actions per subgoal. one subgoal per goal atom because targeting on atoms often satisfies other remaining goal atoms as side effects. Crucially, spanner proves why non-goal landmarks are essential: two-thirds of its subgoals are intermediate carrying landmarks absent from G, guiding the agent to collect spanners before tightening nuts and unlocking 90/90 coverage versus 6/90 for goal-only selectors. 
+
+Extraction cost and pairing robustness. Table 3 summarizes lifted extraction cost (Ap-pendix A.2) and checkpoint-pairing spread (Appendix E). Without completion, extraction finishes in 
+
+≤ 132 s on all domains except sokoban . Completion dominates transport , rovers , and floortile , and is disabled in sokoban . Pairing variance is negligible on five domains (SD ≤ 1), moderate on three (SD 8–9), and concentrated in the hardest dead-end domains, childsnack and floortile . As expected, LIW(1) shows less variance across the same managers (range 585–620 vs. 600–818 for πW ). Table 3: Largest-instance lifted extraction cost (Table 4; “No comp.” omits completion) and pairing coverage of 90 (Table 13), as mean ± SD [min–max], rounded to integers.                                                                                                                       
+
+> Largest test instance extraction Pairing coverage of 90 (mean ±SD [min–max]) Domain Objects |Lland |Time (s) No comp. (s) πWLIW(1) blocksworld 488 1 947 38 36 81 ±8 [69–90] 57 ±2 [54–59] childsnack 1 326 6 307 4245 ±32 [9–90] 46 ±5 [38–50] ferry 1 461 3 402 158 132 90 ±1 [88–90] 63 ±0 [63–63] miconic 681 1 649 2290 ±0 [90–90] 90 ±0 [90–90] satellite 402 9 713 15 390 ±0 [89–90] 57 ±1 [56–58] spanner 833 2 294 1175 ±8 [66–90] 80 ±11 [72–88] transport 354 15 488 568 22 90 ±0 [90–90] 57 ±0 [57–57] floortile 1 022 34 237 140 45 55 ±24 [26–85] 60 ±0 [60–60] rovers 596 23 235 671 76 72 ±9 [57–84] 55 ±0 [55–55] sokoban 9 880 196 968 —7 978 18 ±1 [16–19] 40 ±0 [40–40]
+> Total (900) ————706 [600–818] 604 [585–620]
+
+4.4 LIMITATIONS , S COPE , AND TRANSFER BEYOND PDDL All 82 unsolved test instances lie in three domains: sokoban (71: 11 easy, 30 medium, 30 hard), 
+
+rovers (6 hard), and floortile (5 hard; Table 10). In the PSPACE-hard domain sokoban worker validation reaches only 77% (vs. 94–100% elsewhere), dropping coverage from 40 with LIW(1) to 19 with πW , and extraction exceeds 1 h on 13/30 hard instances (7 978 s on p30-hard ). In 
+
+rovers , greedy decoding solves 88/90 vs. 84 at beam 2 and 71 at beam 16 (Table 12), reflecting beam overhead under the 1 h cap, while landmark extraction claims up to 671 s alone. In floortile ,the 5 hard failures remain vulnerable to irreversible tile blocking. Structurally, atomic subgoals leave other facts unconstrained, and the manager trains against LIW(1) without seeing πW which imitates IW(2). Empirically LIW(1) is subsumed by IW(2), although we do not provide a formal guarantee. Handling mutexes explicitly and closing the sokoban gap remain open. 9Landmarker assumes a symbolic domain model to extract landmarks without grounding, mask pre-conditions, and verify subgoals exactly. Still, two ideas transfer beyond PDDL: (i) decoupled HRL training via a capability-bounded proxy worker , avoiding non-stationarity while enforcing scale-invariant decomposition, and (ii) graph-conditioned autoregressive decoding for breaking object symmetries in large structured action spaces (e.g., typed APIs, task-and-motion planning, or for-mal reasoning). Replacing the symbolic model with learned abstractions or verifiers remains future work. 
+
+## 5 RELATED WORK 
+
+Hierarchical reinforcement learning. HRL decomposes tasks either using fixed structures such as MAXQ (Dietterich, 2000) and HAMs (Parr & Russell, 1998), learned options (Sutton et al., 1999; Bacon et al., 2017), or goal-conditioned manager–worker hierarchies (Dayan & Hinton, 1993): entity goals in h-DQN (Kulkarni et al., 2016), latent directions in FeUdal Networks (Vezhnevets et al., 2017), observation offsets in HIRO (Nachum et al., 2018), and target states in HAC (Levy et al., 2019). These methods typically operate in a single fixed environment and face co-adaptation non-stationarity. Landmarker instead acts over variable-size relational vocabularies that grow across instances, and decouples training via a fixed width-limited proxy executor. 
+
+Landmarks and subgoals in planning. Unlike RL “landmarks”—visited bottleneck states for exploration (Kim et al., 2021)—planning landmarks are necessary facts or disjunctions (Porteous et al., 2001; Hoffmann et al., 2004), originally passed as disjunctive landmark-graph leaves to a base planner. Because this control loop underperformed landmark-counting heuristics such as LAMA (Richter et al., 2008; Richter & Westphal, 2010), landmarks have since been used mainly inside heuristics. Other planners serialize tasks via fixed search or rules—SIW (Lipovetzky & Geffner, 2012), PROBE (Lipovetzky & Geffner, 2011), goal agendas (Koehler & Hoffmann, 2000)—or learn to pick subgoals from domain-specific patterns for a planner (Núñez-Molina et al., 2022). Sketches formalize bounded-width subgoal rules (Drexler et al., 2022; Bonet & Geffner, 2024), while neural sketch policies (Aichmüller & Geffner, 2025), Subgoal Search (Czechowski et al., 2021), and Re-gression Planning Networks (Xu et al., 2019) choose or generate full states or goal conjunctions. Landmarker extracts landmark atoms automatically without enforcing landmark orderings, learns state-dependent selection, and replaces the base planner with a learned worker. 
+
+Generative relational policies. Most relational policies score separately encoded (Ståhlberg et al., 2023) or jointly encoded (Aichmüller et al., 2026b; Ståhlberg & Geffner, 2026) enumerated transi-tions. GABAR (Mangannavar et al., 2025) generates actions with a GRU over static embeddings, still taking the applicable-action set as graph input. Following Janisch et al. (2023) and autoregres-sive graph generation (Li et al., 2018; Brockschmidt et al., 2019), Landmarker writes each partial choice back into the graph via typed relations and re-runs message passing—avoiding enumeration while breaking object symmetries at both levels. 
+
+## 6 CONCLUSION 
+
+We introduced Landmarker, a two-level relational policy combining atomic landmark decomposi-tion, graph-conditioned autoregressive decoding, and decoupled training via width-based search. Trained on small instances ( ≤ 40 objects), Landmarker generalizes zero-shot to instances with over a thousand objects and tens of millions of actions—solving 818/900 IPC 2023 test instances, surpassing every learned policy, learned heuristic, and classical portfolio including FDSS and LAMA, while solving dead-end domains ( childsnack 90/90, spanner 90/90, floortile 85/90) with-out backtracking. Beyond planning benchmarks, our results show that an intentionally incomplete, structurally bounded proxy worker resolves HRL non-stationarity while forcing scale-invariant decompositions—consistent with width-based sketch theory (Drexler et al., 2022; Bonet & Geffner, 2024)—and that re-encoding partial choices scales relational policies to huge structured action spaces without enumeration. Within planning, learning how to order and achieve landmarks revives their original role as subgoals (Hoffmann et al., 2004), surpassing planners that use them only as counting heuristics (Richter & Westphal, 2010). Handling mutually exclusive landmarks explicitly and closing the execution gap on spatial puzzles like sokoban remain key open problems. 10 REPRODUCIBILITY STATEMENT 
+
+Section 4 describes the domains, the data splits, training, checkpoint selection and the test proto-col. The test instances are those of the IPC 2023 learning track. Appendix A explains the lifted landmark extraction and its soundness argument. Appendix C provides the relational networks, the decision graph construction, the precondition checks, the achiever relations, learning and decoding settings, the training schedules, the complete checkpoint selection and the hardware. Appendix D gives the sizes of all instance sets and how the checkpoint-selection instances are generated. Our implementation uses PyTorch and the planning library Mymyr. 
+
+## AI U SAGE STATEMENT 
+
+In this work, we used generative AI tools to formulate the statement of the proposition in Ap-pendix A.1, to provide the ingredients of its proof sketch and to write it, to implement parts of the method, to generate the checkpoint-selection instances of Appendix D.2 with the official IPC 2023 generators, to clean and reformat the recorded runs into the data behind the tables and figures, and to give feedback on drafts of the paper, including its experiments. We have not used generative AI tools to develop the conceptual framework, to propose or refine hypotheses, to design the experiments, to interpret the results or to assist with translation, and qualitative or thematic data analysis is not applicable to this work. Additionally, we used generative AI tools to create and edit software code, to create the tables and figures from the recorded runs, to orchestrate and monitor experiments, to search for and identify relevant literature, to draft parts of the paper, to edit it for readability and to format references. We have reviewed all AI-assisted work. The proposition and its proof sketch were derived with the help of an AI assistant from the implementation of the extractor, and the authors checked them against the code and against the empirical soundness check of Appendix A.2. The research questions, the method, the experimental design, and all experimental data are the authors’ own. Every claim in the paper was checked by the authors against the code and the run artefacts, and AI-generated code was reviewed and tested by the authors. We take responsibility for the final content of this work, including text, claims or artifacts produced with the aid of generative AI. 
+
+## REFERENCES 
+
+Michael Aichmüller and Hector Geffner. Sketch decompositions for classical planning via deep reinforcement learning. In Proceedings of the International Joint Conference on Artifi-cial Intelligence , 2025. doi: 10.24963/ijcai.2025/938. URL https://www.ijcai.org/ proceedings/2025/938 .Michael Aichmüller, Yannik Hesse, and Hector Geffner. Learning to search and searching to learn for generalization in planning. In Proceedings of the 43rd International Conference on Machine Learning , 2026a. URL https://openreview.net/forum?id=Ck6Ort0wqc . To ap-pear. Michael Aichmüller, Simon Ståhlberg, Martin Funkquist, and Hector Geffner. Efficient lookahead encoding and abstracted width for learning general policies in classical planning. arXiv preprint arXiv:2605.18674, 2026b. URL https://arxiv.org/abs/2605.18674 .Pierre-Luc Bacon, Jean Harb, and Doina Precup. The option-critic architecture. In Proceedings of the AAAI Conference on Artificial Intelligence , pp. 1726–1734, 2017. doi: 10.1609/aaai.v31i1. 10916. Yingbin Bai, Sylvie Thiébaux, and Felipe Trevizan. Learning efficiency meets symmetry break-ing. In Proceedings of the International Conference on Automated Planning and Scheduling ,volume 35, pp. 154–159, 2025. URL https://arxiv.org/abs/2504.19738 .Pablo Barceló, Egor V. Kostylev, Mikaël Monet, Jorge Pérez, Juan Reutter, and Juan-Pablo Silva. The logical expressiveness of graph neural networks. In International Conference on Learning Representations , 2020. URL https://openreview.net/pdf?id=r1lZ7AEKvB .Blai Bonet and Hector Geffner. General policies, subgoal structure, and planning width. Journal of Artificial Intelligence Research , 80:475–516, 2024. doi: 10.1613/jair.1.15581. URL https: //arxiv.org/abs/2311.05490 .11 Marc Brockschmidt, Miltiadis Allamanis, Alexander L. Gaunt, and Oleksandr Polozov. Generative code modeling with graphs. In International Conference on Learning Representations , 2019. URL https://arxiv.org/abs/1805.08490 .Clemens Büchner, Remo Christen, Augusto B. Corrêa, Salomé Eriksson, Patrick Ferber, Jendrik Seipp, and Silvan Sievers. Fast Downward Stone Soup 2023. In Tenth International Planning Competition (IPC-10): Planner Abstracts , 2023. Dillon Z. Chen, Sylvie Thiébaux, and Felipe Trevizan. Learning domain-independent heuristics for grounded and lifted planning. In Proceedings of the AAAI Conference on Artificial Intelligence ,volume 38, pp. 20078–20086, 2024a. URL https://arxiv.org/abs/2312.11143 .Dillon Z. Chen, Felipe Trevizan, and Sylvie Thiébaux. Return to tradition: Learning reliable heuris-tics with classical machine learning. In Proceedings of the International Conference on Automated Planning and Scheduling , volume 34, pp. 68–76, 2024b. URL https://arxiv.org/abs/ 2403.16508 .Kamil Ciosek and Shimon Whiteson. Expected policy gradients. In Proceedings of the AAAI Con-ference on Artificial Intelligence , volume 32, 2018. doi: 10.1609/aaai.v32i1.11607. Konrad Czechowski, Tomasz Odrzygó´ zd´ z, Marek Zbysi´ nski, Michał Zawalski, Krzysztof Olejnik, Yuhuai Wu, Łukasz Kuci´ nski, and Piotr Miło´ s. Subgoal search for com-plex reasoning tasks. In Advances in Neural Information Processing Systems , 2021. URL https://proceedings.nips.cc/paper_files/paper/2021/hash/ 05d8cccb5f47e5072f0a05b5f514941a-Abstract.html .Peter Dayan and Geoffrey E. Hinton. Feudal reinforcement learning. In Advances in Neural Infor-mation Processing Systems , pp. 271–278, 1993. Thomas G. Dietterich. Hierarchical reinforcement learning with the MAXQ value function decom-position. Journal of Artificial Intelligence Research , 13:227–303, 2000. doi: 10.1613/jair.639. Dominik Drexler, Jendrik Seipp, and Hector Geffner. Learning sketches for decomposing planning problems into subproblems of bounded width. In Proceedings of the International Conference on Automated Planning and Scheduling , 2022. doi: 10.1609/icaps.v32i1.19786. URL https: //ojs.aaai.org/index.php/ICAPS/article/view/19786 .Jesse Farebrother, Jordi Orbay, Quan Vuong, Adrien Ali Taïga, Yevgen Chebotar, Ted Xiao, Alex Irpan, Sergey Levine, Pablo Samuel Castro, Aleksandra Faust, Aviral Kumar, and Rishabh Agar-wal. Stop regressing: Training value functions via classification for scalable deep RL. In Pro-ceedings of the 41st International Conference on Machine Learning , volume 235 of Proceedings of Machine Learning Research , pp. 13049–13071, 2024. Guillem Francès, Miquel Ramírez, Nir Lipovetzky, and Hector Geffner. Purely declarative action descriptions are overrated: Classical planning with simulators. In Proceedings of the Twenty-Sixth International Joint Conference on Artificial Intelligence , pp. 4294–4301, 2017. doi: 10.24963/ ijcai.2017/600. Guillem Francès, Blai Bonet, and Hector Geffner. Learning general planning policies from small examples without supervision. In Proceedings of the AAAI Conference on Artificial Intelli-gence , 2021. doi: 10.1609/aaai.v35i13.17402. URL https://ojs.aaai.org/index. php/AAAI/article/view/17402 .Martin Funkquist, Simon Ståhlberg, and Hector Geffner. Learning to ground existentially quantified goals. In Proceedings of the International Conference on Principles of Knowledge Representation and Reasoning , 2024. URL https://arxiv.org/abs/2409.20259 .Malte Helmert. The Fast Downward planning system. Journal of Artificial Intelligence Research ,26:191–246, 2006. Jörg Hoffmann and Bernhard Nebel. The FF planning system: Fast plan generation through heuristic search. Journal of Artificial Intelligence Research , 14:253–302, 2001. 12 Jörg Hoffmann, Julie Porteous, and Laura Sebastia. Ordered landmarks in planning. Journal of Artificial Intelligence Research , 22:215–278, 2004. doi: 10.1613/jair.1492. URL https:// fai.cs.uni-saarland.de/hoffmann/papers/jair04.pdf .Jaromír Janisch, Tomáš Pevný, and Viliam Lisý. Symbolic relational deep reinforcement learn-ing based on graph neural networks and autoregressive policy decomposition. arXiv preprint arXiv:2009.12462 , 2023. URL https://arxiv.org/abs/2009.12462 . Version 4. Junsu Kim, Younggyo Seo, and Jinwoo Shin. Landmark-guided subgoal generation in hierarchical reinforcement learning. In Advances in Neural Information Processing Systems , 2021. URL 
+
+https://arxiv.org/abs/2110.13625 .Jana Koehler and Jörg Hoffmann. On reasonable and forced goal orderings and their use in an agenda-driven planning algorithm. Journal of Artificial Intelligence Research , 12:338–386, 2000. Tejas D. Kulkarni, Karthik R. Narasimhan, Ardavan Saeedi, and Joshua B. Tenenbaum. Hierar-chical deep reinforcement learning: Integrating temporal abstraction and intrinsic motivation. In Advances in Neural Information Processing Systems , 2016. URL https://arxiv.org/ abs/1604.06057 .Andrew Levy, George Konidaris, Robert Platt, and Kate Saenko. Learning multi-level hierarchies with hindsight. In International Conference on Learning Representations , 2019. URL https: //cs.brown.edu/people/gdk/pubs/multi_level_her.pdf .Yujia Li, Oriol Vinyals, Chris Dyer, Razvan Pascanu, and Peter Battaglia. Learning deep generative models of graphs. arXiv preprint arXiv:1803.03324 , 2018. URL https://arxiv.org/abs/ 1803.03324 .Nir Lipovetzky and Hector Geffner. Searching for plans with carefully designed probes. In Pro-ceedings of the Twenty-First International Conference on Automated Planning and Scheduling (ICAPS 2011) , pp. 154–161. AAAI Press, 2011. doi: 10.1609/icaps.v21i1.13470. Nir Lipovetzky and Hector Geffner. Width and serialization of classical planning problems. In Proceedings of the European Conference on Artificial Intelligence , 2012. doi: 10. 3233/978-1-61499-098-7-540. URL https://nirlipo.github.io/publication/ lipovetzky-2012-width/ .Nir Lipovetzky and Hector Geffner. Best-first width search: Exploration and exploitation in classical planning. In Proceedings of the AAAI Conference on Artificial Intelligence , volume 31, 2017. doi: 10.1609/aaai.v31i1.11027. Rajesh Mangannavar, Stefan Lee, Alan Fern, and Prasad Tadepalli. Graph neural network based action ranking for planning. In Advances in Neural Information Processing Systems , volume 38, 2025. doi: 10.52202/085713-5735. Ofir Nachum, Shixiang Gu, Honglak Lee, and Sergey Levine. Data-efficient hierarchical re-inforcement learning. In Advances in Neural Information Processing Systems , 2018. URL 
+
+https://arxiv.org/abs/1805.08296 .Carlos Núñez-Molina, Juan Fernández-Olivares, and Raúl Pérez. Learning to select goals in auto-mated planning with Deep-Q learning. Expert Systems with Applications , 202:117265, 2022. doi: 10.1016/j.eswa.2022.117265. URL https://arxiv.org/abs/2406.14779 .Ronald Parr and Stuart Russell. Reinforcement learning with hierarchies of machines. In Advances in Neural Information Processing Systems , pp. 1043–1049, 1998. Xue Bin Peng, Aviral Kumar, Grace Zhang, and Sergey Levine. Advantage-weighted regression: Simple and scalable off-policy reinforcement learning. arXiv preprint arXiv:1910.00177, 2019. URL https://arxiv.org/abs/1910.00177 .Julie Porteous, Laura Sebastia, and Jörg Hoffmann. On the extraction, ordering, and usage of land-marks in planning. In Proceedings of the European Conference on Planning , pp. 37–48, 2001. URL https://strathprints.strath.ac.uk/1874/ .13 Doina Precup, Richard S. Sutton, and Satinder Singh. Eligibility traces for off-policy policy eval-uation. In Proceedings of the Seventeenth International Conference on Machine Learning , pp. 759–766, 2000. Silvia Richter and Matthias Westphal. The LAMA planner: Guiding cost-based anytime planning with landmarks. Journal of Artificial Intelligence Research , 39:127–177, 2010. doi: 10.1613/jair. 2972. URL https://arxiv.org/abs/1401.3839 .Silvia Richter, Malte Helmert, and Matthias Westphal. Landmarks revisited. In Proceed-ings of the AAAI Conference on Artificial Intelligence , pp. 975–982, 2008. URL https: //mlanthology.org/aaai/2008/richter2008aaai-landmarks/ .Tom Schaul, John Quan, Ioannis Antonoglou, and David Silver. Prioritized experience replay. In 
+
+International Conference on Learning Representations , 2016. URL https://arxiv.org/ abs/1511.05952 .Jendrik Seipp and Javier Segovia-Aguas. International planning competition 2023, learning track: Results. https://ipc2023-learning.github.io , 2023. Simon Ståhlberg and Hector Geffner. First-order representation languages for goal-conditioned RL. In Proceedings of the AAAI Conference on Artificial Intelligence , 2026. doi: 10.1609/aaai.v40i43. 40960. URL https://ojs.aaai.org/index.php/AAAI/article/view/40960 .Simon Ståhlberg, Blai Bonet, and Hector Geffner. Learning general optimal policies with graph neural networks: Expressive power, transparency, and limits. In Proceedings of the International Conference on Automated Planning and Scheduling , 2022a. doi: 10.1609/icaps.v32i1.19851. URL https://ojs.aaai.org/index.php/ICAPS/article/view/19851 .Simon Ståhlberg, Blai Bonet, and Hector Geffner. Learning generalized policies without supervi-sion using GNNs. In Proceedings of the International Conference on Principles of Knowledge Representation and Reasoning , 2022b. URL https://arxiv.org/abs/2205.06002 .Simon Ståhlberg, Blai Bonet, and Hector Geffner. Learning general policies with policy gradient methods. In Proceedings of the International Conference on Principles of Knowledge Represen-tation and Reasoning , 2023. doi: 10.24963/kr.2023/63. URL https://proceedings.kr. org/2023/63/kr2023-0063-stahlberg-et-al.pdf .Richard S. Sutton, Doina Precup, and Satinder Singh. Between MDPs and semi-MDPs: A frame-work for temporal abstraction in reinforcement learning. Artificial Intelligence , 112(1–2):181– 211, 1999. doi: 10.1016/S0004-3702(99)00052-1. URL https://www.sciencedirect. com/science/article/pii/S0004370299000521 .Ayal Taitler, Ron Alford, Joan Espasa, Gregor Behnke, Daniel Fišer, Michael Gimelfarb, Florian Pommerening, Scott Sanner, Enrico Scala, Dominik Schreiber, Javier Segovia-Aguas, and Jendrik Seipp. The 2023 International Planning Competition. AI Magazine , 45(2):280–296, 2024. Sam Toyer, Sylvie Thiébaux, Felipe Trevizan, and Lexing Xie. ASNets: Deep learning for gener-alised planning. Journal of Artificial Intelligence Research , 68:1–68, 2020. doi: 10.1613/jair.1. 11633. URL https://arxiv.org/abs/1908.01362 .Alexander Sasha Vezhnevets, Simon Osindero, Tom Schaul, Nicolas Heess, Max Jaderberg, David Silver, and Koray Kavukcuoglu. FeUdal networks for hierarchical reinforcement learning. In Proceedings of the International Conference on Machine Learning , 2017. URL https: //proceedings.mlr.press/v70/vezhnevets17a.html .Oriol Vinyals, Meire Fortunato, and Navdeep Jaitly. Pointer networks. In Advances in Neural Information Processing Systems , 2015. URL https://arxiv.org/abs/1506.03134 .Xiyuan Wang, Pan Li, and Muhan Zhang. Improving graph neural networks on multi-node tasks with the labeling trick. Journal of Machine Learning Research , 2025. URL https://jmlr. org/papers/v26/23-0560.html .14 Ziyu Wang, Tom Schaul, Matteo Hessel, Hado van Hasselt, Marc Lanctot, and Nando de Freitas. Dueling network architectures for deep reinforcement learning. In Proceedings of the 33rd Inter-national Conference on Machine Learning , volume 48 of Proceedings of Machine Learning Re-search , pp. 1995–2003. PMLR, 2016. URL https://proceedings.mlr.press/v48/ wangf16.html .Julia Wichlacz, Daniel Höller, and Jörg Hoffmann. Landmark heuristics for lifted classical planning. In Proceedings of the International Joint Conference on Artificial Intelligence , 2022. doi: 10. 24963/ijcai.2022/647. URL https://www.ijcai.org/proceedings/2022/647 .Danfei Xu, Roberto Martín-Martín, De-An Huang, Yuke Zhu, Silvio Savarese, and Li Fei-Fei. Re-gression planning networks. In Advances in Neural Information Processing Systems , 2019. URL 
+
+https://arxiv.org/abs/1909.13072 .Jiaxuan You, Jonathan M. Gomes-Selman, Rex Ying, and Jure Leskovec. Identity-aware graph neural networks. In Proceedings of the AAAI Conference on Artificial Intelligence , volume 35, pp. 10737–10745, 2021. Muhan Zhang, Pan Li, Yinglong Xia, Kai Wang, and Long Jin. Labeling trick: A theory of us-ing graph neural networks for multi-node representation learning. In Advances in Neural In-formation Processing Systems , 2021. URL https://papers.nips.cc/paper_files/ paper/2021/file/4be49c79f233b4f4070794825c323733-Paper.pdf .15 APPENDIX OVERVIEW 
+
+The appendix provides the technical details, theoretical analysis, and full experimental breakdowns supporting the main paper: • Appendix A (Lifted Landmark Extraction): Schema-level extraction algorithm, sound-ness proof sketch, and runtime comparison against grounded extraction. • Appendix B (Candidate Binding and Sequential Individualisation): Colour-refinement (1-WL) analysis proving how autoregressive prefix re-encoding breaks object symmetries that static or joint encodings cannot. • Appendix C (Architecture and Training Details): Decision-graph equations, precondi-tion checks, achiever regression, training pseudocode, hyperparameters, and checkpoint selection. • Appendix D (Planning Instances): Plain-English descriptions of all ten IPC 2023 do-mains and object/goal size ranges across training, validation, selection, and test tiers. • Appendix E (Full Results): Per-domain and per-tier coverage, achiever-depth and test-time component ablations, checkpoint pairing distributions, random-manager ablations, and LIW(1) subgoal structure. • Appendices F–G (Components and Notation): Complete inventory of method compo-nents with their ablations, and summary of main-text notation. 
+
+## A LIFTED LANDMARK EXTRACTION 
+
+For the largest childsnack instance p30-hard , a grounded landmark extractor needs 37 minutes and 24 GB of memory. We instead extract landmarks directly from the action schemas, building on the lifted necessary-subgoal rule of Wichlacz et al. (2022), which takes only 3.5 s on the same instance (Table 4). We extend this rule with filters based on static preconditions and relaxed reach-ability, and test whether individual members of disjunctive landmarks are themselves necessary. Every landmark returned by this extractor is a landmark of the delete relaxation and hence of the original task (Appendix A.1). At a high level, the procedure runs in four stages: (1) seed landmarks from the task goal atoms, (2) backward-chain from each landmark by intersecting positive preconditions across the achievers surviving the static and reachability filters (stage 3), retaining bindings on which they agree, (3) prune invalid achievers and bindings using static preconditions and delete-relaxation reachabil-ity ( R and restricted closures R¬M ), (4) optionally promote disjunctive landmark members to fact landmarks via completion. 
+
+Setting. We consider typed STRIPS domains with negative preconditions and positive literals as goals. Delete relaxation ignores delete effects and negative preconditions on fluent predicates. Static preconditions keep their meaning, including negative literals and parameter inequalities, since their truth never changes. A partially ground atom P (v1, . . . , v k) fixes some arguments to objects and leaves the others un-bound, written ∗. Its ground instances fill the unbound positions with objects of the required types. For example, at( p, ∗) fixes package p but leaves its location open. An achiever (A, σ ) of P (v) pairs an action schema A with a substitution σ that makes one of its add effects +P (x1, . . . , x k) agree with the bound positions of v. At each such position, a parameter xj is bound to vj , while a constant must already equal vj . Repeated parameters must receive consistent bindings. Each matching add effect gives a separate achiever. 
+
+Backward chaining. We start from the goal atoms and derive further landmarks through the pre-conditions of their achievers. A landmark is represented by a partially ground atom P (w) and a set 
+
+M of its ground instances: every plan must pass through a state containing at least one member of 
+
+M . Each goal atom starts as a landmark whose only member is that atom. If a member already holds in I, we record the landmark but do not expand it, since no action is needed to establish it. 16 To expand a landmark, we collect the achievers (A1, σ 1), . . . , (Am, σ m) that survive the filters be-low. If none survives, expansion stops at this landmark. For each fluent predicate Q occurring in a positive precondition of every Ai, we choose one such precondition Q(vi) per achiever. We then retain the object bindings on which these preconditions agree: the derived atom Q(w′) binds posi-tion j to o when vij σi = o for every i, and leaves it unbound otherwise. Its members are the ground instances of the chosen atoms Q(vi)σi that respect the types and static preconditions of their achiev-ers. For example, two achievers requiring at( p, l 1) and at( p, l 2), respectively, yield at( p, ∗) with these two members. At least one must hold before the landmark being expanded is first achieved. The rule is sound because the first action that achieves a member of M must be an instance of one of the surviving achievers. Its chosen Q-precondition holds immediately before that action, so the derived member set is again a landmark (Wichlacz et al., 2022). If an achiever has several preconditions on Q, different choices can give different landmarks. We use all combinations when there are at most 64. Otherwise, we choose only the first Q-precondition in each achiever. A set with one member gives a fact landmark. We continue until no derived landmark remains to expand. 
+
+Static filter. Static preconditions can rule out achievers or force parameter bindings before we compare their fluent preconditions. We match each positive static precondition against the instance’s static atoms. If none matches, the achiever has no applicable instance and is dropped. If all matches bind a parameter to the same object, we fix that binding. We also drop an achiever when a fully bound negative static precondition is violated, and repeat these steps until no further change occurs. The remaining achievers may then agree on more argument positions, yielding more specific land-marks. For served( c) in childsnack, for example, the static allergy status of child c excludes one of its two serving schemas, and waiting( c, p ) fixes the child’s place p.
+
+Reachability in the relaxation. The next filters use the atoms reachable in the delete relaxation. We compute a set R of these atoms without grounding actions. Each add effect of a schema becomes the head of a rule whose body contains the positive fluent preconditions and the static preconditions of both signs. Starting from I, we apply the rules until no new atom is derived. Rule bodies are eval-uated by joins, which match precondition atoms while requiring agreement on shared parameters, as in the grounding of the Fast Downward translator (Helmert, 2006). For a set of atoms M , we also compute a restricted closure R¬M , starting from I \M and discarding every derived atom in M . This set contains every atom reachable along a sequence of relaxed actions in which no member of M ever holds. It may contain additional atoms because discarding one add effect does not discard the other effects of the same action. For example, if I = ∅ and the only action has no preconditions and adds both f and q, then R¬{ f } contains q, although reaching q necessarily makes f true. These additional atoms can weaken the filters below, but do not affect their soundness. 
+
+Reachable members and objects. We remove members outside R, since no plan can make them true. In miconic p30-hard , this reduces the possible origin atoms from 95 060 to the 485 true in I: board deletes origin , and no action adds it. We also restrict each achiever’s parameters to objects that occur in a joint match of all its positive preconditions, static and fluent, against R.For example, at( t, l ) and at( p, l ) must match at the same location l; separate matches at different locations are insufficient. If a parameter has no object left, we drop the achiever. 
+
+Restricted first achievers. An action may achieve a landmark without being able to achieve it for the first time. Before the first achievement of a member of M , no member has held, so the action’s positive preconditions must lie in R¬M . We therefore narrow the achievers using R¬M in place of R.At the unbound positions of P (w), we also retain only objects occurring at those positions in some member of M , and restrict the members of each derived landmark to R¬M . The remaining schema instances form a superset of the possible first achievers of Richter et al. (2008). In blocksworld, if 
+
+x initially covers b and b is not held, only unstack( x, b ) can first make clear( b) true: putting down or stacking b would require holding it, which already requires clearing it. The precondition clear( x)
+
+then becomes a fact landmark, allowing the chain to continue up the tower. The restricted closure depends on the member set, so we identify each landmark by both its partially ground atom and its members. For example, a sokoban box that must pass through several corridor cells gives a separate fact landmark for each cell, although all share at( box , ∗). Merging them by the partially ground atom alone would retain only the weaker statement that the box visits some cell 17 in the set. We discard a derived member set when it contains the members of a recorded landmark of the same predicate, since the recorded landmark already implies it. Each expanded landmark requires one restricted closure. 
+
+Fact landmarks from the restricted closure. The restricted closure also lets us test whether an individual atom f /∈ I is necessary. If a goal atom lies outside R¬{ f }, no plan of the relaxation can reach the goal without making f true, so f is a fact landmark. If all goal atoms remain in the closure, the test is inconclusive because the closure may contain atoms that cannot be reached while avoiding f . The test of Hoffmann et al. (2004) is exact for the relaxation: it removes every action that adds f , including all of that action’s other add effects. We use our test to complete the fact-landmark set by checking each member of a disjunctive land-mark that is false in I. Members that pass become fact landmarks, and any disjunctive landmark containing one is dropped. This requires one restricted closure per tested member. We turn comple-tion off in sokoban because of its cost (Appendix A.2), and use all other filters in every domain. 
+
+Returned landmarks. The extractor returns the fact landmarks Lfact and the remaining member sets of size at least two as disjunctive landmarks Ldisj . It drops a disjunctive landmark that contains a fact landmark or strictly contains another disjunctive landmark, since the smaller set already im-plies the larger one. It also records that each derived landmark holds immediately before the first achievement of its parent landmark. The manager does not use these orderings. LIW(1) uses all atoms in the candidate vocabulary Lland of Section 3 as its landmark atoms. A.1 SOUNDNESS 
+
+Proposition 1. Suppose that R contains every atom reachable in the relaxation, and that R¬M
+
+contains every atom that holds after a sequence of relaxed actions during which no member of 
+
+M holds. Then every fact landmark and every disjunctive landmark returned by the procedure of Appendix A is a landmark of both the relaxation and the task, for any choice of the optional filters and completion. 
+
+Both assumptions hold for the closures defined above, with R = R¬∅ . Consider a relaxed action sequence during which no member of M holds. Its initial atoms belong to I \ M , and none of its actions adds a member of M . By induction along the sequence, each action’s positive preconditions are in R¬M and its static preconditions hold, so its add effects are derived there as well. 
+
+Proof sketch. We proceed by induction over the derivation. Goal atoms are landmarks. Suppose that a landmark P (w) with members M is expanded, and let π be any plan of the relaxation. Since 
+
+M ∩ I = ∅, the plan has a first action a that adds a member of M . This action is an instance of an achiever (A, σ ) of P (w).The achiever and the objects used by a survive every filter. Its static preconditions hold, and its positive fluent preconditions hold together in the state before a, whose atoms lie in R. No member of M has held before a, so these atoms also lie in R¬M . Finally, because a adds a member of M ,its objects at the unbound positions of P (w) occur at those positions in M .Now let Q(w′) be derived from P (w), with Q(v) chosen as the precondition in A. Its ground instance in a holds immediately before a. This atom has the required types, respects the static preconditions, and belongs to both R and R¬M . It also agrees with every bound position of Q(w′),since those positions were fixed only where all chosen preconditions agree. The atom therefore survives as a member of the derived landmark. Since π was arbitrary, every plan passes through a state containing such a member. A landmark with one member is a fact landmark. If duplicate derivations are merged by taking the union of their member sets, either derivation implies the resulting set. Dropping a disjunctive land-mark implied by a smaller one, discarding a derivation whose members contain those of a recorded landmark, and limiting the combinations of preconditions only omit landmarks. Finally, a member f promoted by completion is false in I and satisfies G̸ ⊆ R¬{ f }. Any relaxed plan avoiding f would reach only atoms in R¬{ f } and thus fail to reach the goal. Hence f is a fact 18 landmark of the relaxation. Every plan of the original task also solves the relaxation, so all returned landmarks are landmarks of the task as well. The extractor can still miss landmarks; the proposition guarantees that those it returns are necessary. A.2 COMPARISON WITH GROUNDED EXTRACTION 
+
+We compare the lifted extractor with a grounded extractor from the planning library we build on. The grounded extractor instantiates all actions of the relaxation. For each atom, it intersects the preconditions of the achievers that add the atom at its first occurrence in the relaxed planning graph (Hoffmann & Nebel, 2001). An action that first achieves the atom in a plan need not be among these earliest graph achievers. Their shared preconditions can therefore include atoms that some plans avoid, yielding invalid landmarks. 
+
+Soundness. We checked both extractors on 1 542 training and validation instances from thirteen domains: the ten in our evaluation, plus barman, logistics and a second blocksworld encoding. For each landmark with no member true in I, we ground the relaxation and remove every action that adds a member. If the goal then becomes unreachable, every relaxed plan must achieve a member, confirming the landmark. All 26 788 fact landmarks and 7 640 disjunctive landmarks checked for the lifted extractor pass. For the grounded extractor, breadth-first search in the original task instead finds plans avoiding 141 of its reported fact landmarks: 73 in sokoban, 37 in transport, 23 in floortile and 8 in logistics. 
+
+Vocabularies. To measure how the vocabularies affect LIW(1), we ran it with each vocabulary on 75 training instances from the thirteen domains. Each pair of runs starts in the same initial state or a state reached by a short random walk, and pursues the same atom, chosen to be false in that state and present in both vocabularies. Both runs use the same tie-breaking and limits of 50 000 states and 20 seconds. They agree on whether the goal is reached in 99.6 % of 2 548 pairs. In the 11 pairs that disagree, only the run with the grounded vocabulary reaches the goal. Without the filters based on R and R¬M , agreement is 97.0 %, with most differences in logistics and sokoban. Restricted first achievers have the largest effect on the vocabulary, increasing it from 3 161 to 34 237 atoms in floortile p29-hard . Narrowing the objects of achievers also exposes more fact landmarks: blocksworld p30-hard has 1 947 with this step and 1 462 without it. Completion promotes 204 members to fact landmarks across 186 of the 1 542 instances. 
+
+Cost. Table 4 reports extraction time on the largest test instance of each domain. Completion accounts for most of the time in floortile, rovers, satellite and transport. In sokoban p30-hard ,restricted first achievers produce 14 218 disjunctive landmarks with 196 778 members. Testing these members for completion more than quadruples the extraction time, so we turn completion off in this domain. On sokoban’s 99 training and validation instances, this removes 3 atoms from the vocabulary and adds 103, while the paired LIW(1) runs still agree on all 187 sokoban atoms. Turning off restricted first achievers instead would be faster, but removes 97 to 99 % of sokoban’s disjunctive landmarks and lowers agreement to between 74.7 and 91.2 %. 
+
+Use in training and testing. The manager uses the lifted extractor in both training and testing, and the worker receives the manager’s subgoals from this vocabulary. 
+
+## B CANDIDATE BINDING AND SEQUENTIAL INDIVIDUALISATION 
+
+Section 3.2 scores each argument after the prefix has been written into the decision graph. We give an example, with its assumptions, in which this distinguishes candidates that a joint encoding of all complete candidates cannot distinguish, and compare the cost with encoding each candidate separately. 
+
+Colour refinement (1-WL). The R-GNN of Section 2 updates an object from its own embedding and the messages of the atoms it occurs in. Each message depends only on the predicate, the ar-gument position and the embeddings of the atom’s arguments, so the network distinguishes at most 19 Table 4: Lifted landmark extraction on the largest test instance of each domain, in seconds of wall-clock time for one process per instance on a single machine. The vocabulary size |Lland | counts the fact landmarks and the members of disjunctive landmarks, with completion off in sokoban. Time is with completion, which sokoban turns off, so its extraction takes the time of the last column. Extraction takes place before an instance is attempted and counts toward its time limit (Section 4).                                                        
+
+> Domain Instance Objects |Lland |Time (s) Without completion (s) blocksworld p30-hard 488 1 947 37.8 35.5 childsnack p30-hard 1 326 6 307 3.5 1.6 ferry p30-hard 1 461 3 402 158.3 132.4 miconic p30-hard 681 1 649 1.6 1.6 satellite p30-hard 402 9 713 14.6 2.7 spanner p30-hard 833 2 294 0.9 0.8 transport p30-hard 354 15 488 567.6 21.7 floortile p29-hard 1 022 34 237 140.3 44.9 rovers p30-hard 596 23 235 671.3 76.0 sokoban p30-hard 9 880 196 968 33 797.8 7 978.4
+
+the objects that colour refinement (the 1-dimensional Weisfeiler–Leman test, 1-WL) over the same atoms distinguishes (Barceló et al., 2020; Ståhlberg et al., 2022a). Colour refinement starts with one colour for each initial embedding. Each round then refines the colour of an object by the multiset that contains, for each atom the object occurs in, the predicate, the object’s position and the colours of all arguments. If two objects keep the same colour in every round, induction over the layers shows that they have the same embedding after every layer. Any readout that combines an object’s embedding with pooled embeddings then gives both the same score. 
+
+Transport example of symmetry. Consider a transport state with n ≥ 2 packages p1, . . . , p n
+
+in one truck and n locations c1, . . . , c n, where the goal contains the unsatisfied atoms at( pi, c i).The truck is at a further location c0, and roads connect all locations, so no other atom distinguishes the packages or the locations cj . We assume that every atom at( pi, c j ) is a candidate. This holds when all atoms of Fdyn (s) are candidates. Of these atoms, the landmark vocabulary of a task that starts in this state contains only the goals, since a plan can deliver each package without dropping it elsewhere. For n = 2 , it contains all four when the packages start at each other’s goal locations, p1
+
+at c2 and p2 at c1. Their initial atoms at( p1, c 2) and at( p2, c 1) are landmarks that hold in I. Since 
+
+C(s) removes only the atoms that hold in s, they become candidates once both packages are in the truck. The encoding Rs,G of Eq. (3) contains the goals as at G,F (pi, c i), and a policy should prefer the candidates at( pi, c i), which are goal atoms, over candidates at( pi, c j ) for j̸ = i.
+
+Joint encoding of candidates. Suppose that each candidate is added to the graph as a node aij ,connected by the relations arg 1(aij , p i) and arg 2(aij , c j ), and scored from the embedding of aij .Colour refinement then gives all packages one colour, all locations cj a second and all candidate nodes a third (Figure 4a). Every package occurs in one atom with the truck, in one goal atom with a location and in n relations with candidate nodes. Each location cj and each candidate node likewise occurs in atoms of the same kinds, with arguments of the same colours. No colour ever splits, and a candidate aii receives the same score as a candidate aij with i̸ = j, even with the pooled embedding of the graph as additional input. Whether a is a goal atom is expressed by 
+
+∃p ∃c(︁ arg 1(a, p ) ∧ arg 2(a, c ) ∧ at G,F (p, c ))︁ ,
+
+which relates three objects, and the example shows that message passing over this encoding cannot evaluate it. 
+
+Conditioning on the prefix. Our decoder adds no candidate nodes. After the predicate at is chosen, all packages receive the same score, and by symmetry any of them can be chosen. Suppose it is p1. The decision graph R(2) then contains assigned ↔(q1, p 1), which gives p1 a colour of its own in the first round of refinement. In the second round, the goal atom at G,F (p1, c 1) passes this colour on to c1, which is thereafter distinguished from every other location (Figure 4b). After two layers of message passing, the score of Eq. (7) can prefer c1. With a unary predicate Assigned for the chosen object, the tested property is ∃p (Assigned( p) ∧ at G,F (p, c )) , which relates only two 20 (a) Joint encoding 
+
+p1 p2
+
+c1 c2
+
+t c0  
+
+> in in at at G,F at G,F
+
+a11 a12 a21 a22        
+
+> arg 1
+> arg 2
+> a11 and a22 are goal atoms, a12 and a21 are not. All four share one colour.
+
+(b) R(2) with prefix [ at | p1 | ? ]
+
+p1 p2
+
+c1 c2
+
+t c0  
+
+> in in at at G,F at G,F
+
+cq1
+
+q2
+
+> slots at
+> focus assigned eligible eligible
+> own colour after round 1 own colour after round 2
+
+Figure 4: Colour refinement in the example for n = 2 , after p1 was loaded at c2 and p2 at c1. The fill of an object or candidate node shows its colour: nodes with the same fill share a colour, and white objects have colours of their own. Relations are drawn in grey and named on the arrows. (a) A joint encoding adds a node aij for each candidate at( pi, c j ). Only a11 and a22 form a triangle with a goal atom, but every package, location and candidate node sees the same colours among its neighbours, so all four candidates keep one colour. (b) The decision graph after p1 is chosen, with the relations of Figure 2. The assignment gives p1 a colour of its own in the first round. In the second, c1 receives one as well, since the goal atom at G,F (p1, c 1) joins it to p1, so the two eligible locations can receive different scores. Roads, the capacity of the truck and, in (a), the candidates for the location and capacity of the truck are omitted, since they do not change the colours shown. objects. Marking chosen objects before message passing is the labeling trick for tasks on sets of nodes (Zhang et al., 2021; Wang et al., 2025), and identity-aware GNNs mark a node in the same way (You et al., 2021). Figure 2 shows this step with two packages in the truck. 
+
+Fixed embeddings. The prefix has to be written into the graph before message passing. Suppose instead that the locations are scored from embeddings computed before p1 was chosen, together with a context vector computed from the embedding of p1, as in recurrent or pointer decoders over one encoding of the state (Vinyals et al., 2015; Mangannavar et al., 2025). Since all packages share one embedding and all locations another, every location cj then receives the same score. Sequential argument selection faces the same problem then. 
+
+Encoding candidates separately. The symmetry break can also be enforced by encoding each candidate in a graph of its own, in which its arguments are effectively marked by the candidate. In the graph of at( pi, c j ), message passing can then test whether at G,F (pi, c j ) holds. This requires one graph per candidate, n2 in the example and up to |O| r for a predicate of arity r, although types and the landmark vocabulary may remove many of them. When grounding existential goals, Funkquist et al. (2024) make each partial binding visible to message passing by re-encoding every candidate extension. With N candidates and time T per graph, scoring all candidates takes time N T . The number of decoding steps of Section 3.2 is independent of N , but each step processes the whole graph of the state instead. The manager also still builds the trie of candidate atoms symbolically, although this compute is negligible in comparison. 
+
+## C ARCHITECTURE AND TRAINING DETAILS 
+
+This appendix completes the description of the decision graph in Section 3.2 and records the settings of the manager and worker reported in Section 4. 21 C.1 MESSAGE PASSING DURING DECODING 
+
+Decision graph. The first token is the predicate. Its graph adds to Rs,G a decision node c and a node 
+
+np for each predicate p occurring in C(s), connected to c by a relation offer p(c, n p) that belongs to 
+
+p. The worker adds a node for each schema it can select in the same way. Afterwards, the graph holds the decision node and a slot node qj for each argument, indexed in decoding order. At decode step i, after having selected predicate p and objects o<i , we form the relation set 
+
+R(i) = Rs,G ∪ { slots p(¯ q), focus( c, q i)}∪ { assigned ↔(qj , o j ) | j < i } ∪ { eligible ↔(o, q i) | o ∈ Ei}. (6) The relation slots p belongs to the selected predicate and joins its slots ¯q, listed in the order in which p
+
+declares its arguments, and focus identifies the argument currently to choose. The last two relations connect the current slot to its eligible objects Ei, defined below. Assignment and eligibility relations are forced symmetric by emplacing both directions, denoted by the superscript ↔. The score of predicate p is ℓ0(p) = MLP pred (︁ h(0)  
+
+> np
+
+∥ H(0) ∥ ep)︁ , where H(i) is the pooled object embedding of pass i and ep a learned vector for p. At argument step i, the score of an eligible object o is 
+
+ℓi(o) = MLP arg (︂ h(i) 
+
+> o
+
+∥ h(i) 
+
+> qi
+
+∥
+
+> k
+
+∑︂ 
+
+> j=1
+
+h(i) 
+
+> qj
+
+∥ H(i))︂ . (7) All inputs are taken after the current decoding pass, so the score depends on the prefix encoded in 
+
+R(i).Each level has one R-GNN, which applies the updates of Section 2 to the graph of every step, the first token included. At the worker’s schema step, only schemas whose preconditions without parameters hold and whose first argument has an eligible object can be selected (Appendix C.2). Every pass starts from zero embeddings for all nodes. A node is thus identified by its relations alone, and nothing is carried from one pass to the next, so a later pass sees the earlier choices through the 
+
+assigned relations. A nullary atom P () is represented as P (c), where c is the decision node. This gives the atom a node to which it can send a message. We write h(i) 
+
+> v
+
+for the embedding of node v after message passing at step i, with i = 0 denoting the step of the first token. 
+
+Networks. The network of each level has 30 layers of width 64, with smooth-maximum message aggregation at temperature 12. Besides the atoms of Eq. (3), the input contains unary atoms that state the types of each object. Every relation has its own message function MLP P . This includes the goal predicates PG,T and PG,F and every relation of the decision graph, where the two directions of the assignment and eligibility relations count as separate relations, as do the relations offer p and 
+
+slots p of each predicate or schema. For an atom of arity r, MLP P maps the concatenated argument embeddings in Rrd through one hidden layer of 2d units with SiLU activation back to Rrd . The update function MLP U maps ho ∥ mo ∈ R2d through one hidden layer of 2d units with Mish activation to Rd. In the implementation, each message also adds the embedding of the object it is sent to, which shifts the smooth maximum of that object’s messages by ho and only reparametrises the first layer of MLP U .
+
+Readout heads. Both levels use the same readouts. The object embeddings of a pass are averaged, and a residual MLP with layer normalisation and one hidden layer of 128 units maps this average to the pooled embedding H(i). We average, since the worker’s critic predicts the number of actions needed to achieve the chosen subgoal, which does not grow with the size of the instance, whereas a sum of object embeddings grows with the number of objects independently of this value. The scores of the first token and of the arguments apply layer normalisation and one hidden layer of 128 units with SiLU activation. The worker’s critic is linear on the pooled embedding of the schema step. C.2 PRECONDITION CHECKS 
+
+Let TA,i be the objects allowed by the type of the parameter chosen at step i, and let pre i(A) contain the precondition literals whose last unassigned parameter is this parameter. The worker’s eligible 22 set is then 
+
+Ei = TA,i ∩⋂︂ 
+
+> ℓ∈pre i(A)
+
+{︁ 
+
+o | ℓ[o<i , o ] holds in s}︁ , (8) where ℓ[o<i , o ] substitutes the selected objects and candidate o into the literal ℓ. A positive literal holds if the resulting atom is in s, and a negative literal if it is absent. The checks use an index over the atoms of the state, built once per instance for static atoms and once per state for fluent atoms. It groups atoms by predicate and maps the objects already assigned in a literal to the objects that complete it to an atom of the state, so no ground action is enumerated. Numeric and quantified preconditions are not supported and do not occur in the ten domains. Each literal is checked as soon as its last parameter is bound, so the decoding order determines how early infeasible bindings can be pruned. We fix this order per schema, rather than per state, to ensure consistent teacher-forcing tokenization. The order is computed greedily from the lifted precondition: parameters appearing in non-type unary literals are decoded first; thereafter, we repeatedly select the parameter whose binding completes the largest number of precondition literals, breaking ties by declaration order. For example, for board(car, loc) in ferry, loc is decoded first because 
+
+at-ferry(loc) determines the ferry’s current location. Then at(car, loc) restricts car to vehicles at that location. Under the declared parameter order, by contrast, all cars would initially be eligible. If a prefix has no eligible next object, decoding discards that prefix and resumes from the schema choice within the retry budget. C.3 ACHIEVER RELATIONS 
+
+The precondition checks determine which actions the worker can execute, but do not inform of the effects. Emplacing all possible ground effects that can still be acquired at any decode step would add a large relation set of potentially little value. Instead, we give the worker information about which continuation may achieve the subgoal. An applicable action achieves g if g is one of its add-effects. To find such actions, we match g to the add effects of each schema A. This binds the parameters to the objects that occur in the matched effect. We then assign the remaining parameters, checking the preconditions against the current state. Parameters with the fewest eligible objects are assigned first, and a failed precondition causes backtracking. We record the applicable actions found this way in the decision graph through two relations. At the schema step, achiever( nA, o ) connects the node of schema A to each object o fixed by matching its effect to g. At argument step i, we add 
+
+achiever( o, q i) when one of these actions agrees with the prefix and uses o as its next argument. The network can thus use both the effects of a schema and the argument choices that make it achieve g.The eligible sets Ei remain unchanged. A check ends in one of two ways. If it finds applicable actions, they give the achiever relations above. If it finishes without finding an applicable action, a separate relation connects the schema node to the fixed objects, and we apply one step of regression. In this step, we examine the missing positive fluent preconditions of the schemas checked and apply the same check to each of them, with the objects fixed by the effect match retained, while objects that the first check only enumerated are left free. For example, in rovers communicating soil data from waypoint w requires have _soil _analysis( r, w ) for some rover r. If that atom is false, the check can identify an applicable sample _soil action at w. We add the same achiever relations for these actions, and missing P,j (o) for each fixed object o at position j of the missing precondition P . In the example, missing have _soil _analysis ,2(w) records which waypoint’s sample is needed. We consider all missing preconditions of a check, such as both holding( a) and clear( b) for stack( a, b ), except those with no fixed object or static restriction. The step is repeated for a missing precondition without an applicable achiever, up to a fixed depth, and the reported worker uses depth 2. Table 5 lists which applicable actions are marked at each depth, and Table 11 in Appendix E compares depths 0, 1 and 2. C.4 LEARNING AND DECODING SETTINGS 
+
+The boxes below summarize the independent training loops for the manager and worker, followed by exact reward, buffer, and loss definitions; Table 6 collects all architectural and training hyperpa-rameters. 23 Table 5: Regression depth of the achiever relations for a subgoal g. A deeper level is used only when the previous one marks no action. An achiever can lack several preconditions, so an action marked at depth d is followed by at least d further actions before g holds.                                                  
+
+> Depth Applicable actions marked as achievers Actions until gholds 0actions that make gtrue 1
+> 1if there are none, actions that establish a missing precondition of such an action
+> ≥2
+> 2if there are still none, actions that establish a missing precondition of that precondition
+> ≥3
+> Manager RL Training (per domain, 3 seeds ×300 episodes) (fixed worker: LIW(1))
+> For episode e= 1 , . . . , 300 :1. Sample 20 distinct training instances; start half the rollouts from stored states (after 100 stored). 2. Run each rollout (up to 100 subgoals or 3 consecutive failures): sample g∈C(s)from
+> πMat annealed temperature ( 1.0→0.46 ), execute unbounded LIW(1) on P[s, g ], record
+> (s, G, g, s ′, r =−1) and outcome; store solved, unsolved, and low-solve-rate rollouts in three replay buffers. 3. Run 32 Adam updates (batch 32, quotas 26/5/1, prioritized replay): fit dueling categorical critic
+> Q(zi, t )via token-level TD and tree-backup returns ( λ= 0 .5); update actor πMon achieved subgoals via Eq. (4); sync target network every 32 steps.
+> Worker Imitation Training (per domain, 3 seeds ×up to 50 epochs) (plan source: IW(2))
+> For epoch e= 1 , . . . , 50 :1. Sample training start states (initial states, IW(1) exploration walks, prior search states, worker rollout states) in batches of 16, up to 64 trees or 10 s per epoch; run 8 tie-broken goal-free IW(2) searches per state to collect shortest plans to all reached landmarks. 2. Run up to 16 short worker rollout attempts ( ≤15 steps, 10 s cap) to add new start states to the pool. 3. Run 64 Adam updates (batch 128, uniform over predicate/distance/size groups): fit critic V(s, g )
+> with plan-bounded targets; update actor πWvia optimal-set loss (Eq. (9)) at root states and AWR (Eq. (5)) along plans; sync target network every 32 steps.
+
+Manager rewards. Every chosen subgoal has reward −1. Training rollouts use no closed set, and LIW(1) runs without a limit on actions, time or expanded states, so a subgoal fails only when LIW(1) finds no plan for it. The state then does not change, and the atom is excluded at that state. A dead end is a state without applicable actions. After the t-th subgoal of a rollout, counted from zero, the value of a dead end is Vdead = −(100 − t − 1) , as if all subgoals left of the limit were spent. The discount is γ = 0 .999 per subgoal. Rollouts end at the task goal, at a dead end, after 100 subgoals, at the third consecutive failed subgoal, or when no subgoal can be decoded. 
+
+Manager data. Each of the 300 training episodes collects 20 rollouts and then performs 32 optimi-sation steps on batches of 32 transitions. Rollouts sample subgoals at a temperature that decreases linearly from 1 to 0.46 over the 300 episodes. Each episode draws its 20 rollouts from 20 distinct training instances, uniformly at random. Once 100 start states are stored, half of the rollouts start from a stored state instead of an initial state, 30 % of these from a chained IW(1) exploration walk and the rest from states of earlier rollouts. Three buffers hold the transitions of solved rollouts (at most 2000, kept across episodes), of the unsolved rollouts of the current episode (emptied after each update), and of solved rollouts on instances with a smoothed solve rate of at most 0.1 (at most 500). A batch draws 26, 5 and 1 transitions from them with prioritised replay (Schaul et al., 2016), using each transition’s loss as its priority, exponent 0.6 and an importance correction annealed from 0.4 to 1. Within the first and third buffer, half of each quota is drawn uniformly over four intervals of the number of subgoals that remained in the rollout, normalised per instance, and used by the critic only. 24 Manager actor. The actor is trained on the token steps of the achieved subgoals in a batch, from solved and unsolved rollouts alike. With Ai(t) = Q(zi, t ) −∑︁ u∈T i πM (u | zi) Q(zi, u ), the loss of step i is −∑︁ t∈T i[︁ πM (t | zi)Ai(t)]︁ log πM (t | zi) with the bracket held fixed, which has the gradient of Eq. (4). The values are those of the online critic. The loss of a subgoal is the mean over its tokens. It is renormalised over the transitions available to the actor and multiplied by the replay’s importance weights. 
+
+Manager critic. The critic estimates token values in the dueling form (Wang et al., 2016) and learns them by temporal differences. Each token value is a categorical distribution over bins of width 1 on the conservative interval [−299 , 2] (302 bins, containing the untruncated returns [−100 , 0] ), and Q(zi, t ) is its mean (Farebrother et al., 2024). At token step i, the logits of token t ∈ T i are 
+
+Vi + Di(t) − |T i|−1∑︁ u∈T i Di(u) in every bin. The heads Di read the features of the actor’s scores, and the value stream reads the pooled embedding through two hidden layers of 128 units. The target of token i < k is the expectation of the target network’s values of the next token under the actor’s current policy. The target of the last token is max( Gt, F ) with the tree-backup return (Precup et al., 2000) 
+
+Gt = rt + γ[︂ V π (st+1 ) + λ π M (gt+1 | st+1 , G )(︁ Gt+1 − Q−(st+1 , g t+1 ))︁]︂ 
+
+over the stored rollout, with λ = 0 .5. Here rt = −1 is the reward, gt+1 the rollout’s next subgoal, 
+
+Q−(st+1 , g t+1 ) the target network’s value of its last token, and V π (st+1 ) the expectation of the target network’s values of the first token at st+1 under the actor’s policy. The return is rt at the task goal and rt + γV dead after a dead end, at the third consecutive failed subgoal and where no subgoal can be decoded. After the 100-subgoal limit it is rt + γV π (st+1 ). The floor F is the best discounted return observed from the same instance, state, goal and subgoal, once one has been recorded. Each token value is fitted to its target with the cross-entropy against a Gaussian around the target with a standard deviation of 0.75 bins, and a Huber term penalises values below F . A ranking term with weight 0.5 requires the value of an achieved subgoal, the mean of its token values, to exceed that of each failed subgoal from the same state in the batch by a margin of 0.1. The target network is copied every 32 optimisation steps. The critic’s loss also trains the shared network, and its heads use ten times the learning rate of the other parameters. Its values are not used to select subgoals. 
+
+Worker search and examples. From each start state, eight goal-free search runs with different tie-breaking record plans for all landmark atoms that are false in the state, including members of disjunctive landmarks. The shortest plan found for an atom supplies its examples, and its length counts as exact when all eight runs complete and reach the atom at that depth. The breadth-first search from the start state is limited to 300 000 states and to the depth of the longest plan, at most 16, and atoms it does not resolve keep only the labels of these runs. Start states are the initial states of the training instances, states of a chained goal-free IW(1) exploration walk, the first state in which some atom holds along IW(1) rollouts from the initial state, and states of earlier search trees. They also include the first four states of the worker’s own attempts, searched with the attempt’s visited states excluded, and states on a plan for the task goal found by greedy best-first search with hFF ,whose actions are not imitated. None of these start states comes from the manager or the validation instances. These runs and the validation tasks below use IW(2) for every reported worker, including the GABAR worker (Section 3.3). Its traces are not guaranteed to subsume the plans that LIW(1) finds, although empirically we observed this to hold in every test over the IPC benchmark. 
+
+Worker actor. At the start state of the search, A∗(s, g ) contains the first actions of the shortest plans found, and a bounded breadth-first search identifies the applicable actions N (s, g ) that only start longer plans. The worker increases the total probability of A∗(s, g ) and decreases that of 
+
+N (s, g ),
+
+Lset = − log ∑︂ 
+
+> a∈A ∗(s,g )
+
+πW (a | s, g ) + η∑︂  
+
+> a∈N (s,g )
+
+[︁ 
+
+log πW (a | s, g ) − log ϵ]︁ +, (9) so any optimal first action may be chosen, and a worse action is only pushed down until its prob-ability falls below ϵ. In Eq. (9), each action’s log-probability is divided by its number of to-kens |a|. The first term is implemented as a cross-entropy on each action a ∈ A ∗, weighted by 
+
+πW (a | s, g )/∑︁ b∈A ∗ πW (b | s, g ) and with this weight held fixed when differentiating. Its gradient equals that of −| a|−1 log ∑︁ a∈A ∗ πW (a | s, g ) when all actions in A∗ have the same number of tokens. This term has weight 1 when N is non-empty. At later plan states, and at start states with an empty N , it has the weight of Eq. (5) with A = y − V (s, g ), β = 1 and wmax = 20 . The negative 25 term uses η = 0 .1 and ϵ = 0 .01 . On childsnack, satellite and transport, at most 16 actions of N are drawn per example, anew at every step, and scaled by |N | /16 .
+
+Worker critic. The advantage in this weight comes from the worker’s critic V (s, g ), trained on the returns of these transitions with a cost of 1 per action. The target of a transition (s, a, s ′) is boot-strapped from a target network ¯V and bounded by the known plan, y = max (︁ −d, −1 + γ ¯V (s′, g ))︁ ,where d is the length of the known plan from s through a, following Aichmüller et al. (2026a), and 
+
+A = y − V (s, g ). The other actions applicable along a plan provide transitions without a known plan, which train only the critic. The critic’s gradient trains the worker’s shared network. Its targets use γ = 0 .999 and a target network copied every 32 steps. Transitions that achieve g have target 
+
+−1. Where repeated searches from a start state agree on the plan length ℓ, −ℓ itself is the target. A transition into a state without applicable actions has target −10 4, which is checked for the first 64 leaves of one run per start state. The value loss is the Huber loss with weight 0.5. 
+
+Decoding settings of the reported runs. The manager’s beam ranks prefixes by the cumulative log-softmax of their token scores, checks that the completed atom is currently false, and falls back to greedy decoding. Subgoals for which LIW(1) records a search failure and subgoals blocked by the closed set before any action are excluded at the state where this happened by removing them from the trie of candidate atoms. The exclusions are cleared when the state changes and relaxed if they would remove every candidate. A run ends after 100 consecutive subgoals blocked before any action. The reported runs use width 2 for both policies, including width 2 per schema for the worker. The worker excludes actions leading to a closed state. C.5 EXPERIMENTAL SETTINGS 
+
+Training schedules. The manager’s optimiser is Adam with gradient norms clipped at 5 and a cosine learning-rate schedule from 10 −4 to 10 −5 over 9 600 steps, that is 300 episodes of 32 steps. Each worker epoch first adds new search trees, in batches of 16 start states until 64 trees or 10 seconds are reached. The worker then makes up to 16 attempts on atomic tasks within 10 seconds, with at most 15 steps each and half of them greedy, and the states they visit become start states for later searches. Finally, it performs 64 optimisation steps on batches of 128 transitions. The buffer keeps up to 2 048 trees for at most 8 epochs and at most 512 transitions per instance and predicate. Batches are drawn uniformly over groups of transitions with the same predicate, distance, instance size, kind of example and start-state source. Adam uses a constant learning rate of 10 −3.
+
+Worker checkpoint selection. For validation, we construct a fixed set of 256 atomic tasks per domain from the same searches on the 30 validation instances. Each task specifies a state and a landmark atom reached by search, together with the length of the plan found. Worker checkpoints are evaluated on these tasks every fifth epoch, with action budgets equal to the recorded plan length and twice that length. We rank them by the validation success rate, with ties broken by the mean ratio of executed actions to recorded plan length on the 32 validation tasks evaluated at each epoch. The checkpoints of the three worker seeds of a domain are ranked together, and the five best are kept. 
+
+Manager checkpoint ranking. Both selection stages decode with width-2 beams and the closed set. On the selection instances, LIW(1) and the first-ranked learned worker run in parallel for each subgoal, and the first to achieve the atom is kept. Each instance has limits of 1 200 s, 500 manager decisions and 1 000 primitive actions, the last checked between subgoals, and the learned worker executes at most 50 actions per subgoal. The first stage evaluates every saved checkpoint on the 30 validation instances. After the first five checkpoints of a run, an evaluation stops as soon as the checkpoint can no longer reach the coverage of the fifth best checkpoint of the domain. Checkpoints solving all 30 validation instances proceed to the selection instances, evaluated in the order easy, medium, hard. A timeout skips the remaining larger tiers, and the evaluation of a checkpoint stops after two timeouts. Checkpoints are ranked first by validation coverage, then by the number of validation instances tested, and then by the numbers of hard and medium selection instances solved. Remaining ties favour fewer primitive actions and fewer manager decisions on the validation instances, and then a later training episode. 26 Flat GABAR. Of the 677 training instances, 78 did not allow an optimal plan to be found within generous budgets, and these are the largest of each domain. We opt to exclude them instead of pro-ducing suboptimal plans to remain consistent with the method’s original methodology. The policy decodes greedily with a closed set of visited states and parses the test instances without grounding. Each instance allows one hour, 24 GiB of memory and 20 000 actions; the published GABAR exper-iments use a limit of 1 000 steps (Mangannavar et al., 2025). Our policy solves 206 test instances, including 186 within 200 actions. We test the last checkpoint of each training. 
+
+Test outcomes. Execution continues until the task goal is reached, a dead end is detected, or a resource limit is reached. We record failures due to the action, decision, time or memory limit, and distinguish them from dead ends and closed-set blocking. With LIW(1) as worker, each plan found is executed in full. If search fails without exhausting a resource budget, we repeat it without the closed set. Success on this second search identifies a subproblem blocked by the visited-state restriction. Otherwise, we record a search failure, which does not prove that the atom is unreachable. 
+
+Hardware. Training and testing ran on a cluster whose GPU nodes have four NVIDIA A10 GPUs (24 GB) or four NVIDIA L40S GPUs (48 GB), shared between processes with CUDA MPS servers parallelizing the kernels. Table 6: Summary of architectural, training, and test-time hyperparameters of Landmarker.                                                             
+
+> Component Hyperparameter Value R-GNN (both) Message-passing layers L/ width d30 / 64 Smooth-max sharpness β12 Message / update MLP hidden width 128 (SiLU) / 128 (Mish) World pool Mean over objects + residual 1-hidden-layer MLP (128, LN, SiLU) Actor / Q readouts; manager Vi1-hidden-layer MLP (128, LN, SiLU); 2-hidden-layer MLP (128, LN, SiLU) Manager RL Seeds / episodes / rollouts per episode 3 / 300 / 20 Optimizer / cosine LR / grad clip Adam / 10 −4→10 −5/ 5.0 Updates per episode / batch (quotas) 32 / 32 (26 solved, 5 unsolved, 1 low-solve) Discount γ/ tree-backup λ/ horizon 0.999 /0.5/ 100 subgoals Critic bins / target σ/ ranking margin [−299 ,2] (302 bins, width 1) / 0.75 / 0.1 (weight 0.5) Temp. / target sync / PER ( α, β IS )1.0→0.46 / 32 steps / (0 .6,0.4→1.0)
+> Worker Seeds / epochs / updates / batch size 3 / up to 50 / 64 / 128 Optimizer / LR / target sync Adam / 10 −3(const.) / 32 steps Root set loss ( η, ϵ ) / AWR ( β, w max )(0 .1,0.01) /(1 .0,20)
+> Critic Huber weight / γ/ dead-end target 0.5/0.999 /−10 4
+> Achiever depth / tree buffer cap (age) 2 / 2 048 trees (8 epochs) Test time Time / memory / beam width (both) 1 h (incl. extraction) / 24 GiB / width 2 Decision / action / retry / blocked limits 1 000 / 100 / 4 / 100 (closed set on)
+
+## D PLANNING INSTANCES 
+
+D.1 IPC 2023 I NSTANCES 
+
+Table 7 gives the number and size of the instances in our split of the official training set and in the three test tiers. Blocksworld grows from at most 20 objects in training to 488 in testing and sokoban from 124 to 9 880, while ferry’s goals grow from at most 13 to 974 atoms. Table 7: IPC 2023 instance sizes. Training and validation columns give instance counts and object ranges for our split of the official training set. Test columns give object and goal-atom ranges; each tier contains 30 instances per domain.                                                                                                                   
+
+> Train Validation Test easy Test medium Test hard Domain #Objects #Objects Objects Goal atoms Objects Goal atoms Objects Goal atoms blocksworld 69 2–20 30 21–29 5–29 6–33 35–146 39–158 160–488 179–537 childsnack 68 6–40 30 40–51 20–51 4–10 65–187 15–40 207–1326 50–292 ferry 69 3–25 30 26–35 7–35 2–20 30–146 10–97 300–1461 200–974 miconic 69 3–21 30 22–30 5–30 1–10 50–137 20–78 130–681 50–485 satellite 69 5–32 30 34–43 11–43 2–29 48–153 9–141 145–402 44–840 spanner 59 6–22 30 22–28 9–28 1–5 63–184 15–49 203–833 50–244 transport 69 6–34 30 34–45 12–39 1–15 40–109 5–44 111–354 20–194 floortile 67 5–40 30 37–45 15–37 9–24 116–283 100–247 667–1022 625–952 rovers 69 10–28 30 28–36 12–36 2–36 49–249 37–325 294–596 38–728 sokoban 69 50–124 30 124–173 65–173 1–4 405–2435 5–34 3640–9880 40–79
+
+27 Table 8 describes the task of each domain. Table 8: The ten domains of the IPC 2023 learning track. 
+
+Domain Task blocksworld A gripper rearranges blocks on a table into the towers given by the goal. childsnack Sandwiches are made from a limited stock of ingredients, put on trays and served to chil-dren at tables. Children with a gluten allergy need gluten-free sandwiches, so a gluten-free ingredient spent on another sandwich can leave such a child without one. ferry A ferry that carries one car at a time brings cars to their goal locations. miconic An elevator picks up passengers at their origin floors and brings them to their destination floors. satellite Satellites turn to targets, calibrate their instruments and take images in the required modes. spanner A worker walks along a one-way path, collects spanners and tightens nuts at its end. Each spanner works only once. transport Trucks with limited capacity pick up packages and deliver them over a road network. floortile Robots paint the tiles of a grid in a given pattern of two colours. A painted tile can no longer be entered, so painting in the wrong order cuts the robots off from the remaining tiles. rovers Rovers drive between waypoints, collect soil and rock samples, take images and send the data to a lander. sokoban An agent pushes boxes through a maze onto their goal cells. A box pushed against a wall can become stuck. 
+
+D.2 CHECKPOINT -S ELECTION INSTANCES 
+
+Many manager checkpoints solve all 30 validation instances, so validation alone cannot rank them. Table 9 gives the object and goal-atom ranges of the training, validation and checkpoint-selection instances. We generate ten selection instances at each test tier’s scale using the official IPC 2023 generators with new random seeds. Parameters are sampled uniformly along the range used in that tier, rounded and kept within its bounds, then adjusted to satisfy the generator’s constraints. Instances that duplicate any training, validation, test or earlier selection instance in a canonical representation, which ignores formatting, are discarded and generated again with a new seed. Table 9: Object and goal-atom ranges of the training and validation instances and of the checkpoint-selection instances, ten per test tier and domain.                                                                                                                   
+
+> Train Validation Selection easy Selection medium Selection hard Domain Objects Goal atoms Objects Goal atoms Objects Goal atoms Objects Goal atoms Objects Goal atoms blocksworld 2–20 3–27 21–29 24–34 6–28 7–35 84–140 91–156 218–463 241–519 childsnack 6–40 1–8 40–51 8–10 20–51 4–10 75–164 17–35 517–1193 117–263 ferry 3–25 1–13 26–35 14–20 9–31 3–17 54–146 28–97 441–1144 294–763 miconic 3–21 1–7 22–30 7–10 6–29 1–10 75–132 37–75 221–462 122–312 satellite 5–32 1–16 34–43 4–29 12–43 1–34 56–145 20–158 171–358 73–553 spanner 6–22 1–4 22–28 4–5 13–26 2–5 64–175 15–47 203–758 50–221 transport 6–34 1–12 34–45 12–17 12–37 1–14 40–109 5–44 141–273 42–136 floortile 5–40 1–27 37–45 28–30 18–41 12–30 138–283 120–255 693–1015 650–957 rovers 10–28 1–27 28–36 3–32 20–36 6–35 54–216 14–231 296–574 72–501 sokoban 50–124 1–3 124–173 3–4 65–173 1–4 447–2147 6–31 4270–8170 45–70
+
+## E FULL RESULTS 
+
+E.1 PER -T IER COVERAGE AND BASELINE DETAILS 
+
+Classical planners. We run LAMA 2011 and FDSS with Fast Downward release 23.06.0, adding the unchanged FDSS 2023 portfolio to its driver. Each planner uses one CPU core on the same node, with one hour and 24 GiB per instance, and stops after the first complete plan. 
+
+Reproduction of Distincter. The trained models of Distincter are not publicly available. We re-trained it with the released code as its authors instructed, with three training seeds per domain, and 28 Table 10: Coverage per domain and tier, with the columns and limits of Table 1, the GABAR worker in place of πW (third column), and our reproduction of Distincter ( ‡, see the text). The published result of Distincter has no tiers. Numbers in parentheses are percentages of row totals, and the highest coverage of each row is bold. 
+
+Landmarker Flat policies Lookahead Systematic search Domain πW LIW(1) GABAR GABAR Flat–AA AIW–AD ∗ FDSS LAMA Distincter † Distincter ‡ WL-GOOSE blocksworld 90 (100) 59 (66) 12 (13) 11 (12) 90 (100) 90 (100) 61 (68) 61 (68) 88 (98) 90 (100) 77 (86) 
+
+easy (30) 30 (100) 30 (100) 12 (40) 11 (37) 30 (100) 30 (100) 30 (100) 30 (100) n/a 30 (100) 30 (100) 
+
+medium (30) 30 (100) 29 (97) 0 (0) 0 (0) 30 (100) 30 (100) 30 (100) 27 (90) n/a 30 (100) 28 (93) hard (30) 30 (100) 0 (0) 0 (0) 0 (0) 30 (100) 30 (100) 1 (3) 4 (13) n/a 30 (100) 19 (63) 
+
+childsnack 90 (100) 50 (56) 41 (46) 30 (33) 41 (46) 64 (71) 56 (62) 36 (40) 64 (71) 72 (80) 29 (32) 
+
+easy (30) 30 (100) 30 (100) 13 (43) 28 (93) 27 (90) 30 (100) 30 (100) 30 (100) n/a 30 (100) 24 (80) medium (30) 30 (100) 20 (67) 28 (93) 2 (7) 12 (40) 30 (100) 25 (83) 5 (17) n/a 29 (97) 5 (17) hard (30) 30 (100) 0 (0) 0 (0) 0 (0) 2 (7) 4 (13) 1 (3) 1 (3) n/a 13 (43) 0 (0) 
+
+ferry 90 (100) 63 (70) 86 (96) 55 (61) 86 (96) 80 (89) 63 (70) 69 (77) 83 (92) 76 (84) 88 (98) 
+
+easy (30) 30 (100) 30 (100) 28 (93) 30 (100) 29 (97) 30 (100) 30 (100) 30 (100) n/a 30 (100) 30 (100) 
+
+medium (30) 30 (100) 30 (100) 30 (100) 25 (83) 29 (97) 30 (100) 30 (100) 30 (100) n/a 30 (100) 30 (100) 
+
+hard (30) 30 (100) 3 (10) 28 (93) 0 (0) 28 (93) 20 (67) 3 (10) 9 (30) n/a 16 (53) 28 (93) 
+
+miconic 90 (100) 90 (100) 90 (100) 36 (40) 90 (100) 90 (100) 90 (100) 90 (100) 90 (100) 67 (74) 90 (100) 
+
+easy (30) 30 (100) 30 (100) 30 (100) 30 (100) 30 (100) 30 (100) 30 (100) 30 (100) n/a 30 (100) 30 (100) 
+
+medium (30) 30 (100) 30 (100) 30 (100) 6 (20) 30 (100) 30 (100) 30 (100) 30 (100) n/a 30 (100) 30 (100) 
+
+hard (30) 30 (100) 30 (100) 30 (100) 0 (0) 30 (100) 30 (100) 30 (100) 30 (100) n/a 7 (23) 30 (100) 
+
+satellite 90 (100) 58 (64) 56 (62) 16 (18) 52 (58) 88 (98) 90 (100) 90 (100) 48 (53) 64 (71) 58 (64) 
+
+easy (30) 30 (100) 30 (100) 28 (93) 16 (53) 30 (100) 30 (100) 30 (100) 30 (100) n/a 30 (100) 30 (100) 
+
+medium (30) 30 (100) 28 (93) 20 (67) 0 (0) 22 (73) 30 (100) 30 (100) 30 (100) n/a 30 (100) 25 (83) hard (30) 30 (100) 0 (0) 8 (27) 0 (0) 0 (0) 28 (93) 30 (100) 30 (100) n/a 4 (13) 3 (10) 
+
+spanner 90 (100) 88 (98) 41 (46) 30 (33) 90 (100) 90 (100) 67 (74) 30 (33) 90 (100) 44 (49) 79 (88) 
+
+easy (30) 30 (100) 30 (100) 30 (100) 30 (100) 30 (100) 30 (100) 30 (100) 30 (100) n/a 30 (100) 30 (100) 
+
+medium (30) 30 (100) 30 (100) 11 (37) 0 (0) 30 (100) 30 (100) 30 (100) 0 (0) n/a 14 (47) 30 (100) 
+
+hard (30) 30 (100) 28 (93) 0 (0) 0 (0) 30 (100) 30 (100) 7 (23) 0 (0) n/a 0 (0) 19 (63) 
+
+transport 90 (100) 57 (63) 47 (52) 13 (14) 79 (88) 86 (96) 68 (76) 72 (80) 50 (56) 23 (26) 29 (32) 
+
+easy (30) 30 (100) 30 (100) 28 (93) 13 (43) 30 (100) 30 (100) 30 (100) 30 (100) n/a 23 (77) 29 (97) medium (30) 30 (100) 26 (87) 19 (63) 0 (0) 25 (83) 29 (97) 30 (100) 30 (100) n/a 0 (0) 0 (0) hard (30) 30 (100) 1 (3) 0 (0) 0 (0) 24 (80) 27 (90) 8 (27) 12 (40) n/a 0 (0) 0 (0) 
+
+floortile 85 (94) 60 (67) 6 (7) 10 (11) 0 (0) 0 (0) 26 (29) 15 (17) 2 (2) 2 (2) 2 (2) 
+
+easy (30) 30 (100) 30 (100) 6 (20) 10 (33) 0 (0) 0 (0) 26 (87) 15 (50) n/a 2 (7) 2 (7) medium (30) 30 (100) 30 (100) 0 (0) 0 (0) 0 (0) 0 (0) 0 (0) 0 (0) n/a 0 (0) 0 (0) hard (30) 25 (83) 0 (0) 0 (0) 0 (0) 0 (0) 0 (0) 0 (0) 0 (0) n/a 0 (0) 0 (0) 
+
+rovers 84 (93) 55 (61) 28 (31) 3 (3) 36 (40) 67 (74) 71 (79) 73 (81) 42 (47) 43 (48) 39 (43) 
+
+easy (30) 30 (100) 30 (100) 28 (93) 3 (10) 28 (93) 30 (100) 30 (100) 30 (100) n/a 30 (100) 30 (100) 
+
+medium (30) 30 (100) 25 (83) 0 (0) 0 (0) 8 (27) 24 (80) 30 (100) 30 (100) n/a 13 (43) 8 (27) hard (30) 24 (80) 0 (0) 0 (0) 0 (0) 0 (0) 13 (43) 11 (37) 13 (43) n/a 0 (0) 1 (3) 
+
+sokoban 19 (21) 40 (44) 0 (0) 2 (2) 14 (16) 13 (14) 42 (47) 46 (51) 32 (36) 30 (33) 39 (43) 
+
+easy (30) 19 (63) 27 (90) 0 (0) 2 (7) 14 (47) 13 (43) 30 (100) 30 (100) n/a 28 (93) 30 (100) 
+
+medium (30) 0 (0) 13 (43) 0 (0) 0 (0) 0 (0) 0 (0) 12 (40) 16 (53) n/a 2 (7) 9 (30) hard (30) 0 (0) 0 (0) 0 (0) 0 (0) 0 (0) 0 (0) 0 (0) 0 (0) n/a 0 (0) 0 (0) 
+
+Easy 289 (96) 297 (99) 203 (68) 173 (58) 248 (83) 253 (84) 296 (99) 285 (95) n/a 263 (88) 265 (88) 
+
+Medium 270 (90) 261 (87) 138 (46) 33 (11) 186 (62) 233 (78) 247 (82) 198 (66) n/a 178 (59) 165 (55) 
+
+Hard 259 (86) 62 (21) 66 (22) 0 (0) 144 (48) 182 (61) 91 (30) 99 (33) n/a 70 (23) 100 (33) 
+
+Total (900) 818 (91) 620 (69) 407 (45) 206 (23) 578 (64) 668 (74) 634 (70) 582 (65) 589 (65) 511 (57) 530 (59) 
+
+ran it with one hour and 24 GiB per instance. Table 10 gives the best seed of each domain. These sum to 511 instances, against the published 589, which is the mean over three trials. We therefore compare against the published result in Table 1. E.2 ACHIEVER -D EPTH AND TEST -T IME COMPONENT ABLATIONS 
+
+Test-time components. Table 12 gives the coverage per domain after changing one test-time set-ting of the reported configuration, and Table 16 the role of each setting. Beam width changes both policies together. The 120 141 manager decisions of the reported runs triggered neither decoding fallback. E.3 CHECKPOINT PAIRING DISTRIBUTION 
+
+We pair the best manager checkpoints of each domain with the five best worker checkpoints. Ta-ble 13 gives, per domain, the best, mean, standard deviation and range of the coverage over the manager–worker pairings, for the learned worker and for LIW(1). Over the ten domains, the best pairings of the learned worker sum to 818, their means to 705.8 and their minima to 600. The spread comes mostly from childsnack and floortile. For LIW(1), the sums are 620, 604.4 and 585. 29 Table 11: Coverage of Landmarker with workers whose achiever relations regress through missing preconditions up to depth 0, 1 and 2 (Appendix C.3), under the manager of Table 1 in each domain, with width 2. Each entry is the best of the five workers of that depth, so the depth-2 column is the Landmarker column of Table 1. Numbers in parentheses are percentages of row totals, and the highest coverage of each row is bold. 
+
+Domain Depth 0 Depth 1 Depth 2 blocksworld 88 (98) 90 (100) 90 (100)          
+
+> easy (30) 30 (100) 30 (100) 30 (100)
+> medium (30) 30 (100) 30 (100) 30 (100)
+> hard (30) 28 (93) 30 (100) 30 (100)
+
+childsnack 90 (100) 87 (97) 90 (100)          
+
+> easy (30) 30 (100) 30 (100) 30 (100)
+> medium (30) 30 (100) 30 (100) 30 (100)
+> hard (30) 30 (100) 27 (90) 30 (100)
+
+ferry 90 (100) 90 (100) 90 (100)          
+
+> easy (30) 30 (100) 30 (100) 30 (100)
+> medium (30) 30 (100) 30 (100) 30 (100)
+> hard (30) 30 (100) 30 (100) 30 (100)
+
+miconic 31 (34) 90 (100) 90 (100)          
+
+> easy (30) 30 (100) 30 (100) 30 (100)
+> medium (30) 1 (3) 30 (100) 30 (100)
+> hard (30) 0 (0) 30 (100) 30 (100)
+
+satellite 90 (100) 90 (100) 90 (100)          
+
+> easy (30) 30 (100) 30 (100) 30 (100)
+> medium (30) 30 (100) 30 (100) 30 (100)
+> hard (30) 30 (100) 30 (100) 30 (100)
+
+spanner 90 (100) 90 (100) 90 (100)          
+
+> easy (30) 30 (100) 30 (100) 30 (100)
+> medium (30) 30 (100) 30 (100) 30 (100)
+> hard (30) 30 (100) 30 (100) 30 (100)
+
+transport 90 (100) 90 (100) 90 (100)          
+
+> easy (30) 30 (100) 30 (100) 30 (100)
+> medium (30) 30 (100) 30 (100) 30 (100)
+> hard (30) 30 (100) 30 (100) 30 (100)
+
+floortile 64 (71) 42 (47) 85 (94)          
+
+> easy (30) 30 (100) 30 (100) 30 (100)
+> medium (30) 30 (100) 12 (40) 30 (100)
+> hard (30) 4 (13) 0 (0) 25 (83)
+
+rovers 84 (93) 83 (92) 84 (93)          
+
+> easy (30) 30 (100) 30 (100) 30 (100)
+> medium (30) 30 (100) 30 (100) 30 (100)
+> hard (30) 24 (80) 23 (77) 24 (80)
+
+sokoban 19 (21) 21 (23) 19 (21)          
+
+> easy (30) 19 (63) 21 (70) 19 (63) medium (30) 0 (0) 0 (0) 0 (0)
+> hard (30) 0 (0) 0 (0) 0 (0)
+
+Total (900) 736 (82) 773 (86) 818 (91) 
+
+E.4 RANDOM MANAGER SELECTOR ABLATION 
+
+To isolate the manager’s choice, we replace it by random selectors over its own candidates and keep everything else: the candidate vocabulary and the exclusions of the manager, the settings and limits of Table 1, and the worker, once the learned worker and once LIW(1). The first selector draws a random unsatisfied goal atom at every decision. When no goal atom is left, it falls back to a random currently false landmark atom, and then to any candidate. The second draws a random currently false landmark atom, which is the manager’s whole vocabulary. A third fixes one random order of the goal atoms per instance and pursues the first unsatisfied atom of that order, with the fallbacks of the first. As Table 1 reports the best tested pairing, we report a random selector by its best seed in each domain. Table 14 gives the coverage per tier and Table 15 the mean number of subgoals proposed and the mean plan length over the solved runs of a domain. Rows that solve different instances do not compare on these means, so the common-set columns restrict a random selector and the manager to the instances that both solve. 30 Table 12: Solved instances per domain, including landmark extraction within the hour. Each column changes one setting of the reported configuration, with the same checkpoint pairings. The reported configuration has width 2, an action budget of 100 per subgoal, 4 retries and a cap of 100 consecutive blocked subgoals. The highest coverage of each row is bold.                                                                                                                                                                                     
+
+> Beam width Closed set Action budget Retries Blocked cap Exclu-sions Domain Main greedy 34816 off 50 200 2850 200 off blocksworld 90 46 89 89 89 89 87 89 89 90 90 90 90 87 childsnack 90 15 83 90 68 65 590 90 90 90 90 90 90
+> ferry 90 90 90 90 90 90 90 90 90 90 90 90 90 90
+> miconic 90 90 90 90 90 90 90 90 90 90 90 90 90 90
+> satellite 90 86 90 90 90 90 66 90 90 90 90 90 90 90
+> spanner 90 90 90 90 90 90 90 90 90 90 90 90 90 90
+> transport 90 88 90 90 90 90 78 90 90 90 90 90 90 89 floortile 85 29 86 86 86 86 44 85 85 85 85 85 85 84 rovers 84 88 80 79 76 71 54 84 84 84 84 84 84 76 sokoban 19 18 19 19 19 19 16 19 19 19 19 18 19 18
+> Easy (300) 289 264 289 289 289 289 255 289 289 289 289 288 289 286
+> Medium (300) 270 198 270 270 270 270 197 270 270 270 270 270 270 266
+> Hard (300) 259 178 248 254 229 221 168 258 258 259 259 259 259 252
+> Total (900) 818 640 807 813 788 780 620 817 817 818 818 817 818 804
+
+Table 13: Coverage over the pairing sweep, per domain and out of 90. Mean, standard deviation and range are over the pairings.                                                                                                                      
+
+> πWLIW(1) Domain Best Mean ±SD Range Best Mean ±SD Range blocksworld 90 81 .2±7.869–90 59 56 .8±1.854–59 childsnack 90 44 .9±32 .09–90 50 45 .6±5.138–50 ferry 90 89 .8±0.688–90 63 63 .0±0.063–63 miconic 90 90 .0±0.090–90 90 90 .0±0.090–90 satellite 90 89 .8±0.489–90 58 57 .0±1.456–58 spanner 90 75 .1±8.266–90 88 80 .0±11 .372–88 transport 90 90 .0±0.090–90 57 57 .0±0.057–57 floortile 85 54 .9±24 .326–85 60 60 .0±0.060–60 rovers 84 72 .0±9.357–84 55 55 .0±0.055–55 sokoban 19 18 .2±1.216–19 40 40 .0±0.040–40
+> Total 818 705.8 600–818 620 604.4 585–620
+
+Coverage. With the learned worker, the random goal atom solves 538 instances, the random land-mark 148 and the fixed order 511, against 818 for the manager. Figure 3 showed that outside spanner nearly every subgoal of the manager is a goal atom. In miconic, ferry, satellite and transport the or-der of the goal atoms does not affect coverage. The two goal-atom selectors solve all 90 instances, and on the common instances the random goal atom proposes essentially as many subgoals as the manager, one per goal atom, every one reached. In rovers it solves the same 84 instances as the man-ager, and the rest time out. The manager also chooses only goal atoms in childsnack and floortile, but a random order solves 10 and 0 instances instead of 90 and 85. There the order matters, since both domains have dead ends (Table 8), and a goal atom achieved too early can leave another one unreachable. In childsnack 48 runs end after 100 subgoals in a row are blocked before any action and 32 are blocked by the closed set, in floortile 49 end at that cap and 30 time out. In blocksworld the manager chooses only on atoms, 99 % of them goal atoms, and never the goal’s clear or on-table atoms (Figure 3). A random order of the goal atoms solves 58 instances and 4 of the hard tier where the manager solves all 90, and 28 runs use up the 1 000 decisions. In spanner no selector solves an instance beyond the easy tier while the manager solves all 90, and 84 runs end in dead ends. In sokoban the selectors solve 20 and 21 of the easy instances, against 19 for the manager. 31 Random landmark. The random landmark selector fails on most test instances. A currently false landmark atom is mostly not achievable from the current state, since it needs other landmarks first, and the worker’s 100 actions do not reach it. The atom is then excluded and the next one drawn, and the run spends its decisions this way. In blocksworld 80 runs and in ferry 68 use up the 1 000 decisions, in satellite 73, and in childsnack and sokoban most runs end at the blocked cap. In transport 83 runs are blocked by the closed set. Where it solves more than a few instances, 77 in miconic, 31 in rovers and 17 in satellite, it needs 3, 5 and 31 times the subgoals of the manager on the common instances, and its plans are 6, 9 and 21 times as long. Without learning, the choice among all landmarks is not a useful baseline. Among the goal atoms, the manager learns their order. 
+
+Plan quality. Where a random order of the goal atoms keeps the coverage, its plans are longer. On the common instances the plans are 16 % longer in ferry, 17 % in miconic, 30 to 44 % in satellite, 3 % in transport and 4 to 9 % in rovers. The number of subgoals is the same, except for the fixed order in satellite, which proposes 22 % more, and the random goal atom in rovers, which proposes 6 % fewer. Since the worker is the same, the manager’s order shortens the plans. In blocksworld the differences are much larger. On the 58 common instances the random goal atom needs 310 subgoals and 1 258 actions where the manager needs 60 and 223. Childsnack is the one domain where the random order gives shorter plans, by 12 to 14 % on the 10 and 11 instances it solves. Committing to one order changes little outside blocksworld. The fixed order solves 511 instances against 538 for the per-decision draw, and the difference comes from blocksworld, where it solves 29 against 58 and 45 of its runs are blocked by the closed set. In the other domains its coverage is within one instance of the per-decision draw, and its plans are the same length up to a few percent, except in satellite, where they are 11 % longer, and in sokoban, where they are 10 % shorter. 
+
+LIW(1) as worker. With LIW(1) in place of the learned worker, the random goal atom solves 428 instances, the random landmark 65 and the fixed order 414, against 620 for the manager. The random goal atom solves 49 instances in blocksworld, 37 in sokoban, 9 in childsnack, 0 in floortile and 6 in spanner, against 59, 40, 50, 60 and 88 for the manager. The failures are timeouts, since LIW(1) is slow at scale, dead ends in spanner, and in childsnack and floortile subgoals on which the search fails, in 43 and 57 runs. On the common instances the plans of the random goal atom are 15 % longer in ferry, 17 % in miconic and 24 % in satellite, within 4 % in transport, rovers, childsnack and sokoban, and 4.5 times as long in blocksworld. E.5 LEARNED SUBGOALS WITH LIW(1) Figure 5 repeats Figure 3 for the managers of the learned worker in Table 1 with LIW(1) as worker, on the 618 instances they solve. The manager chooses nearly the same subgoals with both workers. Outside spanner, at least 99 % of them are goal atoms, one per goal atom, and in ferry and miconic the plans are identical. On the instances that both workers solve, the differences come from the worker. In childsnack the manager chooses the same 662 subgoals, and LIW(1) needs 3 193 actions where the learned worker needs 7 820, a median of 4.8 actions per subgoal instead of 13.4. In rovers the manager chooses 2 798 subgoals with LIW(1) and 3 508 with the learned worker. About 700 attempts of the learned worker end before the subgoal is reached, 590 of them before any action, and the manager mostly chooses the same subgoal again. In sokoban LIW(1) solves p29-easy with five goal atoms, where the learned worker needs 159 subgoals, 155 of them outside the goal. In spanner the plans have the same length, but with the learned worker 1 500 of the 4 970 goal atoms come true on the way to another subgoal, while with LIW(1) the manager chooses each of them. 
+
+## F COMPONENTS 
+
+Table 16 lists the components of Landmarker, whether each is used in training or at test time, and the experiment that removes or varies it, where there is one. 32 Table 14: Selector ablation: coverage per tier (E, M, H, 30 instances each) and over all 90 instances (All), for the learned worker πW and for LIW(1) as worker. Learned is the reported manager (Ta-ble 1), and a random selector is reported by its best seed in each domain. 
+
+πW LIW(1) Domain Manager E M H All E M H All blocksworld Learned 30 30 30 90 30 29 0 59 Random goal 27 27 4 58 29 20 0 49 Random landmark 1 0 0 1 0 0 0 0Fixed order 17 10 2 29 21 21 0 42 childsnack Learned 30 30 30 90 30 20 0 50 Random goal 7 2 1 10 7 2 0 9Random landmark 4 0 0 4 0 0 0 0Fixed order 8 2 1 11 8 2 0 10 ferry Learned 30 30 30 90 30 30 3 63 Random goal 30 30 30 90 30 30 2 62 Random landmark 4 0 0 4 4 0 0 4Fixed order 30 30 30 90 30 30 2 62 miconic Learned 30 30 30 90 30 30 30 90 Random goal 30 30 30 90 30 30 30 90 Random landmark 30 29 18 77 12 0 0 12 Fixed order 30 30 30 90 30 30 30 90 satellite Learned 30 30 30 90 30 28 0 58 Random goal 30 30 30 90 30 30 1 61 Random landmark 17 0 0 17 17 0 0 17 Fixed order 30 30 30 90 30 25 0 55 spanner Learned 30 30 30 90 30 30 28 88 Random goal 6 0 0 6 6 0 0 6Random landmark 5 0 0 5 4 0 0 4Fixed order 6 0 0 6 6 0 0 6transport Learned 30 30 30 90 30 26 1 57 Random goal 30 30 30 90 30 27 1 58 Random landmark 7 0 0 7 8 0 0 8Fixed order 30 30 30 90 30 27 1 58 floortile Learned 30 30 25 85 30 30 0 60 Random goal 0 0 0 0 0 0 0 0Random landmark 0 0 0 0 0 0 0 0Fixed order 0 0 0 0 0 0 0 0rovers Learned 30 30 24 84 30 25 0 55 Random goal 30 30 24 84 30 25 1 56 Random landmark 25 6 0 31 17 1 0 18 Fixed order 30 30 24 84 30 25 1 56 sokoban Learned 19 0 0 19 27 13 0 40 Random goal 20 0 0 20 26 11 0 37 Random landmark 2 0 0 2 2 0 0 2Fixed order 21 0 0 21 22 13 0 35 
+
+Total Learned 289 270 259 818 297 261 62 620 Random goal 210 179 149 538 218 175 35 428 Random landmark 95 35 18 148 64 1 0 65 Fixed order 202 162 147 511 207 173 34 414 
+
+33 Table 15: Selector ablation: plan quality over all 90 instances of each domain. Sg. is the mean number of subgoals proposed and Len. the mean plan length over the solved runs. Common set: n
+
+instances solved by both the random selector and the learned manager with the same worker, and the two means on them as random / learned. 
+
+πW LIW(1) Solved runs Common set Solved runs Common set Domain Manager Sg. Len. n Sg. Len. Sg. Len. n Sg. Len. blocksworld Learned 145 545 47 180 Random goal 310 1258 58 310 / 60 1258 / 223 150 616 49 150 / 35 616 / 136 Random landmark 2 8 1 2 / 3 8 / 8 – – 0 – / – – / – Fixed order 205 800 29 205 / 50 800 / 189 188 754 42 188 / 41 754 / 157 childsnack Learned 68 1643 13 64 Random goal 11 129 10 11 / 11 129 / 151 7 33 9 7 / 7 33 / 33 Random landmark 7 30 4 7 / 4 30 / 20 – – 0 – / – – / – Fixed order 11 122 11 11 / 11 122 / 139 7 32 10 7 / 7 32 / 32 ferry Learned 217 749 41 143 Random goal 217 866 90 217 / 217 866 / 749 38 150 62 38 / 38 150 / 131 Random landmark 109 319 4 109 / 4 319 / 14 58 169 4 58 / 5 169 / 20 Fixed order 217 866 90 217 / 217 866 / 749 38 150 62 38 / 38 150 / 131 miconic Learned 107 366 107 366 Random goal 107 428 90 107 / 107 428 / 366 107 428 90 107 / 107 428 / 366 Random landmark 191 1338 77 191 / 70 1338 / 242 9 13 12 9 / 3 13 / 10 Fixed order 107 428 90 107 / 107 428 / 366 107 428 90 107 / 107 428 / 366 satellite Learned 117 171 35 54 Random goal 119 221 90 119 / 117 221 / 171 39 70 58 37 / 35 67 / 54 Random landmark 202 267 17 202 / 7 267 / 13 182 242 17 182 / 7 242 / 12 Fixed order 143 246 90 143 / 117 246 / 171 37 62 55 37 / 31 62 / 48 spanner Learned 125 181 134 170 Random goal 1 7 6 1 / 3 7 / 8 1 7 6 1 / 3 7 / 8 Random landmark 2 7 5 2 / 3 7 / 8 2 7 4 2 / 3 7 / 8 Fixed order 1 7 6 1 / 3 7 / 8 1 7 6 1 / 3 7 / 8 transport Learned 46 199 15 64 Random goal 46 205 90 46 / 46 205 / 199 15 66 57 15 / 15 65 / 64 Random landmark 280 1191 7 280 / 2 1191 / 9 240 535 8 240 / 3 535 / 11 Fixed order 47 206 90 47 / 46 206 / 199 15 66 57 15 / 15 65 / 64 floortile Learned 329 1265 111 389 Random goal – – 0 – / – – / – – – 0 – / – – / – Random landmark – – 0 – / – – / – – – 0 – / – – / – Fixed order – – 0 – / – – / – – – 0 – / – – / – rovers Learned 124 503 51 195 Random goal 117 524 84 117 / 124 524 / 503 51 198 55 51 / 51 198 / 195 Random landmark 195 1130 31 195 / 43 1130 / 124 63 139 18 63 / 12 139 / 49 Fixed order 123 548 84 123 / 124 548 / 503 51 198 55 51 / 51 198 / 195 sokoban Learned 10 29 6 163 Random goal 3 28 18 3 / 10 27 / 29 6 168 33 5 / 5 143 / 137 Random landmark 2 17 2 2 / 1 17 / 8 3 18 2 3 / 2 18 / 10 Fixed order 2 26 18 2 / 2 21 / 20 6 170 31 5 / 5 149 / 151 0 25 50 75 100 
+
+blocksworld childsnack ferry miconic satellite spanner transport floortile rovers sokoban   
+
+> on served at served have_image ,pointing tightened carrying at painted communicated_image_data , . . .
+> at
+
+0.5 1 2 1 2 5 10 20 50 
+
+(a) Chosen subgoals (%) (b) Subgoals per goal atom (c) Actions per subgoal 
+
+goal atom other landmark atom median interquartile range 10th–90th percentile 
+
+Figure 5: Learned subgoals of the managers of Table 1 with LIW(1) as worker, on the test instances they solve. Panels as in Figure 3. 34 Table 16: Components of Landmarker. Stage: T for training, E for test time. The last column names the experiment that removes or varies the component, and a dash marks a component without one. 
+
+Component Stage Role Ablation 
+
+Both policies 
+
+Landmark vocabulary T, E Candidate subgoals C(s) Random landmark selector (Table 14) Decision graph T, E Generates a subgoal or action one argument at a time GABAR worker (Table 10); colour-refinement analysis (Appendix B) 
+
+Manager 
+
+Learned choice of the subgoal T, E Selects and orders the landmark atoms Random goal atom and fixed random order (Table 14) LIW(1) as worker in training T Achieves the subgoals of training rollouts LIW(1) at test time (Table 1) Critic over the tokens T Estimates the subgoals still needed and supplies the values of the actor’s update –Replay buffers T Store the transitions of the rollouts for the updates –Stored start states T Start rollouts from states of earlier rollouts and of exploration walks –
+
+Worker 
+
+Plans of IW(2) T Examples of how to achieve a landmark atom –Worker’s critic T Weights the imitated actions and bounds their values by the plan length –Precondition checks T, E Restrict each argument to objects that keep the action applicable –Achiever relations T, E Mark schemas and objects that achieve the subgoal or a missing precondition Regression depth 0, 1 and 2 (Table 11) 
+
+Test time 
+
+Beam decoding of width 2 E Returns the most probable subgoal or action Greedy decoding and widths 3 to 16 (Table 12) Closed set of visited states E Prevents revisiting a state No closed set (Table 12) Budget of 100 actions per subgoal E Ends the worker’s attempt at a subgoal Budgets of 50 and 200 (Table 12) Budget of 4 retries E Limits re-decoding after a blocked action Budgets of 2 and 8 (Table 12) Cap of 100 blocked subgoals E Ends a run after 100 consecutive subgoals blocked before any action Caps of 50 and 200 (Table 12) Exclusion of failed subgoals E A subgoal that failed in a state is not chosen there again Exclusions off (Table 12) Fallbacks of the manager’s decoding E Greedy decoding if the beam completes no subgoal, and relaxed exclusions if no candidate is left Never acted in the reported runs (Appendix E) 
+
+35 G NOTATION 
+
+Table 17 lists the notation of the main text. Table 17: Notation of the main text. 
+
+Symbol Meaning 
+
+P , O, I, G Problem instance, its objects, its initial state and its goal atoms 
+
+s, a State, the set of true ground atoms, and ground action 
+
+P [s, G ], P [s, g ] Instance P with initial state s and goal G, or with the single goal atom gg Subgoal, one landmark atom 
+
+πM (g | s, G ) Manager policy, which selects the next subgoal 
+
+πW (a | s, g ) Worker policy, which selects the primitive actions for P [s, g ]
+
+Lfact , Ldisj , Lland Fact landmarks, disjunctive landmark sets, and the union of their atoms 
+
+Fdyn (s) Valid fluent atoms that do not hold in s
+
+C(s) Candidate subgoals in s, Lland ∩ F dyn (s)
+
+IW( k) Breadth-first search that keeps a state only if some set of at most k atoms holds jointly for the first time LIW(1) IW over pairs of one landmark atom and one further atom, the manager’s worker in training 
+
+t0, . . . , t k Tokens of a decision, a predicate or action schema followed by its arguments 
+
+zi, Ti Decision prefix (s, G, t <i ) and allowed tokens at step iEi Objects eligible for argument i of a decision 
+
+Svis Closed set of states visited during test-time execution 
+
+Q(z, t ) Manager’s critic, the value of extending the prefix z of a subgoal by token tV (s, g ) Worker’s critic for subgoal g in state sA Advantage of the worker’s imitated action in Eq. (5) 
+
+γ Discount factor 
+
+Rs,G Atoms that encode state s and goal G for the network 
+
+R(i) Decision graph encoding Rs,G and partial choices at argument step ihlo Embedding of object o after layer l
+
+36

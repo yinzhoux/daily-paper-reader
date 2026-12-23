@@ -1,0 +1,452 @@
+Title: Density-Aware Policy Adaptation for Reference-Guided Whole-Body Loco-Manipulation
+
+URL Source: https://arxiv.org/pdf/2612.32859v1
+
+Published Time: Tue, 22 Dec 2026 03:31:30 GMT
+
+Number of Pages: 9
+
+Markdown Content:
+# Density-Aware Policy Adaptation for Reference-Guided Whole-Body Loco-Manipulation 
+
+# Feifan Liu Yongyan Wen Peng Liu Siyuan Li 
+
+Harbin Institute of Technology 
+
+## Abstract 
+
+Whole-body loco-manipulation represents a core capability of em-bodied agents, particularly for humanoid robots across diverse real-world applications. Existing approaches that leverage human–object interaction (HOI) data as motion priors or references primarily rely on observed human and object motions, while physical object prop-erties that are critical to manipulation, such as density, are typically not directly observable from the data. When object density varies, the control policy must adapt to the resulting interaction dynamics, while the original HOI reference may become incompatible with the changed physical conditions. To address these challenges, we propose DAPR, a density-aware policy adaptation framework for reference-guided whole-body loco-manipulation. DAPR first infers object density online from recent interaction history and leverages the inferred density to condition a reference-guided base policy. The framework then learns body-region-wise reference reliance from counterfactual rollouts to guide a residual policy in selectively adapting whole-body behavior. Experiments across multiple HOI tasks and densities show that DAPR outperforms recent humanoid control baselines, domain randomization, and the oracle density-conditioned policy. Overall, these results demonstrate the benefit of jointly adapting whole-body behavior and body-region-wise reference reliance. 
+
+## Keywords 
+
+Humanoid Robots, Whole-Body Loco-Manipulation, Human–Object Interaction, Policy Adaptation 
+
+## 1 Introduction 
+
+Whole-body loco-manipulation enables embodied agents to coor-dinate locomotion and manipulation [2, 18]. For humanoid robots, this capability enables them to perform human–object interaction (HOI) tasks in which whole-body motion and object motion are physically coupled through contact, such as lifting, carrying, and dragging objects [1, 26]. Motion-capture HOI data provide rich ex-amples of coordinated human and object motion, making them a natural source of supervision for learning whole-body interaction skills [11, 14, 24]. An HOI trajectory serves as an HOI reference, which is used to specify the desired time-varying human and object motion for a controller to follow [12, 31]. Existing methods typically leverage HOI data either to learn motion priors [34] or to guide whole-body control through HOI references [26, 27, 29], enabling humanoid robots to acquire diverse HOI skills. However, HOI references typically describe human–object mo-tion without fully specifying the physical conditions that influence the interaction. Changes in object density, for example, can alter the resulting dynamics and make the demonstrated motion less compatible with the changed physical conditions. As illustrated in Fig. 1, unobserved variation in object density can lead to two (a) Shared Reference 
+
+> Density is Unobservable
+> (b) Execution Failure
+> Humanoid Body Error (c) Object Tracking Failure Object Tracking Error
+> mg Lower than reference Higher than reference
+
+Figure 1: Motivation of density-aware policy adaptation. Density variation can lead to both execution failure and reference-induced failure under the same HOI reference. 
+
+distinct failures under the same HOI reference. At lower density, the altered interaction dynamics may disrupt whole-body coordina-tion, resulting in execution failure. At higher density, the increased object mass may prevent the controller from maintaining the ref-erenced object motion, leading to object tracking failure. These failures indicate that density variation requires not only adapting policy execution to the changed interaction dynamics, but also adapting reliance on the HOI reference. To address these issues, we propose DAPR, a density-aware pol-icy adaptation framework for reference-guided whole-body loco-manipulation. First, we propose to pre-train a density estimator to infer object density online from recent interaction history, and condition a reference-guided base policy on the inferred density to adapt policy execution to various interaction dynamics. However, adapting policy execution alone is insufficient when the suitabil-ity of the HOI reference also varies across densities. To address this variation in reference suitability, we consider the body-region structure of human whole-body motion, where task-dependent co-ordination spans multiple regions [8, 9] and external load can affect them non-uniformly [23]. Accordingly, DAPR models reference reliance at the region level and learns it through counterfactual rollouts that evaluate how different reference constraints affect arXiv:2612.32859v1 [cs.RO] 20 Dec 2026 task feasibility and interaction quality. The predicted reliance then guides a residual policy to selectively adjust whole-body behavior where the HOI reference becomes less suitable. Together, these two components allow DAPR to adapt both policy execution and reference reliance under varying object density. We evaluate DAPR across diverse HOI tasks and object densities against recent humanoid control baselines, domain randomization, and an oracle density-conditioned policy. DAPR achieves higher success rates across the evaluated tasks and generalizes effectively to unseen object densities. We conduct ablations on the two adapta-tion components, as well as the residual policy and density inference designs. The results show complementary gains from adapting pol-icy execution and reference reliance, while validating the residual policy and density inference designs. Additional attribution sta-bility analyses show that the learned reference reliance remains consistent across most tasks and refinement rounds. Overall, these results demonstrate the benefit of jointly adapting policy execu-tion and body-region-wise reference reliance under varying object density. 
+
+## 2 Related Work 2.1 Reference-Guided Loco-Manipulation 
+
+Human motion data provide an important source of supervision for physics-based character control[5, 6, 16]. DeepMimic learns physically executable character motions from reference trajectories [19]. AMP reduces reliance on frame-wise imitation rewards by learning an adversarial motion prior [21], while ASE further learns reusable skill representations from motion data [20]. Subsequent work extends motion-driven control to humanoid whole-body set-tings. PHC scales physics-based humanoid control to large motion datasets [17], MaskedMimic supports whole-body motion gener-ation from partial motion conditioning [25], and HOVER further develops flexible motion-conditioned whole-body humanoid con-trol [7]. Building on this progress, recent work extends motion-driven humanoid control to human–object interaction [1, 15]. PhysHOI introduces physics-based whole-body HOI imitation from kine-matic demonstrations and explicitly models human–object contacts through a contact graph [26]. SkillMimic further studies how a unified policy can acquire and reuse multiple interaction skills from HOI demonstrations [27]. InterMimic scales this paradigm to di-verse full-body interactions with heterogeneous objects and imper-fect MoCap data [29]. UniHSI takes a different route by organizing interaction through Chains of Contacts that encode contact rela-tions between the humanoid and manipulated objects [28]. These methods extend whole-body humanoid control from human motion to physically coupled human–object interaction. Recent methods further relax the dependence on direct frame-wise HOI imitation. ResMimic combines a human-motion controller with residual control to account for object interaction [34]. WoCoCo instead structures whole-body manipulation around contact stages, using contact relations to organize task execution [32]. These ap-proaches broaden how HOI information can guide whole-body control beyond direct frame-wise imitation. Despite these advances, existing methods generally treat the provided HOI reference or interaction constraints as fixed task specifications. When object physical properties change, both the resulting interaction dynamics and the suitability of the given HOI reference may change. Existing reference-guided HOI control rarely models such changes in reference reliance explicitly. 
+
+## 2.2 Adaptation to Latent Interaction Dynamics 
+
+Prior work in robot control adapts policies to latent physical con-ditions using recent interaction history. UP-OSI performs online system identification to estimate unknown dynamics parameters and conditions the policy on these estimates [30]. RMA uses recent state-action history to infer latent environment factors, enabling rapid adaptation to changing physical conditions [10]. Together, these methods illustrate a common paradigm: using interaction his-tory to infer latent physical conditions and adapt policy execution accordingly. The same adaptation paradigm extends to manipulation with varying object properties. In-Hand RMA uses proprioceptive his-tory to adapt manipulation to unseen object variations [22], while RMA 2 studies latent-dynamics adaptation on a fixed-base manip-ulator, considering object-related factors such as shape, density, and friction [13]. Related work in whole-body control and loco-manipulation focuses more on adapting execution to external loads and interaction forces [4, 18]. Foster et al. estimate inertial param-eters online to compensate for model bias induced by external loads [3], while FALCON learns force-adaptive humanoid loco-manipulation under varying end-effector forces [33]. While latent object properties have been considered in fixed-base manipulation, adaptation in whole-body and loco-manipulation pri-marily targets externally applied loads and interaction forces. In reference-guided HOI, however, a different source of uncertainty remains underexplored. HOI references do not directly specify the physical properties of the manipulated object that affect the un-derlying interaction dynamics. This setting therefore motivates adapting not only policy execution to latent dynamics, but also reference reliance under changing physical conditions. 
+
+## 3 Method 
+
+We formulate DAPR for reference-guided whole-body loco-manipulation under varying object density. As shown in Fig. 2, the framework addresses density variation through two complemen-tary adaptation mechanisms. Density-Aware Execution Adaptation accounts for changes in interaction dynamics, while Reference Re-liance Adaptation adjusts body-region-wise reliance on the HOI reference. 
+
+## 3.1 Problem Formulation 
+
+We consider reference-guided whole-body loco-manipulation with latent object density. Let 𝑠 𝑡 denote the environment state at time step 𝑡 , 𝑜 𝑡 the observation available to the controller, and 𝑎 𝑡 the executed whole-body action. The manipulated object has a true density 𝜌 , which remains fixed within an episode but is not directly available to the controller. Since object density affects the interac-tion dynamics between the humanoid and the object, we model the state transition as 
+
+𝑠 𝑡 +1 ∼ 𝑃 𝜌 (· | 𝑠 𝑡 , 𝑎 𝑡 ), 𝑜 𝑡 ∼ O(· | 𝑠 𝑡 ),Offline Training 
+
+(a) Offline Density Estimation Training  (b) Counterfactual Reliance Reasoning 
+
+> Interaction history (offline dataset)
+
+⋯ 
+
+> ℎ: past interaction sequence
+> Interaction
+> density label
+
+𝜌 
+
+> Pre -trained
+> Density Estimator
+
+𝑓𝜑 
+
+> frozen at deployment
+> Simulator state
+> 𝑠ₜ
+> Counterfactual rollouts
+> under different reference
+> constraints
+
+⋯
+
+> Feasibility +
+> interaction quality
+> Reliance target
+> 𝑦ₜ
+> Reliance Predictor
+
+𝑔 𝜓 
+
+> (training -time reasoning path)
+
+Online  Adaptation    
+
+> Inputs (at time 𝒕 )
+> Observation 𝒐ₜ
+> HOI Reference 𝒓ₜ
+> Online Interaction History
+> 𝒉ₜ
+
+⋯
+
+(c) Density -Aware Execution Adaptation 
+
+> Frozen
+> Density Estimator
+
+𝑓𝜑  
+
+> Estimated density ƶ𝜌 𝑡
+> Reference -Guided
+> Base Policy
+
+π𝑏𝑎𝑠𝑒 
+
+> Base action
+
+𝑎ₜᵇᵃˢᵉ 
+
+(d)  Reference Reliance Adaptation 
+
+ℎₜ 
+
+ƶ𝜌 𝑡 
+
+> Reliance
+> Predictor
+
+𝑔 𝜓 
+
+> Body -region -wise
+> reference reliance
+
+𝜆ₜ 
+
+> High
+> Low
+
+𝑜ₜ 
+
+𝑟ₜ 
+
+𝜆ₜ 
+
+> Reliance -Guided
+> Residual Policy
+
+π𝑟𝑒𝑠 
+
+> Residual action
+
+𝑎ₜʳᵉˢ 
+
+> Action Composition
+> Base + Residual
+> Final action
+> 𝑎ₜ
+
+Figure 2: Overview of DAPR. Offline supervision learns density estimation and reference-reliance prediction, which support Density-Aware Execution Adaptation and Reference Reliance Adaptation during deployment. 
+
+where 𝑃 𝜌 denotes the transition distribution parameterized by ob-ject density 𝜌 , and O denotes the observation process. Thus, even under the same HOI reference, different values of 𝜌 may induce different interaction responses. At each time step, the controller additionally receives an HOI reference 𝑟 𝑡 describing the desired human and object motion. Be-cause the current observation alone may not fully reveal the latent interaction dynamics, we define the recent interaction history as 
+
+ℎ𝑡 = (𝑜 𝑡 −𝐻 +1: 𝑡 , 𝑟 𝑡 −𝐻 +1: 𝑡 , 𝑎 𝑡 −𝐻 :𝑡 −1) ,
+
+where 𝐻 denotes the history horizon, 𝑜 𝑡 −𝐻 +1: 𝑡 and 𝑟 𝑡 −𝐻 +1: 𝑡 denote the observation and HOI-reference sequences up to the current time step, respectively, and 𝑎 𝑡 −𝐻 :𝑡 −1 denotes the sequence of previously executed actions. The interaction history ℎ𝑡 therefore summarizes the information accumulated from recent humanoid–object inter-actions. Under varying physical conditions, the suitability of the same HOI reference may differ across body regions. We therefore parti-tion the humanoid body into 𝐾 regions and define the body-region-wise reference reliance at time step 𝑡 as 
+
+𝝀 𝑡 = [𝜆 𝑡, 1, . . . , 𝜆 𝑡,𝐾 ] ∈ [ 0, 1]𝐾 ,
+
+where 𝐾 denotes the number of body regions and 𝜆 𝑡,𝑘 denotes the reliance of the 𝑘 -th body region on the HOI reference. A larger 𝜆 𝑡,𝑘 
+
+indicates stronger adherence to the reference, while a smaller value allows greater deviation under the current interaction conditions. We formulate the control problem as jointly determining the whole-body action 𝑎 𝑡 and body-region-wise reference reliance 𝝀 𝑡 
+
+from the current observation 𝑜 𝑡 , HOI reference 𝑟 𝑡 , and recent inter-action history ℎ𝑡 . Let Π denote this joint decision process: 
+
+(𝑎 𝑡 , 𝝀 𝑡 ) ∼ Π(· | 𝑜 𝑡 , 𝑟 𝑡 , ℎ 𝑡 ).
+
+The objective is to maximize long-horizon task performance under varying object densities: 
+
+Π★ = arg max  
+
+> Π
+
+E[︄  
+
+> 𝑇 −1
+
+∑︁  
+
+> 𝑡 =0
+
+𝛾 𝑡 𝑅 (𝑠 𝑡 , 𝑎 𝑡 , 𝑟 𝑡 ; 𝝀 𝑡 )]︄ ,
+
+where 𝑇 denotes the episode horizon, 𝛾 ∈ ( 0, 1] is the discount factor, and 𝑅 (𝑠 𝑡 , 𝑎 𝑡 , 𝑟 𝑡 ; 𝝀 𝑡 ) denotes the task reward under state 𝑠 𝑡 ,executed action 𝑎 𝑡 , HOI reference 𝑟 𝑡 , and body-region-wise refer-ence reliance 𝝀 𝑡 . The expectation is taken over object densities, environment transitions induced by 𝑃 𝜌 , and trajectories generated by Π.This formulation requires the controller to address two coupled adaptation problems: changes in interaction dynamics induced by latent object density, and changes in body-region-wise reliance on the HOI reference under different physical conditions. 
+
+## 3.2 Density-Aware Execution Adaptation 
+
+As illustrated in Fig. 2(c), DAPR first adapts policy execution to density-dependent interaction dynamics by inferring object density online. Given the recent interaction history ℎ𝑡 defined in Sec. 3.1, we estimate the current object density as ˆ𝜌 𝑡 = 𝑓 𝜙 (ℎ𝑡 ),
+
+where 𝑓 𝜙 denotes the density estimator with parameters 𝜙 , and ˆ𝜌 𝑡 is the estimated density at time step 𝑡 . The estimated density serves as an explicit dynamics-related context for the subsequent reference-guided control policy. The density estimator is trained offline, as shown in Fig. 2(a). We collect interaction histories under different object densities and use the corresponding ground-truth density values as supervision. Specifically, 𝑓 𝜙 consists of a GRU encoder followed by an MLP re-gression head. The GRU encodes the recent interaction sequence, while the MLP maps the resulting temporal representation to a normalized density estimate. The estimator is trained with mean squared error (MSE) and is frozen during subsequent policy learn-ing and deployment. During execution, its prediction is updated from the evolving interaction history without additional parameter optimization. We adopt the InterMimic teacher architecture [29] as the reference-guided base policy backbone and augment it with density condition-ing. The actor and critic retain the original MLP backbone, while the inferred density is injected through feature-wise linear modu-lation (FiLM). Given the current observation 𝑜 𝑡 , HOI reference 𝑟 𝑡 ,and estimated density ˆ 𝜌 𝑡 , the base policy produces 
+
+𝑎 base  
+
+> 𝑡
+
+= 𝜋 base (𝑜 𝑡 , 𝑟 𝑡 , ˆ𝜌 𝑡 ),
+
+where 𝑎 base  
+
+> 𝑡
+
+denotes the density-conditioned base action. For an intermediate feature 𝑧 , the FiLM operation is written as FiLM (𝑧 ; ˆ 𝜌 𝑡 ) = 𝛾 ( ˆ𝜌 𝑡 ) ⊙ 𝑧 + 𝛽 ( ˆ𝜌 𝑡 ),
+
+where 𝛾 ( ˆ𝜌 𝑡 ) and 𝛽 ( ˆ𝜌 𝑡 ) denote density-conditioned feature-wise scaling and shifting parameters, respectively, and ⊙ denotes element-wise multiplication. This conditioning allows the base policy to adapt its execution according to the inferred object density and the resulting interaction dynamics. 
+
+## 3.3 Reference Reliance Adaptation 
+
+Even with density-conditioned execution, the suitability of a given HOI reference can vary across body regions under changing phys-ical conditions. As illustrated in Fig. 2(b,d), DAPR models body-region-wise reference reliance through counterfactual supervision and uses the predicted reliance to guide residual whole-body adap-tation. We introduce regional reference constraints, derive state-dependent reliance supervision through counterfactual reasoning, and use the predicted reliance to guide residual control. 
+
+3.3.1 Body-Region-Wise Reference Reliance. We partition the hu-manoid body into 𝐾 = 7 regions: the left and right hands, left and right arms, torso, and left and right leg-and-foot regions. This provides a regional granularity for modulating the reference re-liance defined in Sec. 3.1 without assuming a fixed biomechanical decomposition. To expose the policy to different regional reference constraints, we introduce a constraint mask 
+
+m𝑡 = [𝑚 𝑡, 1, . . . , 𝑚 𝑡,𝐾 ], 𝑚 𝑡,𝑘 ∈ { 𝜂, 1}, 0 < 𝜂 < 1,
+
+where 𝑚 𝑡,𝑘 = 1 retains a strict reference constraint and 𝑚 𝑡,𝑘 = 𝜂 
+
+relaxes the corresponding regional position and rotation tracking terms. Let 
+
+R ( m) = {𝑘 : 𝑚 𝑘 = 𝜂 }, |R ( m)| ≤ 𝑀 = 3,
+
+denote the relaxed regions. During training, we randomly sam-ple such partially relaxed configurations to expose the policy to different reference-reliance patterns. We hold m𝑡 fixed within each option and provide the normalized option phase 𝜏 𝑡 ∈ [ 0, 1] together with the mask to the policy. This randomized conditioning can be represented by the augmented state ˜𝑠 𝑡 = (𝑠 𝑡 , m𝑡 , 𝜏 𝑡 ),
+
+where 𝑠 𝑡 includes the state information required to determine the environment dynamics and HOI reference progression. 
+
+Proposition 1. For a fixed episode-level object density 𝜌 , if m𝑡 
+
+follows a fixed option-transition rule, then ˜ 𝑠 𝑡 = (𝑠 𝑡 , m𝑡 , 𝜏 𝑡 ) defines a stationary augmented MDP under randomized regional reference conditioning. 
+
+Proof sketch. The environment transition depends only on (𝑠 𝑡 , 𝑎 𝑡 ),while the mask and option phase follow a fixed Markov update rule from (m𝑡 , 𝜏 𝑡 ). Their joint transition is therefore time-homogeneous, and the regionally modulated reward can likewise be expressed as a time-invariant function of the augmented state and action. A complete proof is provided in Sec. A.1 of the supplementary material. 
+
+3.3.2 Counterfactual Reliance Reasoning. Randomized condition-ing alone does not determine which regions should remain strict under the current interaction condition. We therefore evaluate al-ternative regional constraints through counterfactual rollouts. The candidate set is 
+
+M ={︁ m ∈ { 𝜂, 1}𝐾 : |R ( m)| ≤ 𝑀 }︁ .
+
+With 𝐾 = 7 and 𝑀 = 3, this yields 64 candidate configurations. From the same simulator state 𝑠 𝑡 and HOI reference progression, we perform an 𝐻 cf -step rollout with the current policy for each 
+
+m ∈ M , where 𝐻 cf denotes the counterfactual rollout horizon. We define the reference feasibility indicator 
+
+F ( 𝑠 𝑡 , m) ∈ { 0, 1},
+
+where F ( 𝑠 𝑡 , m) = 1 if all regions remaining strict under m satisfy the prescribed position and rotation tracking criteria; relaxed re-gions are excluded from this feasibility test. We separately evaluate rollout quality by 𝐽 𝐻 cf (𝑠 𝑡 , m), which accounts for object-related task progress, contact geometry, whole-body stability, and early termi-nation. Human-body HOI-reference tracking is handled separately through F . The detailed definition of 𝐽 𝐻 cf is provided in Sec. B.5 of the supplementary material. Among feasible candidates, we define 
+
+𝐽 ★ 
+
+> 𝐻 cf
+
+(𝑠 𝑡 ) = max   
+
+> m∈ M :F ( 𝑠 𝑡 ,m)=1
+
+𝐽 𝐻 cf (𝑠 𝑡 , m),
+
+M𝜖 (𝑠 𝑡 ) ={︂ m ∈ M : F ( 𝑠 𝑡 , m) = 1, 𝐽 𝐻 cf (𝑠 𝑡 , m) ≥ 𝐽 ★ 
+
+> 𝐻 cf
+
+(𝑠 𝑡 ) − 𝜖 }︂ ,
+
+where 𝜖 ≥ 0 is the near-optimal quality margin. We construct the body-region-wise reliance target y𝑡 = [𝑦 𝑡, 1, . . . , 𝑦 𝑡,𝐾 ],with 
+
+𝑦 𝑡,𝑘 =∑︁ m∈ M 𝜖 (𝑠 𝑡 )
+
+𝑤 (m) I[𝑚 𝑘 = 1]∑︁   
+
+> m∈ M 𝜖 (𝑠 𝑡 )
+
+𝑤 (m) ,
+
+where 𝑤 (m) ≥ 0 is a quality-dependent weight and I[·] is the indicator function. Thus, a region receives higher target reliance when it remains strict across high-quality feasible counterfactual configurations. We train a GRU–MLP reliance predictor 𝑔 𝜓 , parameterized by 𝜓 ,to regress the counterfactual target y𝑡 :
+
+𝝀 𝑡 = 𝑔 𝜓 (ℎ𝑡 , ˆ𝜌 𝑡 )
+
+Because the attribution depends on the execution capability of the current policy, we iteratively regenerate counterfactual supervision and refine the predictor as the policy is updated. Let Tfeas (𝑠 𝑡 , m) denote the trajectories satisfying all strict regional constraints under m.
+
+Proposition 2. If 
+
+R ( m) ⊆ R ( m′),
+
+then 
+
+Tfeas (𝑠 𝑡 , m) ⊆ T feas (𝑠 𝑡 , m′).
+
+Thus, relaxing additional regional reference constraints cannot reduce reference feasibility, although it does not imply improved interaction quality or task success. This follows because relaxing additional regional constraints removes feasibility requirements without introducing new ones. A complete proof is provided in Sec. A.2 of the supplementary material. 
+
+3.3.3 Reliance-Guided Residual Adaptation. During deployment, counterfactual rollouts are no longer required, and the trained reliance predictor remains fixed. It predicts 𝝀 𝑡 from the current interaction history and density estimate, which is mapped to the regional constraint mask used for the current option: 
+
+m𝑡 = G( 𝝀 𝑡 ),
+
+where G(·) preferentially relaxes regions with lower predicted re-liance while enforcing the same upper bound 𝑀 . Detailed selection and update rules are provided in Sec. B.7 of the supplementary material. Given the current observation 𝑜 𝑡 , HOI reference 𝑟 𝑡 , density es-timate ˆ 𝜌 𝑡 , regional constraint mask m𝑡 , and option phase 𝜏 𝑡 , the residual policy produces 
+
+𝑎 res  
+
+> 𝑡
+
+= 𝜋 res (𝑜 𝑡 , 𝑟 𝑡 , ˆ𝜌 𝑡 , m𝑡 , 𝜏 𝑡 ).
+
+The residual policy is optimized on top of the fixed density-conditioned base policy, using the regional constraint mask to guide corrective behavior where the HOI reference is less suitable. The final action is 
+
+𝑎 𝑡 = clip (︂ 𝑎 base  
+
+> 𝑡
+
++ 𝛼 tanh (𝑎 res  
+
+> 𝑡
+
+), −1, 1)︂ ,
+
+where 𝛼 > 0 controls the residual magnitude. Thus, the base policy adapts execution to inferred object dynamics, while the residual policy selectively adjusts whole-body behavior according to body-region-wise reference reliance. 
+
+## 4 Experiments 
+
+We evaluate DAPR across seven whole-body HOI tasks under vary-ing object densities, including both seen and unseen density con-ditions. The evaluation compares DAPR with existing humanoid control methods as well as density-aware alternatives based on domain randomization and oracle density information. To evaluate DAPR comprehensively under density variation, we consider three questions. Q1: Does DAPR improve whole-body loco-manipulation under varying object densities compared with existing methods? 
+
+Q2: Does DAPR generalize to unseen object densities beyond the density conditions used for training? Q3: How does body-region-wise reference reliance vary across object densities and interaction stages? We further conduct ablation studies to examine the contri-butions of the two adaptation mechanisms and key design choices. 
+
+## 4.1 Experimental Setup 
+
+Tasks and Evaluation Setting. We conduct experiments in the Isaac Gym environment used by InterMimic [29], using human– object interaction demonstrations from OMOMO [11] as HOI ref-erences. The evaluation covers seven object-interaction tasks in-volving diverse whole-body behaviors, including lifting, carrying, dragging, and placing objects. For each task and reference, we keep the HOI reference and object geometry fixed and vary only the ob-ject density. This changes the object mass and resulting humanoid– object interaction dynamics while preserving the demonstrated motion and object geometry. 
+
+Density Conditions. Training uses densities {200 , 400 , 600 , 800 },which induce substantially different interaction dynamics. We eval-uate the policies under both seen and unseen densities. Unseen interpolation densities lie within the training range but are ex-cluded from training, while unseen extrapolation conditions use densities outside the training range and span from 50 to 1000. Object density remains fixed within each episode. The exact full density grid is provided in Sec. C.2 of the supplementary material. 
+
+Baselines. We compare DAPR with the following methods. 
+
+InterMimic Teacher. We use the original reference-guided teacher policy from InterMimic [29], trained under the default object-density setting used by InterMimic. 
+
+ResMimic. We reimplement the residual-control mechanism of ResMimic under our unified structured-HOI setting, providing the residual policy with the same structured interaction observation used by the other compared methods. 
+
+MaskedMimic. We reimplement the masked motion-conditioning mechanism of MaskedMimic using the same policy backbone and structured-HOI setting as the other compared methods for con-trolled comparison. 
+
+Domain Randomization. We train a conventional domain-randomization baseline by randomizing object density during train-ing without explicitly estimating density. 
+
+Oracle Density-Conditioned Policy. We use the same density-conditioned base-policy design as DAPR, but provide the ground-truth object density during both training and execution. This re-moves density-estimation uncertainty while excluding body-region-wise reference-reliance adaptation. Table 1: Success rate (SR, %) across seven whole-body HOI tasks under seen and unseen object densities. Each entry reports Seen / Unseen SR. Seen results are averaged over density conditions used during training, while unseen results aggregate interpolation and extrapolation conditions.                                                           
+
+> Method Suitcase LargeBox Trashcan SmallBox PlasticBox LargeTable WhiteChair Avg. InterMimic Teacher 51.35 / 47.62 60.21 / 60.30 10.47 / 10.26 47.76 / 45.61 35.78 / 35.69 26.46 / 24.99 37.24 / 34.81 38.47 / 37.04 ResMimic 48.18 / 46.04 40.16 / 38.24 7.71 / 7.99 36.82 / 34.64 57.19 / 55.72 24.69 / 24.19 31.09 / 31.52 35.12 / 34.05 MaskedMimic 54.11 / 52.54 77.86 / 75.02 7.24 / 7.54 54.27 / 53.36 22.66 / 21.78 30.73 / 31.22 29.11 / 28.20 39.43 / 38.52 Domain Randomization 65.31 / 63.23 84.74 / 80.76 8.91 / 8.61 65.94 / 65.77 48.96 / 45.52 35.21 / 34.84 41.82 / 40.39 50.13 / 48.44 Oracle Density-Conditioned 75.62 / 74.76 73.33 / 72.26 27.60 / 27.01 73.80 / 73.84 71.88 / 70.30 32.08 / 31.60 43.75 / 41.79 56.87 / 55.94
+> DAPR 76.88 / 74.27 84.84 / 81.48 34.22 / 33.38 85.99 / 86.18 77.97 / 73.33 37.86 / 37.24 56.51 / 53.77 64.90 / 62.81
+
+All compared methods are implemented under the same simula-tion setting with comparable policy-training budgets. Except for the InterMimic Teacher, which follows its default density setting, all methods are trained over the same object-density range as DAPR. 
+
+Evaluation Metric. We use Success Rate (SR, %) as the primary evaluation metric. For each task, we evaluate 30 fixed HOI ref-erences with 16 randomized rollouts per reference and density condition, yielding 480 episodes per method/task/density condition. We report the percentage of successful episodes, where an episode is considered successful if the policy completes the full reference horizon without triggering a failure or reset condition. We addi-tionally report Reference Coverage (RC, %), which measures the proportion of reference–density conditions for which at least one evaluation rollout succeeds. 
+
+## 4.2 Performance across Density Conditions 
+
+Overall Performance. To answer Q1 , we evaluate whether DAPR improves whole-body loco-manipulation performance under vary-ing object densities compared with existing methods. Table 1 reports the success rate across the seven whole-body HOI tasks under both seen and unseen object densities. Each entry reports the aggre-gated SR over the corresponding density conditions for a given task. Detailed Reference Coverage (RC) results across tasks and density conditions are provided in Sec. D.1 of the supplementary material. DAPR achieves the highest macro-average SR under both seen and unseen densities, reaching 64.90% and 62.81%, respectively, and obtains the best performance on most task-density aggregates. Compared with the InterMimic Teacher, the results highlight the importance of adapting the controller when object density departs from the default setting. Compared with domain randomization, DAPR maintains substantially higher performance while adapting execution using inferred density and body-region-wise reference reliance. The oracle density-conditioned policy provides an additional comparison by removing density-estimation uncertainty while re-taining density-conditioned execution. Despite not observing the ground-truth density, DAPR achieves higher macro-average SR than the oracle policy under both seen and unseen densities. This result suggests that accurate density information alone may be insuffi-cient when changes in physical conditions also alter the suitability of the original HOI reference. 
+
+Generalization to Unseen Densities. To answer Q2 , we evaluate generalization across the default, seen-shift, unseen-interpolation, 
+
+Table 2: Performance and reference coverage across density regimes. Each entry reports SR / RC (%), macro-averaged across the seven tasks. InterMimic, DR, and Oracle denote InterMimic Teacher, Domain Randomization, and Oracle Density-Conditioned Policy, respectively.                             
+
+> Method Default Seen Shift Unseen Interp. Unseen Extrap. InterMimic 45.51 / 59.52 36.12 / 53.65 39.38 / 54.66 34.03 / 51.02 ResMimic 36.13 / 51.43 34.78 / 49.52 35.72 / 49.42 31.90 / 46.19 MaskedMimic 40.51 / 55.71 39.07 / 53.81 39.88 / 54.13 36.78 / 53.27 DR 50.06 / 61.43 50.15 / 61.11 50.17 / 61.48 46.23 / 60.61 Oracle 57.08 / 68.57 56.80 / 68.10 57.03 / 68.62 54.52 / 67.62
+> DAPR 63.39 / 71.90 65.40 / 71.11 65.33 / 71.06 59.57 / 70.20
+
+and unseen-extrapolation density regimes. Table 2 reports both SR and Reference Coverage (RC), macro-averaged across the seven tasks. DAPR achieves nearly identical SR under seen-shift and unseen-interpolation densities, with 65.40% and 65.33%, respec-tively, indicating stable generalization to unseen densities within the training range. Under unseen extrapolation, its SR decreases to 59.57% but remains the highest among all compared methods. The RC results show that methods trained across the density range generally maintain relatively stable reference coverage from seen to unseen conditions, but at different overall performance levels. Domain randomization remains stable at a lower SR/RC level, while the oracle density-conditioned policy maintains a higher level of performance. DAPR further achieves the highest SR and RC across all four regimes, demonstrating cross-density robustness at the highest overall performance and reference-coverage level among the compared methods. 
+
+Reference-Reliance Visualization. To answer Q3 , we qualitatively examine how body-region-wise reference reliance varies across object densities and interaction stages. Figure 3 shows how body-region-wise reference reliance changes during execution. We com-pare two successful rollouts using the same HOI reference but dif-ferent object densities and visualize stage-aligned snapshots across Hold, Transfer, Place, and Release. The applied mask shows the selected strict and relaxed regional constraints, while the body-wise coloring visualizes the continuous predicted reference reliance. The two density conditions exhibit similar reliance patterns during Hold and Release, whereas larger differences emerge during Transfer and Place. Under the higher-density condition, DAPR more fre-quently relaxes torso and leg regions during these load-bearing stages. This region-specific pattern is qualitatively consistent with Table 3: Ablation of the two adaptation mechanisms. We report success rate (SR, %) across all seven tasks. 
+
+Variant Suitcase LargeBox Trashcan PlasticBox SmallBox WhiteChair LargeTable Avg. w/o Reference Reliance Adaptation 65.23 83.33 21.77 60.21 83.75 50.62 36.04 56.99 w/o Density-Aware Execution Adaptation 71.94 80.24 24.49 65.54 73.04 50.51 32.26 56.86 w/o Both 64.48 81.67 10.00 33.23 68.65 45.00 27.83 47.27 
+
+DAPR 81.46 88.12 30.42 69.38 85.62 63.54 37.08 65.09 
+
+prior findings that external load can affect whole-body coordination non-uniformly across body regions [23]. 
+
+## 4.3 Ablation Studies 
+
+To assess the contributions of DAPR’s main components, we ablate the two core adaptation mechanisms and the key design choices in Secs. 3.2 and 3.3. All ablation results are averaged over the seen and unseen-interpolation density conditions. 
+
+Core Adaptation Mechanisms. Table 3 evaluates Density-Aware Execution Adaptation and Reference Reliance Adaptation across all seven tasks. Full DAPR achieves the highest SR on every task. Removing Reference Reliance Adaptation reduces the average SR from 65.09% to 56.99%, while removing Density-Aware Execution Adaptation lowers it to 56.86%. Removing both further decreases the average SR to 47.27%. These results show that the two adap-tation mechanisms both contribute to performance and provide complementary gains. 
+
+Density Inference and Conditioning Design. We next examine the density-estimation and base-policy conditioning designs in Sec. 3.2. As shown in Table 4, we conduct this ablation on Suitcase and LargeBox, the two tasks with the largest relative mass variation among the seven evaluated tasks, where density variation induces more pronounced changes in interaction dynamics. For density inference, the GRU-based density estimator achieves lower MSE than the MLP-based estimator on both tasks, showing the benefit of temporal modeling of recent interaction history for density esti-mation. For density conditioning, FiLM yields higher SR than direct concatenation for a fixed density estimator, while the GRU-based estimator also outperforms the MLP-based estimator for a fixed conditioning mechanism. The GRU-based density estimator with FiLM conditioning achieves the highest SR, reaching 63.23% on Suit-case and 83.33% on LargeBox. Together, the two comparisons favor temporal density inference and FiLM-based policy conditioning. 
+
+Table 4: Ablation of density inference and base-policy con-ditioning on Suitcase and LargeBox, reported in terms of estimator MSE and control SR (%). 
+
+Estimator Conditioning Suitcase LargeBox MSE ↓ SR ↑ MSE ↓ SR ↑
+
+MLP Concat. 0.10975 55.73 0.13107 76.56 FiLM 0.10975 60.46 0.13107 81.35 GRU Concat. 0.0623 57.40 0.08925 80.24 FiLM 0.0623 63.23 0.08925 83.33 
+
+Residual Conditioning Design. Finally, Table 5 examines the effect of conditioning the residual policy on density and body-region-wise reference reliance. We keep the remaining components unchanged and vary only the conditioning information provided to the residual policy. Full DAPR conditions on both the density estimate and Hold  Transfer  Place  Release           
+
+> Applied
+> mask 𝐦 𝑡
+> Applied
+> mask 𝐦 𝑡
+> Applied mask 𝐦 𝑡
+> Applied mask 𝐦 𝑡
+> Body-wise Reliance 𝝀ₜ
+> Body-wise Reliance 𝝀ₜ
+> Body-wise Reliance 𝝀ₜ
+> Body-wise Reliance 𝝀ₜ
+> High
+> Low
+> Low
+> Density
+> High
+> Density
+> Body-wise Reliance 𝝀ₜ
+> Applied Mask 𝐦 𝑡
+> Strict
+> Relax
+
+Figure 3: Visualization of body-region-wise reference reliance under different object densities. Two successful rollouts use the same HOI reference but different object densities. Stage-aligned snapshots illustrate how the predicted regional reference reliance and selected regional constraints evolve over the interaction. learned reference reliance and achieves the highest average SR across the four evaluated tasks. Removing either input reduces the average performance, indicating that both conditioning signals contribute to residual-policy performance. 
+
+Table 5: Ablation of density and reference-reliance condition-ing in the residual policy, reported as SR (%). 
+
+Variant Suitcase LargeBox SmallBox Trashcan Avg. w/o Reliance Input 68.33 83.33 76.83 33.71 65.55 w/o Density Input 73.75 85.45 81.96 30.26 67.86 Random Reliance 74.17 82.36 74.27 33.54 66.09 Plain Residual 68.54 84.92 72.08 22.71 62.06 
+
+DAPR 81.46 88.12 85.62 30.42 71.41 
+
+We further compare the learned reliance with a variant that uses randomly sampled regional constraint configurations instead of predictor-generated state-dependent reliance. This variant pre-serves regional constraint conditioning but removes the state-dependent attribution learned from counterfactual supervision. Its lower aver-age performance than full DAPR shows that randomized regional conditioning alone does not account for the gain from learned ref-erence reliance. Plain Residual removes both density and reliance conditioning and yields the lowest average SR, showing that the improvement cannot be explained by residual control alone. 
+
+## 4.4 Diagnostic Analysis 
+
+Density Inference across Tasks. We first examine how density-estimation accuracy varies across tasks with different density-induced interaction effects. Table 6 reports the variation in object mass from the lowest to highest training density, normalized by the humanoid mass, together with the GRU estimator MSE. Density estimation is generally more accurate on tasks with larger relative mass variation. Suitcase and LargeBox exhibit the largest relative mass variation and the lowest MSE, while tasks with smaller relative mass varia-tion generally yield higher estimation errors. This trend suggests that larger density-induced changes in object mass relative to the humanoid provide more informative interaction cues for density inference. 
+
+Table 6: Density inference across tasks. Relative mass vari-ation is the training-range mass change normalized by hu-manoid mass. 
+
+Task Relative Mass Variation (pp) ↑ Density MSE ↓
+
+Suitcase 39.77 0.0623 LargeBox 29.81 0.0892 LargeTable 18.64 0.1266 SmallBox 10.67 0.1523 WhiteChair 6.32 0.1567 PlasticBox 4.36 0.1568 Trashcan 2.08 0.1459 
+
+Reference-Reliance Stability. Table 7 reports Regional Label Flip across adjacent rounds, Target Spearman for continuous reliance consistency, and Median Regret relative to the best feasible coun-terfactual alternative. Across the seven tasks, average Label Flip is 0.023, Target Spearman is 0.790, and Median Regret is 0.032, indi-cating limited attribution drift while the selected regional configu-rations remain close to the best feasible counterfactual alternatives. Trashcan’s lower Target Spearman is based on few common mo-tions and should therefore be interpreted cautiously. Additional counterfactual diagnostics show that task-macro Certified Cover-age remains around 0.72 and the High-Confidence FP rate stays below 0.08 across all three refinement rounds; detailed round-wise statistics are provided in Sec. D.2 of the supplementary material. 
+
+Table 7: Attribution stability across refinement rounds. Me-dian Regret averages three rounds; Regional Label Flip and Target Spearman average two adjacent-round transitions. 
+
+Task Regret ↓ Label Flip ↓ Spearman ↑
+
+Suitcase 0.025 0.015 0.935 LargeBox 0.014 0.012 0.946 
+
+Trashcan 0.065 0.036 0.274 PlasticBox 0.036 0.029 0.839 SmallBox 0.029 0.000 0.887 WhiteChair 0.026 0.043 0.914 LargeTable 0.028 0.024 0.739 Avg. 0.032 0.023 0.790 
+
+## 5 Conclusion 
+
+Reference-guided whole-body loco-manipulation under varying object density requires adapting both interaction dynamics and reliance on the HOI reference. DAPR addresses these coupled chal-lenges through online density-aware execution adaptation and counterfactual body-region-wise reference-reliance reasoning for selective residual adaptation. Experiments across diverse HOI tasks and both seen and unseen density conditions show improved task performance, with complementary contributions from the two adap-tation mechanisms. Attribution analysis further indicates that the learned reference reliance remains largely consistent across iter-ative refinement rounds. Future work can extend this framework beyond density to broader latent object dynamics. 
+
+## References        
+
+> [1] Liu Cao, Xingze Wu, Jingzhi Cui, Botian Xu, Mingzhi Pei, Ruoqu Chen, and Mengdi Xu. 2026. Weave: Learning Whole-Body Dexterous Loco-Manipulation from Human-Object Interactions. arXiv:2609.16683 [cs.RO] https://arxiv.org/ abs/2609.16683 [2] Paolo Ferrari, Marco Cognetti, and Giuseppe Oriolo. 2017. Humanoid Whole-Body Planning for Loco-Manipulation Tasks. In 2017 IEEE International Con-ference on Robotics and Automation (ICRA) . 4741–4746. doi:10.1109/ICRA.2017. 7989550 [3] James Foster, Stephen McCrory, Christian DeBuys, Sylvain Bertrand, and Robert J. Griffin. 2024. Physically Consistent Online Inertial Adaptation for Humanoid Loco-Manipulation. In 2024 IEEE/RSJ International Conference on Intelligent Robots and Systems . IEEE, 11278–11285. doi:10.1109/IROS58592.2024.10802012 [4] Tairan He, Jiawei Gao, Wenli Xiao, Yuanhang Zhang, Zi Wang, Jiashun Wang, Zhengyi Luo, Guanqi He, Nikhil Sobanbabu, Chaoyi Pan, Zeji Yi, Guannan Qu, Kris Kitani, Jessica K. Hodgins, Linxi Fan, Yuke Zhu, Changliu Liu, and Guanya Shi. 2025. ASAP: Aligning Simulation and Real-World Physics for Learning Agile Humanoid Whole-Body Skills. In Proceedings of Robotics: Science and Systems .Los Angeles, CA, USA. doi:10.15607/RSS.2025.XXI.066
+
+[5] Tairan He, Zhengyi Luo, Xialin He, Wenli Xiao, Chong Zhang, Weinan Zhang, Kris M. Kitani, Changliu Liu, and Guanya Shi. 2025. OmniH2O: Universal and Dexterous Human-to-Humanoid Whole-Body Teleoperation and Learning. In 
+
+Proceedings of The 8th Conference on Robot Learning (Proceedings of Machine Learning Research, Vol. 270) . PMLR, 1516–1540. https://proceedings.mlr.press/ v270/he25b.html [6] Tairan He, Zhengyi Luo, Wenli Xiao, Chong Zhang, Kris Kitani, Changliu Liu, and Guanya Shi. 2024. Learning Human-to-Humanoid Real-Time Whole-Body Teleoperation. In 2024 IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS) . IEEE, 8944–8951. doi:10.1109/IROS58592.2024.10801984 [7] Tairan He, Wenli Xiao, Toru Lin, Zhengyi Luo, Zhenjia Xu, Zhenyu Jiang, Jan Kautz, Changliu Liu, Guanya Shi, Xiaolong Wang, Linxi Fan, and Yuke Zhu. 2025. HOVER: Versatile Neural Whole-Body Controller for Humanoid Robots. In 
+
+2025 IEEE International Conference on Robotics and Automation . IEEE, 9989–9996. doi:10.1109/ICRA55743.2025.11128549 [8] Terry R. Kaminski. 2007. The Coupling Between Upper and Lower Extremity Synergies During Whole Body Reaching. Gait & Posture 26, 2 (July 2007), 256–262. doi:10.1016/j.gaitpost.2006.09.006 [9] Arata Kimura, Toshiharu Yokozawa, and Hiroki Ozaki. 2021. Clarifying the Biomechanical Concept of Coordination Through Comparison With Coordina-tion in Motor Control. Frontiers in Sports and Active Living 3 (Oct. 2021), 753062. doi:10.3389/fspor.2021.753062 [10] Ashish Kumar, Zipeng Fu, Deepak Pathak, and Jitendra Malik. 2021. RMA: Rapid Motor Adaptation for Legged Robots. In Proceedings of Robotics: Science and Systems . Virtual. doi:10.15607/RSS.2021.XVII.011 [11] Jiaman Li, Jiajun Wu, and C. Karen Liu. 2023. Object Motion Guided Human Motion Synthesis. ACM Transactions on Graphics 42, 6, Article 202 (Dec. 2023), 11 pages. doi:10.1145/3618333 [12] Dayang Liang, Yuhang Lin, Xinzhe Liu, Jiyuan Shi, Yunlong Liu, and Chenjia Bai. 2026. InterReal: A Unified Physics-Based Imitation Framework for Learning Human-Object Interaction Skills. arXiv:2603.07516 [cs.RO] https://arxiv.org/ abs/2603.07516 [13] Yichao Liang, Kevin Ellis, and João Henriques. 2024. Rapid Motor Adaptation for Robotic Manipulator Arms. In Proceedings of the IEEE/CVF Conference on Com-puter Vision and Pattern Recognition . IEEE, 16404–16413. doi:10.1109/CVPR52733. 2024.01552 [14] Jiaxin Lu, Chun-Hao Paul Huang, Uttaran Bhattacharya, Qixing Huang, and Yi Zhou. 2025. HUMOTO: A 4D Dataset of Mocap Human Object Interactions. In 
+
+Proceedings of the IEEE/CVF International Conference on Computer Vision (ICCV) .10886–10897. [15] Zhengyi Luo, Jinkun Cao, Sammy Christen, Alexander Winkler, Kris Kitani, and Weipeng Xu. 2024. Omnigrasp: Grasping Diverse Objects with Simulated Humanoids. In Advances in Neural Information Processing Systems , Vol. 37. 2161– 2184. doi:10.52202/079017-0070 [16] Zhengyi Luo, Jinkun Cao, Josh Merel, Alexander Winkler, Jing Huang, Kris M. Kitani, and Weipeng Xu. 2024. Universal Humanoid Motion Representations for Physics-Based Control. In International Conference on Learning Representations .[17] Zhengyi Luo, Jinkun Cao, Alexander Winkler, Kris Kitani, and Weipeng Xu. 2023. Perpetual Humanoid Control for Real-Time Simulated Avatars. In Proceedings of the IEEE/CVF International Conference on Computer Vision . IEEE, 10895–10904. doi:10.1109/ICCV51070.2023.01000 [18] Masaki Murooka, Kevin Chappellet, Arnaud Tanguy, Mehdi Benallegue, Iori Kumagai, Mitsuharu Morisawa, Fumio Kanehiro, and Abderrahmane Khed-dar. 2021. Humanoid Loco-Manipulations Pattern Generation and Stabiliza-tion Control. IEEE Robotics and Automation Letters 6, 3 (2021), 5597–5604. doi:10.1109/LRA.2021.3077858 [19] Xue Bin Peng, Pieter Abbeel, Sergey Levine, and Michiel van de Panne. 2018. DeepMimic: Example-Guided Deep Reinforcement Learning of Physics-Based Character Skills. ACM Transactions on Graphics 37, 4, Article 143 (Aug. 2018), 14 pages. doi:10.1145/3197517.3201311 [20] Xue Bin Peng, Yunrong Guo, Lina Halper, Sergey Levine, and Sanja Fidler. 2022. ASE: Large-Scale Reusable Adversarial Skill Embeddings for Physically Simulated Characters. ACM Transactions on Graphics 41, 4, Article 94 (July 2022), 17 pages. doi:10.1145/3528223.3530110 [21] Xue Bin Peng, Ze Ma, Pieter Abbeel, Sergey Levine, and Angjoo Kanazawa. 2021. AMP: Adversarial Motion Priors for Stylized Physics-Based Character Control. ACM Transactions on Graphics 40, 4, Article 144 (July 2021), 20 pages. doi:10.1145/3450626.3459670 [22] Haozhi Qi, Ashish Kumar, Roberto Calandra, Yi Ma, and Jitendra Malik. 2023. In-Hand Object Rotation via Rapid Motor Adaptation. In Proceedings of the 6th Conference on Robot Learning (Proceedings of Machine Learning Research, Vol. 205) .PMLR, 1722–1732. https://proceedings.mlr.press/v205/qi23a.html [23] O. D. Schipplein, J. H. Trafimow, Gunnar B. J. Andersson, and Thomas P. Andriacchi. 1990. Relationship Between Moments at the L5/S1 Level, Hip and Knee Joint When Lifting. Journal of Biomechanics 23, 9 (1990), 907–912. doi:10.1016/0021-9290(90)90355-7 [24] Omid Taheri, Nima Ghorbani, Michael J. Black, and Dimitrios Tzionas. 2020. GRAB: A Dataset of Whole-Body Human Grasping of Objects. In Computer Vision – ECCV 2020 . Springer, 581–600. doi:10.1007/978-3-030-58548-8_34 [25] Chen Tessler, Yunrong Guo, Ofir Nabati, Gal Chechik, and Xue Bin Peng. 2024. MaskedMimic: Unified Physics-Based Character Control Through Masked Mo-tion Inpainting. ACM Transactions on Graphics 43, 6, Article 209 (Dec. 2024), 21 pages. doi:10.1145/3687951 [26] Yinhuai Wang, Jing Lin, Ailing Zeng, Zhengyi Luo, Jian Zhang, and Lei Zhang. 2023. PhysHOI: Physics-Based Imitation of Dynamic Human-Object Interaction. Technical report. arXiv:2312.04393 [cs.CV] https://arxiv.org/abs/2312.04393 [27] Yinhuai Wang, Qihan Zhao, Runyi Yu, Hok Wai Tsui, Ailing Zeng, Jing Lin, Zhengyi Luo, Jiwen Yu, Xiu Li, Qifeng Chen, Jian Zhang, Lei Zhang, and Ping Tan. 2025. SkillMimic: Learning Basketball Interaction Skills from Demonstra-tions. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition . IEEE, 17540–17549. doi:10.1109/CVPR52734.2025.01634 [28] Zeqi Xiao, Tai Wang, Jingbo Wang, Jinkun Cao, Wenwei Zhang, Bo Dai, Dahua Lin, and Jiangmiao Pang. 2024. Unified Human-Scene Interac-tion via Prompted Chain-of-Contacts. In International Conference on Learn-ing Representations . https://proceedings.iclr.cc/paper_files/paper/2024/hash/ 6a6ecedac816a24f92ad1f444b1edcb0-Abstract-Conference.html [29] Sirui Xu, Hung Yu Ling, Yu-Xiong Wang, and Liang-Yan Gui. 2025. InterMimic: Towards Universal Whole-Body Control for Physics-Based Human-Object In-teractions. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition . IEEE, 12266–12277. doi:10.1109/CVPR52734.2025.01145 [30] Wenhao Yu, Jie Tan, C. Karen Liu, and Greg Turk. 2017. Preparing for the Unknown: Learning a Universal Policy with Online System Identification. In 
+
+Proceedings of Robotics: Science and Systems . Cambridge, Massachusetts. doi:10. 15607/RSS.2017.XIII.048 [31] Yanjie Ze, Zixuan Chen, Joao Pedro Araujo, Zi ang Cao, Xue Bin Peng, Jiajun Wu, and C. Karen Liu. 2025. TWIST: Teleoperated Whole-Body Imitation System. In Proceedings of the 9th Conference on Robot Learning (Proceedings of Machine Learning Research, Vol. 305) . PMLR, 2143–2154. [32] Chong Zhang, Wenli Xiao, Tairan He, and Guanya Shi. 2025. WoCoCo: Learning Whole-Body Humanoid Control with Sequential Contacts. In Proceedings of the 8th Conference on Robot Learning (Proceedings of Machine Learning Research, Vol. 270) . PMLR, 455–472. https://proceedings.mlr.press/v270/zhang25a.html [33] Yuanhang Zhang, Yifu Yuan, Prajwal Gurunath, Ishita Gupta, Shayegan Omid-shafiei, Ali-akbar Agha-mohammadi, Marcell Vazquez-Chanlatte, Liam Pedersen, Tairan He, and Guanya Shi. 2026. FALCON: Learning Force-Adaptive Humanoid Loco-Manipulation. In Proceedings of the 8th Annual Learning for Dynamics and Control Conference (Proceedings of Machine Learning Research, Vol. 331) , Gaurav Sukhatme, Lars Lindemann, Stephen Tu, Adam Wierman, and Nikolay Atanasov (Eds.). PMLR, 265–281. https://proceedings.mlr.press/v331/zhang26a.html [34] Siheng Zhao, Yanjie Ze, Yue Wang, C. Karen Liu, Pieter Abbeel, Guanya Shi, and Rocky Duan. 2025. ResMimic: From General Motion Tracking to Humanoid Whole-Body Loco-Manipulation via Residual Learning. arXiv:2510.05070 [cs.RO] https://arxiv.org/abs/2510.05070

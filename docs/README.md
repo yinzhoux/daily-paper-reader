@@ -48,17 +48,17 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-13 ~ 2026-12-22</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-14 ~ 2026-12-23</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">共 11 篇</strong>
+    <strong class="dpr-home-dashboard-count">共 15 篇</strong>
   </div>
   <dl class="dpr-home-dashboard-stats">
     <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>1 次</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>5</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>6</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>6</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>9</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-22 05:55:15 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-23 07:08:05 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,7 +69,10 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>本期（12.13—12.22）共收录11篇论文，其中精读5篇、速读6篇，主题聚焦人形机器人的全身操作与灵巧控制。最值得关注的是两篇9.0分精读：HOI2ROI利用生成的人-物交互数据，让室内人形机器人完成可靠的操作与移动；STANCE用接触路由世界模型实现可微的人形控制。建议普通读者先看这两篇精读，再快速浏览文本驱动机器人控制方向，把握“数据生成+世界模型”这一主线。</p>
+<p>今日共生成 15 篇推荐（精读 6 篇，速读 9 篇）</p>
+<p>精读：《Density-Aware Policy Adaptation for Reference-Guided Whole-Body Loco-Manipulation》（9.0/10）, 《Factored Q-Chunking》（8.0/10）</p>
+<p>速读：《NeSyKC: Neurosymbolic Knowledge Compilation For Lifelong Learning Embodied Agents》（7.0/10）, 《CLEAR: Combining Scene Changes and Action Trajectories for Robot Control》（7.0/10）, 《Boosting Compositional Generalization in VLAs with World Understanding from JEPA》（7.0/10）</p>
+<p>这些结果覆盖了当下较热的方向，建议先看精读区论文的关键问题与方法。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -78,12 +81,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">精读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">5 篇</strong>
+    <strong class="dpr-home-dashboard-count">6 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="HOI2ROI: Toward Reliable Indoor Humanoid Loco-Manipulation from Generated Human-Object Interaction">HOI2ROI: Toward Reliable Indoor Humanoid Loco-Manipulation from Generated Human-Object Interaction</span></li><li><span class="dpr-home-dashboard-paper-title" title="STANCE: Contact-Routed World Models for Differentiable Humanoid Control">STANCE: Contact-Routed World Models for Differentiable Humanoid Control</span></li><li><span class="dpr-home-dashboard-paper-title" title="Mimic-Free Humanoid Loco-Manipulation via Agentic Reset Synthesis">Mimic-Free Humanoid Loco-Manipulation via Agentic Reset Synthesis</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Density-Aware Policy Adaptation for Reference-Guided Whole-Body Loco-Manipulation">Density-Aware Policy Adaptation for Reference-Guided Whole-Body Loco-Manipulation</span></li><li><span class="dpr-home-dashboard-paper-title" title="Factored Q-Chunking">Factored Q-Chunking</span></li><li><span class="dpr-home-dashboard-paper-title" title="Learning to Decompose and Act: Landmark-Based Manager--Worker Policies for Generalized Planning at Scale">Learning to Decompose and Act: Landmark-Based Manager--Worker Policies for Generalized Planning at Scale</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid-rl <strong>5</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid-rl <strong>5</strong></span><span class="dpr-home-dashboard-tag">struct-rl <strong>1</strong></span></div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -91,12 +94,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">速读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">6 篇</strong>
+    <strong class="dpr-home-dashboard-count">9 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Direct Text-Driven Humanoid Control as Motion Diffusion">Direct Text-Driven Humanoid Control as Motion Diffusion</span></li><li><span class="dpr-home-dashboard-paper-title" title="UniHand2Rob: Contact-Guided Cross-Morphology Latent Space for Unified Hand-to-Robot Dexterous Manipulation">UniHand2Rob: Contact-Guided Cross-Morphology Latent Space for Unified Hand-to-Robot Dexterous Manipulation</span></li><li><span class="dpr-home-dashboard-paper-title" title="ST-ICL: Spatiotemporal In-Context Learning from Demonstrations for Robotic Manipulation">ST-ICL: Spatiotemporal In-Context Learning from Demonstrations for Robotic Manipulation</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="NeSyKC: Neurosymbolic Knowledge Compilation For Lifelong Learning Embodied Agents">NeSyKC: Neurosymbolic Knowledge Compilation For Lifelong Learning Embodied Agents</span></li><li><span class="dpr-home-dashboard-paper-title" title="CLEAR: Combining Scene Changes and Action Trajectories for Robot Control">CLEAR: Combining Scene Changes and Action Trajectories for Robot Control</span></li><li><span class="dpr-home-dashboard-paper-title" title="Boosting Compositional Generalization in VLAs with World Understanding from JEPA">Boosting Compositional Generalization in VLAs with World Understanding from JEPA</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid-rl <strong>5</strong></span><span class="dpr-home-dashboard-tag">struct-rl <strong>1</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid-rl <strong>7</strong></span><span class="dpr-home-dashboard-tag">struct-rl <strong>2</strong></span></div>
 </section>
 </div>
 

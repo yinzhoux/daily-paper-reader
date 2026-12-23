@@ -1,0 +1,2733 @@
+Title: Localized Deep Neural Actor-Critic for Decentralized Multi-Agent Reinforcement Learning: Finite-Time Global Convergence Guarantees
+
+URL Source: https://arxiv.org/pdf/2612.33575v1
+
+Published Time: Tue, 22 Dec 2026 04:47:02 GMT
+
+Number of Pages: 39
+
+Markdown Content:
+Published as a conference paper at ICLR 2027 
+
+# LOCALIZED DEEP NEURAL ACTOR -C RITIC FOR DECENTRALIZED 
+
+# MULTI -A GENT REINFORCEMENT LEARNING :FINITE -T IME GLOBAL CONVERGENCE GUARANTEES 
+
+Wenbin Wang, Zhiyao Zhang, Jingjuan Huang, Jia Liu 
+
+The Ohio State University 
+
+## ABSTRACT 
+
+Reinforcement learning on decentralized multi-agent systems is limited by a global state–action space that grows exponentially with the number of agents. Even a local action–value can depend on the whole of it, but local dynamics and a localized policy limit how fast that dependence spreads outward. Over such a policy class, the influence of a distant agent on a local action-value diminishes ex-ponentially with graph distance, so value components and policy-gradient direc-tions admit finite-hop approximations. Existing finite-time analyses exploit this structure with tabular, aggregated, or spectral critics, whereas deep critics have so far been analyzed with global inputs. In this paper, we propose a localized deep neural actor–critic method in which each agent trains a private finite-hop critic and exchanges scalar value estimates within its neighborhood. Because the finite-hop observation process is in general not Markovian, we use a conditional Bellman operator under the discounted occupancy distribution, whose fixed point is learnable by local temporal-difference updates and stays close to the value that the policy gradient requires. We establish a finite-sample bound for the projected neural critic in terms of its linearization and tangent-approximation errors, and propagate it into an O(1 /√T ) rate for the projected gradient mapping and, under a gradient-domination condition on the localized class, for the policy gap above an explicit error floor, with each agent’s critic input dimension and message count scaling with its κ-hop neighborhood rather than with the network. Experiments on ring and wireless random-access networks corroborate our theoretical findings. 
+
+## 1 INTRODUCTION 
+
+Many large-scale control systems consist of agents coupled through a physical or communication network (Olfati-Saber et al., 2007; Cao et al., 2013). Examples include wireless power alloca-tion (Nasir & Guo, 2019), traffic signal coordination (Chu et al., 2020), voltage regulation (Wang et al., 2021), and edge-computing resource allocation (Liu et al., 2020). Networked Markov deci-sion processes (MDPs) model such systems by attaching local states, actions, rewards, and transition dependencies to the nodes and edges of a graph (Qu et al., 2020b; Zhang et al., 2021). One-step in-teractions are local, but their effects propagate over time. A local action-value may therefore depend on the entire state–action configuration, whose size grows exponentially with the number of agents, and global value estimation becomes prohibitive at scale. Local dynamics and a localized policy nonetheless bound how fast that dependence spreads. Over such a class, the exponential decay property states that the influence of a distant agent on a local action-value diminishes exponentially with graph distance (Qu et al., 2020a;b), so each agent has a window beyond which the rest of the network barely registers (Figure 1, panel 1). Value compo-nents and policy-gradient directions therefore admit finite-hop approximations. A line of localized methods for networked MDPs builds on this structure (Qu et al., 2020a;b; Lin et al., 2021; Zhang et al., 2023; Zhou et al., 2023; Ren et al., 2025). That line and the deep critics used in practice have developed apart. The localized methods keep the finite-hop structure, but the critics they analyze are tabular (Qu et al., 2020a;b), aggregated (Lin et al., 2021), or spectral (Ren et al., 2025; Wang et al., 2026), so the representation is fixed in advance rather than learned; the last of these reaches the conditional Bellman target with a linear random-1arXiv:2612.33575v1 [cs.LG] 20 Dec 2026 Published as a conference paper at ICLR 2027 Table 1: Representative related guarantees. Settings and comparators differ across these works. 
+
+Work Agent network Finite-hop critic Trainable critic Guarantee 
+
+Qu et al. (2020a;b) ✓ ✓ × Stationarity Zhang et al. (2023) ✓ ✓ × Policy gap ‡
+
+Ren et al. (2025) ✓ ✓ × Stationarity Gu et al. (2025) × ✓ ✓ Policy gap Zhang et al. (2025) ✓ × ✓ Policy gap Wang et al. (2026) ✓ ✓ × Stationarity 
+
+This work ✓ ✓ ✓ Policy gap “Agent network” is a fixed set of heterogeneous agents on a graph, “finite-hop critic” bounds the critic input to a graph neighborhood, “trainable critic” means a learned rather than fixed representation, and “policy gap” denotes suboptimality relative to each work’s own comparator (Appendix A.1).  
+
+> ‡
+
+Polynomial rather than geometric locality term in the hop radius. 
+
+feature critic. The analyses that do train a neural critic give up the finite-hop structure instead. Zhang et al. (2025) obtain a finite-time policy guarantee for decentralized MARL from a critic that reads the joint state, and Gu et al. (2025) analyze a two-layer critic on a mean-field network of states rather than on a fixed set of agents. Deep MARL as practiced sits on the same side of this divide, since MADDPG (Lowe et al., 2017), QMIX (Rashid et al., 2018), and MAPPO (Yu et al., 2022) all train neural value models that read centralized state, which is precisely the cost that finite-hop inputs avoid. Table 1 places these guarantees side by side, and no entry on a fixed agent network combines finite-hop inputs with a critic whose representation is learned. This paper asks whether such a critic can support a finite-time policy guarantee in which the localization, critic-learning, and distributed-implementation errors are kept explicit, with the architecture entering through named network-geometry constants rather than being assumed away. We answer it with a localized deep neural actor–critic, in which each agent trains a private critic on the state–action variables in its κ-hop neighborhood and exchanges only scalar critic values within that neighborhood (Figure 1, panels 2 and 3). What such a critic should be trained toward, however, is not immediate. The global state–action process is Markov, but its restriction to a finite-hop neighborhood is generally not, since variables just outside the window enter it at the next step (Figure 1, panel 4). Consequently, the local observation process does not admit an autonomous Bellman equation for standard TD learning. Moreover, although the conditional expectation of the global action-value is finite-hop, it need not coincide with the fixed point induced by local TD samples. The policy-dependent conditional Bellman operator resolves this mismatch. Its fixed point is in-duced by the local TD samples, while spatial decay bounds its discrepancy from the global local-reward value required by the policy gradient. We control the neural critic-learning error around this target at finite width and finitely many samples, and propagate the resulting localization and estimation errors into a finite-time policy-gap guarantee. 1 Networked MDP                                     
+
+> i
+> Nκi
+> P(s′|s, a ) = ∏
+> jPj
+> (s′
+> j|sNj, a Nj
+> )
+> influence at distance ℓis ≤cEDP ρℓ+1
+> 2Finite-hop critic
+> î
+> Qi,κ qi
+> input dimension dκ=nκd0
+> 3Scalar exchange
+> i
+> qj
+> θi←ΠΘb,i
+> (θi+αh i
+> )
+> |N κi|scalars, no parameters
+> 4Non-Markov window
+> YκiYκ, +
+> i
+> from outside
+> Yκialone does not determine Yκ, +
+> i
+> no Bellman equation of its own
+> Critic input and scalar messages stay bounded in Non bounded-degree graphs
+
+Figure 1: Localized neural actor–critic. Panel 1 fixes the networked MDP and the κ-hop window of agent i. Panels 2 and 3 light up the state–action variables the critic reads and the scalar critic values the neighbours send. Panel 4 shows why that window is not a Markov state on its own. The bar below records the per-agent cost. 2Published as a conference paper at ICLR 2027 In this paper, we overcome the aforementioned challenges by establishing a series of new theoretical understandings on localized deep neural actor-critic MARL. We summarize our key contributions in this paper as follows: • Localized neural actor–critic. Each agent’s critic reads only the state–action variables in its κ-hop neighborhood, and the actor aggregation step exchanges only scalar critic outputs within that neighborhood. The conditional Bellman operator induced by the true global transition process gives this critic a well-defined and learnable target even though the local observation process is not Markovian. • Finite-time theory with an explicit error budget. We analyze projected neural TD by separat-ing its temporal-difference optimization error from the architecture-dependent linearization and approximation errors. The resulting critic accuracy holds at finite width and finitely many TD samples, stated in terms of those errors rather than assuming the learned critic has already con-verged. We propagate it into an O(1 /√T ) rate for the projected gradient mapping and, under a gradient-domination condition, into a guarantee for the expected gap at a uniformly sampled iterate, measured against the best policy in the b-localized class, above an explicit error floor that separates the localization, critic-estimation, actor-sampling, and compatible-advantage contribu-tions. • Per-agent locality and numerical study. For a fixed radius on uniformly bounded-degree graph families, each agent’s critic input dimension and value-message count scale with its κ-hop neigh-borhood rather than with the network. Experiments on ring MDPs and wireless random-access networks isolate the effect of critic input scope at matched budgets. 
+
+## 2 PROBLEM FORMULATION AND PRELIMINARIES 
+
+In this section, we first formulate the networked MDP and the b-localized policy class, and then state the value decomposition, the localized policy gradient, and the spatial decay condition. 2.1 NETWORKED MDP AND LOCALIZED POLICIES 
+
+Consider N agents associated with the nodes of a connected undirected graph G = ( V, E) with V := 
+
+{1, . . . , N }, and let dist( i, j ) denote the graph distance between agents i and j. For a nonnegative integer r, the r-hop neighborhood of agent i, including i itself, is N ri := {j ∈ V : dist( i, j ) ≤ r},and we write Ni := N 1 
+
+> i
+
+. Agent i has a local state Si ∈ S i and a local action Ai ∈ A i, where the spaces are finite. We write S = ( S1, . . . , S N ) and A = ( A1, . . . , A N ) for the global state and action, with global spaces S := ∏︁ Ni=1 Si and A := ∏︁ Ni=1 Ai. For any node set B ⊆ V , we write 
+
+sB := ( sj )j∈B and aB := ( aj )j∈B for the corresponding local configurations, and A−i := ( Aj )j̸ =i.Conditioned on the current global state-action pair, the next local states are independent, and the transition of each agent depends only on its one-hop neighborhood: 
+
+P (s′ | s, a ) = 
+
+> N
+
+∏︂ 
+
+> i=1
+
+Pi(s′ 
+
+> i
+
+| sNi , a Ni ) . (1) Agent i receives a bounded local reward ri(sN rRi
+
+, a N rRi
+
+), where the reward radius rR is a nonnega-tive integer and |ri| ≤ Rmax . We write ri(s, a ) when the local arguments are clear. The cooperative stage reward is the average ¯r(s, a ) := 1
+
+> N
+
+∑︁ Ni=1 ri(s, a ).At execution time, each agent selects its action using only local state information. Given a nonneg-ative integer policy radius b, we therefore consider the b-localized policy class 
+
+πθ (a | s) = 
+
+> N
+
+∏︂ 
+
+> i=1
+
+πθi(︂ ai | sN bi)︂ , θ = ( θ1, . . . , θ N ) ∈ Θb, (2) where Θb := ∏︁ Ni=1 Θb,i with blocks Θb,i := {θi ∈ Rdπ,i : ∥θi∥2 ≤ RΘ} and a fixed radius RΘ <
+
+∞. Let μ0 be the initial-state distribution and let γ ∈ (0 , 1) be the discount factor. The objective 3Published as a conference paper at ICLR 2027 is to maximize the discounted team return (Sutton & Barto, 2018), and we measure performance against the best return achievable within the parameterized b-localized class: 
+
+J(θ) := Eμ0,π θ ,P [︄ 
+
+> ∞
+
+∑︂ 
+
+> t=0
+
+γt ¯r(St, A t)]︄ , and J⋆b := sup 
+
+> θ∈Θb
+
+J(θ). (3) 2.2 VALUE DECOMPOSITION AND SPATIAL DECAY 
+
+For a fixed policy πθ , let Qθi denote the action-value associated with agent i’s reward stream and let 
+
+Qθ denote the action-value associated with the team reward: 
+
+Qθi (s, a ) := Eπθ ,P [︄ 
+
+> ∞
+
+∑︂ 
+
+> t=0
+
+γtri(St, A t)⃓⃓⃓⃓⃓ S0 = s, A 0 = a]︄ , (4) 
+
+Qθ (s, a ) := Eπθ ,P [︄ 
+
+> ∞
+
+∑︂ 
+
+> t=0
+
+γt ¯r(St, A t)⃓⃓⃓⃓⃓ S0 = s, A 0 = a]︄ = 1
+
+N
+
+> N
+
+∑︂ 
+
+> j=1
+
+Qθj (s, a ). (5) The second equality follows from the linearity of ¯r. Note that Qθi itself may depend on the entire global state–action pair, even though ri does not. Writing Qmax := Rmax /(1 − γ), bounded rewards imply |Qθi (s, a )| ≤ Qmax and |Qθ (s, a )| ≤ Qmax . Let dθ,t be the law of St under (μ0, P, π θ ), let 
+
+dθ := (1 − γ)∑︁ ∞ 
+
+> t=0
+
+γtdθ,t be the normalized discounted state visitation distribution, and let νθ be the induced discounted state–action occupancy distribution, so that (S, A ) ∼ νθ means S ∼ dθ
+
+followed by A ∼ πθ (· | S), and we write νθ (s, a ) = dθ (s)πθ (a | s).Assume each πθi is differentiable in θi with θi-independent support, and define the policy score of agent i by ψθi (s, a i) := ∇θi log πθi (ai | sN bi ) (Williams, 1992). The product form in (2) gives the score identity E[ψθi (S, A i) | S, A −i] = 0 , and the policy-gradient theorem (Sutton et al., 1999), together with (5), then yields 
+
+∇θi J(θ) = 1
+
+N (1 − γ) E(S,A )∼νθ
+
+⎡⎣ψθi (S, A i)
+
+> N
+
+∑︂ 
+
+> j=1
+
+Qθj (S, A )
+
+⎤⎦ . (6) Therefore, despite localized policy execution, the exact gradient block of agent i depends on the global team action-value, written here as the sum of the local reward values. Spatial decay controls this long-range dependence. For any nonnegative integer ℓ, let yℓi (s, a ) := (sN ℓi , a N ℓi ) denote the ℓ-hop state–action configuration around agent i.
+
+Definition 2.1 (Exponential decay property) . The local action-values satisfy the (cEDP , ρ ) expo-nential decay property over Θb if there exist constants cEDP > 0 and ρ ∈ (0 , 1) such that, for every 
+
+θ ∈ Θb, agent i, integer ℓ ≥ rR, and any two global state–action pairs (s, a ) and (˜︁ s, ˜︁ a) satisfying 
+
+yℓi (s, a ) = yℓi (˜︁ s, ˜︁ a), we have ⃓⃓ 
+
+Qθi (s, a ) − Qθi (˜︁ s, ˜︁ a)⃓⃓ ≤ cEDP ρℓ+1 . (7) We impose this property throughout. It is standard in scalable networked MARL (Qu et al., 2020a;b; Lin et al., 2021; Ren et al., 2025) and is closely related to correlation decay in large decision net-works (Gamarnik et al., 2014). Under the local transition, reward, and policy structures considered here, a finite-propagation argument gives the sufficient condition ρ = γ1/(1+ b), with a constant that absorbs the reward radius (Appendix B.1). 
+
+## 3 THE LOCALIZED NEURAL ACTOR –C RITIC METHOD 
+
+In this section, we first localize the policy-gradient direction, then define its finite-hop critic target, and finally specify the neural critic and actor update. 4Published as a conference paper at ICLR 2027 3.1 LOCALIZED POLICY -GRADIENT DIRECTION 
+
+Fix a critic radius κ ≥ max {rR, b }, so that agent i’s κ-hop configuration carries both the arguments of ri and the state block sN bi on which its own score depends. For (S, A ) ∼ νθ , write Y κi := 
+
+yκi (S, A ) and let νi,κ,θ denote the marginal distribution of Y κi . We first project the global local-reward action-value onto the information available in agent i’s κ-hop neighborhood, ˜︁ Qθi,κ (y) := 
+
+Eνθ [Qθi (S, A ) | Y κi = y]. Under the exponential decay property, this conditional value approximates the global local-reward value (Lemma C.1): ⃓⃓⃓ 
+
+Qθi (s, a ) −˜︁ Qθi,κ (yκi (s, a )) ⃓⃓⃓ ≤ cEDP ρκ+1 . (8) We now replace the global value components in (6) by their conditional approximations and retain only the agents within κ hops, which gives the ideal localized direction 
+
+gi,κ (θ) := 1
+
+N (1 − γ) Eνθ
+
+⎡⎣ψθi (S, A i)∑︂  
+
+> j∈N κi
+
+˜︁ 
+
+Qθj,κ (Y κj )
+
+⎤⎦ . (9) After replacing every global value component by its conditional truncation, the terms with j / ∈ N κi
+
+vanish in expectation. Indeed, for such j undirectedness gives i / ∈ N κj , so ˜︁ Qθj,κ (Y κj ) is measur-able with respect to (S, A −i) and the conditional score identity applies. The cancellation concerns the truncated components; the original global values can still depend on Ai. The only remaining discrepancy is the finite-hop approximation error, which we bound next. 
+
+Lemma 3.1 (Localized-gradient bias) . Suppose κ ≥ rR, Definition 2.1 holds, and ∥ψθi (s, a i)∥2 ≤
+
+Lψ,i for every θ ∈ Θb. With Lψ := ( ∑︁ i L2
+
+> ψ,i
+
+)1/2 and gκ(θ) := ( g1,κ (θ), . . . , g N,κ (θ)) ,
+
+∥gκ(θ) − ∇ J(θ)∥2 ≤ Lψ cEDP 
+
+1 − γ ρκ+1 . (10) The proof is deferred to Appendix C.2; the lemma isolates the spatial approximation error before any critic or sampling error enters. 3.2 CONDITIONAL FINITE -HOP BELLMAN TARGET 
+
+The local process Y κi is in general not Markov, since its transition law can depend on variables outside N κi . It therefore admits no autonomous Bellman equation built from a local transition kernel alone. Instead, let (S, A ) ∼ νθ , draw S+ ∼ P (· | S, A ) and A+ ∼ πθ (· | S+), and set Y κ, + 
+
+> i
+
+=
+
+yκi (S+, A +). For any bounded function f , we define the conditional finite-hop Bellman operator as 
+
+(T θi,κ f )( y) := E[ri(S, A ) + γf (Y κ, + 
+
+> i
+
+) | Y κi = y]. (11) 
+
+Proposition 3.2 (Conditional finite-hop Bellman target) . For every agent i, policy θ ∈ Θb, and integer κ ≥ 0, the operator T θi,κ is a γ-contraction on L∞(νi,κ,θ ), and its unique fixed point Qθi,κ 
+
+satisfies ∥Qθi,κ ∥L∞(νi,κ,θ ) ≤ Qmax . If Definition 2.1 also holds and κ ≥ rR, then ⃦⃦⃦ 
+
+Qθi,κ −˜︁ Qθi,κ ⃦⃦⃦ L∞(νi,κ,θ )
+
+≤ γc EDP 
+
+1 − γ ρκ+1 . (12) The proof is deferred to Appendix C.1. Combining (8) with (12) shows that the learnable fixed point approximates the value required by the localized actor, |Qθi (s, a ) − Qθi,κ (yκi (s, a )) | ≤
+
+cEDP ρκ+1 /(1 − γ). Each agent can therefore learn its own target by local TD updates, which we specify next. 3.3 NEURAL CRITIC AND ACTOR UPDATE 
+
+We assume a simulator that can restart the global system from μ0 (Appendix D.1). Each agent observes only the neighborhood variables required by its policy and critic, but the samples are gen-erated by the true coupled system rather than by an autonomous simulator for each neighborhood. 5Published as a conference paper at ICLR 2027 
+
+Algorithm 1 Localized Neural Actor–Critic 
+
+1: Input: T, K, M, D, m, κ, H a with κ ≥ max {rR, b }; actor step α ≤ 1/L J ; critic step β; critic projection radius B; actor domain radius RΘ.2: Initialize the localized policy parameter θ0 ∈ Θb.3: for t = 0 , . . . , T − 1 do 
+
+4: Run the fresh agent-local neural-TD subroutine (Algorithm 2) for K steps on independent geometric-horizon tuples to obtain W out  
+
+> i,t
+
+for every agent i.5: Initialize the actor restart chain independently of critic training, burn in for Ha steps, and collect M
+
+samples. 6: Relay the clipped scalars qj,t,ℓ within κ hops; each agent i forms hi,t by (15). 7: Each agent updates θi,t +1 by the projected ascent step (16). 8: end for 
+
+9: Output: θτ with τ drawn uniformly from {0, . . . , T − 1}, the iterate of Theorem 4.5. 
+
+1) Neural Critic: Let d0 be the encoding dimension of a single agent’s local state–action pair, let 
+
+nκ := max i |N κi | be the largest κ-hop neighborhood size, and set dκ := nκd0. Agent i maps its local configuration to a normalized injective encoding Xκi = ξi(Y κi ) ∈ Rdκ , zero-padded when 
+
+|N κi | < n κ, and approximates Qθt 
+
+> i,κ
+
+with a depth-D, width-m ReLU network ˆ︁ Qi,κ,t (·; Wi). Here 
+
+Bi,t (B) is the set of weights lying within Frobenius distance B of the round-t initialization in every layer; the parameterization and that initialization are specified in Appendix D.2. The analysis of Section 4 uses this architecture only through named network-geometry constants at the initialization. At outer iteration t, the critic performs K projected semi-gradient TD steps (Sutton, 1988; Tsitsik-lis & Van Roy, 1997) on tuples drawn independently from the discounted occupancy νθt through geometric-horizon sampling. Independent tuples, rather than the Markov sampling analyzed in the linear case (Bhandari et al., 2018; Srikant & Ying, 2019), are what make the critic error explicit in 
+
+K and m. Writing Xκi,t,k and Xκ, + 
+
+> i,t,k
+
+for the current and true-successor encodings of the k-th tuple, agent i updates 
+
+δi,t,k =ˆ︁ Qi,κ,t (︁ Xκi,t,k ; Wi,t,k )︁ − ri(St,k , A t,k ) − γˆ︁ Qi,κ,t (︂ Xκ, +
+
+> i,t,k
+
+; Wi,t,k )︂ ,Wi,t,k +1 = Π Bi,t (B)[︂ Wi,t,k − βδ i,t,k ∇Wiˆ︁ Qi,κ,t (︁ Xκi,t,k ; Wi,t,k )︁]︂ . (13) The actor-facing critic uses the averaged parameter W out  
+
+> i,t
+
+:= K−1∑︁ K−1 
+
+> k=0
+
+Wi,t,k (Polyak & Judit-sky, 1992). The TD recursion uses the raw network output, and clipping is applied only after critic training; Algorithm 2 in the appendix gives the complete sampling and update order. 
+
+2) Localized Actor: Conditionally on θt, the actor batch is sampled independently of critic training. After Ha burn-in steps, the actor restart chain supplies M samples {(Sa
+
+> t,ℓ
+
+, A a
+
+> t,ℓ
+
+)}Mℓ=1 . The clipped critic and the scalar it transmits within κ hops are 
+
+Qj,κ,t (y) := clip [−Qmax ,Q max ](︂ˆ︁ Qj,κ,t (︁ ξj (y); W out 
+
+> j,t
+
+)︁)︂ , qj,t,ℓ := Qj,κ,t (︁ yκj (Sa
+
+> t,ℓ
+
+, A a
+
+> t,ℓ
+
+))︁ , (14) from which agent i forms the empirical localized direction 
+
+hi,t := 1
+
+M N (1 − γ)
+
+> M
+
+∑︂ 
+
+> ℓ=1
+
+ψθt
+
+> i
+
+(︁ Sa
+
+> t,ℓ
+
+, A a
+
+> i,t,ℓ
+
+)︁∑︂ j∈N κi
+
+qj,t,ℓ . (15) Writing ht = ( h1,t , . . . , h N,t ) for the stacked direction, each agent then takes one projected ascent step: 
+
+θi,t +1 = Π Θb,i (θi,t + α h i,t ) . (16) The update is unnormalized, so each block moves by its own raw direction hi,t and no network-wide coordination of the step is needed. The Euclidean projection ΠΘb,i onto the parameter ball of (2) acts within the θi-block, and stacking the blocks gives the Euclidean projection ΠΘb onto 
+
+Θb. Every iterate therefore stays in Θb, and the product, b-localized structure is preserved without further communication. For a fixed κ on a uniformly bounded-degree graph family, nκ is bounded uniformly in N , and hence so are the critic input dimension dκ = nκd0 and the number of finite-hop value messages each agent receives. That count refers to critic-value exchange only. Constructing critic samples uses policy observations within κ + b hops (Appendix D.3). 6Published as a conference paper at ICLR 2027 
+
+## 4 FINITE -T IME CONVERGENCE ANALYSIS 
+
+In this section, we first bound the critic and policy-gradient estimation error, and then establish our main finite-time guarantee. 4.1 CRITIC AND POLICY -GRADIENT ACCURACY 
+
+We begin with the policy-side conditions that convert gradient accuracy into a policy-gap guarantee. 
+
+Assumption 4.1 (Policy regularity) . There exist constants Lψ,i , L J , μ, C hc > 0 and εbias ≥ 0 such that the following hold: (i) each agent’s score is bounded, ∥ψθi (s, a i)∥2 ≤ Lψ,i for every θ ∈ Θb;(ii) J is LJ -smooth on the compact convex set Θb; and (iii) for every θ ∈ Θb,
+
+√μ(︁ J⋆b − J(θ))︁ ≤⃦⃦ Gα(θ)⃦⃦ 2 + Chc 
+
+√εbias , Gα(θ) := 1
+
+> α
+
+(︁ ΠΘb (θ + α∇J(θ)) − θ)︁ , (17) where Gα is the projected gradient mapping at the actor step size α of (16). Clauses (i)–(ii) are standard (Fatkhullin et al., 2023; Gaur et al., 2024; Zhang et al., 2025): bounded scores control the localization and sampling errors, and smoothness supplies the one-step increase. Clause (iii) is the gradient-domination condition of that literature, stated through the gradient map-ping Gα so that constrained stationary points on ∂Θb are handled through the normal cone rather than through ∇J alone. Wherever the unconstrained step θ + α∇J(θ) stays in Θb one has 
+
+Gα(θ) = ∇J(θ), so clause (iii) is exactly that condition there; on the active boundary it is the corresponding proximal form (Karimi et al., 2016). Appendix E.4 derives the unconstrained form from Fisher nondegeneracy and compatible-advantage approximation (Sutton et al., 1999; Kakade, 2001; Agarwal et al., 2021). It also exhibits a network family on which clause (iii) holds in closed form, with no compatible-advantage residual (Proposition E.14). Let Ht denote the algorithmic history after θt has been determined but before the fresh round-t critic initialization and samples are drawn, so θt is Ht-measurable. We use the following conditional interface between the critic and actor analyses, in which ∥f ∥2 
+
+> L2(ν)
+
+:= EZ∼ν [f (Z)2].
+
+Assumption 4.2 (Per-iteration local-critic accuracy) . There exists a deterministic εTD ≥ 0 such that, for every agent i and every outer iteration t with θt ∈ Θb, almost surely (︃ 
+
+E[︃⃦⃦⃦ Qi,κ,t − Qθt
+
+> i,κ
+
+⃦⃦⃦  
+
+> 2
+> L2(νi,κ,θ t)
+
+⃓⃓⃓⃓ Ht]︃)︃ 
+
+> 1/2
+
+≤ εTD . (18) 
+
+Proposition 4.3 (Conditional neural-critic interface) . Suppose that, on an event of probability at least 1 − δnet over the critic initialization, the initial output and the tangent features of the network are bounded by Q0 and G0, and the network and its gradient differ from their linearizations at the initialization by at most εf (m) and εϕ(m), uniformly over inputs and over the projection ball 
+
+Bi,t (B); Appendix E.2 states these conditions and the measurability requirements. At every outer iteration, use a fresh critic initialization, K independent geometric-horizon tuples, and the step size 
+
+β ∝ K−1/2 given there. Then Assumption 4.2 holds with εTD ≤ Acrit K−1/4 + χm.
+
+The first term is an optimization error that the TD budget drives to zero, with Acrit =(︁ 
+
+2B√D G [Rmax +(1+ γ)QB ]/(1 −√γ))︁ 1/2, where G = G0 +εϕ(m) and QB = Q0 +G0B√D+
+
+εf (m) bound the tangent features and the network output on the projection ball. The floor χm is not reduced by K: it is built from εf (m), εϕ(m), the error εapp (m) of approximating Qθi,κ by the tangent class at width m, and δnet , with both constants given in closed form in Appendix E.2. Appendix E.8 separates the two kinds of input to χm: the network-geometry constants, which are architectural and for which bounds of this form exist in the multilayer neural actor–critic literature, and εapp (m), which is a regularity condition on the target and is assumed here as it is there. We next propagate critic accuracy into the actor direction. We collect the localization, critic, and actor-sampling errors in a single quantity, 
+
+εAC := Cloc ,κ ρκ+1 
+
+⏞ ⏟⏟ ⏞
+
+> localization
+
++ CTD ,κ εTD 
+
+⏞ ⏟⏟ ⏞
+
+> critic
+
++ Fκ(︄ 2γHa/2 +√︃ Cγ
+
+M)︄ ⏞ ⏟⏟ ⏞
+
+> actor burn-in and sampling
+
+. (19) 7Published as a conference paper at ICLR 2027 Here Cγ := 1 + 8 γ/ (1 − γ), and the other three constants, displayed in (69), touch the graph only through the largest κ-hop neighborhood size nκ: each is proportional to Lψ := ( ∑︁ i L2
+
+> ψ,i
+
+)1/2, and 
+
+CTD ,κ , F κ carry a further factor nκ/N . With per-agent scores bounded uniformly in N this gives 
+
+Cloc ,κ = Θ( √N ) against CTD ,κ , F κ = Θ( nκ/√N ).
+
+Proposition 4.4 (Policy-gradient estimation error) . Suppose κ ≥ max {rR, b }, that θt ∈ Θb almost surely, and that Definition 2.1, clauses (i)–(ii) of Assumption 4.1, and Assumption 4.2 hold. Suppose also that, conditionally on Ht, the actor restart chain is independent of all critic-side randomness. Then, with ht := ( h1,t , . . . , h N,t ),(︁ 
+
+E[︁ ∥ht − ∇ J(θt)∥22⃓⃓ Ht]︁)︁ 1/2 ≤ εAC . (20) The proof is deferred to Appendix E.3. 4.2 FINITE -TIME POLICY GUARANTEE 
+
+We now combine Proposition 4.4 with the projected actor update. Let Jrng := 2 Rmax /(1 − γ),which bounds the range of J on Θb.
+
+Theorem 4.5 (Finite-time suboptimality over the localized policy class) . Fix an integer κ ≥
+
+max {rR, b } and a horizon T . Suppose Definition 2.1 and Assumptions 4.1–4.2 hold on Θb with constants uniform in T , the actor-sampling condition of Proposition 4.4 holds at every iteration, and 
+
+θ0 ∈ Θb. Run Algorithm 1 with the constant actor step α ≤ 1/L J ; the blockwise projection (16) 
+
+then keeps every iterate in Θb (Lemma E.15). Let τ be drawn uniformly from {0, . . . , T − 1},independently of the run. Then 
+
+E [J⋆b − J(θτ )] ≤ 1
+
+√μ(︄√︃ 
+
+8Jrng 
+
+αT + 10 ε2AC + Chc 
+
+√εbias )︄ . (21) First, the T -dependent term inside the square root vanishes at O(1 /T ), so the gap at the random iterate θτ decreases at rate O(1 /√T ) above the explicit error floor (︁ √10 εAC + Chc 
+
+√εbias )︁ /√μ
+
+set by (19). The same one-step analysis bounds the expected squared projected gradient mapping at 
+
+O(1 /T ) without invoking gradient domination (Proposition E.17). Second, the comparator is J⋆b ,the best return within the localized class Θb; we discuss this point in Appendix A.2. 
+
+Corollary 4.6 (Accuracy above the error floor) . Fix κ, the critic architecture and projection domain, and valid constants for the neural and policy conditions. Define the fixed part of the floor as 
+
+Bfixed := √10 (︁ Cloc ,κ ρκ+1 + CTD ,κ χm)︁ + Chc 
+
+√εbias . (22) 
+
+For any ϵ > 0, choose the optimization and actor-sampling budgets of Appendix E.6. If the resulting run satisfies the hypotheses of Theorem 4.5 on the same prescribed policy domain, then E[J⋆b −
+
+J(θτ )] ≤ Bfixed /√μ + ϵ, with budget orders T = O(ϵ−2), K = O(ϵ−4), M = O(ϵ−2), Ha =
+
+O(log(1 /ϵ )) , and at most T (K/ (1 − γ) + M + Ha) expected transitions. Appendix E.7 gives the radius κ⋆(ϵ) that drives the localization part of Bfixed below ϵ and the per-agent cost it carries. 
+
+## 5 NUMERICAL EXPERIMENTS 
+
+We evaluate how localizing critic inputs affects solution quality in synthetic ring MDPs and per-agent cost across synthetic and CSMA wireless network environments. 5.1 SYNTHETIC RINGS 
+
+Setup. The ring MDP has binary local states and actions, one-hop reward coupling ( rR = 1 ), 
+
+b = 0 , and γ = 0 .9. At N = 8 we evaluate J(θ) exactly by finite-state enumeration and report the gap to Jref , the highest return from four exact-gradient restarts, shared by all learners on an instance and not assumed globally optimal; a separate paired study uses Monte Carlo returns for 
+
+N ∈ { 8, 16 , 32 , 64 }. We compare three learners. Local follows Section 3: agent i’s critic reads yκi
+
+and its actor aggregates over N κi . FI/LA (full input, localized aggregation) uses global state–action 8Published as a conference paper at ICLR 2027 local FI/LA FI/FA Zhang            
+
+> 0.0 0.2 0.4 0.6
+> reference gap  Jref  ¡ J(μT)
+> (a) Reference return gap. 816 32 64
+> number of agents N
+> −0.1 0.0 0.1 0.2
+> ours  ¡ full input  +0 :15 (b) Local minus FI/LA. 832 128 512
+> number of agents N
+> 10 100 1000
+> critic input dimension
+> localized ( ∙= 1 )full input ( 4N)(c) Critic input dimension.
+
+Figure 2: Solution quality and critic input scaling. (a) Exactly evaluated return gap to the best-found localized reference on N = 8 rings, lower is better. (b) Paired final-return difference between Local and FI/LA on sampled rings, positive values favour Local. (c) Maximum critic input dimen-sion across agents at κ = 1 ; the band spans the four graph families, the dashed line the full input. critic inputs, and FI/FA (full input, full aggregation) also aggregates over all agents. All three share the learning rule, sampling scheme, and budgets T , K, M and Ha, so Local against FI/LA isolates the critic input scope and FI/LA against FI/FA the actor aggregation scope. All studies share seeds, each fixing an MDP instance and optimization randomness, with bootstrap 95% intervals: marginal for individual learners and paired for matched-seed differences. 
+
+Exact evaluation. At N = 8 the local critic uses 12 of the 32 encoded state–action coordinates, and Local attains a mean reference gap of 0.1142 [0 .032 , 0.214] against 0.3472 [0 .179 , 0.544] for FI/LA and 0.5134 [0 .378 , 0.680] for FI/FA (Figure 2a). Thus, restricted input preserves solution quality at this budget, consistent with the opposing localization and critic-estimation terms in (19), whose contributions these returns cannot separate. 
+
+Across network sizes. The paired Local-minus-FI/LA difference has a 95% interval containing zero at N = 8 and N = 16 and lying above zero at N = 32 and N = 64 , at 0.072 [0 .023 , 0.129] and 
+
+0.150 [0 .103 , 0.197] (Figure 2b). Localized input thus gains an advantage as the global configuration grows at a fixed budget, though these returns do not establish dimension as the sole cause. 5.2 CSMA W IRELESS NETWORK OPTIMIZATION 
+
+Setup. The carrier-sense multiple access (CSMA) environment lets a transmission succeed only when no neighbour transmits. We place it on rings, two-dimensional tori, and topologies drawn from the EuroRoad and US Power networks in a public repository (Rossi & Ahmed, 2015), at N
+
+from 8 to 512 with κ = 1 .
+
+Input dimension and communication. At N = 512 the largest local critic input is 12 (ring), 
+
+20 (torus), 44 (EuroRoad) and 60 (US Power), against 4N = 2048 for a full input, and an actor batch needs at most M ∆G remote critic scalars (Figure 2c). These quantities instantiate the per-agent bounds of Corollary 4.6 and depend only on the graph and the encoding, not on learning performance. The ring and the torus keep this input bounded independently of N , whereas the two repository topologies have a maximum degree growing from 8 to 10 and from 9 to 14 between 
+
+N = 64 and N = 512 , and dκ with it. 
+
+## 6 CONCLUSION 
+
+We studied finite-hop neural actor–critic learning in cooperative networked MDPs. A conditional Bellman formulation separates the value learned by local TD from the global value the policy gra-dient needs, and spatial decay bounds the discrepancy; the result is a finite-sample critic bound and an O(1 /√T ) rate for the projected gradient mapping and, under gradient domination, for the pol-icy gap above an explicit floor. In the experiments the finite-hop critic matches or improves on the full-input control at matched budgets, at a per-agent dimension set by the neighborhood. 9Published as a conference paper at ICLR 2027 
+
+## REFERENCES 
+
+Alekh Agarwal, Sham M. Kakade, Jason D. Lee, and Gaurav Mahajan. On the theory of policy gradient methods: Optimality, approximation, and distribution shift. Journal of Machine Learning Research , 22(98):1–76, 2021. URL https://www.jmlr.org/papers/v22/19-736. html .Jalaj Bhandari, Daniel Russo, and Raghav Singal. A finite time analysis of temporal difference learning with linear function approximation. In Proceedings of the 31st Conference on Learning Theory , volume 75 of Proceedings of Machine Learning Research , pp. 1691–1692. PMLR, 2018. URL https://proceedings.mlr.press/v75/bhandari18a.html .Qi Cai, Zhuoran Yang, Jason D. Lee, and Zhaoran Wang. Neural temporal-difference learning con-verges to global optima. In Advances in Neural Information Processing Systems , volume 32, pp. 11312–11322. Curran Associates, Inc., 2019. URL https://proceedings.neurips. cc/paper/2019/hash/98baeb82b676b662e12a7af8ad9212f6-Abstract. html .Yongcan Cao, Wenwu Yu, Wei Ren, and Guanrong Chen. An overview of recent progress in the study of distributed multi-agent coordination. IEEE Transactions on Industrial Informatics , 9(1): 427–438, 2013. doi: 10.1109/TII.2012.2219061. Tianshu Chu, Jie Wang, Lara Codec` a, and Zhaojian Li. Multi-agent deep reinforcement learning for large-scale traffic signal control. IEEE Transactions on Intelligent Transportation Systems , 21(3): 1086–1095, 2020. doi: 10.1109/TITS.2019.2901791. Simon S. Du, Xiyu Zhai, Barnab´ as P´ oczos, and Aarti Singh. Gradient descent provably optimizes over-parameterized neural networks. In International Conference on Learning Representations ,2019. URL https://openreview.net/forum?id=S1eK3i09YQ .Ilyas Fatkhullin, Anas Barakat, Anastasia Kireeva, and Niao He. Stochastic policy gradient meth-ods: Improved sample complexity for Fisher-non-degenerate policies. In Proceedings of the 40th International Conference on Machine Learning , volume 202 of Proceedings of Machine Learn-ing Research , pp. 9827–9869. PMLR, 2023. URL https://proceedings.mlr.press/ v202/fatkhullin23a.html .Zuyue Fu, Zhuoran Yang, and Zhaoran Wang. Single-timescale actor-critic provably finds globally optimal policy. arXiv preprint arXiv:2008.00483 , 2020. David Gamarnik, David A. Goldberg, and Theophane Weber. Correlation decay in random decision networks. Mathematics of Operations Research , 39(2):229–261, 2014. doi: 10.1287/moor.2013. 0609. Mudit Gaur, Amrit Bedi, Di Wang, and Vaneet Aggarwal. Closing the gap: Achieving global conver-gence (last iterate) of Actor-Critic under Markovian sampling with neural network parametriza-tion. In Proceedings of the 41st International Conference on Machine Learning , volume 235 of Proceedings of Machine Learning Research , pp. 15153–15179. PMLR, 2024. URL https: //proceedings.mlr.press/v235/gaur24a.html .Haotian Gu, Xin Guo, Xiaoli Wei, and Renyuan Xu. Mean-field multiagent reinforcement learning: A decentralized network approach. Mathematics of Operations Research , 50(1):506–536, 2025. doi: 10.1287/moor.2022.0055. Arthur Jacot, Franck Gabriel, and Cl´ ement Hongler. Neural tangent kernel: Convergence and gener-alization in neural networks. In Advances in Neural Information Processing Systems , volume 31, pp. 8571–8580. Curran Associates, Inc., 2018. Sham M. Kakade. A natural policy gradient. In Advances in Neural Information Processing Systems ,volume 14, pp. 1531–1538. MIT Press, 2001. Sham M. Kakade and John Langford. Approximately optimal approximate reinforcement learning. In Proceedings of the 19th International Conference on Machine Learning , pp. 267–274. Morgan Kaufmann, 2002. 10 Published as a conference paper at ICLR 2027 Hamed Karimi, Julie Nutini, and Mark Schmidt. Linear convergence of gradient and proximal-gradient methods under the Polyak-łojasiewicz condition. In Machine Learning and Knowledge Discovery in Databases (ECML PKDD) , pp. 795–811, 2016. Vijay R. Konda and John N. Tsitsiklis. Actor-critic algorithms. In Advances in Neural Information Processing Systems , volume 12, pp. 1008–1014. MIT Press, 1999. David A. Levin and Yuval Peres. Markov Chains and Mixing Times . American Mathematical Society, Providence, RI, 2nd edition, 2017. Yiheng Lin, Guannan Qu, Longbo Huang, and Adam Wierman. Multi-Agent rein-forcement learning in stochastic networked systems. In Advances in Neural In-formation Processing Systems , volume 34, pp. 7825–7837. Curran Associates, Inc., 2021. URL https://proceedings.neurips.cc/paper/2021/hash/ 412604be30f701b1b1e3124c252065e6-Abstract.html .Xiaolan Liu, Jiadong Yu, Zhiyong Feng, and Yue Gao. Multi-agent reinforcement learning for resource allocation in IoT networks with edge computing. China Communications , 17(9):220– 236, 2020. doi: 10.23919/JCC.2020.09.017. Ryan Lowe, Yi Wu, Aviv Tamar, Jean Harb, Pieter Abbeel, and Igor Mordatch. Multi-agent actor-critic for mixed cooperative-competitive environments. In Advances in Neu-ral Information Processing Systems , volume 30, pp. 6379–6390. Curran Associates, Inc., 2017. URL https://proceedings.neurips.cc/paper_files/paper/2017/ hash/68a9750337a418a86fe06c1991a1d64c-Abstract.html .Yasar Sinan Nasir and Dongning Guo. Multi-agent deep reinforcement learning for dynamic power allocation in wireless networks. IEEE Journal on Selected Areas in Communications , 37(10): 2239–2250, 2019. doi: 10.1109/JSAC.2019.2933973. Reza Olfati-Saber, J. Alex Fax, and Richard M. Murray. Consensus and cooperation in networked multi-agent systems. Proceedings of the IEEE , 95(1):215–233, 2007. doi: 10.1109/JPROC.2006. 887293. Daniel Paulin. Concentration inequalities for Markov chains by Marton couplings and spectral methods. Electronic Journal of Probability , 20(79):1–32, 2015. doi: 10.1214/EJP.v20-4039. Boris T. Polyak and Anatoli B. Juditsky. Acceleration of stochastic approximation by averaging. 
+
+SIAM Journal on Control and Optimization , 30(4):838–855, 1992. doi: 10.1137/0330046. Guannan Qu, Yiheng Lin, Adam Wierman, and Na Li. Scalable Multi-Agent rein-forcement learning for networked systems with average reward. In Advances in Neu-ral Information Processing Systems , volume 33, pp. 2074–2086. Curran Associates, Inc., 2020a. URL https://proceedings.neurips.cc/paper/2020/hash/ 168efc366c449fab9c2843e9b54e2a18-Abstract.html .Guannan Qu, Adam Wierman, and Na Li. Scalable reinforcement learning of localized policies for Multi-Agent networked systems. In Proceedings of the 2nd Conference on Learning for Dynamics and Control , volume 120 of Proceedings of Machine Learning Research , pp. 256–266. PMLR, 2020b. URL https://proceedings.mlr.press/v120/qu20a.html .Tabish Rashid, Mikayel Samvelyan, Christian Schroeder de Witt, Gregory Farquhar, Jakob Foerster, and Shimon Whiteson. QMIX: Monotonic value function factorisation for deep multi-agent rein-forcement learning. In Proceedings of the 35th International Conference on Machine Learning ,volume 80 of Proceedings of Machine Learning Research , pp. 4295–4304. PMLR, 2018. URL 
+
+https://proceedings.mlr.press/v80/rashid18a.html .Zhaolin Ren, Runyu Zhang, Bo Dai, and Na Li. Scalable spectral representations for multiagent re-inforcement learning in network MDPs. In Proceedings of The 28th International Conference on Artificial Intelligence and Statistics , volume 258 of Proceedings of Machine Learning Research ,pp. 550–558. PMLR, 2025. URL https://proceedings.mlr.press/v258/ren25a. html .11 Published as a conference paper at ICLR 2027 Ryan A. Rossi and Nesreen K. Ahmed. The network data repository with interactive graph analytics and visualization. Proceedings of the AAAI Conference on Artificial Intelligence , 29(1):4292– 4293, 2015. doi: 10.1609/aaai.v29i1.9277. URL https://ojs.aaai.org/index.php/ AAAI/article/view/9277 .R. Srikant and Lei Ying. Finite-time error bounds for linear stochastic approximation and TD learn-ing. In Proceedings of the 32nd Conference on Learning Theory , volume 99 of Proceedings of Machine Learning Research , pp. 2803–2830. PMLR, 2019. URL https://proceedings. mlr.press/v99/srikant19a.html .Richard S. Sutton. Learning to predict by the methods of temporal differences. Machine Learning ,3(1):9–44, 1988. doi: 10.1007/BF00115009. Richard S. Sutton and Andrew G. Barto. Reinforcement Learning: An Introduction . MIT Press, Cambridge, MA, 2nd edition, 2018. Richard S. Sutton, David A. McAllester, Satinder P. Singh, and Yishay Mansour. Pol-icy gradient methods for reinforcement learning with function approximation. In Ad-vances in Neural Information Processing Systems , volume 12, pp. 1057–1063. MIT Press, 1999. URL https://proceedings.neurips.cc/paper_files/paper/1999/ hash/464d828b85b0bed98e80ade0a5c43b0f-Abstract.html .John N. Tsitsiklis and Benjamin Van Roy. An analysis of temporal-difference learning with function approximation. IEEE Transactions on Automatic Control , 42(5):674–690, 1997. doi: 10.1109/9. 580874. Dongming Wang, Pengcheng Dai, Wenwu Yu, and Wei Ren. Scalable policy optimization for net-worked multi-agent reinforcement learning with continuous state-action spaces. arXiv preprint arXiv:2607.18554 , 2026. Jianhong Wang, Wangkun Xu, Yunjie Gu, Wenbin Song, and Tim C. Green. Multi-agent reinforce-ment learning for active voltage control on power distribution networks. In Advances in Neural Information Processing Systems , volume 34, pp. 3271–3284. Curran Associates, Inc., 2021. Ronald J. Williams. Simple statistical gradient-following algorithms for connectionist reinforcement learning. Machine Learning , 8(3–4):229–256, 1992. doi: 10.1007/BF00992696. Chao Yu, Akash Velu, Eugene Vinitsky, Jiaxuan Gao, Yu Wang, Alexandre Bayen, and Yi Wu. The surprising effectiveness of PPO in cooperative multi-agent games. In Advances in Neural Infor-mation Processing Systems , volume 35, pp. 24611–24624. Curran Associates, Inc., 2022. doi: 10.52202/068431-1787. URL https://proceedings.neurips.cc/paper_files/ paper/2022/hash/9c1535a02f0ce079433344e14d910597-Abstract.html .Kaiqing Zhang, Zhuoran Yang, Han Liu, Tong Zhang, and Tamer Bas ¸ar. Fully decentralized multi-agent reinforcement learning with networked agents. In Proceedings of the 35th International Conference on Machine Learning , volume 80 of Proceedings of Machine Learning Research , pp. 5872–5881. PMLR, 2018. URL https://proceedings.mlr.press/v80/zhang18n. html .Kaiqing Zhang, Zhuoran Yang, and Tamer Bas ¸ar. Multi-agent reinforcement learning: A selective overview of theories and algorithms. In Handbook of Reinforcement Learning and Control , pp. 321–384. Springer, 2021. doi: 10.1007/978-3-030-60990-0 12. Yizhou Zhang, Guannan Qu, Pan Xu, Yiheng Lin, Zaiwei Chen, and Adam Wierman. Global conver-gence of localized policy iteration in networked Multi-Agent reinforcement learning. Proceedings of the ACM on Measurement and Analysis of Computing Systems , 7(1):13:1–13:51, March 2023. doi: 10.1145/3579443. URL https://doi.org/10.1145/3579443 .Zhiyao Zhang, Myeung Suk Oh, Fnu Hairi, Ziyue Luo, Alvaro Velasquez, and Jia Liu. Finite-time global optimality convergence in deep neural actor-critic methods for decentralized Multi-Agent reinforcement learning. In Proceedings of the 42nd International Conference on Machine Learning , volume 267 of Proceedings of Machine Learning Research , pp. 75853–75877. PMLR, 2025. URL https://proceedings.mlr.press/v267/zhang25bj.html .12 Published as a conference paper at ICLR 2027 Zhaoyi Zhou, Zaiwei Chen, Yiheng Lin, and Adam Wierman. Convergence rates for localized Actor-Critic in networked Markov potential games. In Proceedings of the 39th Conference on Uncer-tainty in Artificial Intelligence , volume 216 of Proceedings of Machine Learning Research , pp. 2563–2573. PMLR, 2023. URL https://proceedings.mlr.press/v216/zhou23b. html .
+
+## A RELATED WORK AND LIMITATIONS 
+
+A.1 RELATED WORK 
+
+This work connects three lines of research: localized RL for networked MDPs, actor–critic theory with neural function approximation, and decentralized MARL with graph-based communication. 
+
+1) Localized RL for networked MDPs. The exponential decay property was introduced for net-worked MDPs with local interactions, where the influence of a distant state–action component on a local action-value decays geometrically with graph distance. Qu et al. (2020b) used this property to analyze tabular localized actor–critic in the discounted setting, and Qu et al. (2020a) developed the average-reward counterpart. Subsequent work retained the decay mechanism while varying the rep-resentation. Lin et al. (2021) handle stochastic interaction networks with time-varying and possibly nonlocal dependencies through state aggregation. Zhang et al. (2023) analyze entropy-regularized localized policy iteration on finite state spaces and obtain a policy-gap bound with a locality term polynomial in κ. Zhou et al. (2023) give convergence rates for localized actor–critic in networked Markov potential games, with averaged Nash regret as the performance criterion. Ren et al. (2025) construct spectral local representations for continuous networked MDPs under linear critics. Gu et al. (2025) study localized training and decentralized execution for mean-field MARL on a graph-structured state model with exchangeable agents, and analyze a two-layer overparameterized critic. A contemporaneous work by Wang et al. (2026) studies continuous-state–action networked MARL using a localized LSTD critic with spectral random features and a conditional-expectation Bellman target, and establishes an averaged stationarity guarantee. Its critic is linear in fixed random fea-tures, whereas our analysis covers a trainable multilayer critic and a policy-gap guarantee. We retain the fixed-agent, local-dependence model of this line but replace its tabular, aggregated, or spectral-linear critics with a trainable multilayer network. This extension is nontrivial because finite-hop observations are generally non-Markovian, whereas standard TD analyses rely on an autonomous Markovian target. 
+
+2) Actor–critic with neural function approximation. Finite-time analyses of actor–critic methods have progressed from linear critics (Konda & Tsitsiklis, 1999; Bhandari et al., 2018; Srikant & Ying, 2019) to neural ones. Cai et al. (2019) established finite-sample guarantees for neural TD in the overparameterized regime associated with neural tangent kernel analysis (Jacot et al., 2018; Du et al., 2019). On the actor side, global performance guarantees have been obtained through gradient domination and compatible function approximation (Kakade, 2001; Agarwal et al., 2021), or through Fisher non-degeneracy (Fatkhullin et al., 2023). These analyses provide the foundations for neural actor–critic theory, but they do not address a critic restricted to generally non-Markovian finite-hop observations on a fixed agent network. 
+
+3) Decentralized MARL with graph-based communication. A parallel literature studies consensus-based decentralized RL, in which agents exchange parameters or value estimates over a communication graph rather than spatially truncating the value function (Zhang et al., 2018; 2021). Zhang et al. (2025) analyze a DNN-based actor–critic in this setting and obtain a finite-time global performance guarantee using a critic that takes the joint state as input. Widely used deep MARL methods, including MADDPG (Lowe et al., 2017), QMIX (Rashid et al., 2018), and MAPPO (Yu et al., 2022), likewise train neural value models with centralized state access, but do not provide finite-time guarantees of the type considered here. In contrast, our critic uses only finite-hop inputs and local scalar-value communication, at the price of a comparator restricted to the localized policy class. 13 Published as a conference paper at ICLR 2027 A.2 LIMITATIONS 
+
+Like the localized methods it builds on, the algorithm optimizes within a prescribed localized class, and the guarantee is stated relative to that class. Characterizing what the restriction costs, that is, the size of J⋆ − J⋆b under spatial decay, is open for this line of work. Spatial decay constrains the value geometry but not the policy geometry: it implies neither gradient domination, nor Fisher nondegeneracy, nor a small compatible-advantage error. These policy-side quantities therefore enter as separate conditions, imposed only on the compact set Θb that the blockwise projection preserves (Remark E.18). The floor Bfixed /√μ of (22) is not uniform in the network size. Inside Bfixed the aggregated score bound Lψ = ( ∑︁ i L2
+
+> ψ,i
+
+)1/2 that enters Cloc ,κ grows like √N , the compatible-advantage error εbias and the constant Chc are instance-dependent, and the width needed for a tar-get εapp (m) inside χm may grow as well; outside it, the gradient-domination constant μ divides, and Appendix E.7 exhibits a family on which √μ = Θ( N −1/2), so that 1/√μ contributes a fur-ther factor √N rather than cancelling one. Appendix E.7 records the resulting radius schedule 
+
+κ⋆(ϵ) = Θ(log( N/ϵ )/ log(1 /ρ )) and the sense in which locality nevertheless survives. Corol-lary 4.6 accordingly bounds per-agent representation and finite-hop messaging uniformly in N , and is a statement about per-agent cost rather than total learning complexity. On the critic side, Theorem E.5 is stated in terms of the linearization errors εf , ε ϕ and the tangent ap-proximation error εapp (m), so that an architecture-specific bound on those quantities can be substi-tuted without revisiting the TD analysis. Bounds of the form (52)–(53) are available in the multilayer neural actor–critic literature at a fixed parameter radius (Appendix E.8), but we do not transcribe a derivation for the parameterization used here, in which the input and output layers are fixed at their random draw; the constants are therefore carried as hypotheses. The tangent-approximation error 
+
+εapp (m) is a condition on the target rather than on the architecture and is assumed throughout, as it is in that literature (Remark E.7). Corollary 4.6 is therefore stated as accuracy above a fixed representation floor. The analyzed samplers use a simulator that can restart the global system from μ0, as is standard in this literature. Learning from a single uninterrupted trajectory is a stronger requirement, and extending the critic bound to that setting would carry a mixing-time factor. Finally, bounded finite-hop input dimension and value-message count bound per-agent cost: acquir-ing the neighborhood observations is charged separately, and the guarantee controls the expected optimality gap rather than a high-probability one. On the empirical side, the controlled ring has small local state spaces, so its κ-hop window carries only 64 configurations and the localization the theory is about discards very little there; the queue sweep of Appendix F.4 raises the window to 
+
+262144 configurations, but both environments remain small and structured, and more demanding lo-cal estimation problems are left to future work. Across these instances the smallest admissible radius is also the best one at the budgets tested, so the estimation term of (19) dominates the localization term throughout and the radius schedule κ⋆(ϵ) is not exercised empirically. 
+
+## B TECHNICAL RESULTS FOR SPATIAL LOCALIZATION 
+
+This appendix provides the technical results supporting Sections 2 and 3. Throughout, ∥f ∥L∞(ν)
+
+denotes the smallest constant c with |f | ≤ c almost surely under ν, the local state and action spaces are finite, so the conditional laws used below exist, and identities involving conditional expectations hold almost everywhere under the relevant visitation distribution. We keep the pointwise notation of Section 2.1 for P , πθ , and νθ , and write Y κi for a random local configuration, yκi (s, a ) for its realization, and Xκi = ξi(Y κi ) for its neural encoding. Four value objects recur and are kept distinct: ˜︁ 
+
+Qθi,κ is the conditional truncation of the global value, Qθi,κ the conditional finite-hop Bellman fixed point, ˆ︁ Qi,κ,t the raw round-t neural critic, and Qi,κ,t its clipped output used by the actor. B.1 A FINITE -PROPAGATION SUFFICIENT CONDITION 
+
+Definition 2.1 is stated directly because it also covers models whose decay is sharper than that implied by finite-speed propagation. The following result gives a sufficient condition under the dynamics of Section 2.1. 14 Published as a conference paper at ICLR 2027 
+
+Proposition B.1 (Finite propagation implies exponential decay) . Suppose the transition kernel has the one-hop factorization (1) , the policy is b-localized, and |ri| ≤ Rmax with reward radius rR. For every integer ℓ ≥ rR, define 
+
+τ (ℓ) := ⌊︃ ℓ − rR
+
+1 + b⌋︃ .
+
+Then, for any two initial state–action pairs (s, a ) and (˜︁ s, ˜︁ a) that agree on N ℓi ,⃓⃓ 
+
+Qθi (s, a ) − Qθi (˜︁ s, ˜︁ a)⃓⃓ ≤ 2Rmax 
+
+1 − γ γτ (ℓ)+1 . (23) 
+
+Consequently, Definition 2.1 holds with 
+
+ρ = γ1/(1+ b), cEDP = 2Rmax 
+
+1 − γ γ−rR/(1+ b). (24) 
+
+In particular, when b = rR = 0 , one may take ρ = γ and cEDP = 2 Rmax /(1 − γ).Proof. Couple the two trajectories by using the same action and transition randomness whenever their local conditioning variables agree. Because the dynamics are one-hop and the policy has radius b, a discrepancy can move toward agent i by at most 1 + b hops per time step. Inductively, the two state–action configurations agree on N ℓ−t(1+ b) 
+
+> i
+
+at time t. Hence the reward variables of agent i
+
+agree for every t such that t(1 + b) + rR ≤ ℓ, namely for t = 0 , . . . , τ (ℓ). The remaining discounted tail satisfies ⃓⃓ 
+
+Qθi (s, a ) − Qθi (˜︁ s, ˜︁ a)⃓⃓ ≤ 2Rmax 
+
+> ∞
+
+∑︂  
+
+> t=τ(ℓ)+1
+
+γt = 2Rmax 
+
+1 − γ γτ (ℓ)+1 ,
+
+which proves (23). To obtain (24), write ℓ = rR + (1 + b)q + r with 0 ≤ r < 1 + b, so that 
+
+(ℓ + 1 − rR)/(1 + b) = q + ( r + 1) /(1 + b) and 
+
+γq+1 ≤ γ−rR/(1+ b)(︂ γ1/(1+ b))︂ ℓ+1 
+
+,
+
+where the inequality uses q + 1 ≥ q + ( r + 1) /(1 + b), valid because r is an integer with r < 1 + b
+
+and hence r ≤ b.The value Qθi in Proposition B.1 is defined under the true dynamics. The restart sampler introduced later is therefore irrelevant to the decay argument. 
+
+## C SUPPORTING RESULTS FOR THE LOCALIZED ACTOR –C RITIC 
+
+This appendix proves the localization statements used in Section 3. C.1 CONDITIONAL FINITE -HOP BELLMAN TARGET 
+
+We first relate the global action-value to the finite-hop Bellman fixed point. 
+
+Lemma C.1 (Conditional truncation) . Under Definition 2.1, for every i, θ ∈ Θb, and integer κ ≥
+
+rR,⃓⃓⃓ 
+
+Qθi (s, a ) −˜︁ Qθi,κ (︁ yκi (s, a ))︁⃓⃓⃓ ≤ cEDP ρκ+1 (25) 
+
+for νθ -almost every (s, a ). Moreover, ∥˜︁ Qθi,κ ∥L∞(νi,κ,θ ) ≤ Qmax .Proof. Fix y in the support of νi,κ,θ and let ηi,θ (· | y) be the conditional distribution of (S, A ) given 
+
+Y κi = y. Every completion in its conditional support agrees with (s, a ) on N κi . Definition 2.1 therefore gives 
+
+|Qθi (s, a ) − Qθi (¯ s, ¯a)| ≤ cEDP ρκ+1 .
+
+Taking expectations under ηi,θ proves (25). The norm bound follows from |Qθi | ≤ Qmax .15 Published as a conference paper at ICLR 2027 Let 
+
+ϱθ (s, a ) := μ0(s)πθ (a | s),
+
+Pθ(︁ (s, a ), (s′, a ′))︁ := P (s′ | s, a )πθ (a′ | s′). (26) The discounted occupancy satisfies 
+
+νθ = (1 − γ)ϱθ + γν θ Pθ . (27) Hence νθ Pθ vanishes wherever νθ does, and the conditional kernel in (11) defines an operator on 
+
+L∞(νi,κ,θ ).
+
+Proof of Proposition 3.2. For bounded f and g,
+
+|(T θi,κ f )( y) − (T θi,κ g)( y)| ≤ γE[|f (Y κ, + 
+
+> i
+
+) − g(Y κ, + 
+
+> i
+
+)| | Y κi = y]
+
+≤ γ∥f − g∥L∞(νi,κ,θ ).
+
+Thus T θi,κ is a contraction and has a unique fixed point Qθi,κ ; bounded rewards imply 
+
+∥Qθi,κ ∥L∞(νi,κ,θ ) ≤ Qmax .The global Bellman identity and the tower property give ˜︁ 
+
+Qθi,κ (y) = E[ri(S, A ) + γQ θi (S+, A +) | Y κi = y],
+
+(T θi,κ ˜︁ Qθi,κ )( y) = E[ri(S, A ) + γ˜︁ Qθi,κ (Y κ, + 
+
+> i
+
+) | Y κi = y].
+
+Lemma C.1 implies 
+
+∥T θi,κ ˜︁ Qθi,κ −˜︁ Qθi,κ ∥L∞(νi,κ,θ ) ≤ γc EDP ρκ+1 . (28) Applying the contraction inequality once more proves 
+
+∥Qθi,κ −˜︁ Qθi,κ ∥L∞(νi,κ,θ ) ≤ γc EDP 
+
+1 − γ ρκ+1 , (29) as claimed. Combining Lemma C.1 with (29) yields ⃓⃓ 
+
+Qθi (s, a ) − Qθi,κ (︁ yκi (s, a ))︁⃓⃓ ≤ cEDP 
+
+1 − γ ρκ+1 . (30) The operator is conditional rather than autonomous: variables outside N κi that affect the successor are integrated out by the conditional expectation in (11). C.2 LOCALIZED POLICY -GRADIENT APPROXIMATION 
+
+We next prove the bias bound for the localized Q-form direction, with κ ≥ max {rR, b } as fixed in Section 3.1. 
+
+Proof of Lemma 3.1. If j / ∈ N κi , then undirectedness implies i / ∈ N κj , so ˜︁ Qθj,κ (Y κj ) does not depend on Ai. Conditioning on (S, A −i) and using the product policy gives 
+
+E[︂ ψθi (S, A i)˜︁ Qθj,κ (Y κj ) | S, A −i]︂ =˜︁ Qθj,κ (Y κj ) E[︂ ∇θi log πθi (Ai | SN bi ) | S, A −i]︂ = 0 .
+
+Adding these zero terms to (9) and using (6) yields 
+
+∇θi J(θ) − gi,κ (θ) = 1
+
+N (1 − γ) Eνθ
+
+⎡⎣ψθi (S, A i)
+
+> N
+
+∑︂ 
+
+> j=1
+
+(︁ 
+
+Qθj (S, A ) −˜︁ Qθj,κ (Y κj ))︁ ⎤⎦ . (31) Lemma C.1 and the score bound imply 
+
+∥∇ θi J(θ) − gi,κ (θ)∥2 ≤ Lψ,i cEDP 
+
+1 − γ ρκ+1 .
+
+Squaring and summing over i completes the proof. 
+
+Remark C.2 (Use of Q-values in the actor update) . For an exact local Bellman fixed point, the TD residual has conditional mean zero given Y κi . Since κ ≥ b, the score ψθi (S, A i) is measurable with respect to Y κi , so a private score-weighted TD residual also has zero mean and does not estimate (6). The actor therefore uses the localized Q-form direction in (15). 16 Published as a conference paper at ICLR 2027 
+
+## D SAMPLING AND IMPLEMENTATION DETAILS 
+
+This appendix provides the sampling, neural-critic, and communication details omitted from the main text. D.1 RESTART SAMPLING 
+
+The restart chain provides discounted-occupancy samples while preserving the true Bellman target. Define 
+
+Kθ (( s, a ), ·) := γPθ (( s, a ), ·) + (1 − γ)ϱθ (·). (32) Throughout, ∥P − Q∥TV := sup A |P (A) − Q(A)|.
+
+Proposition D.1 (Stationarity and mixing) . The distribution νθ is stationary for Kθ , and 
+
+sup 
+
+> z
+
+∥K hθ (z, ·) − νθ ∥TV ≤ γh, h ∈ Z≥0. (33) 
+
+Proof. The occupancy recursion (27) gives νθ Kθ = νθ . Moreover, Kθ (z, ·) ≥ (1 − γ)ϱθ (·). Cou-pling two chains at their first common restart (a Doeblin-type argument; cf. Levin & Peres, 2017) proves (33). The uniform geometric rate in (33) allows the actor-batch error to be controlled by a burn-in term plus an i.i.d.-like sampling term; sharper deviation inequalities for functions of a mixing chain are available if a variance-adapted rate is preferred (Paulin, 2015). Whenever a transition of this restart chain is recorded, the true successor S+ ∼ P (· | S, A ) and 
+
+A+ ∼ πθ (· | S+) are recorded first and the restart coin is drawn only afterwards, since using the post-restart pair would evaluate the restart kernel Kθ rather than Pθ . The critic sampler of Appendix E.2 draws no restart coin at all: it obtains (S, A ) ∼ νθ exactly by stopping a ϱθ -started trajectory at a geometric time and then draws the true successor, as in Algorithm 2. D.2 NEURAL CRITIC 
+
+This subsection specifies the neural parameterization and projected parameter domain used by the local critics. We first state the encoding assumption that the critic input map is required to satisfy. 
+
+Assumption D.2 (Measurable information-preserving local encoding) . For each agent i the en-coding map ξi : Yκi → Rdκ of the finite-hop configuration space is measurable and satisfies four conditions. (i) Information preservation: ξi is injective on the support of νi,κ,θ , so that 
+
+σ(ξi(Y κi )) = σ(Y κi ) and no local information used by the conditional Bellman target is discarded. 
+
+(ii) Canonical neighbor ordering: the κ-hop neighbors of i are written into a fixed slot order de-termined by graph distance, with ties broken by a fixed global node index, so that each occupied slot carries a definite node identity rather than an exchangeable one. (iii) Zero-padding: when 
+
+|N κi | < n κ the unused slots are set to zero, which must leave a padded slot distinguishable from an occupied one; for the one-hot encodings of finite local spaces used throughout, the all-zero block is outside the encoding range and this holds automatically, so the input dimension is dκ = nκd0 as stated. If an encoding does not have this property, a per-slot occupancy indicator is appended and 
+
+dκ = nκ(d0 + 1) , which changes none of the bounds below. Heterogeneous per-node dimensions are accommodated by fixing d0 as the maximal per-node block and zero-padding smaller blocks within their slot. (iv) Normalization: ∥ξi(y)∥2 = 1 for every y, which fixes the input scale entering the network-geometry constants below. This is a property of the encoding map and not of the raw blocks: concatenating one-hot blocks for the |N κi | occupied slots gives a vector of constant norm √︁ 
+
+2|N κi |, independent of y, so ξi divides by that constant. The rescaling is by a fixed per-agent fac-tor, so it changes neither the injectivity in (i) nor the slot structure in (ii)–(iii), and dκ is unchanged. For a local configuration y, we write x = ξi(y) ∈ Rdκ for its encoding. As defined in Section 3.3, 
+
+dκ = nκd0, which is bounded uniformly in N for fixed κ on a bounded-degree graph family. Injectivity in Assumption D.2(i) is what makes the conditional Bellman target of Proposition 3.2 a well-defined function of the encoded input, and the slot identity in (ii)–(iii) is what makes the 17 Published as a conference paper at ICLR 2027 per-agent critic a function of a fixed-width input rather than of an unordered set. For matrices of the same dimension, we use the Frobenius inner product and its induced norm: 
+
+⟨A, B ⟩F := tr( A⊤B), ∥A∥F := √︁ ⟨A, A ⟩F. (34) The subscript F distinguishes the Frobenius inner product from the Fisher matrix F(θ) introduced in Appendix E.4 and from the actor-error constant Fκ of (69). For integers D, m ≥ 1, agent i uses a depth-D, width-m fully connected ReLU network. For 
+
+x ∈ Rdκ , define 
+
+z(0)  
+
+> i
+
+= Hix, z(h) 
+
+> i
+
+= 1
+
+√m ReLU (︂ W (h) 
+
+> i
+
+z(h−1) 
+
+> i
+
+)︂ , h = 1 , . . . , D, ˆ︁ 
+
+Qi,κ (x; Wi) = 1
+
+√m v⊤ 
+
+> i
+
+z(D) 
+
+> i
+
+,
+
+(35) where 
+
+Hi ∈ Rm×dκ , W (h) 
+
+> i
+
+∈ Rm×m, vi ∈ Rm,
+
+and 
+
+Wi := (︁ W (1)  
+
+> i
+
+, . . . , W (D)
+
+> i
+
+)︁ 
+
+collects the trainable hidden-layer weights. The policy being evaluated does not appear as an explicit input to the network; its effect is captured by the data distribution, the Bellman target, and the trained parameter W out  
+
+> i,t
+
+.For a generic fresh initialization draw, write ωi := ( Hi, v i, W i, init ) and suppress the outer-round index in the network and projection definitions below. Following the neural parameterization of Zhang et al. (2025), the entries of Hi and W (h) 
+
+> i, init
+
+are initialized independently from N (0 , 2) , while the entries of vi are initialized from N (0 , 1) . The input and output weights Hi and vi are fixed, and only the hidden-layer weights Wi are trained. The 1/√m output factor in (35) keeps the initialization scale and the tangent-feature norms bounded uniformly in the width, and we record its effect here. With ∥ξi(y)∥2 = 1 and N (0 , 2) en-tries, the forward recursion preserves E∥z(h) 
+
+> i
+
+∥22 = Θ( m) across layers: each layer multiplies the squared norm by ≈ 2m through W (h) 
+
+> i
+
+, halves it through the ReLU, and rescales by 1/m .Consequently Var( v⊤ 
+
+> i
+
+z(D) 
+
+> i
+
+| z(D) 
+
+> i
+
+) = ∥z(D) 
+
+> i
+
+∥22 = Θ( m), and the last-layer gradient satisfies 
+
+∥∇ W (D) (v⊤ 
+
+> i
+
+z(D) 
+
+> i
+
+)∥F = Θ( √m). Without the 1/√m factor both the initial output and its gradi-ent would grow like √m, so increasing the width would inflate rather than shrink the linearization error. With the factor, both are Θ(1) , which is what Assumption E.3 below requires. Rescaling the output is equivalent to drawing vi ∼ N (0 , I m/m ) and keeping ˆ︁ Qi,κ = v⊤ 
+
+> i
+
+z(D) 
+
+> i
+
+; we use the explicit factor throughout and do not also rescale the initialization law. When dependence on the draw mat-ters, we write ˆ︁ Qωi
+
+> i,κ
+
+(x; W ) for the network with (Hi, v i) specified by ωi, and Bi(B; ωi) for the set (36) centered at the corresponding Wi, init ; otherwise this dependence is suppressed. The trainable weights are restricted to the layerwise neighborhood 
+
+Bi(B) := {︂ W =(︁ W (1) , . . . , W (D))︁ : ∥W (h) − W (h)
+
+> i, init
+
+∥F ≤ B, h = 1 , . . . , D }︂ . (36) Projection onto Bi(B) is performed independently across layers: [︁ 
+
+ΠBi(B)(W )]︁ (h) = W (h) 
+
+> i, init
+
++ min {︄ 1, B
+
+∥W (h) − W (h)
+
+> i, init
+
+∥F}︄ 
+
+·(︂ W (h) − W (h)
+
+> i, init
+
+)︂ ,h = 1 , . . . , D, 
+
+(37) where the multiplier is defined as one when W (h) = W (h)
+
+> i, init
+
+.At outer iteration t, after θt is fixed and before critic training, agent i draws a fresh copy 
+
+ωi,t := (︁ Hi,t , v i,t , W i,t, init )︁ .
+
+18 Published as a conference paper at ICLR 2027 
+
+Algorithm 2 Fresh Agent-Local Neural–TD Critic at Outer Iteration t
+
+1: Input: fixed policy θt; κ, K, D, m, β, B .2: Conditional on Ht, draw ωi,t = ( Hi,t , v i,t , W i,t, init ) from their generic fresh laws, mutually indepen-dently and independently of all critic-chain randomness. 3: Instantiate ˆ︁ Qi,κ,t and Bi,t (B) from ωi,t ; keep Hi,t and vi,t fixed within round t.4: For every i, set Wi,t, 0 = W i,t, 0 = Wi,t, init as in (38). 5: for k = 0 , . . . , K − 1 do 
+
+6: Draw Gt,k ∼ Geom 0(1 − γ), i.e. Pr[ G = h] = (1 − γ)γh for h ≥ 0, and Zt,k, 0 ∼ ϱθt , independently of {ωi,t }Ni=1 and of all other tuples. 7: Evolve Zt,k,h +1 ∼ P θt (Zt,k,h , ·) for h = 0 , . . . , G t,k − 1 and set (St,k , A t,k ) ← Zt,k,G t,k , so that 
+
+(St,k , A t,k ) ∼ νθt exactly. 8: Draw the true successor S+ 
+
+> t,k
+
+∼ P (· | St,k , A t,k ) and then A+ 
+
+> t,k
+
+∼ πθt (· | S+ 
+
+> t,k
+
+).9: for i = 1 , . . . , N in parallel do 
+
+10: Form Xκi,t,k and Xκ, + 
+
+> i,t,k
+
+from the current and true-successor pairs as in Section 3.3. 11: Compute the unclipped TD residual 
+
+δi,t,k ←ˆ︁ Qi,κ,t (Xκi,t,k ; Wi,t,k ) − ri(St,k , A t,k ) − γˆ︁ Qi,κ,t (Xκ, + 
+
+> i,t,k
+
+; Wi,t,k ).
+
+12: Apply the projected semi-gradient update in (13) to obtain Wi,t,k +1 .13: Update W i,t,k +1 by (39). 14: end for 
+
+15: end for 
+
+16: Set W out  
+
+> i,t
+
+← W i,t,K for every i as in (40), and construct the actor-facing clipped critic Qi,κ,t by (14). 17: Output: {W out  
+
+> i,t
+
+, Q i,κ,t }Ni=1 .
+
+These draws are independent across agents and rounds and are independent of Ht; conditional on 
+
+Ht, they are also independent of all round-t critic-chain randomness. Let ˆ︁ Qi,κ,t and Bi,t (B) denote the network and projection set instantiated by ωi,t . Agent i initializes 
+
+Wi,t, 0 = W i,t, 0 = Wi,t, init . (38) All components of ωi,t remain fixed within round t.During critic training, the averaged parameter is updated as (Polyak & Juditsky, 1992) 
+
+W i,t,k +1 = kk + 1 W i,t,k + 1
+
+k + 1 Wi,t,k , k = 0 , . . . , K − 1. (39) Consequently, the actor-facing parameter of Section 3.3 is realized online as 
+
+W out  
+
+> i,t
+
+= W i,t,K = 1
+
+K
+
+> K−1
+
+∑︂ 
+
+> k=0
+
+Wi,t,k . (40) Because Bi,t (B) is convex, the averaged iterate remains in Bi,t (B). The average runs over the K
+
+iterates that are actually evaluated against a TD tuple, which is the index range controlled by the telescoping argument in Theorem E.5; the terminal iterate Wi,t,K is not averaged in. Algorithm 2 collects the complete critic-side sampling and update order. All local updates are derived from the same underlying global transition, but each agent accesses only its own local con-figuration and forms its own κ-hop encoding; in particular, the generally non-Markov local process is never treated as an autonomous Markov chain. Each critic tuple in Algorithm 2 is drawn independently through a geometric horizon rather than by advancing a single restart chain. Since νθ = (1 − γ)∑︁ h≥0 γhϱθ Phθ by (27), stopping a ϱθ -started trajectory after G ∼ Geom 0(1 − γ) steps yields a sample distributed exactly as νθ , with no burn-in bias and no dependence across tuples. This licenses the conditional unbiasedness used in Theorem E.5: the k-th tuple is independent of the current iterate Wi,t,k , whereas along a single chain the iterate depends on past states that are correlated with the current one. The price is measured in environment transitions rather than in bias, since 
+
+E[︄ 
+
+> K−1
+
+∑︂ 
+
+> k=0
+
+(Gt,k + 1) ]︄ = K
+
+1 − γ . (41) 19 Published as a conference paper at ICLR 2027 The actor draws its batch from the restart chain of Appendix D.1 and the critic draws independent geometric-horizon tuples; both are generated by the true coupled system, so the localized observa-tion model and the conditional Bellman operator apply to either sampler. The residual, projection, and averaging steps in Algorithm 2 use the raw network output. Clipping is applied only after critic training for actor-facing evaluation; it does not modify the weights or any TD target. No critic parameter, gradient, or iterate is communicated between agents. The only critic-derived messages are the clipped scalars qi,t,ℓ used later by the actor. The tangent critic used in Appendix E.2 is the first-order expansion of (35) with respect to the trainable matrices, in the spirit of neural-tangent analyses (Jacot et al., 2018; Du et al., 2019; Cai et al., 2019). In particular, ⟨︂ 
+
+∇W (h)
+
+> i
+
+ˆ︁ Qi,κ (x; Wi, init ), W (h) 
+
+> i
+
+− W (h)
+
+> i, init
+
+⟩︂ F
+
+is the directional derivative contributed by layer h.D.3 LOCALITY OF THE FINITE -HOP EXCHANGE 
+
+The projected actor update (16) is fully decentralized: each block θi is updated from its own local direction hi,t and projected onto Θb,i , with no network-wide scalar or vector coordination. The only communication is the finite-hop exchange of value messages, whose cost we now bound. Let ∆G := max j deg( j) denote the maximum graph degree, a quantity distinct from the per-node encoding dimension d0. Then 
+
+nκ ≤ 1 + ∆ G
+
+> κ−1
+
+∑︂ 
+
+> q=0
+
+(∆ G − 1) q . (42) Recall the critic input dimension dκ = nκd0 of Section 3.3. Thus, for fixed κ over a graph fam-ily with uniformly bounded ∆G , the critic input dimension and the number of scalar critic values consumed per actor sample are uniformly bounded in N . Generating the action block under a b-localized policy uses state observations in N κ+bi , while value estimates are exchanged within κ
+
+hops. Total computation scales at least linearly in N , with no network-wide coordination. D.4 NEURAL -TD CRITIC ERROR 
+
+For the averaged critic at outer iteration t, define 
+
+εTD ,i,t := (︃ E[︃⃦⃦⃦ Qi,κ,t − Qθt
+
+> i,κ
+
+⃦⃦⃦  
+
+> 2
+> L2(νi,κ,θ t)
+
+⃓⃓⃓⃓ Ht]︃)︃ 
+
+> 1/2
+
+. (43) Because νi,κ,θ t is a probability measure, ∥f ∥L2(νi,κ,θ t ) ≤ ∥ f ∥L∞(νi,κ,θ t ). Combining this embed-ding with Proposition 3.2 gives (︃ 
+
+E[︃⃦⃦⃦ Qi,κ,t −˜︁ Qθt
+
+> i,κ
+
+⃦⃦⃦  
+
+> 2
+> L2(νi,κ,θ t)
+
+⃓⃓⃓⃓ Ht]︃)︃ 
+
+> 1/2
+
+≤ εTD ,i,t + γc EDP 
+
+1 − γ ρκ+1 . (44) Appendix E.2 bounds εTD ,i,t from a fixed-policy expected risk under independent tuples. Fresh per-round initialization permits conditioning on Ht before applying that bound. A neural-tangent condition provides one sufficient instantiation for the conditional Bellman target. 
+
+## E PROOFS FOR THE FINITE -T IME ANALYSIS 
+
+This appendix proves the results stated in Section 4. E.1 L2 GEOMETRY OF THE CONDITIONAL BELLMAN OPERATOR 
+
+We first establish the contraction property used by the neural-TD analysis. Let ν+ 
+
+> i,κ,θ
+
+denote the distribution of Y κ, + 
+
+> i
+
+when (S, A ) ∼ νθ and (S+, A +) is generated by the true kernel Pθ in (26). 20 Published as a conference paper at ICLR 2027 
+
+Lemma E.1 (L2 contraction) . For every i and θ ∈ Θb,
+
+γν + 
+
+> i,κ,θ
+
+≤ νi,κ,θ , ∥T θi,κ f − T θi,κ g∥L2(νi,κ,θ ) ≤ √γ ∥f − g∥L2(νi,κ,θ ). (45) 
+
+Proof. The occupancy recursion (27) implies γν θ Pθ ≤ νθ . Marginalizing to Y κi gives the first inequality. Conditional Jensen’s inequality then yields 
+
+∥T θi,κ f − T θi,κ g∥2  
+
+> L2(νi,κ,θ )
+
+≤ γ2EY ∼νi,κ,θ E[︁ |f (Y κ, + 
+
+> i
+
+) − g(Y κ, + 
+
+> i
+
+)|2 | Y κi = Y]︁ 
+
+= γ2∥f − g∥2 
+
+> L2(ν+
+> i,κ,θ )
+
+≤ γ∥f − g∥2 
+
+> L2(νi,κ,θ )
+
+.
+
+Taking square roots completes the proof. The contraction modulus is γ in L∞ but √γ in L2(νi,κ,θ ); the latter determines the approximation factor in the projected neural-TD bound. E.2 FINITE -WIDTH , FINITE -SAMPLE CRITIC BOUND AND CONDITIONAL TRANSFER 
+
+We first state the fixed-policy critic bound used by the transfer. Fix an agent i and a deterministic policy parameter θ ∈ Θb. Draw a fresh initialization ωi and, independently of it, a collection Diid  
+
+> θ
+
+of 
+
+K independent geometric-horizon tuples generated exactly as in Algorithm 2, so that each current state–action pair has law νθ and each successor is drawn from the true transition kernel followed by 
+
+πθ . Let W out ,iid  
+
+> i
+
+(θ; ωi, Diid  
+
+> θ
+
+) be the output of the projected critic recursion of Algorithm 2 on this collection, and define 
+
+Qout ,iid  
+
+> i,κ
+
+(·; θ, ω i, Diid  
+
+> θ
+
+) := clip [−Qmax ,Q max ](︂ˆ︁ Qωi
+
+> i,κ
+
+(︂ ξi(·); W out ,iid  
+
+> i
+
+(θ; ωi, Diid  
+
+> θ
+
+))︂)︂ . (46) 
+
+Assumption E.2 (Fixed-policy expected critic accuracy under independent tuples) . There is a de-terministic εiid ≥ 0 such that, for every agent i and every deterministic θ ∈ Θb,(︃ 
+
+Eωi,Diid 
+
+> θ
+
+[︃⃦⃦⃦ Qout ,iid  
+
+> i,κ
+
+(·; θ, ω i, Diid  
+
+> θ
+
+) − Qθi,κ ⃦⃦⃦  
+
+> 2
+> L2(νi,κ,θ )
+
+]︃)︃ 
+
+> 1/2
+
+≤ εiid . (47) The risk map in θ is measurable. For each fixed policy, the expectation averages over a fresh initial-ization and an independent collection of critic tuples. We next give a neural-tangent sufficient condition for Assumption E.2. For a generic fresh initial-ization ωi, define the tangent model ˆ︁ 
+
+Qtan ,ω i 
+
+> i,κ
+
+(x; W ) := ˆ︁ Qωi
+
+> i,κ
+
+(x; Wi, init ) + 
+
+> D
+
+∑︂ 
+
+> h=1
+
+⟨︃ 
+
+∇U (h)ˆ︁ Qωi
+
+> i,κ
+
+(x; U )⃓⃓⃓ U =Wi, init 
+
+, W (h) − W (h)
+
+> i, init
+
+⟩︃ F
+
+. (48) Here U = ( U (1) , . . . , U (D)) is a dummy parameter tuple used only to specify the derivative, whereas 
+
+W = ( W (1) , . . . , W (D)) is the candidate parameter of the tangent model. For each fixed ωi the tangent features are bounded on the unit sphere, so W ↦ → qW is Lipschitz into L2(νi,κ,θ ) and the image of the compact convex set Bi(B; ωi) is again compact and convex. Define the nonempty compact convex tangent class 
+
+Qtan  
+
+> i,κ
+
+(ωi) := {︂ y ↦ →ˆ︁ Qtan ,ω i 
+
+> i,κ
+
+(ξi(y); W ) : W ∈ B i(B; ωi)}︂ .
+
+Let Πtan ,ω i 
+
+> i,κ,θ
+
+be its L2(νi,κ,θ ) projection. Lemma E.1 implies that Πtan ,ω i 
+
+> i,κ,θ
+
+T θi,κ is a √γ-contraction. Denote its fixed point by Q⋆, tan ,θ,ω i 
+
+> i,κ
+
+and define 
+
+eapp ,i (θ; ωi) := ⃦⃦⃦ Πtan ,ω i 
+
+> i,κ,θ
+
+Qθi,κ − Qθi,κ ⃦⃦⃦ L2(νi,κ,θ )
+
+. (49) Write R0 := B√D and RB := 2 B√D, so that ∥W − Wi, init ∥F ≤ R0 and ∥W − W ′∥F ≤ RB for all W, W ′ ∈ B i(B; ωi).21 Published as a conference paper at ICLR 2027 
+
+Assumption E.3 (Finite-width local neural geometry) . There are deterministic constants Q0, G 0 <
+
+∞, deterministic functions εf (m), ε ϕ(m) ≥ 0, and an event Ei,ω with Pωi (Ei,ω ) ≥ 1 − δnet such that, on Ei,ω , uniformly over x and over W ∈ B i(B; ωi),⃓⃓ˆ︁ 
+
+Qωi
+
+> i,κ
+
+(x; Wi, init )⃓⃓ ≤ Q0, (50) ⃦⃦ 
+
+∇Wˆ︁ Qωi
+
+> i,κ
+
+(x; Wi, init )⃦⃦ F ≤ G0, (51) ⃓⃓ˆ︁ 
+
+Qωi
+
+> i,κ
+
+(x; W ) −ˆ︁ Qtan ,ω i 
+
+> i,κ
+
+(x; W )⃓⃓ ≤ εf (m), (52) ⃦⃦ 
+
+∇Wˆ︁ Qωi
+
+> i,κ
+
+(x; W ) − ∇ Wˆ︁ Qωi
+
+> i,κ
+
+(x; Wi, init )⃦⃦ F ≤ εϕ(m). (53) Moreover the tangent approximation error obeys (︁ 
+
+Eωi[︁ 1Ei,ω eapp ,i (θ; ωi)2]︁)︁ 1/2 ≤ εapp (m) (54) for every agent i and deterministic θ ∈ Θb. The approximation condition is required only on the event where the network-geometry bounds hold; on its complement, actor-facing clipping bounds the critic risk directly by 2Qmax .Assumption E.3 constrains only the local geometry and representation capacity of the network at initialization. Unlike (47), it does not presuppose that the TD iterates have approached any Bellman fixed point; that is what Theorem E.5 below establishes. 
+
+Remark E.4 (Sources of the linearization bounds) . We state (52) and (53) directly rather than de-riving them from a bounded Hessian, because the architecture (35) uses ReLU activations and is therefore not twice differentiable in W ; a bound on sup W ∥∇ 2
+
+> W
+
+ˆ︁ Qi,κ ∥op is unavailable. For a smooth activation with sup W ∈B i(B) ∥∇ 2
+
+> W
+
+ˆ︁ Qi,κ (x; W )∥op ≤ LD /√m, Taylor’s theorem and the mean-value theorem give (52) and (53) with εf = LD R20/(2 √m) and εϕ = LD R0/√m, so both are O(m−1/2).For the ReLU architecture (35) the two bounds instead require an activation-stability argument that accounts jointly for depth, width and projection radius, together with the initialization probability on which it holds. Such arguments exist for multilayer ReLU critics at a fixed parameter radius, and Appendix E.8 records the form they take and the rate they give; we do not transcribe one for the parameterization used here, and all statements below are written in terms of εf (m) and εϕ(m), so that any architecture-specific rate is substituted with its own constants and failure probability. Define G := G0 + εϕ(m),QB := Q0 + G0R0 + εf (m),GTD := G[︁ Rmax + (1 + γ)QB]︁ ,εg := (1 + γ)G ε f (m) + [︁ Rmax + (1 + γ)QB]︁ εϕ(m),
+
+(55) where Rmax bounds |ri|. On Ei,ω the triangle inequality with (50)–(53) gives, for all W ∈ B i(B; ωi),
+
+|ˆ︁ Qtan ,ω i 
+
+> i,κ
+
+(x; W )| ≤ Q0 + G0R0, |ˆ︁ Qωi
+
+> i,κ
+
+(x; W )| ≤ QB , and ∥∇ Wˆ︁ Qωi
+
+> i,κ
+
+(x; W )∥F ≤ G.
+
+Theorem E.5 (Finite-width and finite-sample local neural TD) . Suppose Assumption E.3 holds and that the displayed random functions admit jointly measurable versions. Run the projected neural-TD recursion of Algorithm 2 for K steps on independent geometric-horizon tuples with step size 
+
+β = RB
+
+GTD 
+
+√K , (56) 
+
+and output the average W out  
+
+> i
+
+of (40) . Then the risk bound (47) of Assumption E.2 holds with 
+
+εiid =[︄ RBGTD 
+
+(1 − √γ)√K + RB εg
+
+1 − √γ]︄ 
+
+> 1/2
+
++ εf (m) + εapp (m)1 − √γ + 2 Qmax √︁ δnet , (57) 
+
+uniformly over agents i and deterministic policies θ ∈ Θb. The measurability clause of Assump-tion E.2 is inherited from the assumed measurable versions and is what Proposition E.8 uses. 
+
+Applying √a + b ≤ √a + √b to the bracket in (57) separates the K-dependent part from the rest, which gives the form εiid ≤ Acrit K−1/4 + χm quoted in Proposition 4.3, with 
+
+Acrit := (︃ RBGTD 
+
+1 − √γ)︃ 
+
+> 1/2
+
+, χm := (︃ RBεg
+
+1 − √γ)︃ 
+
+> 1/2
+
++ εf (m) + εapp (m)1 − √γ + 2 Qmax √︁ δnet . (58) 22 Published as a conference paper at ICLR 2027 By (55) and RB = 2 B√D, the constant Acrit depends on D, B, Q0, G0, Rmax , γ, and upper bounds on εf , ε ϕ, but not on K.
+
+Proof. Fix an agent i and a deterministic θ ∈ Θb, and suppress these indices. We first work on the event Ei,ω and condition on the initialization ωi.
+
+Step 1: variational inequality for the tangent class. Write qW := ˆ︁ Qtan ,ω i 
+
+> i,κ
+
+(ξi(·); W ) for W ∈Bi(B; ωi), and let q⋆ := Q⋆, tan ,θ,ω i 
+
+> i,κ
+
+= qW ⋆ be the fixed point of Πtan ,ω i 
+
+> i,κ,θ
+
+T θi,κ , which exists and is unique because that map is a √γ-contraction. Since q⋆ is the L2(νi,κ,θ ) projection of T θi,κ q⋆ onto the convex set Qtan  
+
+> i,κ
+
+(ωi),⟨︁ 
+
+q⋆ − T θi,κ q⋆, q W − q⋆⟩︁ L2(νi,κ,θ ) ≥ 0 for all W ∈ B i(B; ωi). (59) Adding and subtracting T θi,κ q⋆ and applying Lemma E.1 with Cauchy–Schwarz gives ⟨︁ 
+
+qW − T θi,κ qW , q W − q⋆⟩︁ L2(νi,κ,θ ) ≥ (1 − √γ)∥qW − q⋆∥2 
+
+> L2(νi,κ,θ )
+
+. (60) 
+
+Step 2: conditional unbiasedness. For the k-th tuple, let Y κk ∼ νi,κ,θ be the local configuration, let 
+
+Y κ, + 
+
+> k
+
+be its true successor, and write Xk := ξi(Y κk ) and X+ 
+
+> k
+
+:= ξi(Y κ, + 
+
+> k
+
+) for their encodings, so that Zk = ( Xk, R k, X + 
+
+> k
+
+). Let 
+
+gtan  
+
+> k
+
+:= [︁ qWk (Xk) − Rk − γq Wk (X+ 
+
+> k
+
+)]︁ ∇Wˆ︁ Qωi
+
+> i,κ
+
+(Xk; Wi, init )
+
+and let gnn  
+
+> k
+
+be the semi-gradient actually used by Algorithm 2, namely the same expression with 
+
+qWk replaced by ˆ︁ Qωi
+
+> i,κ
+
+(·; Wk) and the feature replaced by ∇Wˆ︁ Qωi
+
+> i,κ
+
+(Xk; Wk). Because ˆ︁ Qtan ,ω i 
+
+> i,κ
+
+(x; ·)
+
+is affine with gradient frozen at Wi, init ,⟨︁ 
+
+∇Wˆ︁ Qωi
+
+> i,κ
+
+(Xk; Wi, init ), W k − W ⋆⟩︁ F = qWk (Xk) − q⋆(Xk).
+
+Conditionally on ωi, the iterate Wk is a function of Z0, . . . , Zk−1 and the tuples are i.i.d., so Zk is independent of Wk; since Ei,ω ∈ σ(ωi), restricting to that event does not disturb this independence, and since Y κk ∼ νi,κ,θ exactly, 
+
+E[︁ ⟨gtan  
+
+> k
+
+, W k − W ⋆⟩F⃓⃓ Wk]︁ =⟨︁ qWk − T θi,κ qWk , q Wk − q⋆⟩︁ L2(νi,κ,θ ). (61) This is the step that fails for a single sequential restart chain, where Wk depends on past states correlated with Xk.
+
+Step 3: perturbation and recursion. By (52), (53), and (55), ∥gnn  
+
+> k
+
+− gtan  
+
+> k
+
+∥F ≤ εg and ∥gnn  
+
+> k
+
+∥F ≤
+
+GTD . Nonexpansiveness of the projection onto the convex set Bi(B; ωi), followed by (60), (61), 
+
+∥Wk − W ⋆∥F ≤ RB, and taking expectations, yields 
+
+2β(1 −√γ)E∥qWk −q⋆∥2  
+
+> L2(νi,κ,θ )
+
+≤ E∥Wk −W ⋆∥2F −E∥Wk+1 −W ⋆∥2F +2 βR Bεg +β2G2TD . (62) Summing over k = 0 , . . . , K − 1, dividing by 2β(1 − √γ)K, and using ∥W0 − W ⋆∥F ≤ RB for the initialization W0 = Wi, init gives 
+
+1
+
+K
+
+> K−1
+
+∑︂ 
+
+> k=0
+
+E∥qWk − q⋆∥2  
+
+> L2(νi,κ,θ )
+
+≤ R2
+
+> B
+
+2β(1 − √γ)K + RBεg
+
+1 − √γ + βG 2TD 
+
+2(1 − √γ) . (63) Since W ↦ → qW is affine and W out  
+
+> i
+
+= K−1∑︁ K−1 
+
+> k=0
+
+Wi,k by (40), Jensen’s inequality bounds 
+
+E∥qW out  
+
+> i
+
+− q⋆∥2 by the left-hand side of (63). Substituting (56) gives 
+
+E∥qW out  
+
+> i
+
+− q⋆∥2  
+
+> L2(νi,κ,θ )
+
+≤ RBGTD 
+
+(1 − √γ)√K + RBεg
+
+1 − √γ . (64) 
+
+Step 4: back to the network and to Qθi,κ . Taking square roots in (64) and adding (52) gives the same root-mean-square bound for ˆ︁ Qωi
+
+> i,κ
+
+(ξi(·); W out  
+
+> i
+
+) with an extra εf (m). For the remaining dis-tance to the conditional Bellman fixed point, nonexpansiveness of the projection, the two fixed-point identities, and Lemma E.1 give ⃦⃦⃦ 
+
+Q⋆, tan ,θ,ω i 
+
+> i,κ
+
+− Qθi,κ ⃦⃦⃦ L2(νi,κ,θ )
+
+≤ √γ⃦⃦⃦ Q⋆, tan ,θ,ω i 
+
+> i,κ
+
+− Qθi,κ ⃦⃦⃦ L2(νi,κ,θ )
+
++ eapp ,i (θ; ωi).
+
+23 Published as a conference paper at ICLR 2027 Consequently, (︃ 
+
+Eωi[︃ 1Ei,ω ⃦⃦⃦ Q⋆, tan ,θ,ω i 
+
+> i,κ
+
+− Qθi,κ ⃦⃦⃦  
+
+> 2
+> L2(νi,κ,θ )
+
+]︃)︃ 
+
+> 1/2
+
+≤ εapp (m)1 − √γ . (65) Bounded rewards imply ∥Qθi,κ ∥L∞(νi,κ,θ ) ≤ Qmax , so clipping cannot increase the distance to Qθi,κ 
+
+in L2(νi,κ,θ ). Suppressing the common (θ, ω i, Diid  
+
+> θ
+
+) arguments, for every realization of (ωi, Diid  
+
+> θ
+
+)⃦⃦⃦ 
+
+Qout ,iid  
+
+> i,κ
+
+− Qθi,κ ⃦⃦⃦ L2(νi,κ,θ )
+
+≤⃦⃦⃦ˆ︁ Qωi
+
+> i,κ
+
+(ξi(·); W out ,iid  
+
+> i
+
+) − Q⋆, tan ,θ,ω i
+
+> i,κ
+
+⃦⃦⃦ L2(νi,κ,θ )
+
++⃦⃦⃦ Q⋆, tan ,θ,ω i 
+
+> i,κ
+
+− Qθi,κ ⃦⃦⃦ L2(νi,κ,θ )
+
+.
+
+Minkowski’s inequality on the joint initialization–sample probability space, followed by (64), (52), and (65), bounds the expected risk restricted to Ei,ω by the first three terms of (57). 
+
+Step 5: the exceptional event. Off Ei,ω both functions inside the norm take values in [−Qmax , Q max ],so their L2(νi,κ,θ ) distance is at most 2Qmax . Splitting the expectation on Ei,ω and its complement and applying Minkowski’s inequality once more adds at most 2Qmax 
+
+√δnet , giving (57). Every bound used is uniform over agents and over deterministic θ ∈ Θb.
+
+Corollary E.6 (Explicit critic rate) . Suppose εf (m), ε ϕ(m) ≤ Clin m−a for some a > 0, and suppose the target admits tangent approximation at rate εapp (m) ≤ Capp m−s for some s > 0.Regard D, B, Q 0, G 0, R max , C lin , and γ as fixed. Then there is Ccrit < ∞, depending only on those quantities, with 
+
+εiid ≤ Ccrit (︁ K−1/4 + m−a/ 2)︁ + Capp 
+
+1 − √γ m−s + 2 Qmax √︁ δnet . (66) 
+
+Consequently, for any ϵ > 0 the finite choices 
+
+K ≥(︂ 4Ccrit 
+
+ϵ)︂ 
+
+> 4
+
+, m ≥ max {︃(︂ 4Ccrit 
+
+ϵ)︂ 
+
+> 2/a
+
+,(︂ 4Capp 
+
+(1 − √γ)ϵ)︂ 
+
+> 1/s
+
+}︃ , δnet ≤ ϵ2
+
+64 Q2max 
+
+(67) 
+
+give εiid ≤ ϵ using an expected O(︁ ϵ−4/(1 − γ))︁ environment transitions per outer iteration by (41) .
+
+These rate substitutions are conditional on the stated network estimates. If the constants of those estimates depend on the initialization confidence, that dependence must be retained: obtaining a prescribed δnet requires a valid initialization bound for the same architecture and projection radius, so δnet is not an independent tuning parameter. The finite-budget statement that does not require a vanishing representation floor is Corollary 4.6. 
+
+Proof. Under the stated rates, (55) gives εg = O(m−a), so the gradient linearization error εϕ(m)
+
+and the Frobenius error εg (m) obey the same rate, with GTD and QB bounded by constants, so the bracket in (57) is O(K−1/2 + m−a) and its square root is O(K−1/4 + m−a/ 2). Adding εf (m) = 
+
+O(m−a) preserves this order, yielding (66). The choices in (67) make each of the four terms at most 
+
+ϵ/ 4.
+
+Remark E.7 (The remaining approximation term) . Corollary E.6 makes the optimization error ex-plicit in K and the linearization error explicit in m, but it retains a hypothesis on εapp (m), namely that Qθi,κ is approximable by the tangent class at a polynomial rate. This is an assumption on the regularity of the target, and it cannot be removed. Without further regularity, a measurable Qθi,κ 
+
+admits no uniform width–accuracy rate and need not lie in the projected tangent class, so a smooth-ness or bounded-RKHS-norm condition enters here. The same term appears as an approximation assumption in the neural-TD and neural actor–critic literature (Cai et al., 2019; Gaur et al., 2024; Zhang et al., 2025). What changes relative to (47) is the location of the assumption: it is now a state-ment about the representability of the target by the initialization-induced tangent class, not about the outcome of the TD recursion. The trivial substitution εiid = 2 Qmax remains valid but is no longer the only available reading of the bound. 24 Published as a conference paper at ICLR 2027 
+
+Proposition E.8 (Conditional transfer to the per-iteration interface) . Suppose that, conditionally on 
+
+Ht, the round-t critic initialization has its fresh generic law and is independent of the round-t critic tuples, and that those tuples are the independent geometric-horizon draws of Algorithm 2. Then, for every t with θt ∈ Θb, Assumption 4.2 holds with 
+
+εTD = εiid , (68) 
+
+where εiid is given explicitly by (57) .Proof. Fix an agent i and outer iteration t, condition on Ht, and write θ = θt. Under this condi-tioning θ is deterministic, and by hypothesis the round-t initialization and the round-t critic tuples have exactly the product law used in Theorem E.5: a fresh ωi,t independent of K tuples that are i.i.d. with (St,k , A t,k ) ∼ νθ and true successors. No burn-in correction is needed, because each geometric-horizon draw is already exactly νθ -distributed rather than approaching νθ along a chain. Theorem E.5 is uniform over agents and over deterministic θ ∈ Θb, so it applies with θ = θt on the event {θt ∈ Θb}, which is Ht-measurable. This is precisely (18) with εTD = εiid .
+
+Remark E.9 (Relation to existing neural-TD results) . Theorem E.5 is stated for the conditional Bellman target T θi,κ of Lemma E.1, which the finite-hop critic actually regresses on. For a two-layer network and i.i.d. stationary samples, Cai et al. (2019, Theorem 4.6) bounds the mean-square error to a tangent-model stationary point and their Proposition 4.7 supplies the approximation term; our Step 2 uses independent tuples for the same reason their analysis does. Gaur et al. (2024) handle multi-layer networks under Markovian sampling, at the cost of a mixing-time analysis we avoid by sampling the discounted occupancy directly. Zhang et al. (2025) obtain (K, m, D ) dependence for a different critic and sampling scheme while still retaining an approximation assumption, as we do in Corollary E.6; see Remark E.7. Clipping makes the premise integrable without a separate network-output envelope and always per-mits the trivial choice εiid = 2 Qmax ; the point of (57) is that a nontrivial choice is now available. If a fixed-policy theorem instead gives ∥Qout ,iid  
+
+> i,κ
+
+− Qθi,κ ∥L2(νi,κ,θ ) ≤ r on an event of probability at least 1 − δ, the bounded loss gives ε2iid ≤ r2 + 4 Q2max δ.
+
+Remark E.10 (Choice of the actor sampler) . Only the critic sampler is replaced. The actor still uses the restart chain of Appendix D.1 with burn-in Ha, so the γHa/2 and M −1/2 terms in (19) are un-changed. Applying the argument of Theorem E.5 to a single sequential critic chain would require a Markovian stochastic-approximation analysis and would replace K−1/4 by ˜︁ O(( τmix /K )1/4); the stationary-to-burn-in coupling of Proposition D.1 compares a nonstationary path with a stationary one and does not by itself remove the time correlation within the stationary path, so it cannot sub-stitute for that analysis. Sampling independent tuples buys the cleaner statement at the cost of the 
+
+1/(1 − γ) transition factor in (41). 
+
+Remark E.11 (Conditional use of a fixed-policy bound) . Conditionally on Ht, the realized θt is fixed before ωi,t and the critic data are drawn. Therefore the fixed-policy expectation in Assumption E.2 may be applied directly at θt. Its deterministic constant is uniform over possible iterates, while the expectation is taken over the fresh round-t initialization and critic data. E.3 POLICY -GRADIENT ESTIMATION ERROR 
+
+The constants of Section 4.2 entering the actor-direction error (19) are, in displayed form, 
+
+Cloc ,κ := Lψ cEDP 
+
+1 − γ + nκLψ γc EDP 
+
+N (1 − γ)2 , CTD ,κ := nκLψ
+
+N (1 − γ) ,Fκ := nκLψ Qmax 
+
+N (1 − γ) , Cγ := 1 + 8γ
+
+1 − γ ,
+
+(69) where nκ is the largest κ-hop neighborhood size defined in Section 3.3. Throughout the remainder of this appendix, Jrng is as defined in Section 4.2. We now combine critic error with restart-chain sampling. 
+
+Lemma E.12 (Vector-valued restart-chain batch) . Let (Zℓ)ℓ≥0 be a restart chain with stationary distribution νθ , run for H ∈ Z≥0 burn-in steps before recording M ∈ Z>0 consecutive samples. If 
+
+25 Published as a conference paper at ICLR 2027 
+
+f is Euclidean-valued and ∥f (z)∥2 ≤ F , then 
+
+⎛⎝E⃦⃦⃦⃦⃦ 1
+
+M
+
+> M
+
+∑︂ 
+
+> ℓ=1
+
+f (ZH+ℓ) − EZ∼νθ [f (Z)] ⃦⃦⃦⃦⃦ 
+
+> 22
+
+⎞⎠
+
+> 1/2
+
+≤ F(︄ 2γH/ 2 +√︃ Cγ
+
+M)︄ . (70) 
+
+Proof. For a stationary copy, let ¯f = Eνθ f . For r ∈ Z≥1, define mr (z) := E[f (Zr ) − ¯f | Z0 = z].By (33) and the dual characterization of total variation, 
+
+∥mr (z)∥2 ≤ 2F γ r .
+
+Since ∥f (z) − ¯f ∥2 ≤ 2F , it follows that ⃓⃓ 
+
+E⟨f (Z0) − ¯f , f (Zr ) − ¯f ⟩⃓⃓ ≤ 4F 2γr .
+
+Moreover, the variance identity E∥f (Z0) − ¯f ∥22 = E∥f (Z0)∥22 − ∥ ¯f ∥22 together with ∥f ∥2 ≤ F
+
+gives E∥f (Z0) − ¯f ∥22 ≤ F 2 − ∥ ¯f ∥22 ≤ F 2; note that this is the centered second moment, so the cruder bound (2 F )2 is not needed here. Expanding the squared norm of the stationary batch average therefore gives 
+
+E⃦⃦⃦⃦⃦ 1
+
+M
+
+> M
+
+∑︂ 
+
+> ℓ=1
+
+(f (Zℓ) − ¯f )⃦⃦⃦⃦⃦ 
+
+> 22
+
+≤ F 2
+
+M + 8F 2
+
+M 2 
+
+> M−1
+
+∑︂ 
+
+> r=1
+
+(M − r)γr ≤ F 2
+
+M + 8F 2
+
+M · γ
+
+1 − γ = Cγ F 2
+
+M ,
+
+where the last step used ∑︁ r≥1(M − r)γr ≤ M γ/ (1 − γ). For an arbitrary initial state, couple the chain after burn-in to a stationary copy. Couple the law of ZH to νθ maximally and drive both chains with common randomness afterwards; Proposition D.1 bounds the coupling failure probability by 
+
+γH , the two blocks coincide on the success event, and the two averages differ by at most 2F on failure. Thus the mean square of their difference is at most 4F 2γH , so its root mean square is at most 2F γ H/ 2; Minkowski’s inequality in L2 completes the proof. 
+
+Proof of Proposition 4.4. For compactness, write 
+
+Et[ · ] := E[ · | H t],
+
+and let 
+
+Gt := σ(︁ Ht, {ωj,t , W out  
+
+> j,t
+
+}Nj=1 )︁ .
+
+Thus Ht ⊆ G t, and the tower property may be used between the two conditional expectations. Conditionally on Gt, the complete instantiated critics are fixed. By the independence hypothesis in the proposition, the fresh actor restart chain retains its stated law after this conditioning. 
+
+Step 1 (actor-sampling error given fixed critics). Condition on Gt and recall the clipped critic output 
+
+Qj,κ,t from (14). Define its population actor direction 
+
+gi,κ,t := 1
+
+N (1 − γ) Eνθt
+
+⎡⎣ψθt 
+
+> i
+
+(S, A i)∑︂  
+
+> j∈N κi
+
+Qj,κ,t (Y κj )
+
+⎤⎦ .
+
+Let gκ,t be the concatenation of these blocks. Conditionally on Gt the critics {W out  
+
+> j,t
+
+}j are de-terministic, so gκ,t is a fixed vector and the only randomness is the actor restart chain, which is independent of critic training given Ht by hypothesis. Clipping in (14) gives |qj,t,ℓ | ≤ Qmax , so the single-sample statistic f obeys 
+
+∥f (z)∥22 ≤ n2
+
+> κ
+
+Q2max 
+
+N 2(1 − γ)2
+
+> N
+
+∑︂ 
+
+> i=1
+
+L2 
+
+> ψ,i
+
+= F 2 
+
+> κ
+
+,
+
+and Lemma E.12 gives (︁ 
+
+E[︁ ∥ht − gκ,t ∥22⃓⃓ Gt]︁)︁ 1/2 ≤ Fκ(︄ 2γHa/2 +√︃ Cγ
+
+M)︄ . (71) 26 Published as a conference paper at ICLR 2027 
+
+Step 2 (critic error, folded in blockwise). Set 
+
+ζj,t := ⃦⃦⃦ Qj,κ,t − Qθt
+
+> j,κ
+
+⃦⃦⃦ L2(νj,κ,θ t )
+
+, ηκ := γc EDP 
+
+1 − γ ρκ+1 .
+
+Assumption 4.2 directly gives, for every j,(︁ 
+
+Et[ζ2
+
+> j,t
+
+])︁ 1/2 ≤ εTD . (72) For every realization of the critics, the score bound, Cauchy–Schwarz in L2(νj,κ,θ t ), the probability-measure embedding ∥f ∥L2(νj,κ,θ t ) ≤ ∥ f ∥L∞(νj,κ,θ t ), and (29) imply, block by block, 
+
+∥gi,κ,t − gi,κ (θt)∥2 ≤ Lψ,i 
+
+N (1 − γ)∑︂ j∈N κi
+
+(ζj,t + ηκ). (73) Conditional Minkowski’s inequality and (72) yield (︁ 
+
+Et[︁ ∥gi,κ,t − gi,κ (θt)∥22]︁)︁ 1/2 ≤ Lψ,i 
+
+N (1 − γ)∑︂ j∈N κi(︂(︁ 
+
+Et[ζ2
+
+> j,t
+
+])︁ 1/2 + ηκ)︂ 
+
+≤ nκLψ,i 
+
+N (1 − γ) (εTD + ηκ).
+
+Finally, summing the blocks and using L2 
+
+> ψ
+
+=∑︁ i L2 
+
+> ψ,i
+
+give (︁ 
+
+Et[︁ ∥gκ,t − gκ(θt)∥22]︁)︁ 1/2 =(︄ 
+
+> N
+
+∑︂ 
+
+> i=1
+
+Et[︁ ∥gi,κ,t − gi,κ (θt)∥22]︁)︄ 
+
+> 1/2
+
+≤ CTD ,κ εTD + nκLψ γc EDP 
+
+N (1 − γ)2 ρκ+1 .
+
+(74) 
+
+Step 3 (assembly). Applying the tower property to (71) bounds (︁ Et[∥ht − gκ,t ∥22])︁ 1/2 by the same sampling term. Lemma 3.1 gives the deterministic localization bound 
+
+∥gκ(θt) − ∇ J(θt)∥2 ≤ Lψ cEDP 
+
+1 − γ ρκ+1 . (75) Combining (71)–(75) by Minkowski’s inequality in L2 proves (20). E.4 A SUFFICIENT POLICY -GEOMETRY CONDITION 
+
+We derive the gradient-domination condition used in the main theorem from Fisher nondegeneracy and compatible function approximation (Sutton et al., 1999; Kakade, 2001; Agarwal et al., 2021). Let ψθ (s, a ) = ( ψθ 
+
+> 1
+
+(s, a 1), . . . , ψ θN (s, a N )) and define 
+
+F(θ) := Eνθ [ψθ (S, A )ψθ (S, A )⊤].
+
+Assume that J⋆b is attained by some θ⋆b ∈ Θb, that the comparator occupancy ν⋆b is absolutely continuous with respect to νθ for every θ ∈ Θb (common support), so that ψθ is ν⋆b -integrable and the expectations below are well defined, and let ν⋆b (s, a ) = dθ⋆b (s)πθ⋆b (a | s). Define the team advantage 
+
+Aθ (s, a ) := Qθ (s, a ) − EA′∼πθ (·| s)[Qθ (s, A ′)] .
+
+Proposition E.13 (Fisher-compatible gradient domination) . Let μF > 0, G⋆ > 0, and εbias ≥ 0.Suppose that, for every θ ∈ Θb, the smallest positive eigenvalue of F(θ) is at least μF , ∇J(θ) lies in the range of F(θ), and 
+
+wθ := F(θ)†∇J(θ)
+
+satisfies 
+
+Eν⋆b[︂(︁ Aθ (S, A ) − (1 − γ)w⊤ 
+
+> θ
+
+ψθ (S, A ))︁ 2]︂ ≤ εbias , (76) 
+
+Eν⋆b [∥ψθ (S, A )∥22] ≤ G2
+
+> ⋆
+
+. (77) 
+
+Then, for every θ ∈ Θb,
+
+μF
+
+G⋆(︁ J⋆b − J(θ))︁ ≤ ∥∇ J(θ)∥2 + μF
+
+G⋆(1 − γ)
+
+√εbias . (78) 27 Published as a conference paper at ICLR 2027 
+
+Proof. The standard performance-difference argument (Kakade & Langford, 2002; Agarwal et al., 2021, Lemma 2) gives 
+
+J⋆b − J(θ) = 11 − γ Eν⋆b [Aθ (S, A )] .
+
+The compatible-advantage bound (76), together with (77) and Cauchy–Schwarz, implies 
+
+J⋆b − J(θ) ≤ G⋆∥wθ ∥2 +
+
+√εbias 
+
+1 − γ .
+
+Fisher nondegeneracy gives ∥wθ ∥2 ≤ ∥∇ J(θ)∥2/μ F . Rearranging proves (78). Two remarks on Proposition E.13 are in order. First, (78) is the unconstrained form, stated through 
+
+∇J rather than through the gradient mapping of (17). The two are related by the exact identity ⃦⃦ 
+
+∇J(θ) − G α(θ)⃦⃦ 2 = 1
+
+α dist (︁ θ + α∇J(θ), Θb)︁ , (79) since α(︁ ∇J(θ) − G α(θ))︁ =(︁ θ + α∇J(θ))︁ − ΠΘb(︁ θ + α∇J(θ))︁ , the normal-cone component discarded by the projection. Accordingly (78) supplies clause (iii) with √μ = μF /G ⋆ and Chc =
+
+μF /[G⋆(1 − γ)] at every θ whose ascent step is feasible, and in general up to the deficit (79); clause (iii) as stated asks in addition that this deficit not create a nonoptimal constrained stationary point, and Proposition E.14 verifies that requirement in closed form on a network family. Second, the bounded-score and smoothness clauses of Assumption 4.1 are separate conditions and must be verified on their own. The next result exhibits a family on which every constant in Assumption 4.1 and Definition 2.1 is available in closed form. The construction couples states across neighbours and puts the action interaction in the reward, while keeping the state transition free of the actions. 
+
+Proposition E.14 (A network family with explicit policy constants) . Let G = ( V, E) be undirected with maximum degree ∆G , and let Si = Ai = {0, 1} with 
+
+Pi(S′ 
+
+> i
+
+= 1 | s, a ) = 14 + 12|N i|∑︂ j∈N i
+
+sj , (80) 
+
+and μ0 the product of independent Bernoulli(1 /2) laws. For η > 0 and 0 < ζ ∆G < 1 let 
+
+ri(s, a ) = ai − ζ
+
+2∑︂ j:{i,j }∈E 
+
+aiaj + ηs i, (81) 
+
+so that rR = 1 and Rmax = 1 + ζ∆G /2 + η. Take the localized class to be the state-independent product policies 
+
+Θb := [ −R, R ]N , πθi (1) = pi = σ(θi),
+
+which lies in the b = 0 class of (2) with RΘ = R, and write p− = σ(−R), p+ = σ(R) = 1 − p−.Then clauses (i) –(ii) of Assumption 4.1 hold with 
+
+Lψ,i = 1 , LJ = 1/4 + ζ∆G /16 
+
+N (1 − γ) ,
+
+the hypotheses of Proposition E.13 hold with 
+
+μF = p−p+, G⋆ = √N , εbias =(︃ ζ|E| 
+
+N)︃ 
+
+> 2
+
+, (82) 
+
+so that (78) holds with √μ = p−p+
+
+√N , Chc = p−p+
+
+√N (1 − γ) .
+
+Clause (iii) itself holds on this family directly and with no residual: for every R ≥ 12 , every actor step α ≤ 1/L J , and every θ ∈ Θb,
+
+√μG(︁ J⋆b − J(θ))︁ ≤⃦⃦ Gα(θ)⃦⃦ 2, √μG := 2(1 − ζ∆G ) p−p+
+
+R√N , (83) 
+
+so clause (iii) may be taken with √μ = √μG and Chc 
+
+√εbias = 0 . Finally, Definition 2.1 holds with 
+
+cEDP = η/ (1 − γ) and ρ = γ. All of these constants are independent of the optimization horizon. 
+
+28 Published as a conference paper at ICLR 2027 
+
+Proof. The transition (80) takes values in [1 /4, 3/4] , depends on sNi only, and does not depend on 
+
+a; the next local states are conditionally independent given (s, a ) because the driving randomness is independent across agents. The reward (81) depends on (si, a Ni ), so rR = 1 .
+
+Objective. Because the state process does not depend on the actions and the policy does not de-pend on the states, the actions at each time are independent across agents with E[Ai] = pi, and ∑︁ 
+
+> i
+
+∑︁ j:{i,j }∈E pipj = 2 ∑︁ {i,j }∈E pipj . Hence 
+
+J(θ) = Cs + 1
+
+N (1 − γ)
+
+⎡⎣∑︂ 
+
+> i
+
+pi − ζ∑︂ 
+
+> {i,j }∈E
+
+pipj
+
+⎤⎦ , (84) with Cs independent of θ. Since 1 − ζ∑︁ j:{i,j }∈E pj ≥ 1 − ζ∆G > 0, the objective is strictly increasing in each pi, so J⋆b is attained at θ⋆ = ( R, . . . , R ).
+
+Scores and smoothness. The score is ψi = ai −pi, so |ψi| ≤ 1 and Lψ,i = 1 . Writing p′ 
+
+> i
+
+= pi(1 −pi)
+
+and using |p′
+
+> i
+
+| ≤ 1/4 and |p′′  
+
+> i
+
+| ≤ 1/4, differentiating (84) gives ⃓⃓⃓⃓ 
+
+∂2J∂θ 2
+
+> i
+
+⃓⃓⃓⃓ ≤ 1/4
+
+N (1 − γ) ,⃓⃓⃓⃓ ∂2J∂θ i∂θ j⃓⃓⃓⃓ ≤ ζ/ 16 
+
+N (1 − γ) for {i, j } ∈ E ,
+
+and zero otherwise, so the largest absolute row sum, and hence the operator norm of the Hessian, is at most LJ as stated. 
+
+Fisher matrix and comparator score bound. The actions are conditionally independent with E[ψi] = 0 and E[ψ2 
+
+> i
+
+] = pi(1 − pi), so 
+
+F(θ) = diag (︁ pi(1 − pi))︁ Ni=1 ⪰ p−p+I
+
+for every θ ∈ Θb, which gives μF = p−p+ and makes ∇J(θ) lie in the range of F(θ). Also 
+
+∥ψθ ∥22 =∑︁ i ψ2 
+
+> i
+
+≤ N pointwise, so (77) holds with G⋆ = √N .
+
+Compatible-advantage error. The stage reward is the only action-dependent term and the state law is action-free, so Aθ (s, a ) = ¯ r(s, a ) − EA∼πθ [¯ r(s, A )] . Substituting ui := ai − pi and aiaj − pipj =
+
+uiuj + pj ui + piuj gives 
+
+Aθ (s, a ) = 1
+
+N∑︂ i
+
+⎛⎝1 − ζ∑︂ 
+
+> j:{i,j }∈E
+
+pj
+
+⎞⎠ ui − ζN∑︂ {i,j }∈E 
+
+uiuj .
+
+From (84) and F(θ) = diag( p′
+
+> i
+
+),
+
+wθ,i =(︁ F(θ)†∇J(θ))︁ i = 1 − ζ∑︁ j:{i,j }∈E pj
+
+N (1 − γ) ,
+
+so (1 − γ)w⊤ 
+
+> θ
+
+ψθ reproduces the first sum exactly and 
+
+Aθ − (1 − γ)w⊤ 
+
+> θ
+
+ψθ = − ζN∑︂ {i,j }∈E 
+
+uiuj .
+
+Since |ui| ≤ 1, this residual is bounded by ζ|E| /N pointwise, hence in mean square under ν⋆b , which gives (82). Proposition E.13 then supplies the stated √μ and Chc .
+
+Gradient-mapping domination. Write ui := R − θi ∈ [0 , 2R] and ci := 1 − ζ∑︁ j:{i,j }∈E pj ≥
+
+1 − ζ∆G > 0. Differentiating (84) gives ∂θi J = cip′
+
+> i
+
+/[N (1 − γ)] ≥ a := (1 − ζ∆G )p−p+/[N (1 −
+
+γ)] > 0, so every partial derivative is strictly positive and θ⋆ = ( R, . . . , R ) is the unique maximizer. Because Θb is the box [−R, R ]N and each partial derivative is positive, the projection in Gα can clip only at the upper endpoint, so 
+
+Gα(θ)i = min {︂ ∂θi J, ui
+
+α}︂ ≥ min {︂ a, ui
+
+α}︂ ≥ 0.
+
+If ui/α ≥ a the middle term equals a ≥ au i/(2 R) because ui ≤ 2R; otherwise it equals ui/α ≥
+
+au i/(2 R) because αa ≤ 2R, which holds since α ≤ 1/L J ≤ 4N (1 − γ), a ≤ 1/[4 N (1 − γ)] and 
+
+R ≥ 12 . Hence Gα(θ)i ≥ au i/(2 R) for every i, and since all entries are nonnegative, ⃦⃦ 
+
+Gα(θ)⃦⃦ 2 ≥ 1
+
+√N
+
+> N
+
+∑︂ 
+
+> i=1
+
+Gα(θ)i ≥ a
+
+2R√N
+
+> N
+
+∑︂ 
+
+> i=1
+
+ui.
+
+29 Published as a conference paper at ICLR 2027 On the other side, p2+ − pipj = p+(p+ − pj ) + pj (p+ − pi) ≥ 0, so dropping that term in (84) and using that σ is 14 -Lipschitz gives 
+
+J⋆b − J(θ) ≤ 1
+
+N (1 − γ)
+
+> N
+
+∑︂ 
+
+> i=1
+
+(p+ − pi) ≤ 14N (1 − γ)
+
+> N
+
+∑︂ 
+
+> i=1
+
+ui.
+
+Combining the two displays and substituting a yields (83). 
+
+Exponential decay. Fix ℓ ≥ rR = 1 and two pairs with yℓi (s, a ) = yℓi (˜︁ s, ˜︁ a). The time-zero reward 
+
+ri is a function of (si, a Ni ) and therefore agrees. For t ≥ 1 the actions are drawn from the state-independent policy, so the action-dependent part of E[ri(St, A t)] is a constant independent of the initial pair, and the only remaining dependence is η E[Si,t | s]. Iterating (80) shows that E[Si,t | s]
+
+is a function of sN ti alone, so the two values agree for every t ≤ ℓ. For t > ℓ they differ by at most one, whence ⃓⃓ 
+
+Qθi (s, a ) − Qθi (˜︁ s, ˜︁ a)⃓⃓ ≤ η
+
+> ∞
+
+∑︂ 
+
+> t=ℓ+1
+
+γt = η
+
+1 − γ γℓ+1 ,
+
+uniformly over θ ∈ Θb.Through (83) the same family satisfies clause (iii) with no policy-side residual at all, at the cost of a route that uses the explicit form of J rather than the generic compatible-advantage argument; the εbias of (82) is therefore a property of the sufficient condition of Proposition E.13 and not of the family. The family verifies the policy-side and decay conditions only: the constants of the environments in Appendix F, containment of the unprojected update in [−R, R ]N for all horizons, and the critic representation error are all outside its scope. E.5 PROJECTED ASCENT AND PROOF OF THE MAIN THEOREM 
+
+We complete the proof by analyzing the projected ascent step (16). Write 
+
+gt := ∇J(θt), et := ht − gt, ∆t := J⋆b − J(θt) ≥ 0,
+
+the last because θt ∈ Θb and J⋆b = sup θ∈Θb J(θ). Since θt+1 = Π Θb (θt + αh t), write the realized displacement and the empirical (sample) gradient mapping as 
+
+St := θt+1 − θt,ˆ︁ Gt := 1
+
+α St = 1
+
+α(︁ ΠΘb (θt + αh t) − θt)︁ ,
+
+so that Gα(θt) = 1 
+
+> α
+
+(Π Θb (θt + αg t) − θt) is its population counterpart from (17). Because the Euclidean projection onto the convex set Θb is nonexpansive, ⃦⃦ˆ︁ 
+
+Gt − G α(θt)⃦⃦ 2 = 1
+
+α⃦⃦ ΠΘb (θt + αh t) − ΠΘb (θt + αg t)⃦⃦ 2 ≤ ∥ ht − gt∥2 = ∥et∥2. (85) 
+
+Lemma E.15 (Actor feasibility) . For any step sizes and any realized directions, if θ0 ∈ Θb then the projected update (16) satisfies θt ∈ Θb for every t ≥ 0.Proof. Each block satisfies θi,t +1 = Π Θb,i (·) ∈ Θb,i by definition of the Euclidean projection, and 
+
+θ0 ∈ Θb =∏︁ i Θb,i ; hence θt = ( θ1,t , . . . , θ N,t ) ∈ Θb for all t.
+
+Lemma E.16 (One-step sufficient increase) . Suppose clause (ii) of Assumption 4.1 holds and the actor step satisfies α ≤ 1/L J . Then for every outer iteration t,
+
+J(θt+1 ) ≥ J(θt) + α
+
+4⃦⃦ˆ︁ Gt⃦⃦ 22 − α∥et∥22. (86) 
+
+Proof. Both θt, θ t+1 ∈ Θb by Lemma E.15, and Θb is convex, so the segment [θt, θ t+1 ] ⊂ Θb and 
+
+LJ -smoothness gives 
+
+J(θt+1 ) ≥ J(θt) + ⟨gt, S t⟩ − LJ
+
+2 ∥St∥22, (87) 30 Published as a conference paper at ICLR 2027 where St = θt+1 − θt = αˆ︁ Gt. Because θt+1 = Π Θb (θt + αh t) is the Euclidean projection of 
+
+θt + αh t onto the convex set Θb, the obtuse-angle (variational) inequality gives, for the feasible point θt ∈ Θb,
+
+⟨(θt + αh t) − θt+1 , θ t − θt+1 ⟩ ≤ 0,
+
+that is, α⟨ht, S t⟩ ≥ ∥ St∥22. Splitting ht = gt + et,
+
+⟨gt, S t⟩ ≥ 1
+
+α ∥St∥22 − ⟨ et, S t⟩ ≥ 1
+
+α ∥St∥22 − ∥ et∥2∥St∥2. (88) Substituting (88) into (87) and using α ≤ 1/L J , i.e. LJ /2 ≤ 1/(2 α),
+
+J(θt+1 ) ≥ J(θt) + 1
+
+α ∥St∥22 − ∥ et∥2∥St∥2 − 12α ∥St∥22 = J(θt) + 12α ∥St∥22 − ∥ et∥2∥St∥2.
+
+By Young’s inequality ∥et∥2∥St∥2 ≤ 14α ∥St∥22 + α∥et∥22, so 
+
+J(θt+1 ) ≥ J(θt) + 14α ∥St∥22 − α∥et∥22.
+
+Finally ∥St∥22 = α2∥ˆ︁ Gt∥22 gives (86). We first record the mapping-based stationarity rate, then convert it to a policy gap through clause (iii). 
+
+Proposition E.17 (Averaged gradient-mapping stationarity) . Suppose clauses (i)–(ii) of Assump-tion 4.1, Definition 2.1, Assumption 4.2, and the actor-sampling condition of Proposition 4.4 hold, that θ0 ∈ Θb, and that α ≤ 1/L J . Let τ be uniform on {0, . . . , T − 1}, independent of the run. Then 
+
+E⃦⃦ Gα(θτ )⃦⃦ 22 ≤ 8Jrng 
+
+αT + 10 ε2AC . (89) 
+
+Proof. Rearranging (86), taking total expectations, and using ∥ˆ︁ Gt∥22 ≥ 12 ∥G α(θt)∥22 − ∥ et∥22 from (85) and ∥u + v∥22 ≤ 2∥u∥22 + 2 ∥v∥22,
+
+α
+
+8 E∥G α(θt)∥22 ≤ E[J(θt+1 ) − J(θt)] + 5α
+
+4 E∥et∥22.
+
+Proposition 4.4 and the tower property give E∥et∥22 ≤ ε2AC . Summing over t = 0 , . . . , T − 1,telescoping J, and using J(θT ) − J(θ0) ≤ Jrng ,
+
+α
+
+8 
+
+> T−1
+
+∑︂ 
+
+> t=0
+
+E∥G α(θt)∥22 ≤ Jrng + 5α
+
+4 T ε 2AC .
+
+Dividing by αT / 8 and using E∥G α(θτ )∥22 = T −1∑︁ t<T E∥G α(θt)∥22 gives (89). 
+
+Proof of Theorem 4.5. By clause (iii), √μ ∆t ≤ ∥G α(θt)∥2 + Chc 
+
+√εbias for every t, so averaging over τ and using Jensen’s inequality E∥G α(θτ )∥2 ≤ (E∥G α(θτ )∥22)1/2,
+
+√μ E[∆ τ ] ≤(︁ E∥G α(θτ )∥22)︁ 1/2 + Chc 
+
+√εbias .
+
+Substituting Proposition E.17 and dividing by √μ gives 
+
+E[∆ τ ] ≤ 1
+
+√μ(︄√︃ 
+
+8Jrng 
+
+αT + 10 ε2AC + Chc 
+
+√εbias )︄ , (90) which is (21). Proposition E.17 uses only bounded scores, smoothness, the critic and actor-sampling conditions, and the projection that supplies domain containment. The constants of (19) displayed at the start of Appendix E.3 depend on Lψ , cEDP , nκ, N , γ, and Qmax only, so Proposition 4.4 is available without clause (iii) of Assumption 4.1. The price is that (89) bounds a projected-gradient-mapping norm at a randomly selected iterate rather than the policy gap. 31 Published as a conference paper at ICLR 2027 
+
+Remark E.18 (Feasibility and the role of the compact domain) . Feasibility is unconditional and requires no step-size or horizon condition. The blockwise projection preserves the product-policy factorization and the prescribed observation radius: by (2) each πθi depends on sN bi only, and (16) projects the θi-block back onto Θb,i , which lies in the θi-block. By Lemma E.15 it keeps every iterate in the compact convex set Θb, so the constants of Assumption 4.1 are required only on Θb
+
+and J⋆b is a bona fide constrained optimum. This is what the bounded domain buys: the constants can otherwise degrade along a trajectory, since for a softmax parameterization ∥θi∥2 → ∞ saturates 
+
+πθi , the localized Fisher information degenerates, and the μ of Appendix E.4 tends to 0, inflating the right-hand side of (21); the domain Θb,i excludes this without disturbing the product, b-localized structure, which the blockwise projection preserves exactly. The projected unnormalized step needs no separate admissibility or projection-inactivity condition: the projection itself supplies contain-ment, and the gradient-mapping analysis of Lemma E.16 and Proposition E.17 handles boundary iterates directly. E.6 ACCURACY ABOVE THE FIXED ERROR FLOOR 
+
+Fix the policy domain, the localization radius, the critic architecture, the projection radius, and valid neural and policy constants, and let Bfixed be as in (22). By Proposition 4.3, εTD ≤ Acrit K−1/4 +
+
+χm, so substituting (19) into the bound (21) of Theorem 4.5 and applying √a + b ≤ √a + √b gives 
+
+E [J⋆b − J(θτ )] ≤ Bfixed 
+
+√μ + 1
+
+√μ[︄√︃ 
+
+8Jrng 
+
+αT 
+
++ √10 (︃ CTD ,κ Acrit K−1/4 + 2 FκγHa/2 + Fκ√︂ Cγ
+
+> M
+
+)︃]︄ ,
+
+(91) which separates the fixed floor Bfixed of (22), collecting the localization term Cloc ,κ ρκ+1 and the representation floor CTD ,κ χm, from the four controllable contributions: the optimization horizon 
+
+T , the TD budget K, the actor burn-in Ha, and the actor batch M . For a target excess error ϵ > 0
+
+it therefore suffices to make the bracket at most √μ ϵ . Splitting √μ ϵ equally across the four terms, choose integer budgets satisfying 
+
+T ≥ 128 Jrng 
+
+αμϵ 2 , K ≥(︄ 4√10 CTD ,κ Acrit 
+
+√μ ϵ )︄ 
+
+> 4
+
+,M ≥ 160 Cγ F 2
+
+> κ
+
+μϵ 2 , Ha ≥ 2⌈︄ log (︁ max {1, 8√10 Fκ/(√μ ϵ )})︁ 
+
+log(1 /γ )⌉︄ .
+
+(92) Each of the four terms in the bracket is then at most √μ ϵ/ 4, so the second term of (91) is at most ϵ.Hence, provided the realized trajectory remains in the prescribed policy domain and the remaining hypotheses of Theorem 4.5 hold, 
+
+E [J⋆b − J(θτ )] ≤ Bfixed 
+
+√μ + ϵ. 
+
+The optimization term enters under the square root while the critic and actor-sampling terms enter linearly, so T and M scale with (μϵ 2)−1, K with (μϵ 2)−2, and Ha logarithmically. The budget orders are T = O(ϵ−2), K = O(ϵ−4), M = O(ϵ−2), and Ha = O(log(1 /ϵ )) . The expected number of environment transitions is at most 
+
+T(︃ K
+
+1 − γ + M + Ha)︃ , (93) and with the other constants fixed the critic contribution has order O(ϵ−6/(1 − γ)) .These choices vary neither the localization radius, nor the network width, nor the projection ra-dius, nor the initialization confidence. Reducing Bfixed itself is a different question. Its critic part √10 CTD ,κ χm/√μ requires width and initialization control: it is at most ϵ once χm ≤
+
+32 Published as a conference paper at ICLR 2027 
+
+√μ ϵ/ (√10 CTD ,κ ), which under the width-decay rates assumed in Corollary E.6 holds once 
+
+m ≥ max 
+
+⎧⎨⎩(︄ 
+
+3√10 Ccrit CTD ,κ 
+
+√μ ϵ )︄ 
+
+> 2/a
+
+,(︄ 3√10 Capp CTD ,κ 
+
+(1 − √γ)√μ ϵ )︄ 
+
+> 1/s
+
+⎫⎬⎭ ,δnet ≤ μϵ 2
+
+360 C2TD ,κ Q2max 
+
+,
+
+(94) splitting χm across its linearization, tangent-approximation, and initialization terms. Its localization part √10 Cloc ,κ ρκ+1 /√μ decreases geometrically in κ, and Appendix E.7 gives the radius κ⋆(ϵ) at which it falls below a target together with the per-agent cost that radius carries. Raising κ is not free at a fixed architecture and a fixed sample budget: it enlarges the critic input dimension dκ =
+
+nκd0 and the number of distinct local configurations the critic must fit, which the bound sees only through εapp (m) inside χm; Appendices F.2 and F.3 measure the resulting trade-off directly. The compatible-advantage contribution Chc 
+
+√εbias /√μ is not reducible by any budget. Appendix E.8 records what is and is not available for these quantities. E.7 THE LOCALITY RADIUS REQUIRED FOR A NONTRIVIAL FLOOR 
+
+Corollary 4.6 holds κ fixed, so its per-agent accounting is uniform in N by construction. The question that accounting leaves open is how large κ must be for the floor itself to be small, and whether the resulting window is still small relative to the network. We answer both in closed form. Since nκ ≤ N ,
+
+Cloc ,κ ≤ Cloc := Lψ cEDP 
+
+1 − γ + Lψ γc EDP 
+
+(1 − γ)2 = Lψ cEDP 
+
+(1 − γ)2 , (95) so writing 
+
+Γloc := 
+
+√10 Lψ cEDP 
+
+(1 − γ)2√μ , κ⋆(ϵ) := max {︄ rR, b, ⌈︄ log (︁ max {1, Γloc /ϵ })︁ 
+
+log(1 /ρ )⌉︄ − 1}︄ , (96) the localization part of Bfixed /√μ is at most ϵ for every κ ≥ κ⋆(ϵ). Combining (96) with the ball bound (42) gives the per-agent cost at that radius. 
+
+Corollary E.19 (Locality at a target localization floor) . Let ϵ > 0 and κ = κ⋆(ϵ). On a graph family of maximum degree ∆G the critic input dimension satisfies dκ⋆ = nκ⋆ d0 with 
+
+nκ⋆ ≤
+
+⎧⎪⎪⎨⎪⎪⎩
+
+2κ⋆ + 1 = O(︃ log(Γ loc /ϵ )log(1 /ρ ))︃ , ∆G = 2 ,
+
+1 + ∆G (∆ G − 1) κ⋆
+
+∆G − 2 = O(︁(︁ Γloc /ϵ )︁ s)︁ , s := log(∆ G − 1) log(1 /ρ ) , ∆G ≥ 3.
+
+(97) 
+
+More generally, if the family has polynomial ball growth nκ ≤ cG κDG , then dκ⋆ =
+
+O(︁ d0(log(Γ loc /ϵ )) DG)︁ .
+
+Three consequences of this schedule are worth stating explicitly. First, Γloc is not uniform in N . In the family of Proposition E.14 one has Lψ = √N , cEDP =
+
+η/ (1 − γ), ρ = γ and √μ = 2(1 − ζ∆G )p−p+/(R√N ), hence 
+
+Γloc =
+
+√10 R η N 
+
+2(1 − ζ∆G )p−p+(1 − γ)3 = Θ( N ), κ⋆(ϵ) = Θ (︃ log( N/ϵ )log(1 /γ ))︃ . (98) The return range of that class is O(1) by (84), so on it a radius growing logarithmically in N already suffices to make Theorem 4.5 informative. Second, locality nevertheless survives on the graphs this line of work targets. On the ring of (98), 
+
+∆G = 2 and (97) gives dκ⋆ = Θ (︁ d0 log( N/ϵ ))︁ , against the 4N of a full-input critic; the same holds for grids and, more generally, for any family of polynomial ball growth. On families whose balls grow exponentially the schedule (96) yields dκ⋆ = O(︁ d0(Γ loc /ϵ )s)︁ , which is a strict saving over the global input only when 
+
+ρ (∆ G − 1) < 1, (99) 33 Published as a conference paper at ICLR 2027 that is, when the spatial-decay rate beats the branching factor. Condition (99) is checkable from γ, b
+
+and the graph alone through ρ = γ1/(1+ b), and it is the precise sense in which the finite-hop design is a saving rather than a reparameterization. Third, the √N in Lψ is not an artifact of the truncation argument and does not admit a cancellation across agents. The blockwise identity (31) already carries the factor 1/N in front of the sum over j,so the per-block bias Lψ,i cEDP ρκ+1 /(1 − γ) is free of N ; the √N enters only when the N blocks are aggregated in the Euclidean norm through Lψ = ( ∑︁ i L2
+
+> ψ,i
+
+)1/2, and the exact gradient ∥∇ J∥2
+
+carries the same factor. What makes the floor N -dependent is therefore not the localization step but the comparison of an ℓ2 stationarity measure against an O(1) objective range, which enters through 
+
+1/√μ = G⋆/√μF with G⋆ = Θ( √N ) in Proposition E.13. Schedule (96) is the accounting that this scaling forces, not a deficiency of Lemma 3.1. For fixed κ on a bounded-degree graph with uniformly bounded per-node encoding dimension, nκ
+
+and dκ are uniformly bounded in N . Total computation scales at least linearly in N , and no network-wide coordination is used: the projected update (16) is fully decentralized. E.8 REPRESENTATION CONDITIONS AND THEIR SCOPE 
+
+The assumptions of Section 4 are stated at the level of the constants cEDP , ρ (Definition 2.1), 
+
+μ, C hc , ε bias (Assumption 4.1), and εTD (Assumption 4.2). We record here what can and cannot be concluded about their realizability, separating the conditions that are properties of the architec-ture from the one that is a property of the target .The architecture-side conditions are the network-geometry bounds of Assumption E.3: the envelopes 
+
+Q0, G 0 and the linearization errors εf (m), ε ϕ(m), holding on an initialization event of probability at least 1 − δnet . These do not refer to the Bellman target, to the policy, or to the graph; they are statements about a depth-D, width-m network on a bounded parameter ball, and bounds of exactly this form are available in the neural actor–critic literature. For a depth-D ReLU network constrained to a layerwise Frobenius ball ∥W (h) − W (h)init ∥F ≤ B of constant radius, Gaur et al. (2024) use, from Fu et al. (2020, Lemma F.3), a bound of the form ⃓⃓ˆ︁ 
+
+Qi,κ (x; W ) −ˆ︁ Qtan  
+
+> i,κ
+
+(x; W )⃓⃓ =˜︁ O(︂ m−1/6D5/2)︂ (100) uniformly over inputs and over the ball, on an initialization event whose failure probability is expo-nentially small in a positive power of the width, and carry it through a multilayer neural actor–critic analysis. This is the quantity (52) asks for, and in the notation of Corollary E.6 it is the case a = 1 /6
+
+with the depth absorbed into Clin . The companion gradient bound (53) is of the same type, and we state both as hypotheses rather than transcribing a derivation for the parameterization used here, in which the input and output layers are fixed at their random draw and only the hidden matrices are trained. Two features of (100) are worth recording because they shape what the critic floor can be. It is a width rate at a radius that does not grow with the problem, so B must be treated as a fixed architectural choice and not as a quantity enlarged to buy representation power; and it degrades in depth, so D enters the floor adversely, as it already does through R0 = B√D in (58). The target-side condition is εapp (m) of (54), the error of approximating Qθi,κ by the tangent class at the chosen radius. This one is not an architectural fact and is not derived here. Remark E.7 explains why: without a regularity condition on the target, a measurable Qθi,κ admits no uniform width– accuracy rate. The same quantity appears as an assumption in the works this analysis is closest to, in the form min θ′ E[( Qθ′ − T π Qθ )2] ≤ εapprox (Gaur et al., 2024, Assumption 4), and likewise in Cai et al. (2019) and Fu et al. (2020). What is specific here is only the target: εapp is measured against the conditional finite-hop fixed point of Proposition 3.2 rather than against a global Bellman image, so the finite-hop restriction enters the critic problem through which function is being approximated and not through an extra assumption. Two consequences follow for the floor χm of (58). First, χm does not vanish at fixed width: it is a representation floor, and Corollary 4.6 is stated as accuracy above it rather than as convergence to zero. Second, its dependence on the localization radius is indirect. The constants Acrit and χm are built from B, D, Q0, G0 and the linearization errors, none of which mentions κ; the radius enters the critic input dimension dκ = nκd0, and therefore the difficulty of the regression at a fixed sample 34 Published as a conference paper at ICLR 2027 budget, only through εapp (m) and the constants Q0, G 0 that the encoding scale fixes. The behaviour in κ that Appendix F measures is therefore a finite-budget effect that this floor does not resolve on its own. Because spatial decay does not by itself force the compatible-advantage error to vanish, Theorem 4.5 retains εbias explicitly, and Corollary 4.6 does not assert that the error floor can be driven to zero on every instance. 
+
+## F EXPERIMENTAL DETAILS 
+
+F.1 IMPLEMENTATION AND PROTOCOL 
+
+The first three paragraphs cover the synthetic rings of Section 5.1; the last covers the CSMA envi-ronment and the topologies of Section 5.2. 
+
+Learners. Local trains a private ReLU multilayer perceptron (MLP) critic per agent on its own 
+
+κ-hop encoded inputs and takes the localized actor step of Section 3.3. FI/LA and FI/FA differ from it in the critic input alone, or in the critic input and the actor aggregation radius, respectively. Every other component is shared, namely the same environment instances and seeds, the same sampling scheme, the same critic architecture family, and the same T , K, M and Ha.
+
+Controlled ring MDP. The environment has binary local states and actions, discount γ = 0 .9,one-hop transition coupling of strength 0.8, and reward radius rR = 1 . Critics have width 64 and depth 3 and use K = 200 TD updates per outer iteration at step size 0.05 . Restart-chain burn-in is 
+
+20 , the actor batch is M = 64 , and the actor runs for 400 iterations with constant step 0.4. Each of the 20 seeds determines both a generated MDP instance and the optimization randomness, so the intervals reflect both instance and training variability. Means and paired differences use bootstrap 
+
+95% confidence intervals with 10 ,000 resamples. For each instance, finite-state enumeration computes J(θ) exactly for any specified policy. The reference policy is the best result of four exact-gradient ascent restarts, each run for 3000 iterations within Θb; denote its return by Jref . We report the exactly evaluated reference gap Jref − J(θT ).Because Jref is the best value found by this procedure, the reference gap may be negative. 
+
+Large-N comparison protocol. The sampled-ring study uses N ∈ { 8, 16 , 32 , 64 }, width 64 ,depth 3, K = 200 , M = 64 , and T = 400 . Each final return averages 20 episodes of horizon 200 ,and reported intervals use the paired seeds 0–19 ; the seeds 20 –24 are held out and used only for step-size selection. All runs of this study were executed on NVIDIA H100 NVL GPUs. 
+
+Wireless random access and structural accounting. The large-N environment is a CSMA-type process: queued neighboring transmitters collide, while an isolated transmission succeeds and re-ceives reward one. Write ∆G := max j deg( j) for the largest node degree, as in Corollary 4.6 and (42); this is distinct from the per-node encoding dimension d0 of Section 3.3. For κ = 1 and binary one-hot state/action encodings, the maximum zero-padded critic input is dκ = 4(∆ G + 1) , and an actor batch consumes at most M ∆G remote critic scalars. These graph-derived worst-agent quan-tities count critic scalars received from other agents. Monte Carlo returns use horizon 200 and 20 
+
+episodes. In the N = 20 radius sweep, the 20 paired seeds vary training and evaluation randomness on the same CSMA ring. F.2 SOLUTION -QUALITY AND LEARNING DIAGNOSTICS 
+
+Spatial-decay and radius diagnostics. For each seed, Figure 3a evaluates a separately initialized fixed policy. Exhaustive enumeration computes, for each agent, the largest oscillation of Qθi over global state–action pairs that agree on the κ-hop ball; the plot averages these exact per-agent quan-tities over agents and seeds. This estimates mean fixed-policy oscillation over the sampled policies; Definition 2.1 instead takes a uniform bound over policies. A geometric fit over κ = 1 , 2, 3 gives ˆ︁ 
+
+ρ ≈ 0.07 . The dashed line shows the finite-propagation reference slope γ κ scaled at κ = 1 ; these instances use b = 0 , for which Proposition B.1 gives ρ = γ. The logarithmic panel omits the exactly zero value at κ = 4 .35 Published as a conference paper at ICLR 2027 At a fixed critic budget, the reference gap in Figure 3b falls from 1.13 at the out-of-regime point 
+
+κ = 0 to 0.11 at κ = 1 , then rises to 0.35 and 0.50 at κ = 2 , 3. The pattern is consistent with reduced truncation bias followed by increased finite-budget estimation difficulty. 1 2 3   
+
+> truncation radius ∙
+> 10 −2
+> 10 −1
+> 10 0
+> local-Q oscillation
+> scaled °∙slope exact oscillation
+
+(a) Fixed-policy local-Q oscillation. 0 1 2 3     
+
+> critic radius ∙
+> 0.0 0.2 0.4 0.6 0.8 1.0 1.2 1.4
+> reference gap  Jref  ¡ J(μT) ∙¸rR= 1
+> outside the standing regime
+
+(b) Finite-budget radius tradeoff. 
+
+Figure 3: Spatial-decay diagnostics on the controlled N = 8 ring. Each plotted quantity is evaluated exactly for its specified policy; error bars in (b) are bootstrap 95% confidence intervals over 20 
+
+seeds, each defining an MDP instance and optimization randomness. 
+
+Localization radius on the N = 20 CSMA ring. Figure 4 gives a second radius sweep. The mean final return at κ = 1 is 2.348 [2 .262 , 2.436] ; its paired differences from κ = 2 and κ = 3 
+
+are 0.288 [0 .205 , 0.385] and 0.476 [0 .399 , 0.558] , respectively. The κ = 0 point lies outside the standing requirement κ ≥ max {rR, b }, which equals 1 here since b = 0 and rR = 1 .0 1 2 3    
+
+> localization radius ∙
+> 0.5 1.0 1.5 2.0 2.5
+> final Monte Carlo return  J(μT)
+> ∙¸rR= 1
+> outside the standing regime
+
+Figure 4: Localization-radius sweep on the fixed N = 20 CSMA ring ( 20 paired seeds; pointwise bootstrap 95% confidence intervals). Here κ controls both the critic window and the actor aggrega-tion, and κ = 0 is outside the rR = 1 standing regime. F.3 DIRECT MEASUREMENT OF THE CRITIC RISK 
+
+We measure the critic risk ∥ˆ︁ Qi,κ −Qθi,κ ∥L2(νθ ) against the exact conditional Bellman fixed point. On the N = 5 ring the joint chain is small enough to enumerate, so for a fixed θ we form the discounted occupancy νθ in closed form, build the stationary conditional law from it, and solve the resulting conditional Bellman system as a linear fixed point. Two checks confirm the solver: at κ equal to the full radius the computed Qθi,κ reproduces the global Qθi to machine precision ( ∼ 10 −15 ), and the induced localization bias decays geometrically in κ at a ratio close to the ˆρ measured independently in Figure 3a. Results average 20 seeds, the same seed budget as the rest of the appendix. All critic-36 Published as a conference paper at ICLR 2027 25 100 400   
+
+> inner TD budget K
+> 0.5 0.6 0.7 0.8 0.9
+> critic risk
+> c= p
+> K+ floor
+> measured
+
+(a) Risk versus inner TD budget K.16 64 256    
+
+> critic width m
+> 0.60 0.65 0.70
+> critic risk
+> c m ¡a= 2+ floor
+> measured
+
+(b) Risk versus critic width m.0 1 2      
+
+> localization radius ∙
+> 0.3 0.4 0.5 0.6 0.7
+> critic risk
+> total vs. Qμi
+> vs. Qμi; ∙
+
+(c) The κ trade-off. 
+
+Figure 5: Measured critic risk against the exact conditional Bellman fixed point on the N = 5 ring, 
+
+20 seeds. Dashed curves in (a)–(b) are descriptive least-squares references. In (c), estimation error grows with the input window while total error is minimized at an interior κ. Bars are bootstrap 95% 
+
+confidence intervals of the mean. risk numbers below are computed from this exact construction; we do not report the corresponding quantities at sizes where the conditional Bellman system cannot be solved exactly. Figure 5 reports the K, m, and κ slices. The risk decreases monotonically in the inner TD budget 
+
+K (0.886 → 0.509 from K = 25 to K = 800 ) and in width m (0.701 → 0.601 from m = 16 to 
+
+m = 256 ); it also decreases in depth D (0.676 → 0.612 from D = 2 to D = 4 ), which we measure but do not plot. The dashed c/ √K + floor and cm −a/ 2 + floor curves are descriptive least-squares references for these finite sweeps. The κ slice illustrates the estimation–localization trade-off in the error decomposition. The esti-mation error against Qθi,κ grows with κ (0.330 → 0.671 ), because a larger window is a higher-dimensional regression at a fixed sample budget, while the localization bias shrinks. The total error against the global Qθi is smallest at κ = 1 (0.648 , against 0.678 at κ = 0 and 0.671 at κ = 2 ); the differences are small, with 15 /20 seeds favouring κ = 1 in each comparison. At κ = 2 , the full win-dow for N = 5 , the two curves coincide and recover the full-window limit. These are fixed-policy measurements of the critic alone; they are not an evaluation of the actor iterate that Theorem 4.5 bounds. F.4 A WINDOW -SIZE SWEEP : THE STRUCTURAL ACCOUNTING 
+
+The benchmarks above keep the finite-hop window small: at κ = 1 on a binary ring it has 
+
+(|S i||A i|)nκ = 64 configurations at every N , so increasing the number of agents does not enlarge what a single critic has to represent. This subsection varies the per-agent state cardinality instead, which grows the window geometrically while leaving the graph untouched, and asks whether the finite-hop input is still the better one once the window is large. 
+
+Environment. The multi-level-queue CSMA process places a queue qi ∈ { 0, . . . , Q cap } at each node of a ring, with ai ∈ { 0, 1} and μ0 the product of uniform laws on {0, . . . , Q cap }. Writ-ing att i = ai1{qi ≥ 1}, a node succeeds when it attempts alone among its neighbours, serves 
+
+min {qi, B serve } packets on success, then receives one arrival with probability λa and drops it if the queue is full: 
+
+ri = min {qi, B serve }
+
+Bserve 
+
+succ i − ch
+
+qi
+
+Qcap 
+
+− cd drop i,
+
+where ch is the per-unit holding cost and cd the cost of a dropped arrival. The simulator returns the realized value of this expression, whose only randomness given (q, a ) is the arrival indicator inside 
+
+drop i; the stage reward of Section 2.1 is its conditional expectation 
+
+ri(qNi , a Ni ) := E[︁ ·⃓⃓ q, a ]︁ = min {qi, B serve }
+
+Bserve 
+
+succ i − ch
+
+qi
+
+Qcap 
+
+− cdλa1{qpost  
+
+> i
+
+= Qcap },
+
+37 Published as a conference paper at ICLR 2027 Table 2: Window cardinality against encoded critic input dimension on the multi-level-queue ring at N = 64 and κ = 1 . “Window” counts the distinct κ-hop state–action configurations, (2( Qcap +1)) nκ with nκ = 3 ; dκ = nκ(Qcap + 3) is the zero-padded encoded input the critic actually reads, against N (Qcap + 3) for a critic given the whole graph.                 
+
+> Qcap |S i|Window configurations dκfull-input dim.
+> 1264 12 256 784096 30 640 31 32 262144 102 2176
+
+where succ i and the post-service level qpost  
+
+> i
+
+are deterministic functions of (qNi , a Ni ). Every term is therefore a function of (qNi , a Ni ), so rR = 1 , the transition factorizes as in (1), and Rmax =1 + ch + cd. The realized value is a bounded unbiased sample of ri, so the conditional Bellman operator (11) and the TD analysis are unaffected by which of the two the simulator reports. At 
+
+Qcap = 1 , ch = cd = 0 , and Bserve = 1 the process reduces to the binary random-access model of Appendix F. The runs below use λa = 0 .6, Bserve = 2 , ch = 0 .3, and cd = 1 .0, chosen so that the queue level enters the optimal localized policy. 
+
+Protocol. Only Qcap varies across the sweep and only the critic input scope varies between Local and FI/LA, with the actor loop, the sampling scheme, and every budget held fixed at κ = 1 , γ = 0 .9,
+
+T = 300 , K = 200 , M = 64 , evaluation horizon 200 over 20 episodes, and 20 paired seeds. The metric is the final Monte Carlo return; exact enumeration is infeasible at these sizes. 
+
+The structural measurement. Table 2 records how the two quantities separate at N = 64 . The number of distinct κ-hop configurations grows as (2( Qcap + 1)) nκ , geometrically in the per-agent state cardinality, while the encoded critic input grows only as dκ = nκ(Qcap + 3) . At Qcap = 31 
+
+these are 262144 against 102 . This is a property of the window and the encoding, and does not depend on any learning outcome. 
+
+Locality is not a constraint at the largest window. At Qcap = 31 and N = 64 Local with 
+
+dκ = 102 attains −1.0253 ± 0.0038 against −1.1158 ± 0.0034 for FI/LA, whose input is the whole graph at dκ = 2176 , a paired advantage of 0.0905 that is positive on all 20 seeds with minimum 
+
+0.0545 . Giving the critic the entire configuration therefore does not pay for its input dimension at this budget. 
+
+What the sweep establishes. The comparison of Section 5.1 was made on a window of 64 state– action configurations, where the finite-hop restriction discards little. Here the window carries 
+
+262144 configurations and the conclusion is unchanged: the κ-hop input remains the better one, at an encoded dimension of 102 against 2176 . This is the per-agent reading of Corollary 4.6 at a window that is far too large to be traversed at the sampling budget used, so the critic has to generalize across local configurations rather than record them. F.5 TOPOLOGY CONSTRUCTION AND WORST -AGENT ACCOUNTING 
+
+The torus uses the nearest factorization of N into a periodic rectangular grid; at N = 8 its 2 × 4 ge-ometry has three distinct neighbors because the two vertical wrap-around neighbors coincide, while 
+
+N ≥ 16 has degree four. EuroRoad and US Power are taken from a public network repository (Rossi & Ahmed, 2015); for each we start in the largest connected component and take a connected induced breadth-first search (BFS) subgraph of the requested size. Irregular local encodings are zero-padded to the largest κ-hop input used by the batched critic. Table 3 and Figure 6 summarize the resulting locality and implementation costs. The table also shows the limit of the uniform-in-N reading: the ring and the torus keep ∆G , and hence dκ, fixed as N grows, whereas the two repository graphs do not, their largest degree rising from 8 and 9 at 
+
+N = 64 to 10 and 14 at N = 512 . End to end on the ring, the measured critic-side peak device memory grows from 68 to 152 MB between N = 8 and N = 512 for the localized implementation, 38 Published as a conference paper at ICLR 2027 against 69 to 3383 MB for the full-input one (Figure 6b), and the wall time per actor iteration at 
+
+N = 64 is 1.108 times the localized one for the full input (Figure 6c). Table 3: Representative worst-agent locality accounting at κ = 1 and M = 64 . “Remote values” counts critic values received from other agents per iteration. 
+
+Topology N ∆G dκ remote values / iter. Ring 64 2 12 128 
+
+Ring 512 2 12 128 
+
+2D torus 64 4 20 256 
+
+2D torus 512 4 20 256 
+
+EuroRoad 64 8 36 512 
+
+EuroRoad 512 10 44 640 
+
+US Power 64 9 40 576 
+
+US Power 512 14 60 896 
+
+Full input 64 – 256 –Full input 512 – 2048 –8 32 128 512 
+
+number of agents N
+
+> 0250 500 750 1000 1250
+> remote values / iter.  ring torus EuroRoad US Power
+
+(a) Finite-hop messages. 8 32 128 512 
+
+number of agents N  
+
+> 100 1000
+> critic-device peak (MB)
+> localized ( ∙= 1 )full input
+
+(b) Critic-device peak memory. 8 16 32 64    
+
+> number of agents N
+> 0.30 0.35 0.40 0.45 0.50
+> wall time per iteration (s)
+> ours ( ∙= 1 )full input
+
+(c) Wall time per actor iteration. 
+
+Figure 6: Locality and implementation measurements. (a) Worst-agent remote finite-hop critic val-ues per actor iteration at κ = 1 and M = 64 ; the N = 512 counts are 128 , 256 , 640 , and 896 on the ring, torus, EuroRoad, and US Power, respectively. Neighborhood observations used to construct critic inputs are counted separately in Appendix D. (b) Measured critic-device peak memory for the localized implementation on four topologies and the full-input critic side on the ring (mean over seeds). From N = 8 to N = 512 , the localized ring critic side grows from 68 to 152 MB, while the full-input critic side grows from 69 to 3383 MB. (c) CUDA-synchronized wall time for the matched local/full-input pair on sampled rings; bars are pointwise bootstrap 95% confidence intervals over 20 
+
+seeds. At N = 64 , the full-input mean is 1.108 times the localized mean ( 95% CI [1 .089 , 1.128] ). Times cover the co-located simulator and training loop; distributed network latency is not included. 39
