@@ -48,17 +48,17 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-14 ~ 2026-12-23</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-15 ~ 2026-12-24</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">共 15 篇</strong>
+    <strong class="dpr-home-dashboard-count">共 0 篇</strong>
   </div>
   <dl class="dpr-home-dashboard-stats">
     <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>1 次</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>6</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>9</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>0</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>0</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-23 07:08:05 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-24 03:21:18 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,10 +69,7 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>今日共生成 15 篇推荐（精读 6 篇，速读 9 篇）</p>
-<p>精读：《Density-Aware Policy Adaptation for Reference-Guided Whole-Body Loco-Manipulation》（9.0/10）, 《Factored Q-Chunking》（8.0/10）</p>
-<p>速读：《NeSyKC: Neurosymbolic Knowledge Compilation For Lifelong Learning Embodied Agents》（7.0/10）, 《CLEAR: Combining Scene Changes and Action Trajectories for Robot Control》（7.0/10）, 《Boosting Compositional Generalization in VLAs with World Understanding from JEPA》（7.0/10）</p>
-<p>这些结果覆盖了当下较热的方向，建议先看精读区论文的关键问题与方法。</p>
+<p>今日无新推荐，系统未产出可展示论文。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -81,12 +78,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">精读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">6 篇</strong>
+    <strong class="dpr-home-dashboard-count">0 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Density-Aware Policy Adaptation for Reference-Guided Whole-Body Loco-Manipulation">Density-Aware Policy Adaptation for Reference-Guided Whole-Body Loco-Manipulation</span></li><li><span class="dpr-home-dashboard-paper-title" title="Factored Q-Chunking">Factored Q-Chunking</span></li><li><span class="dpr-home-dashboard-paper-title" title="Learning to Decompose and Act: Landmark-Based Manager--Worker Policies for Generalized Planning at Scale">Learning to Decompose and Act: Landmark-Based Manager--Worker Policies for Generalized Planning at Scale</span></li></ul>
+<p class="dpr-home-dashboard-empty">今日暂无推荐。</p>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid-rl <strong>5</strong></span><span class="dpr-home-dashboard-tag">struct-rl <strong>1</strong></span></div>
+
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -94,12 +91,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">速读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">9 篇</strong>
+    <strong class="dpr-home-dashboard-count">0 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="NeSyKC: Neurosymbolic Knowledge Compilation For Lifelong Learning Embodied Agents">NeSyKC: Neurosymbolic Knowledge Compilation For Lifelong Learning Embodied Agents</span></li><li><span class="dpr-home-dashboard-paper-title" title="CLEAR: Combining Scene Changes and Action Trajectories for Robot Control">CLEAR: Combining Scene Changes and Action Trajectories for Robot Control</span></li><li><span class="dpr-home-dashboard-paper-title" title="Boosting Compositional Generalization in VLAs with World Understanding from JEPA">Boosting Compositional Generalization in VLAs with World Understanding from JEPA</span></li></ul>
+<p class="dpr-home-dashboard-empty">今日暂无推荐。</p>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">humanoid-rl <strong>7</strong></span><span class="dpr-home-dashboard-tag">struct-rl <strong>2</strong></span></div>
+
 </section>
 </div>
 
